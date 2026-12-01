@@ -331,6 +331,7 @@ class Accepted:
 
     count: int
     tracked: str
+    reason: str
 
 
 def load_baseline(path: Path) -> dict[str, Accepted]:
@@ -338,20 +339,28 @@ def load_baseline(path: Path) -> dict[str, Accepted]:
     if not path.exists():
         return {}
     data = json.loads(path.read_text(encoding="utf-8"))
-    return {e["fingerprint"]: Accepted(int(e["count"]), e.get("tracked", "")) for e in data["accepted"]}
+    return {
+        e["fingerprint"]: Accepted(int(e["count"]), e.get("tracked", ""), e.get("reason", ""))
+        for e in data["accepted"]
+    }
 
 
 def write_baseline(path: Path, findings: list[Finding], old: dict[str, Accepted]) -> dict[str, Accepted]:
-    """Accept every finding that is not S1-known, counted per fingerprint; keep each entry's key."""
+    """Accept every finding that is not S1-known, counted per fingerprint; keep each entry's key and reason."""
     counts = Counter(f.fingerprint() for f in findings if not f.known)
-    accepted = {fp: Accepted(n, old[fp].tracked if fp in old else "") for fp, n in sorted(counts.items())}
+    accepted = {
+        fp: Accepted(n, old[fp].tracked, old[fp].reason) if fp in old else Accepted(n, "", "")
+        for fp, n in sorted(counts.items())
+    }
     payload = {
         "note": (
             "Accepted findings of scripts/scan_duplicates.py (cross-slice-coherence S9). Each needs the "
-            "Jira key that tracks it; rewrite with --update-baseline, never by hand-adding to hide a finding."
+            "Jira key that tracks it and the reason it is not fixed; rewrite with --update-baseline, "
+            "never by hand-adding to hide a finding."
         ),
         "accepted": [
-            {"fingerprint": fp, "count": a.count, "tracked": a.tracked} for fp, a in accepted.items()
+            {"fingerprint": fp, "count": a.count, "tracked": a.tracked, "reason": a.reason}
+            for fp, a in accepted.items()
         ],
     }
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -361,8 +370,8 @@ def write_baseline(path: Path, findings: list[Finding], old: dict[str, Accepted]
 
 def compare(
     findings: list[Finding], baseline: dict[str, Accepted]
-) -> tuple[list[Finding], list[Finding], list[str]]:
-    """(new, accepted, stale fingerprints). S1-known findings are in neither list.
+) -> tuple[list[Finding], list[Finding], list[tuple[str, int, int]]]:
+    """(new, accepted, stale as (fingerprint, accepted count, found count)). S1-known are in neither.
 
     Counted per fingerprint, because two sites can share one: line numbers are left out of it, so
     two hand-written tag sets in the same file look alike. A baseline that accepts two does not hide
@@ -378,7 +387,7 @@ def compare(
         seen[fp] += 1
         limit = baseline[fp].count if fp in baseline else 0
         (accepted if seen[fp] <= limit else new).append(finding)
-    stale = sorted(fp for fp, a in baseline.items() if seen[fp] < a.count)
+    stale = sorted((fp, a.count, seen[fp]) for fp, a in baseline.items() if seen[fp] < a.count)
     return new, accepted, stale
 
 
@@ -402,7 +411,11 @@ def main(argv: list[str] | None = None) -> int:
     if conventions.exists() and _conventions(args.root) is None:
         print(f"warning: {conventions} did not import, so the allowlist is unavailable", file=sys.stderr)
     path = args.root / BASELINE
-    baseline = load_baseline(path)
+    try:
+        baseline = load_baseline(path)
+    except (ValueError, KeyError, TypeError) as exc:  # JSONDecodeError is a ValueError
+        print(f"ERROR  {path} is not a valid baseline: {exc!r}")
+        return 2
     if args.update_baseline:
         written = write_baseline(path, findings, baseline)
         unnamed = sum(1 for entry in written.values() if not entry.tracked)
@@ -420,8 +433,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         for finding in new:
             print(finding.line())
-    for fingerprint in stale:
-        print(f"{'stale':<14} {fingerprint}  (no longer found: run --update-baseline)")
+    for fingerprint, wanted, found in stale:
+        print(f"{'stale':<14} {fingerprint}  (accepted {wanted}, found {found}: run --update-baseline)")
     known = len(findings) - len(new) - len(accepted)
     print(
         f"{len(findings)} findings ({len(new)} new, {len(accepted)} in baseline, {known} known); "

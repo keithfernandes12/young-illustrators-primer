@@ -244,8 +244,8 @@ name, and functions with the same normalised body, in more than one module, and 
 written out by hand (a tag set, a slice-metric separator, an experiment name; see the 2026-11-24
 Decision for why not any repeated literal). It warns and prints; it does not fail, so it cannot
 block a slice.
-A person turns a finding that stays open into an Open question in the owning plan; the scan keeps
-no state (a baseline is an Open question below).
+A person turns a finding that stays open into an Open question in the owning plan; until S9
+the scan kept no state, and S9 adds a committed baseline (below).
 
 - **Why separate** — heuristic, so it must not share a PR with the hard tests.
 - **Touches** — `scripts/scan_duplicates.py`, the `verify` skill's script list.
@@ -572,7 +572,7 @@ constants (`SHARED_LOGGER`, `SHARED_GIT`) into one plain module that both import
   are left out of a fingerprint, so `story/grid.py`'s two hand-written tag sets (`:228`, `:341`)
   share one. A baseline that held the fingerprint once would hide a third copy in that file, so an
   entry records how many are accepted, and one more is new. Every entry also names the Jira issue
-  that tracks it, the rule S1's allowlists follow. A test refuses an entry without one, so
+  that tracks it and the reason it stays, the rule S1's allowlists follow. A test refuses an entry without one, so
   `--update-baseline` cannot quietly accept a finding nobody owns. `review-pr` now reads a change to
   the baseline file as something to review: adding an entry or raising a count hides a duplicate
   from every later scan.
@@ -665,6 +665,8 @@ constants (`SHARED_LOGGER`, `SHARED_GIT`) into one plain module that both import
   committed baseline file, or a diff against `origin/main`, as a follow-up to S5; reading
   `tests/test_conventions.py`'s constants without executing it belongs with the shared module
   (S2). *Decides:* the KAN-38 owner. **Tracked 2026-11-25 by the KAN-38 owner:** S9 (the baseline), and S12 for the constants.
+  **Answered 2026-12-01, S9 ([#59](https://github.com/keithfernandes12/young-illustrators-primer/pull/59)):**
+  a committed baseline, so a branch is warned only about what it adds.
 - **Should S3's author-side commands use the branch point too?** `engineering-loop`,
   `loop-worker`, `docs/engineering/engineering-loop.md`, the PR template and S3's text above say
   `git log --stat <merge-base>..origin/main`, which is empty once the branch has merged `main`.

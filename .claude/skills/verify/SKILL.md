@@ -20,7 +20,10 @@ Loops should state their goal in terms of that line, for example
 - A FAIL is fixed at the cause with `fix-ci` habits: read the failing output, reproduce the single
   test, fix, re-run. Never skip, xfail, `# noqa`, or `# type: ignore` your way to PASS.
 - `WARN  duplicates` is advisory and never changes `VERIFY_RESULT`. It means
-  `scripts/scan_duplicates.py` found duplicated helpers or hand-written conventions that no
-  allowlist lists. Say which are yours in the PR body; do not edit an allowlist to silence one.
+  `scripts/scan_duplicates.py` found a duplicated helper or hand-written convention that neither
+  an S1 allowlist nor `scripts/scan_duplicates.baseline.json` lists, or a baseline entry the code
+  no longer produces (stale). Say which are yours in the PR body. Do not edit an allowlist or the
+  baseline to silence a finding: clear a stale entry with `--update-baseline`, and note that a
+  new entry needs a Jira key and a reason, so accepting one is the owner's call.
 - `--quick` is for iteration only. The PR is not ready until the full run passes.
 - The script never touches GCS or the network beyond `git diff origin/main` (local refs).

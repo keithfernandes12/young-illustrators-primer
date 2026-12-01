@@ -1,5 +1,6 @@
 """The advisory duplicate scan (scripts/scan_duplicates.py, cross-slice-coherence S5 and S9)."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -251,8 +252,6 @@ def test_two_sites_with_one_fingerprint_are_counted_so_a_third_is_new(scan_dupli
 
 
 def test_updating_keeps_each_entrys_jira_key_and_leaves_a_new_one_empty(scan_duplicates, tmp_path):
-    import json
-
     root = _tree(tmp_path, {"src/a.py": HELPER, "src/b.py": HELPER})
     _accept(scan_duplicates, root)
     path = root / scan_duplicates.BASELINE
@@ -269,6 +268,46 @@ def test_updating_keeps_each_entrys_jira_key_and_leaves_a_new_one_empty(scan_dup
         for e in json.loads(path.read_text(encoding="utf-8"))["accepted"]
     }
     assert tracked == {"same-body": "KAN-1", "same-name": "KAN-1", "tag-set": ""}
+
+
+def test_updating_keeps_each_entrys_reason(scan_duplicates, tmp_path):
+    root = _tree(tmp_path, {"src/a.py": HELPER, "src/b.py": HELPER})
+    _accept(scan_duplicates, root)
+    path = root / scan_duplicates.BASELINE
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for entry in data["accepted"]:
+        entry["reason"] = "moves in KAN-1"
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    _accept(scan_duplicates, root)
+
+    reasons = {e["reason"] for e in json.loads(path.read_text(encoding="utf-8"))["accepted"]}
+    assert reasons == {"moves in KAN-1"}
+
+
+def test_a_partly_stale_entry_says_how_many_are_left(scan_duplicates, tmp_path, capsys):
+    two = f"def f(o):\n    return {TAGS}\n\n\ndef g(o):\n    return {TAGS}\n"
+    root = _tree(tmp_path, {"src/a.py": two})
+    _accept(scan_duplicates, root)
+    (root / "src" / "a.py").write_text(f"def f(o):\n    return {TAGS}\n", encoding="utf-8")
+    capsys.readouterr()
+
+    assert scan_duplicates.main(["--root", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert "accepted 2, found 1" in out and "no longer found" not in out
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["{not json", '{"accepted": [{"count": 1}]}', '{"accepted": [{"fingerprint": "x", "count": "many"}]}'],
+)
+def test_a_baseline_that_cannot_be_read_exits_2_naming_the_file(scan_duplicates, tmp_path, capsys, content):
+    root = _tree(tmp_path, {"src/a.py": HELPER})
+    (root / scan_duplicates.BASELINE).parent.mkdir(parents=True, exist_ok=True)
+    (root / scan_duplicates.BASELINE).write_text(content, encoding="utf-8")
+
+    assert scan_duplicates.main(["--root", str(root)]) == 2
+    assert capsys.readouterr().out.startswith("ERROR")
 
 
 def test_all_prints_every_finding_with_its_status(scan_duplicates, tmp_path, capsys):
@@ -288,6 +327,7 @@ def test_every_committed_baseline_entry_names_the_jira_issue_that_tracks_it(scan
     assert entries, "the committed baseline exists"
     for fingerprint, entry in entries.items():
         assert entry.count >= 1, fingerprint
+        assert entry.reason.strip(), f"{fingerprint} has no reason; say why it is not fixed"
         assert entry.tracked.startswith("KAN-") and entry.tracked[4:].isdigit(), (
             f"{fingerprint} has no Jira key; name the issue that tracks it"
         )
