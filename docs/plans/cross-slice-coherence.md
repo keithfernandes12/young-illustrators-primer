@@ -493,7 +493,7 @@ constants (`SHARED_LOGGER`, `SHARED_GIT`) into one plain module that both import
 | S7 | dropped | | closed 2026-11-24 by the KAN-38 owner: its acceptance already held on `main` (`test_serving_builds_a_complete_fake_book`), and the remaining seam, the golden runner's fakes, is KAN-132 |
 | S8 | merged | [#51](https://github.com/keithfernandes12/young-illustrators-primer/pull/51) | merged 2026-11-25 as `b1d7421`. `scripts/audit_open_questions.py`: lists open questions with neither a Jira key nor a slice; 13 of 47 on `main` (numbered lists counted, struck-through questions skipped). Built under KAN-38, the plan's key; a separate key was not created |
 | S9 | not started | | `scan_duplicates.py` warns only on findings missing from a committed baseline; stale baseline entries reported. Next to build |
-| S10 | in review | | `engineering-loop` step 6, `loop-worker` step 5 and the process doc find the branch point as `review-pr` does. On #45 the old form showed 8 commits and the new 127. The PR-template line is S10b, a separate `.github/` PR |
+| S10 | in review | [#60](https://github.com/keithfernandes12/young-illustrators-primer/pull/60) | `engineering-loop` step 6, `loop-worker` step 5 and the process doc find the branch point as `review-pr` does. On #45 the old form showed 8 commits and the new 127. The PR-template line is S10b, a separate `.github/` PR |
 | S11 | not started | | remaining script loaders in `tests/` use `load_script` |
 | S12 | not started | | convention allowlists in a shared module, beside S2's helper; waits on S2 |
 
