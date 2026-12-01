@@ -1,4 +1,4 @@
-"""The advisory duplicate scan (scripts/scan_duplicates.py, cross-slice-coherence S5)."""
+"""The advisory duplicate scan (scripts/scan_duplicates.py, cross-slice-coherence S5 and S9)."""
 
 from pathlib import Path
 
@@ -105,7 +105,7 @@ def test_the_cli_exits_1_only_for_new_findings(scan_duplicates, tmp_path, capsys
 
     assert scan_duplicates.main(["--root", str(clean)]) == 0
     assert scan_duplicates.main(["--root", str(dirty)]) == 1
-    assert "2 findings (2 new, 0 known)" in capsys.readouterr().out
+    assert "2 findings (2 new, 0 in baseline, 0 known)" in capsys.readouterr().out
 
 
 def test_methods_with_the_same_name_in_different_classes_are_not_a_duplicate(scan_duplicates, tmp_path):
@@ -186,3 +186,108 @@ def test_the_fallback_tag_set_matches_the_one_in_the_conventions_file(scan_dupli
 def test_it_runs_on_the_real_tree(scan_duplicates):
     # Not a count or a name: main changes weekly and S1's allowlists are meant to shrink.
     assert isinstance(scan_duplicates.scan(), list)
+
+
+# ------------------------------------------------------------------------- the baseline (S9)
+
+
+def _accept(module, root: Path) -> None:
+    """Write the baseline from the tree as it is, as a person running --update-baseline would."""
+    assert module.main(["--root", str(root), "--update-baseline"]) == 0
+
+
+def test_findings_in_the_baseline_are_not_new(scan_duplicates, tmp_path, capsys):
+    root = _tree(tmp_path, {"src/a.py": HELPER, "src/b.py": HELPER})
+    _accept(scan_duplicates, root)
+    capsys.readouterr()
+
+    assert scan_duplicates.main(["--root", str(root)]) == 0
+    out = capsys.readouterr().out
+    assert "0 new, 2 in baseline" in out and "same-name" not in out, "accepted findings are not printed"
+
+
+def test_a_finding_the_branch_adds_is_the_only_one_reported(scan_duplicates, tmp_path, capsys):
+    root = _tree(tmp_path, {"src/a.py": HELPER, "src/b.py": HELPER})
+    _accept(scan_duplicates, root)
+    (root / "src" / "c.py").write_text(f"def f(o):\n    return {TAGS}\n", encoding="utf-8")
+    capsys.readouterr()
+
+    assert scan_duplicates.main(["--root", str(root)]) == 1
+    lines = [line for line in capsys.readouterr().out.splitlines() if not line[0].isdigit()]
+    assert len(lines) == 1 and lines[0].startswith("tag-set") and "src/c.py" in lines[0]
+
+
+def test_a_baseline_entry_the_code_no_longer_produces_is_stale(scan_duplicates, tmp_path, capsys):
+    root = _tree(tmp_path, {"src/a.py": HELPER, "src/b.py": HELPER})
+    _accept(scan_duplicates, root)
+    (root / "src" / "b.py").unlink()
+    capsys.readouterr()
+
+    assert scan_duplicates.main(["--root", str(root)]) == 1, "a stale entry warns, so the baseline shrinks"
+    out = capsys.readouterr().out
+    assert "stale" in out and "--update-baseline" in out and "2 stale baseline entries" in out
+
+
+def test_moving_code_does_not_change_a_fingerprint(scan_duplicates, tmp_path, capsys):
+    root = _tree(tmp_path, {"src/a.py": HELPER, "src/b.py": HELPER})
+    _accept(scan_duplicates, root)
+    (root / "src" / "a.py").write_text("\n\n\nx = 1\n\n" + HELPER, encoding="utf-8")
+    capsys.readouterr()
+
+    assert scan_duplicates.main(["--root", str(root)]) == 0
+    assert "0 new" in capsys.readouterr().out
+
+
+def test_two_sites_with_one_fingerprint_are_counted_so_a_third_is_new(scan_duplicates, tmp_path, capsys):
+    # Line numbers are not in the fingerprint, so two tag sets in one file look alike.
+    two = f"def f(o):\n    return {TAGS}\n\n\ndef g(o):\n    return {TAGS}\n"
+    root = _tree(tmp_path, {"src/a.py": two})
+    _accept(scan_duplicates, root)
+    (root / "src" / "a.py").write_text(two + f"\n\ndef h(o):\n    return {TAGS}\n", encoding="utf-8")
+    capsys.readouterr()
+
+    assert scan_duplicates.main(["--root", str(root)]) == 1
+    assert "1 new, 2 in baseline" in capsys.readouterr().out
+
+
+def test_updating_keeps_each_entrys_jira_key_and_leaves_a_new_one_empty(scan_duplicates, tmp_path):
+    import json
+
+    root = _tree(tmp_path, {"src/a.py": HELPER, "src/b.py": HELPER})
+    _accept(scan_duplicates, root)
+    path = root / scan_duplicates.BASELINE
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for entry in data["accepted"]:
+        entry["tracked"] = "KAN-1"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    (root / "src" / "c.py").write_text(f"def f(o):\n    return {TAGS}\n", encoding="utf-8")
+
+    _accept(scan_duplicates, root)
+
+    tracked = {
+        e["fingerprint"].split(" | ")[0]: e["tracked"]
+        for e in json.loads(path.read_text(encoding="utf-8"))["accepted"]
+    }
+    assert tracked == {"same-body": "KAN-1", "same-name": "KAN-1", "tag-set": ""}
+
+
+def test_all_prints_every_finding_with_its_status(scan_duplicates, tmp_path, capsys):
+    root = _tree(tmp_path, {"src/a.py": HELPER, "src/b.py": HELPER})
+    _accept(scan_duplicates, root)
+    capsys.readouterr()
+
+    scan_duplicates.main(["--root", str(root), "--all"])
+
+    out = capsys.readouterr().out
+    assert out.count("[baseline]") == 2, "the seams review reads the whole list"
+
+
+def test_every_committed_baseline_entry_names_the_jira_issue_that_tracks_it(scan_duplicates):
+    # The baseline accepts a finding for now; it must say who owns removing it, as S1's allowlist does.
+    entries = scan_duplicates.load_baseline(ROOT / scan_duplicates.BASELINE)
+    assert entries, "the committed baseline exists"
+    for fingerprint, entry in entries.items():
+        assert entry.count >= 1, fingerprint
+        assert entry.tracked.startswith("KAN-") and entry.tracked[4:].isdigit(), (
+            f"{fingerprint} has no Jira key; name the issue that tracks it"
+        )
