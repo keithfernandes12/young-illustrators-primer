@@ -172,7 +172,7 @@ their area's ticket.
 *size: small*
 
 Add one step to `engineering-loop` and `loop-worker`, before "mark ready": fetch `main`, list what
-landed since the branch point (`git log --stat <merge-base>..origin/main`), and for every new module
+landed since the branch point (the command was corrected by S10: see there), and for every new module
 or helper in the area of this slice, reuse it or say in the PR body why not. Also add the
 merge-order rule (Decisions) to the plan template's Slices section: a slice that introduces a shared
 helper lands before any slice that should use it, and the consumer lists it under *Depends on*.
@@ -493,7 +493,7 @@ constants (`SHARED_LOGGER`, `SHARED_GIT`) into one plain module that both import
 | S7 | dropped | | closed 2026-11-24 by the KAN-38 owner: its acceptance already held on `main` (`test_serving_builds_a_complete_fake_book`), and the remaining seam, the golden runner's fakes, is KAN-132 |
 | S8 | merged | [#51](https://github.com/keithfernandes12/young-illustrators-primer/pull/51) | merged 2026-11-25 as `b1d7421`. `scripts/audit_open_questions.py`: lists open questions with neither a Jira key nor a slice; 13 of 47 on `main` (numbered lists counted, struck-through questions skipped). Built under KAN-38, the plan's key; a separate key was not created |
 | S9 | not started | | `scan_duplicates.py` warns only on findings missing from a committed baseline; stale baseline entries reported. Next to build |
-| S10 | not started | | author-side reconcile command finds the branch point (S4's form); the PR-template line is a separate `.github/` PR (S10b) |
+| S10 | in review | | `engineering-loop` step 6, `loop-worker` step 5 and the process doc find the branch point as `review-pr` does. On #45 the old form showed 8 commits and the new 127. The PR-template line is S10b, a separate `.github/` PR |
 | S11 | not started | | remaining script loaders in `tests/` use `load_script` |
 | S12 | not started | | convention allowlists in a shared module, beside S2's helper; waits on S2 |
 
@@ -620,6 +620,15 @@ constants (`SHARED_LOGGER`, `SHARED_GIT`) into one plain module that both import
     recorded in `autonomous-loops.md`, and it is not.
   - **The open-questions probe:** 37 questions, 13 without a key, 5 with neither a key nor a
     slice, counting `- ` bullets only. The script, which also reads numbered lists, finds 13 of 47.
+
+- **2026-12-01** — S10's proof, on #45's branch (`feat/KAN-38-drawing-bias-report`), which has
+  merged `main` several times:
+  - `git log $(git merge-base <branch> origin/main)..origin/main` shows **8** commits: only what
+    landed since #45 last merged `main`.
+  - The branch-point form (`O` = the oldest of #45's own commits, `8e7bdb0`, then
+    `git merge-base origin/main ${O}^`) shows **127**: everything since #45 began.
+  - So the old form is not only empty right after a merge of `main`, as the S10 slice text said; it
+    under-reports after every one. That is the failure an author's reconcile pass must not have.
 
 ## Open questions
 
