@@ -1,6 +1,7 @@
 # Agent guidance, guardrails and team process. Changes here change how every agent behaves, so
-# they are reviewed by a collaborator other than the author. The one production file listed is the
-# shared git-state helper, src/primer/_git.py (see its entry at the end).
+# they are reviewed by a collaborator other than the author. The production files listed are the
+# shared git-state helper, src/primer/_git.py, and the convention allowlists beside it,
+# src/primer/_conventions.py (see their entries at the end).
 #
 # Every collaborator is listed deliberately. GitHub never requests review from the author of a
 # pull request, and an author's own approval never satisfies a code-owner requirement, so listing
@@ -29,5 +30,10 @@
 /scripts/check_docs.py  @keithfernandes12 @rishiparekh @kushpatel02 @Adit-Vakil @rutvijsurti @DiyaKaswa11
 # The shared git-state helper (cross-slice-coherence S2). The areas that record provenance share it,
 # and none of them owns it, so a change to it could affect all of them: it is reviewed like the
-# rest of the shared guardrails. (No model area under src/ has an owner here; this is the only entry.)
+# rest of the shared guardrails. (No model area under src/ has an owner here; these two are the only
+# src/ entries.)
 /src/primer/_git.py     @keithfernandes12 @rishiparekh @kushpatel02 @Adit-Vakil @rutvijsurti @DiyaKaswa11
+# The convention allowlists (cross-slice-coherence S12), read by tests/test_conventions.py and
+# scripts/scan_duplicates.py. An entry added here silences both drift checks for that file, so it is
+# reviewed by someone other than the author.
+/src/primer/_conventions.py @keithfernandes12 @rishiparekh @kushpatel02 @Adit-Vakil @rutvijsurti @DiyaKaswa11
