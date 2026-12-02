@@ -40,9 +40,15 @@ A rule that matters is enforced in more than one place, because any single layer
 | Agent guard hook (`.claude/hooks/guard_bash.py`) | agents merging, pushing to `main`, writing to the bucket, opening PRs without a Jira key | a person, or a session where the hook fails to start |
 | Git hook (`.githooks/commit-msg`) | bad commit subjects, for everyone | a clone that never ran `git config core.hooksPath .githooks` |
 | CI (`ci.yml`, `pr-rules.yml`) | failing tests, lint, types, bad titles/commits/bodies — whoever pushed | nothing, once required |
-| Branch protection (`protect-main` ruleset) | merging without a passing CI and another member's approval | repository admins only |
+| Branch protection (`protect-main` ruleset) | **not applied** (checked 2026-12-02: no rulesets, `main` unprotected). As written it would require passing CI and another member's approval; see below | repository admins only |
 
-So local hooks give fast feedback; CI and branch protection are what actually guarantee the rule.
+So local hooks give fast feedback; CI is what checks the rule. **Nothing on GitHub enforces it yet:**
+until a ruleset is applied, a PR can merge with red CI, so the person merging checks that CI is green
+on the latest commit. `.github/rulesets/protect-main.json` was written when a teammate's approval
+gated every merge. Since 2026-12-02 the owner merges on a clean agent review round
+(`docs/adrs/owner-merges-on-agent-review.md`), so before applying it an admin drops the
+approval requirement (keeping required CI) or adds the owners as bypass actors, then updates this
+row.
 
 ## Principles
 

@@ -144,7 +144,8 @@ lost, so an agent could write to Jira or submit a PR review without checking. Sa
   only on this repo.** *Enforced.* The person who owns the work merges it once an independent agent
   review round, run in a separate session, has come back with every finding dispositioned
   (`review-pr`, then `fix-feedback`). A teammate's approval is welcome but not required
-  (decision of 2026-12-02).
+  (`docs/adrs/owner-merges-on-agent-review.md`). The `protect-main` ruleset as written would block
+  this; it is not applied (`docs/engineering/ci.md` -> Branch protection).
 - Agents may commit and push their own branch, open draft PRs, and comment on PRs and Jira issues.
   They ask first before creating or moving a Jira issue, submitting a PR review, or pushing a tag.
 - **Stacks.** A slice that depends on an unmerged slice is built on that slice's branch, at most 3
