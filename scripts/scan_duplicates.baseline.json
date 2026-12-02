@@ -1,0 +1,35 @@
+{
+  "note": "Accepted findings of scripts/scan_duplicates.py (cross-slice-coherence S9). Each needs the Jira key that tracks it and the reason it is not fixed; rewrite with --update-baseline, never by hand-adding to hide a finding.",
+  "accepted": [
+    {
+      "fingerprint": "slice-style | src/primer/illustration/consistency/experiment.py | separator ':' between key and value; the documented form is slice/<key>/<value>/<metric>",
+      "count": 1,
+      "tracked": "KAN-131",
+      "reason": "hand-written tags and slice names that KAN-131 moves into the shared helper"
+    },
+    {
+      "fingerprint": "slice-style | src/primer/story/grid.py | separator '_' between key and value; the documented form is slice/<key>/<value>/<metric>",
+      "count": 1,
+      "tracked": "KAN-131",
+      "reason": "hand-written tags and slice names that KAN-131 moves into the shared helper"
+    },
+    {
+      "fingerprint": "tag-set | src/primer/illustration/consistency/experiment.py | 7 of the 7 required tags by hand",
+      "count": 1,
+      "tracked": "KAN-131",
+      "reason": "hand-written tags and slice names that KAN-131 moves into the shared helper"
+    },
+    {
+      "fingerprint": "tag-set | src/primer/speech/train.py | 7 of the 7 required tags by hand",
+      "count": 1,
+      "tracked": "KAN-131",
+      "reason": "hand-written tags and slice names that KAN-131 moves into the shared helper"
+    },
+    {
+      "fingerprint": "tag-set | src/primer/story/grid.py | 7 of the 7 required tags by hand",
+      "count": 2,
+      "tracked": "KAN-131",
+      "reason": "hand-written tags and slice names that KAN-131 moves into the shared helper"
+    }
+  ]
+}
