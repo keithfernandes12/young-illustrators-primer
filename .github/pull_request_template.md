@@ -1,4 +1,4 @@
-<!-- Title: type(scope): summary (KAN-<n>) — the squash-merge commit on main uses the title. -->
+<!-- Title: type(scope): summary (KAN-<n>). CI checks it; PRs merge with a merge commit (AGENTS.md). For a stacked PR, start the body with a **Stack** line: the PRs below and above, and the merge order. -->
 
 ## What changed
 
@@ -28,7 +28,7 @@ Reconciled with main at `<sha>`: reused … / not applicable / differs because �
 
 ## Reviewer
 
-- [ ] Reviewer: ___ <!-- A teammate claims review by writing their name here and removing the needs-reviewer label. -->
+- [ ] Reviewer: ___ <!-- The independent review round (a separate agent session) or a teammate; whoever claims it writes it here and removes the needs-reviewer label. -->
 
 ## Agent provenance
 
