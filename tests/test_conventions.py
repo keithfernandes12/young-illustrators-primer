@@ -61,10 +61,10 @@ SRC = ROOT / "src"
 #: `docs/engineering/model-development.md` -> Tracking conventions.
 REQUIRED_TAGS = frozenset({"stage", "owner", "data_version", "git_sha", "base_model", "gate_group", "where"})
 
-#: Where a slice should start a run and read git state. cross-slice-coherence S2 moves the git helper to a shared module;
-#: changing these two constants is all this file needs then.
+#: Where a slice should start a run and read git state. The git helper moved to its own module in
+#: cross-slice-coherence S2; the golden runner's copy went with it.
 SHARED_LOGGER = "primer/drawing/tracking.py"
-SHARED_GIT = ("primer/drawing/evaluate.py", "_git_state")
+SHARED_GIT = ("primer/_git.py", "git_state")
 
 GIT_HELPER = re.compile(r"git_(sha|state)")
 
@@ -97,9 +97,6 @@ TAGS_UNCHECKED: dict[str, str] = {
 
 #: Git-state functions other than the shared one, as (file, function name).
 GIT_ALLOWED: dict[tuple[str, str], Allowed] = {
-    ("primer/evaluation/golden.py", "_git_sha"): Allowed(
-        1, "the golden runner's own copy; cross-slice-coherence S2 moves it", "KAN-89"
-    ),
     ("primer/speech/evaluate.py", "git_sha"): Allowed(1, "speech's copy, no dirty flag (KAN-128)", "KAN-97"),
     ("primer/story/grid.py", "git_sha"): Allowed(1, "the story grid's copy", "KAN-39"),
     ("primer/illustration/consistency/experiment.py", "git_sha"): Allowed(

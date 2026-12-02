@@ -5,7 +5,8 @@
 Every model area writes its own `metrics.json`; this merges them into one flat file, because
 `.claude/skills/golden-gate/scripts/check_gate.py` looks each threshold key up at the top level. The
 writer emits exactly `contract.GOLDEN_METRIC_KEYS`, so a key that is never written is reported by the
-gate as ``metric missing`` and fails it.
+gate as ``metric missing`` and fails it. It also records ``git_sha`` and ``git_dirty`` for the whole
+repository (``primer._git.git_state``), so a result says whether it came from uncommitted code.
 
 No area under `src/primer/<area>/` is implemented yet, so `--fake-models` is currently the only mode
 that runs; it is also what CI would use, since the real stages need GPUs.
@@ -24,13 +25,13 @@ import argparse
 import json
 import math
 import re
-import subprocess
 import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from primer._git import git_state
 from primer.evaluation import contract
 from primer.evaluation.fakes import FakeComponents
 
@@ -73,21 +74,6 @@ def contains_target_word(text: str, target: str) -> bool:
     if not wanted:
         return False
     return any(words[i : i + len(wanted)] == wanted for i in range(len(words) - len(wanted) + 1))
-
-
-def _git_sha() -> str:
-    try:
-        result = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return "unknown"
-    return result.stdout.strip() or "unknown"
 
 
 def run(scenarios: list[Scenario], components: FakeComponents) -> dict[str, Any]:
@@ -185,6 +171,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     scenarios = load_scenarios(args.scenarios)
+    sha, dirty = git_state(ROOT)
     metrics = run(scenarios, FakeComponents())
     metrics.update(
         {
@@ -192,7 +179,10 @@ def main(argv: list[str] | None = None) -> int:
             "fake_models": True,
             "scenarios": len(scenarios),
             "data_version": args.data_version,
-            "git_sha": _git_sha(),
+            # The repository root, not one package: a gate result depends on every area and on
+            # configs/golden/, so a change anywhere in the tree makes it dirty.
+            "git_sha": sha,
+            "git_dirty": dirty,
             "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         }
     )
