@@ -8,7 +8,7 @@ produced it; a copy that skips the dirty check lets a number claim a commit it w
 This module imports no model area and nothing outside the standard library, so any area can use it
 without depending on another. Its home was chosen on 2026-12-01 by the KAN-38 owner (see the plan's
 Decisions); the repository owner may move it, and then only ``SHARED_GIT`` in
-``tests/test_conventions.py`` changes.
+``primer/_conventions.py`` changes (that module moves with it).
 """
 
 from __future__ import annotations

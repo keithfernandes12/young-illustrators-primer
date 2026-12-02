@@ -22,7 +22,7 @@ the person's go-ahead.
 
 ## 2. Gather the evidence (commands, not memory)
 
-- **Known exceptions:** the allowlists in `tests/test_conventions.py` (`START_RUN_ALLOWED`,
+- **Known exceptions:** the allowlists in `src/primer/_conventions.py` (`START_RUN_ALLOWED`,
   `TAGS_UNCHECKED`, `GIT_ALLOWED`, `OWNER_ALLOWED`). An item listed there is *known*, with a reason
   and a key; report it only if its reason or key no longer holds.
 - **Unowned questions:** `python scripts/audit_open_questions.py --json`.

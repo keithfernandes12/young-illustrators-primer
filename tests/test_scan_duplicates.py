@@ -129,7 +129,7 @@ def test_the_required_tags_come_from_the_conventions_file_when_there_is_one(scan
     root = _tree(
         tmp_path,
         {
-            "tests/test_conventions.py": CONVENTIONS,
+            "src/primer/_conventions.py": CONVENTIONS,
             "src/a.py": "t = {'w': 1, 'x': 2, 'y': 3, 'z': 4}\n",
         },
     )
@@ -141,7 +141,7 @@ def test_s1s_allowlists_mark_start_run_and_git_sites_known(scan_duplicates, tmp_
     root = _tree(
         tmp_path,
         {
-            "tests/test_conventions.py": CONVENTIONS,
+            "src/primer/_conventions.py": CONVENTIONS,
             "src/primer/c.py": "mlflow.start_run()\n",
             "src/primer/d.py": "mlflow.start_run()\n",
             "src/primer/e.py": "mlflow.start_run()\n",
@@ -157,7 +157,7 @@ def test_s1s_allowlists_mark_start_run_and_git_sites_known(scan_duplicates, tmp_
 
 
 def test_a_conventions_file_that_will_not_import_is_named_on_stderr(scan_duplicates, tmp_path, capsys):
-    root = _tree(tmp_path, {"tests/test_conventions.py": "raise RuntimeError('x')\n", "src/a.py": "x = 1\n"})
+    root = _tree(tmp_path, {"src/primer/_conventions.py": "raise RuntimeError('x')\n", "src/a.py": "x = 1\n"})
 
     assert scan_duplicates.main(["--root", str(root)]) == 0
 
@@ -179,9 +179,17 @@ def test_a_root_with_nothing_to_scan_is_an_error_not_a_clean_scan(scan_duplicate
 
 
 def test_the_fallback_tag_set_matches_the_one_in_the_conventions_file(scan_duplicates, load_script):
-    conventions = load_script("tests/test_conventions.py", "_conventions_for_scan_test")
+    conventions = load_script(scan_duplicates.CONVENTIONS, "_conventions_for_scan_test")
 
     assert scan_duplicates.REQUIRED_TAGS == conventions.REQUIRED_TAGS
+
+
+def test_the_scan_and_the_conventions_test_read_the_same_module(scan_duplicates):
+    """cross-slice-coherence S12: one list of exceptions, so an entry added to it is seen by both."""
+    test = (scan_duplicates.ROOT / "tests" / "test_conventions.py").read_text(encoding="utf-8")
+
+    assert f'load_script("{scan_duplicates.CONVENTIONS}"' in test
+    assert not scan_duplicates.CONVENTIONS.startswith("tests/"), "the scan must not execute a test file"
 
 
 def test_it_runs_on_the_real_tree(scan_duplicates):
