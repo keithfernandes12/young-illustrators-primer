@@ -409,7 +409,7 @@ def test_the_stability_summary_records_the_commit_it_ran_at(monkeypatch, tmp_pat
     import json
 
     CliWorld(monkeypatch)
-    monkeypatch.setattr(evaluate, "_git_state", lambda: ("abc1234", False))
+    monkeypatch.setattr(evaluate, "git_state", lambda package: ("abc1234", False))
 
     code, out = run_cli(tmp_path)
 

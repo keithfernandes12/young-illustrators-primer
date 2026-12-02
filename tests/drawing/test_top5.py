@@ -469,40 +469,6 @@ def test_a_successful_run_leaves_the_result_and_no_partial_file(monkeypatch, tmp
     assert sorted(p.name for p in tmp_path.iterdir()) == ["m.json"]
 
 
-@pytest.mark.parametrize(
-    ("porcelain", "dirty"),
-    [(" M src/x.py\n", True), ("", False), (None, None)],
-    ids=["dirty", "clean", "git-fails"],
-)
-def test_git_dirty_follows_git_status(monkeypatch, porcelain, dirty):
-    calls: list[tuple[list[str], object]] = []
-
-    def fake_run(command, **kwargs):
-        calls.append((command, kwargs.get("cwd")))
-        if command[1] == "rev-parse":
-            return SimpleNamespace(returncode=0, stdout="abc1234\n")
-        if porcelain is None:
-            raise OSError("git is not installed")
-        return SimpleNamespace(returncode=0, stdout=porcelain)
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-
-    assert evaluate._git_state() == ("abc1234", dirty)
-    assert {cwd for _, cwd in calls} == {Path(evaluate.__file__).resolve().parent}
-
-
-def test_the_recorded_commit_is_the_packages_not_the_callers(monkeypatch, tmp_path):
-    expected = subprocess.run(
-        ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True, cwd=ROOT
-    ).stdout.strip()
-    monkeypatch.chdir(tmp_path)
-
-    sha, dirty = evaluate._git_state()
-
-    assert sha == expected
-    assert isinstance(dirty, bool)
-
-
 def test_an_out_folder_that_does_not_exist_is_refused_up_front(tmp_path):
     model_yaml = ROOT / "src" / "primer" / "drawing" / "configs" / "drawing_baseline.yaml"
 

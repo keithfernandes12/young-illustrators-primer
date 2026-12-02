@@ -505,7 +505,7 @@ def test_the_cli_runs_end_to_end_on_a_stubbed_world(monkeypatch, tmp_path):
     monkeypatch.setattr(catalog, "read_dataset", lambda *a, **k: _val_frame(4))
     monkeypatch.setattr(storage, "Store", lambda: SimpleNamespace(uri="gs://bucket"))
     monkeypatch.setattr(model, "SiglipEncoder", FakeEncoder)
-    monkeypatch.setattr(sensitivity, "_git_state", lambda: ("abc1234", True))
+    monkeypatch.setattr(sensitivity, "git_state", lambda package: ("abc1234", True))
     logged: dict[str, object] = {}
 
     class Run:
@@ -563,7 +563,7 @@ def test_the_cli_runs_end_to_end_on_a_stubbed_world(monkeypatch, tmp_path):
     assert len(compared) == len(sensitivity.PROMPT_TEMPLATES) - 1
     assert not any(shipped in k for k in compared)
     assert result["device"] == "cpu" and result["dtype"] == "float32"
-    # The commit and dirty flag come from `_git_state`, in the file and in the MLflow tags.
+    # The commit and dirty flag come from `primer._git.git_state`, in the file and in the MLflow tags.
     assert (result["git_sha"], result["git_dirty"]) == ("abc1234", True)
     assert logged["tags"]["git_sha"] == "abc1234" and logged["tags"]["git_dirty"] == "true"
     # The tags model-development.md requires on every run.
