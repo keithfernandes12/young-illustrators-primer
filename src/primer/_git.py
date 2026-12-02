@@ -38,6 +38,9 @@ def git_state(package: Path) -> tuple[str, bool | None]:
       folder leave ``dirty`` False.
     - **Untracked files count.** A stray scratch file inside ``package`` marks it dirty.
     - **The commit is short** (seven characters): enough to find it here, not a permanent identifier.
+    - **The nearest enclosing checkout answers.** If ``package`` sits inside some other git
+      checkout (a ``.venv`` under a repository, say), git reports that repository's commit and
+      ``$PRIMER_GIT_SHA`` is not consulted.
 
     It never raises. Without git, or on a timeout, the commit falls back to ``$PRIMER_GIT_SHA`` and
     then to ``"unknown"``, and ``dirty`` is None.
