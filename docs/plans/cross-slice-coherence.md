@@ -65,8 +65,9 @@ that one file and merged; this plan is about the class of problem, not that file
 ## Slices
 
 > One slice = one PR. S0, S1, S3, S4, S5, S6 and S8 have merged (#46 to #54), and so have S9 (#59)
-> and S10 (#60, with S10b #61), S2 (#62, with its CODEOWNERS line #63) and S11 (#64); S7 is
-> dropped (KAN-132). S12 is in review (status at 2026-12-02); then a second `seams` run (2026-12-01).
+> and S10 (#60, with S10b #61), S2 (#62, with its CODEOWNERS line #63), S11 (#64) and S12 (#65,
+> with its CODEOWNERS line S12b #66); S7 is dropped (KAN-132). Next: a second `seams` run (status at
+> 2026-12-02).
 
 ### S0 · Move `sensitivity.py` onto `tracking.py`
 
@@ -508,7 +509,7 @@ constants (`SHARED_LOGGER`, `SHARED_GIT`) into one plain module that both import
 | S9 | merged | [#59](https://github.com/keithfernandes12/young-illustrators-primer/pull/59) | merged 2026-12-02 as `9930f69`. `scan_duplicates.py` warns only on findings missing from `scripts/scan_duplicates.baseline.json` (6 accepted on `main`, all KAN-131) and on stale entries; `--all` for `seams`; `review-pr` reads a baseline diff as a finding |
 | S10 | merged | [#60](https://github.com/keithfernandes12/young-illustrators-primer/pull/60), [#61](https://github.com/keithfernandes12/young-illustrators-primer/pull/61) | merged 2026-12-02 as `6e3f9f8`, with S10b (#61, the PR-template line, a separate `.github/` PR) as `58300a9`. `engineering-loop` step 6, `loop-worker` step 5 and the process doc find the branch point as `review-pr` does. On #45, read at `f23fb7f`, the old form showed 8 commits and the new 127 |
 | S11 | merged | [#64](https://github.com/keithfernandes12/young-illustrators-primer/pull/64) | merged 2026-12-02 as `6f86dab`. five loaders in `tests/` now use `load_script`, each as a session fixture named after its module; only `tests/conftest.py` calls `spec_from_file_location`; 1,808 tests collected before and after (on `main` at `16a3e05` and on this branch). `scripts/check_pr.py` and `scripts/scan_duplicates.py` keep their own (not tests; S12 points the scan's at the shared module, not a test file) |
-| S12 | in review | [#65](https://github.com/keithfernandes12/young-illustrators-primer/pull/65) | `src/primer/_conventions.py` holds the four allowlists, `Allowed`, `REQUIRED_TAGS`, `SHARED_LOGGER` and `SHARED_GIT`. `tests/test_conventions.py` loads it with `load_script` (a `conventions` fixture) and `scan_duplicates.py` loads it by path from `--root`, so the scan no longer executes a test file. Scan on `main`: the same 17 findings, the same known/new split; only the `git-rev-parse` hint names the new file |
+| S12 | merged | [#65](https://github.com/keithfernandes12/young-illustrators-primer/pull/65), [#66](https://github.com/keithfernandes12/young-illustrators-primer/pull/66) | merged 2026-12-02 as `837ad31` (#65), with S12b, the CODEOWNERS line for `_conventions.py` (#66, a separate `.github/` PR), as `d02a9ae`. `src/primer/_conventions.py` holds the four allowlists, `Allowed`, `REQUIRED_TAGS`, `SHARED_LOGGER` and `SHARED_GIT`. `tests/test_conventions.py` loads it with `load_script` (a `conventions` fixture) and `scan_duplicates.py` loads it by path from `--root`, so the scan no longer executes a test file. Scan on `main`: the same 17 findings, the same known/new split; only the `git-rev-parse` hint names the new file |
 
 ## Decisions
 
