@@ -185,7 +185,9 @@ nothing stops a merge.
 - **Nobody can merge anything.** With one required approval and `require_last_push_approval`, a
   solo author is stuck by design. Someone else approves, or an admin temporarily disables the
   ruleset as above. Adding a `bypass_actors` entry is the durable fix if the team decides admins
-  should be able to override.
+  should be able to override. This also conflicts with `AGENTS.md`, which lets the owner merge on
+  an independent agent review round without a teammate's approval (decision of 2026-12-02): before
+  applying the ruleset, the team must drop the approval rules or add that bypass.
 
 - **Undo entirely.** `gh api -X DELETE repos/keithfernandes12/young-illustrators-primer/rulesets/<ID>`
   removes the ruleset. Nothing else in this runbook changes repository content, so there is no

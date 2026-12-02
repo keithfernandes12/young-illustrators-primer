@@ -24,24 +24,29 @@ for the loop to read.
    **stacked on that PR's branch** so it reuses the helper instead of copying it
    (`docs/plans/cross-slice-coherence.md`, merge order), as long as the stack stays at most 3 deep
    (`AGENTS.md` -> Stacks). A slice that needs two unmerged branches is not ready. If none is
-   ready, print `LOOP_EMPTY` and stop, unless a slice was skipped only because its stack is full:
-   then print `LOOP_WAIT <slice> waiting-on-#<pr>`, because the plan is not finished.
+   ready, print `LOOP_EMPTY` and stop, unless a slice was skipped only for one of those reasons,
+   because the plan is not finished: print `LOOP_WAIT <slice> stack-full` when its stack is
+   already 3 deep, or `LOOP_WAIT <slice> waiting-on-#<pr>` (the lowest PR it waits on) when it
+   needs two unmerged branches.
 3. **Check the contract.** If its Acceptance cannot be shown false, or the sources disagree, do not
    guess: add the question under Open questions in the plan (on a `docs/KAN-<n>-<slug>` branch,
    as a draft PR) and print `LOOP_BLOCKED <slice> needs-decision`. This replaces "ask the person",
    because nobody is there to answer.
 4. **Build** the slice with `engineering-loop` steps 2 to 5, on a branch named
    `<type>/KAN-<n>-<slug>` from current `main`, or from the dependency's branch when stacking
-   (step 2). Narrowest test first, then
-   `python .claude/skills/verify/scripts/verify.py --quick` while iterating.
+   (step 2). Narrowest test first, then `python .claude/skills/verify/scripts/verify.py --quick`
+   while iterating.
 5. **Reconcile** with `main` and update the record (`engineering-loop` step 6, up to opening the
    PR): fetch, read what landed since the branch point (the two commands in `engineering-loop`
    step 6, not `git merge-base HEAD origin/main`, which misses everything before the last merge of
    `main`) and the open PRs, reuse anything that landed in this slice's area, and run
    `tests/test_conventions.py`. If a merge of `main` is needed, do it now, before the proof below,
    so the proof describes the tree you push. When stacked, merge `main` into the bottom branch
-   and each branch up to this one, never rebase. Then append dated Decisions and Verified facts to the
-   plan and fix any document the change made untrue.
+   and then each branch up into the next one, never rebase, but only into a branch this loop
+   created that has no review round open: for any other branch, push nothing and print
+   `LOOP_WAIT <slice> needs-merge-forward-on-#<pr>`, because a push would move the head a review
+   round is anchored to. Then append dated Decisions and Verified facts to the plan and fix any
+   document the change made untrue.
 6. **Prove.** Full `python .claude/skills/verify/scripts/verify.py` must print `VERIFY_RESULT: PASS`.
    Model slices also need `golden-gate` for their group; slices touching child data, logs,
    prompts or storage need `privacy-guard`. At most 3 fix attempts on the same failure; then

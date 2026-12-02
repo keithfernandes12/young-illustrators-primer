@@ -135,7 +135,8 @@ teammate's approval is not required (`AGENTS.md`).
 against its own base (`origin/<baseRefName>...<head>`, step 2), then the top against `main`
 (`origin/main...<top head>`) for what only shows across the stack: a helper one PR adds and the
 next copies, a contract the upper PR assumes that the lower one changed. Post one review per PR;
-put stack-wide findings on the lowest PR they touch.
+put each finding on the PR whose code has the defect and name the other PRs it affects, so the
+fix lands on the branch that needs it (`fix-feedback`).
 
 ## 7. Follow-up mode
 

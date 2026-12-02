@@ -19,13 +19,14 @@ gh api repos/{owner}/{repo}/issues/<n>/comments --paginate
 For "all PRs": `gh pr list --json number,title,isDraft,labels,reviewDecision,author`.
 
 Note the Jira key, the plan link, any `review-pr-manifest` (and the head it reviewed), and whether
-the `needs-reviewer` placeholder has been claimed.
+a review round has run on the current head (`needs-reviewer` means one is still waiting).
 
 ## 2. Classify
 
 One of: `local-branch`, `draft`, `needs-reviewer`, `in-review`, `changes-requested`,
-`follow-up-needed` (new commits since the last review), `approved`, `blocked` (CI red, conflicts,
-or base PR not merged), `merged`, `closed`.
+`follow-up-needed` (new commits since the last review), `ready-to-merge` (the latest review round
+has every finding dispositioned and CI is green; a teammate's approval is not required), `approved`
+(a teammate approved), `blocked` (CI red, conflicts, or base PR not merged), `merged`, `closed`.
 
 Judge approval from the latest review by each reviewer, not from an empty `reviewDecision`. A check
 that could not be read is unknown, not passing.

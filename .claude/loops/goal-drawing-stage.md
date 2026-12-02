@@ -1,17 +1,16 @@
 /loop Run one loop-worker iteration on docs/plans/mvp-cloud-deploy.md, restricted to slices S6a-S6e
 (the drawing recognition stage, Jira KAN-38 and KAN-87). Only slices with a Jira key, not marked
-person-only, whose dependencies are merged. If no slice is ready and none is only waiting on an
-open PR, output LOOP_EMPTY and stop the loop; if one is waiting, output the loop-worker's LOOP_WAIT
-line instead (the plan is not finished).
+person-only, whose dependencies are merged or are open PRs it can stack on (`loop-worker` step 2,
+at most 3 deep). If no slice is ready and none is only waiting on an open PR, output LOOP_EMPTY and
+stop the loop; if one is waiting, output the loop-worker's LOOP_WAIT line instead (the plan is not
+finished).
 
-**This prompt deliberately overrides `loop-worker`'s review-queue rule, which stops at 3 open
-agent-authored PRs of any kind.** Count only the ones for this stage: stop with
-`LOOP_WAIT review-queue-full` when **3 or more open agent-authored PRs carry KAN-38 or KAN-87**, or
-when more than **5** are open across the whole repository. The reason for the change is that the
-original count is repo-wide, so another member's open PR spends this stage's budget and a loop here
-stops before doing anything — which is what happened the first time this prompt was used. The
-reason for keeping a cap at all is unchanged and still binding: humans review, and more open PRs
-make that worse, not better. Raising this further is a person's decision, not a loop's.
+**`loop-worker` no longer has a review-queue rule**; a stack that is 3 deep prints
+`LOOP_WAIT <slice> stack-full` instead. This prompt used to override that rule, counting only this
+stage's PRs, so the stage-specific count is gone with it. One cap stays, because humans still
+review and more open PRs make that worse, not better: stop with `LOOP_WAIT review-queue-full` when
+more than **5** agent-authored PRs are open across the whole repository. Raising it is a person's
+decision, not a loop's.
 
 `AGENTS.md` is the rule set and `loop-worker` reads it at the start of every iteration; it is not
 repeated here. What follows is only what is specific to this stage.

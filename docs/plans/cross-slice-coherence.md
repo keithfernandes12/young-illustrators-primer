@@ -208,6 +208,9 @@ helper lands before any slice that should use it, and the consumer lists it unde
   slice whose helper is still in an open PR is not ready, and when that is the only reason nothing
   is ready the worker prints `LOOP_WAIT <slice> waiting-on-#<pr>`, not `LOOP_EMPTY`, which the
   Ralph prompt reads as "plan finished". Both loop prompts say so. See the 2026-11-24 Decision.
+  Since 2026-12-02 the worker stacks on an open dependency instead (`AGENTS.md` -> Stacks), so
+  `waiting-on-#<pr>` is left for a slice that needs two unmerged branches, and a stack already 3
+  deep prints `LOOP_WAIT <slice> stack-full`.
 - **Split (2026-11-23)** — the PR-template line goes in its own one-line PR, because `AGENTS.md`
   puts `.github/` changes in their own PR. That PR is #49 (opened 2026-11-24). Until it merges,
   `create-pr` asks for the line at the end of "How it was checked".
