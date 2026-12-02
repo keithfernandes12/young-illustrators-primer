@@ -37,10 +37,11 @@ network, no MLflow):
 That the shared logger itself writes the seven tags is asserted once, by
 `tests/drawing/test_tracking.py`; this file does not repeat it (nor import the scanned code).
 
-**The allowlists are today's exceptions, not permission.** Each entry names a reason and a Jira key.
-An entry that no longer matches the code also fails, so the list shrinks as areas migrate instead of
-silently keeping a stale exception. When an area moves onto the shared helper, delete its entry in
-the same PR.
+**The allowlists and the shared names live in `src/primer/_conventions.py`** (cross-slice-coherence
+S12), which `scripts/scan_duplicates.py` reads too. They are today's exceptions, not permission: an
+entry that no longer matches the code fails here, and when an area moves onto the shared helper, its
+entry is deleted in the same PR. The module is loaded by path from this tree (the `conventions`
+fixture), not imported, so a run on an exported PR head checks that head's allowlists.
 
 Each failure message names the helper to use instead.
 """
@@ -52,60 +53,21 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 
-#: `docs/engineering/model-development.md` -> Tracking conventions.
-REQUIRED_TAGS = frozenset({"stage", "owner", "data_version", "git_sha", "base_model", "gate_group", "where"})
-
-#: Where a slice should start a run and read git state. The git helper moved to its own module in
-#: cross-slice-coherence S2; the golden runner's copy went with it.
-SHARED_LOGGER = "primer/drawing/tracking.py"
-SHARED_GIT = ("primer/_git.py", "git_state")
-
 GIT_HELPER = re.compile(r"git_(sha|state)")
 
 
-@dataclass(frozen=True)
-class Allowed:
-    """One existing exception: how many, why, and the ticket that will remove it."""
-
-    count: int
-    reason: str
-    jira: str
-
-
-#: ``.start_run(`` call sites outside the shared logger, by file, with how many each has today.
-START_RUN_ALLOWED: dict[str, Allowed] = {
-    "primer/speech/train.py": Allowed(
-        2, "speech's own log_run, and one re-open of a run by id; gaps listed in KAN-128", "KAN-128"
-    ),
-    "primer/story/grid.py": Allowed(2, "the story grid's MlflowLogger predates tracking.py", "KAN-39"),
-    "primer/illustration/consistency/experiment.py": Allowed(
-        1, "the consistency threshold experiment predates tracking.py", "KAN-103"
-    ),
-}
-
-#: Tag dicts that cannot be read statically, by file. Checked only that they exist, so a site that
-#: later builds a literal is checked from then on.
-TAGS_UNCHECKED: dict[str, str] = {
-    "primer/story/grid.py": "tags arrive as a parameter of MlflowLogger.log_run / log_files (KAN-39)",
-}
-
-#: Git-state functions other than the shared one, as (file, function name).
-GIT_ALLOWED: dict[tuple[str, str], Allowed] = {
-    ("primer/speech/evaluate.py", "git_sha"): Allowed(1, "speech's copy, no dirty flag (KAN-128)", "KAN-97"),
-    ("primer/story/grid.py", "git_sha"): Allowed(1, "the story grid's copy", "KAN-39"),
-    ("primer/illustration/consistency/experiment.py", "git_sha"): Allowed(
-        1, "the consistency experiment's copy", "KAN-103"
-    ),
-}
-
-#: Files with a literal owner in a dict, with how many.
-OWNER_ALLOWED: dict[str, Allowed] = {}
+@pytest.fixture(scope="session")
+def conventions(load_script) -> ModuleType:
+    """The shared constants, from this tree's `src/` rather than the installed `primer`."""
+    return load_script("src/primer/_conventions.py", "conventions_under_test")
 
 
 # ------------------------------------------------------------------------------------------ scans
@@ -342,7 +304,7 @@ def git_helpers(root: Path) -> set[tuple[str, str]]:
     }
 
 
-def literal_owners(root: Path) -> dict[str, int]:
+def literal_owners(c: ModuleType, root: Path) -> dict[str, int]:
     """Per file, tag dicts whose ``"owner"`` maps to a string literal.
 
     A tag dict has at least three other required tag keys, so a config dict is not counted. Counted:
@@ -350,7 +312,7 @@ def literal_owners(root: Path) -> dict[str, int]:
     ``name["owner"] = "<str>"``.
     """
     counts: dict[str, int] = {}
-    others = REQUIRED_TAGS - {"owner"}
+    others = c.REQUIRED_TAGS - {"owner"}
     for name, tree in _modules(root):
         n = 0
         for node in ast.walk(tree):
@@ -370,17 +332,19 @@ def literal_owners(root: Path) -> dict[str, int]:
 
 
 # --------------------------------------------------------------------------------------- verdicts
+# Helpers take the module as `c` and its entries as `Any`: the module is loaded by path, so its
+# types cannot be imported for annotations.
 
 
-def start_run_problems(counts: dict[str, int], allowed: dict[str, Allowed]) -> list[str]:
+def start_run_problems(c: ModuleType, counts: dict[str, int], allowed: dict[str, Any]) -> list[str]:
     problems = []
     for name, n in sorted(counts.items()):
-        if name == SHARED_LOGGER:
+        if name == c.SHARED_LOGGER:
             continue
         limit = allowed[name].count if name in allowed else 0
         if n > limit:
             problems.append(
-                f"{name} starts {n} MLflow run(s), {limit} allowed: log through {SHARED_LOGGER} "
+                f"{name} starts {n} MLflow run(s), {limit} allowed: log through {c.SHARED_LOGGER} "
                 "(`log_run`, `run_tags`, `run_params`) instead of a new `start_run`"
             )
     for name, entry in sorted(allowed.items()):
@@ -392,24 +356,26 @@ def start_run_problems(counts: dict[str, int], allowed: dict[str, Allowed]) -> l
     return problems
 
 
-def tag_problems(found: dict[str, list[set[str] | None]], unchecked: dict[str, str]) -> list[str]:
+def tag_problems(
+    c: ModuleType, found: dict[str, list[set[str] | None]], unchecked: dict[str, str]
+) -> list[str]:
     problems = []
     for name, sets in sorted(found.items()):
-        if name == SHARED_LOGGER:
+        if name == c.SHARED_LOGGER:
             continue  # builds its tags with `run_tags`, checked directly by its own test below
         for keys in sets:
             if keys is None:
                 if name not in unchecked:
                     problems.append(
                         f"{name} passes a tag dict that is not a literal, so the seven required tags "
-                        f"cannot be checked: build it with {SHARED_LOGGER}'s `run_tags`, or add it to "
+                        f"cannot be checked: build it with {c.SHARED_LOGGER}'s `run_tags`, or add it to "
                         "TAGS_UNCHECKED with a reason"
                     )
                 continue
-            missing = sorted(REQUIRED_TAGS - keys)
+            missing = sorted(c.REQUIRED_TAGS - keys)
             if missing:
                 problems.append(
-                    f"{name} logs a run without {missing}; `run_tags` in {SHARED_LOGGER} sets all seven"
+                    f"{name} logs a run without {missing}; `run_tags` in {c.SHARED_LOGGER} sets all seven"
                 )
     for name in sorted(unchecked):
         if not any(keys is None for keys in found.get(name, [])):
@@ -419,31 +385,33 @@ def tag_problems(found: dict[str, list[set[str] | None]], unchecked: dict[str, s
     return problems
 
 
-def git_problems(found: set[tuple[str, str]], allowed: dict[tuple[str, str], Allowed]) -> list[str]:
-    shared = f"`{SHARED_GIT[1]}` in {SHARED_GIT[0]}"
+def git_problems(
+    c: ModuleType, found: set[tuple[str, str]], allowed: dict[tuple[str, str], Any]
+) -> list[str]:
+    shared = f"`{c.SHARED_GIT[1]}` in {c.SHARED_GIT[0]}"
     problems = [
         f"{name} defines {func}(): read the commit and dirty flag with {shared}, not a new copy"
         for name, func in sorted(found)
-        if (name, func) != SHARED_GIT and (name, func) not in allowed
+        if (name, func) != c.SHARED_GIT and (name, func) not in allowed
     ]
     problems += [
         f"{name}:{func} is allowlisted but no longer exists; delete its entry ({entry.jira})"
         for (name, func), entry in sorted(allowed.items())
         if (name, func) not in found
     ]
-    if SHARED_GIT not in found:
+    if c.SHARED_GIT not in found:
         problems.append(f"the shared git helper {shared} is gone; point SHARED_GIT at its new home")
     return problems
 
 
-def owner_problems(counts: dict[str, int], allowed: dict[str, Allowed]) -> list[str]:
+def owner_problems(c: ModuleType, counts: dict[str, int], allowed: dict[str, Any]) -> list[str]:
     problems = []
     for name, n in sorted(counts.items()):
         limit = allowed[name].count if name in allowed else 0
         if n > limit:
             problems.append(
                 f"{name} hard-codes an owner in a tag dict: take it from `--owner` and pass it to "
-                f"`run_tags` in {SHARED_LOGGER}"
+                f"`run_tags` in {c.SHARED_LOGGER}"
             )
     for name, entry in sorted(allowed.items()):
         if counts.get(name, 0) < entry.count:
@@ -456,26 +424,30 @@ def owner_problems(counts: dict[str, int], allowed: dict[str, Allowed]) -> list[
 # ------------------------------------------------------------------------------------- on src/
 
 
-def test_runs_are_started_only_by_the_shared_logger_or_a_listed_exception():
-    assert start_run_problems(start_run_counts(SRC), START_RUN_ALLOWED) == []
+def test_runs_are_started_only_by_the_shared_logger_or_a_listed_exception(conventions):
+    assert start_run_problems(conventions, start_run_counts(SRC), conventions.START_RUN_ALLOWED) == []
 
 
-def test_every_checkable_tag_dict_has_the_seven_required_tags():
-    assert tag_problems(tag_dicts(SRC), TAGS_UNCHECKED) == []
+def test_every_checkable_tag_dict_has_the_seven_required_tags(conventions):
+    assert tag_problems(conventions, tag_dicts(SRC), conventions.TAGS_UNCHECKED) == []
 
 
-def test_git_state_comes_from_one_function_or_a_listed_exception():
-    assert git_problems(git_helpers(SRC), GIT_ALLOWED) == []
+def test_git_state_comes_from_one_function_or_a_listed_exception(conventions):
+    assert git_problems(conventions, git_helpers(SRC), conventions.GIT_ALLOWED) == []
 
 
-def test_no_owner_is_hard_coded_outside_a_listed_exception():
-    assert owner_problems(literal_owners(SRC), OWNER_ALLOWED) == []
+def test_no_owner_is_hard_coded_outside_a_listed_exception(conventions):
+    assert owner_problems(conventions, literal_owners(conventions, SRC), conventions.OWNER_ALLOWED) == []
 
 
-def test_every_exception_names_a_reason_and_a_jira_key():
-    entries = [*START_RUN_ALLOWED.values(), *GIT_ALLOWED.values(), *OWNER_ALLOWED.values()]
+def test_every_exception_names_a_reason_and_a_jira_key(conventions):
+    entries = [
+        *conventions.START_RUN_ALLOWED.values(),
+        *conventions.GIT_ALLOWED.values(),
+        *conventions.OWNER_ALLOWED.values(),
+    ]
     assert all(e.reason.strip() and re.fullmatch(r"KAN-\d+", e.jira) and e.count >= 1 for e in entries)
-    assert all(re.search(r"KAN-\d+", reason) for reason in TAGS_UNCHECKED.values())
+    assert all(re.search(r"KAN-\d+", reason) for reason in conventions.TAGS_UNCHECKED.values())
 
 
 # ------------------------------------------------------------------------------ on fixture trees
@@ -495,70 +467,76 @@ TAGS_OK = (
 )
 
 
-def test_a_new_run_outside_the_shared_logger_is_caught(tmp_path):
+def test_a_new_run_outside_the_shared_logger_is_caught(conventions, tmp_path):
     root = _tree(
         tmp_path,
         {"primer/new_area/train.py": "def f(m):\n    with m.start_run(run_name='x'):\n        pass\n"},
     )
 
-    problems = start_run_problems(start_run_counts(root), {})
+    problems = start_run_problems(conventions, start_run_counts(root), {})
 
-    assert len(problems) == 1 and SHARED_LOGGER in problems[0]
+    assert len(problems) == 1 and conventions.SHARED_LOGGER in problems[0]
 
 
-def test_a_second_run_in_an_allowlisted_file_is_caught(tmp_path):
+def test_a_second_run_in_an_allowlisted_file_is_caught(conventions, tmp_path):
     two = "def f(m):\n    m.start_run()\n    m.start_run()\n"
     root = _tree(tmp_path, {"primer/a.py": two})
 
-    assert start_run_problems(start_run_counts(root), {"primer/a.py": Allowed(1, "r", "KAN-1")})
-    assert not start_run_problems(start_run_counts(root), {"primer/a.py": Allowed(2, "r", "KAN-1")})
+    assert start_run_problems(
+        conventions, start_run_counts(root), {"primer/a.py": conventions.Allowed(1, "r", "KAN-1")}
+    )
+    assert not start_run_problems(
+        conventions, start_run_counts(root), {"primer/a.py": conventions.Allowed(2, "r", "KAN-1")}
+    )
 
 
-def test_an_allowlist_entry_the_code_no_longer_needs_is_caught(tmp_path):
+def test_an_allowlist_entry_the_code_no_longer_needs_is_caught(conventions, tmp_path):
     root = _tree(tmp_path, {"primer/a.py": "x = 1\n"})
 
-    problems = start_run_problems(start_run_counts(root), {"primer/a.py": Allowed(1, "r", "KAN-1")})
+    problems = start_run_problems(
+        conventions, start_run_counts(root), {"primer/a.py": conventions.Allowed(1, "r", "KAN-1")}
+    )
 
     assert problems and "delete its entry" in problems[0]
 
 
-def test_a_tag_dict_missing_a_required_tag_is_caught_directly_and_through_a_name(tmp_path):
+def test_a_tag_dict_missing_a_required_tag_is_caught_directly_and_through_a_name(conventions, tmp_path):
     direct = "def f(m):\n    m.start_run(tags={'stage': 's'})\n"
     named = "def g(m, owner):\n    tags = {'stage': 's'}\n    m.start_run(tags=tags)\n"
     set_tags = "import mlflow\n\n\ndef h():\n    mlflow.set_tags({'stage': 's'})\n"
     root = _tree(tmp_path, {"a.py": direct, "b.py": named, "c.py": set_tags})
 
-    problems = tag_problems(tag_dicts(root), {})
+    problems = tag_problems(conventions, tag_dicts(root), {})
 
     assert [p.split(" ")[0] for p in problems] == ["a.py", "b.py", "c.py"]
 
 
-def test_a_complete_tag_dict_passes(tmp_path):
+def test_a_complete_tag_dict_passes(conventions, tmp_path):
     root = _tree(tmp_path, {"a.py": f"def f(m, owner):\n    tags = {TAGS_OK}\n    m.start_run(tags=tags)\n"})
 
-    assert tag_problems(tag_dicts(root), {}) == []
+    assert tag_problems(conventions, tag_dicts(root), {}) == []
 
 
-def test_an_uncheckable_tag_dict_needs_a_listed_reason(tmp_path):
+def test_an_uncheckable_tag_dict_needs_a_listed_reason(conventions, tmp_path):
     root = _tree(tmp_path, {"a.py": "import mlflow\n\n\ndef f(tags):\n    mlflow.set_tags(tags)\n"})
 
-    assert tag_problems(tag_dicts(root), {})
-    assert tag_problems(tag_dicts(root), {"a.py": "param (KAN-1)"}) == []
+    assert tag_problems(conventions, tag_dicts(root), {})
+    assert tag_problems(conventions, tag_dicts(root), {"a.py": "param (KAN-1)"}) == []
 
 
-def test_a_new_git_helper_is_caught_and_the_shared_one_is_not(tmp_path):
-    shared_file, shared_name = SHARED_GIT
+def test_a_new_git_helper_is_caught_and_the_shared_one_is_not(conventions, tmp_path):
+    shared_file, shared_name = conventions.SHARED_GIT
     root = _tree(
         tmp_path,
         {shared_file: f"def {shared_name}():\n    pass\n", "primer/other.py": "def _git_sha():\n    pass\n"},
     )
 
-    problems = git_problems(git_helpers(root), {})
+    problems = git_problems(conventions, git_helpers(root), {})
 
     assert len(problems) == 1 and "primer/other.py" in problems[0] and shared_name in problems[0]
 
 
-def test_a_hard_coded_owner_is_caught_and_a_variable_one_is_not(tmp_path):
+def test_a_hard_coded_owner_is_caught_and_a_variable_one_is_not(conventions, tmp_path):
     root = _tree(
         tmp_path,
         {
@@ -567,15 +545,15 @@ def test_a_hard_coded_owner_is_caught_and_a_variable_one_is_not(tmp_path):
         },
     )
 
-    problems = owner_problems(literal_owners(root), {})
+    problems = owner_problems(conventions, literal_owners(conventions, root), {})
 
     assert len(problems) == 1 and problems[0].startswith("a.py")
 
 
-def test_an_owner_in_a_config_dict_that_is_not_a_tag_dict_is_not_caught(tmp_path):
+def test_an_owner_in_a_config_dict_that_is_not_a_tag_dict_is_not_caught(conventions, tmp_path):
     root = _tree(tmp_path, {"a.py": "CFG = {'owner': 'team-a', 'lr': 0.1}\n"})
 
-    assert literal_owners(root) == {}
+    assert literal_owners(conventions, root) == {}
 
 
 def test_a_bare_start_run_imported_from_mlflow_is_counted(tmp_path):
@@ -584,31 +562,31 @@ def test_a_bare_start_run_imported_from_mlflow_is_counted(tmp_path):
     assert start_run_counts(root) == {"a.py": 1}
 
 
-def test_a_module_level_tag_call_is_checked(tmp_path):
+def test_a_module_level_tag_call_is_checked(conventions, tmp_path):
     root = _tree(tmp_path, {"a.py": "import mlflow\n\nmlflow.set_tags({'stage': 's'})\n"})
 
-    problems = tag_problems(tag_dicts(root), {})
+    problems = tag_problems(conventions, tag_dicts(root), {})
 
     assert len(problems) == 1 and problems[0].startswith("a.py")
 
 
-def test_keys_added_to_a_tag_dict_before_the_call_count(tmp_path):
-    adds = "".join(f"    tags['{k}'] = 'x'\n" for k in sorted(REQUIRED_TAGS - {"stage"}))
+def test_keys_added_to_a_tag_dict_before_the_call_count(conventions, tmp_path):
+    adds = "".join(f"    tags['{k}'] = 'x'\n" for k in sorted(conventions.REQUIRED_TAGS - {"stage"}))
     root = _tree(
         tmp_path, {"a.py": f"def f(m):\n    tags = {{'stage': 's'}}\n{adds}    m.start_run(tags=tags)\n"}
     )
 
-    assert tag_problems(tag_dicts(root), {}) == []
+    assert tag_problems(conventions, tag_dicts(root), {}) == []
 
 
-def test_keys_added_after_the_call_do_not_count(tmp_path):
+def test_keys_added_after_the_call_do_not_count(conventions, tmp_path):
     late = "def f(m):\n    tags = {'stage': 's'}\n    m.start_run(tags=tags)\n    tags['owner'] = 'x'\n"
     root = _tree(tmp_path, {"a.py": late})
 
-    assert tag_problems(tag_dicts(root), {})
+    assert tag_problems(conventions, tag_dicts(root), {})
 
 
-def test_a_closure_is_checked_once_against_the_dict_its_outer_function_built(tmp_path):
+def test_a_closure_is_checked_once_against_the_dict_its_outer_function_built(conventions, tmp_path):
     source = (
         "def outer(m, owner):\n"
         f"    tags = {TAGS_OK}\n"
@@ -618,11 +596,11 @@ def test_a_closure_is_checked_once_against_the_dict_its_outer_function_built(tmp
     )
     root = _tree(tmp_path, {"a.py": source})
 
-    assert tag_dicts(root) == {"a.py": [REQUIRED_TAGS]}
-    assert tag_problems(tag_dicts(root), {}) == []
+    assert tag_dicts(root) == {"a.py": [conventions.REQUIRED_TAGS]}
+    assert tag_problems(conventions, tag_dicts(root), {}) == []
 
 
-def test_a_closure_defined_before_the_dict_is_bound_still_sees_it(tmp_path):
+def test_a_closure_defined_before_the_dict_is_bound_still_sees_it(conventions, tmp_path):
     source = (
         "def outer(m, owner):\n"
         "    def inner():\n"
@@ -632,7 +610,7 @@ def test_a_closure_defined_before_the_dict_is_bound_still_sees_it(tmp_path):
     )
     root = _tree(tmp_path, {"a.py": source})
 
-    assert tag_dicts(root) == {"a.py": [REQUIRED_TAGS]}
+    assert tag_dicts(root) == {"a.py": [conventions.REQUIRED_TAGS]}
 
 
 def test_a_parameter_shadows_a_tag_dict_of_the_same_name_outside(tmp_path):
@@ -652,28 +630,30 @@ def test_any_function_named_for_git_state_counts(tmp_path, name):
 # ---------------------------------------------------------------------- the stale and gone branches
 
 
-def test_a_tags_unchecked_entry_with_no_uncheckable_dict_is_caught():
-    problems = tag_problems({"a.py": [set(REQUIRED_TAGS)]}, {"a.py": "was a parameter (KAN-1)"})
+def test_a_tags_unchecked_entry_with_no_uncheckable_dict_is_caught(conventions):
+    problems = tag_problems(
+        conventions, {"a.py": [set(conventions.REQUIRED_TAGS)]}, {"a.py": "was a parameter (KAN-1)"}
+    )
 
     assert len(problems) == 1 and "TAGS_UNCHECKED" in problems[0] and "delete its entry" in problems[0]
 
 
-def test_an_allowlisted_git_function_that_no_longer_exists_is_caught():
-    allowed = {("primer/old.py", "_git_sha"): Allowed(1, "r", "KAN-1")}
+def test_an_allowlisted_git_function_that_no_longer_exists_is_caught(conventions):
+    allowed = {("primer/old.py", "_git_sha"): conventions.Allowed(1, "r", "KAN-1")}
 
-    problems = git_problems({SHARED_GIT}, allowed)
+    problems = git_problems(conventions, {conventions.SHARED_GIT}, allowed)
 
     assert len(problems) == 1 and "no longer exists" in problems[0] and "KAN-1" in problems[0]
 
 
-def test_a_missing_shared_git_helper_is_caught():
-    problems = git_problems(set(), {})
+def test_a_missing_shared_git_helper_is_caught(conventions):
+    problems = git_problems(conventions, set(), {})
 
     assert len(problems) == 1 and "is gone" in problems[0] and "SHARED_GIT" in problems[0]
 
 
-def test_an_owner_allowlist_entry_the_code_no_longer_needs_is_caught():
-    problems = owner_problems({}, {"a.py": Allowed(1, "r", "KAN-1")})
+def test_an_owner_allowlist_entry_the_code_no_longer_needs_is_caught(conventions):
+    problems = owner_problems(conventions, {}, {"a.py": conventions.Allowed(1, "r", "KAN-1")})
 
     assert len(problems) == 1 and "OWNER_ALLOWED" in problems[0] and "KAN-1" in problems[0]
 
@@ -694,7 +674,7 @@ def test_set_tags_on_mlflow_and_on_self_dot_mlflow_are_tag_writes_but_another_ob
     assert tag_dicts(root) == {"a.py": [{"stage"}], "b.py": [{"stage"}]}
 
 
-def test_a_partial_set_tags_after_a_full_start_run_is_still_held_to_the_seven(tmp_path):
+def test_a_partial_set_tags_after_a_full_start_run_is_still_held_to_the_seven(conventions, tmp_path):
     source = (
         "import mlflow\n\n\n"
         "def f(owner):\n"
@@ -703,7 +683,7 @@ def test_a_partial_set_tags_after_a_full_start_run_is_still_held_to_the_seven(tm
     )
     root = _tree(tmp_path, {"a.py": source})
 
-    problems = tag_problems(tag_dicts(root), {})
+    problems = tag_problems(conventions, tag_dicts(root), {})
 
     assert len(problems) == 1 and problems[0].startswith("a.py") and "gate_eligible" not in problems[0]
 
@@ -712,26 +692,26 @@ def test_a_partial_set_tags_after_a_full_start_run_is_still_held_to_the_seven(tm
     "change",
     ["tags.update({'x': 1})", "tags.setdefault('x', 1)", "tags |= {'x': 1}"],
 )
-def test_a_tag_dict_changed_by_update_setdefault_or_or_assign_is_unreadable(tmp_path, change):
+def test_a_tag_dict_changed_by_update_setdefault_or_or_assign_is_unreadable(conventions, tmp_path, change):
     source = (
         f"import mlflow\n\n\ndef f():\n    tags = {{'stage': 's'}}\n    {change}\n    mlflow.set_tags(tags)\n"
     )
     root = _tree(tmp_path, {"a.py": source})
 
     assert tag_dicts(root) == {"a.py": [None]}
-    assert "not a literal" in tag_problems(tag_dicts(root), {})[0]
+    assert "not a literal" in tag_problems(conventions, tag_dicts(root), {})[0]
 
 
-def test_an_owner_assigned_by_subscript_to_a_tag_dict_is_caught(tmp_path):
+def test_an_owner_assigned_by_subscript_to_a_tag_dict_is_caught(conventions, tmp_path):
     base = "def f(m, who):\n    tags = {'stage': 's', 'data_version': 'v', 'git_sha': 'g'}\n"
     literal = base + "    tags['owner'] = 'me'\n    m.start_run(tags=tags)\n"
     variable = base + "    tags['owner'] = who\n    m.start_run(tags=tags)\n"
     root = _tree(tmp_path, {"a.py": literal, "b.py": variable})
 
-    assert literal_owners(root) == {"a.py": 1}
+    assert literal_owners(conventions, root) == {"a.py": 1}
 
 
-def test_a_dict_with_a_generic_owner_key_and_only_one_other_tag_key_is_not_a_tag_dict(tmp_path):
+def test_a_dict_with_a_generic_owner_key_and_only_one_other_tag_key_is_not_a_tag_dict(conventions, tmp_path):
     root = _tree(tmp_path, {"a.py": "pipeline = {'stage': 'train', 'owner': 'ml-team'}\n"})
 
-    assert literal_owners(root) == {}
+    assert literal_owners(conventions, root) == {}

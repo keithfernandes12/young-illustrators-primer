@@ -65,8 +65,8 @@ that one file and merged; this plan is about the class of problem, not that file
 ## Slices
 
 > One slice = one PR. S0, S1, S3, S4, S5, S6 and S8 have merged (#46 to #54), and so have S9 (#59)
-> and S10 (#60, with S10b #61); S7 is dropped (KAN-132). S2 has merged (#62, with its CODEOWNERS line #63), so S12 is unblocked;
-> then a second `seams` run (2026-12-01). S11 (#64) has merged.
+> and S10 (#60, with S10b #61), S2 (#62, with its CODEOWNERS line #63) and S11 (#64); S7 is
+> dropped (KAN-132). S12 is in review (status at 2026-12-02); then a second `seams` run (2026-12-01).
 
 ### S0 · Move `sensitivity.py` onto `tracking.py`
 
@@ -499,16 +499,16 @@ constants (`SHARED_LOGGER`, `SHARED_GIT`) into one plain module that both import
 | S0 | merged | [#46](https://github.com/keithfernandes12/young-illustrators-primer/pull/46) | confirmed against #46 at `2f418ed`, re-checked at `3db5f56`: tags built by `run_tags` (the CLI test asserts equality), owner from `--owner`, no literal owner, `git_dirty` `unknown`/`true`/`false`. Merged 2026-11-23 as `2d3f077` |
 | S1 | merged | [#47](https://github.com/keithfernandes12/young-illustrators-primer/pull/47) | merged 2026-11-23 as `c331364`. `tests/test_conventions.py`: four scans, count-based allowlists with reasons and keys, stale entries fail |
 | S2 | merged | [#62](https://github.com/keithfernandes12/young-illustrators-primer/pull/62), [#63](https://github.com/keithfernandes12/young-illustrators-primer/pull/63) | merged 2026-12-02 as `1f2df54` (#62) and `16a3e05` (#63). `src/primer/_git.py` `git_state(package)`: drawing (`evaluate`, `sensitivity`) and the golden runner use it; golden now records `git_dirty`, checked at the repo root; `$PRIMER_GIT_SHA` is the fallback when git cannot answer. The CODEOWNERS line is its own `.github/` PR, #63 |
-| S3 | merged | [#48](https://github.com/keithfernandes12/young-illustrators-primer/pull/48), [#49](https://github.com/keithfernandes12/young-illustrators-primer/pull/49) | reconcile step in `engineering-loop`, `loop-worker`, `create-pr` and the process doc; merge-order rule in the plan template and `docs/plans/AGENTS.md`. Needed #47 first (it links this plan and `tests/test_conventions.py`); #47 merged as `c331364`; #48 merged as `93d441e`. Also the slice-naming rule (plan slug in front, outside the plan). #48 merged as the skills and docs half; #49 adds the PR-template line (`.github/`), which goes in its own PR |
+| S3 | merged | [#48](https://github.com/keithfernandes12/young-illustrators-primer/pull/48), [#49](https://github.com/keithfernandes12/young-illustrators-primer/pull/49) | merged 2026-11-25 as `93d441e` (#48) and `de4a121` (#49). reconcile step in `engineering-loop`, `loop-worker`, `create-pr` and the process doc; merge-order rule in the plan template and `docs/plans/AGENTS.md`. Needed #47 first (it links this plan and `tests/test_conventions.py`); #47 merged as `c331364`; #48 merged as `93d441e`. Also the slice-naming rule (plan slug in front, outside the plan). #48 merged as the skills and docs half; #49 added the PR-template line as its own `.github/` PR |
 | S4 | merged | [#54](https://github.com/keithfernandes12/young-illustrators-primer/pull/54) | merged 2026-11-25 as `027a89d`. the cross-slice question in the review checklist and `review-pr` (step 2 gathers open PRs and `main` since the branch point (`git rev-list --no-merges`, so it works for a stacked PR); step 3 asks it; follow-up mode re-asks it after a merge of `main`); a yes is a Fix |
 | S5 | merged | [#53](https://github.com/keithfernandes12/young-illustrators-primer/pull/53) | merged 2026-11-25 as `b18927b`. `scripts/scan_duplicates.py`, advisory in `verify` (`WARN  duplicates`, never fails): 18 findings on `main`, 6 new, 12 known (five `git rev-parse` sites, six `start_run` sites and the shared logger's tag set, known; four hand-written tag sets and two slice-name styles, new) |
 | S6 | merged | [#52](https://github.com/keithfernandes12/young-illustrators-primer/pull/52) | merged 2026-11-25 as `1ef3bfb`. `.claude/skills/seams` plus its first report, `docs/briefs/seams-2026-11-24.md`: 7 findings, 3 new (three slice-metric styles and two copies of the function, the tag set written five times, a record golden.py points to that is not there); the golden fakes' mismatch is known per stage, not coordinated; 13 questions with no owner. Stacked on S8 |
 | S7 | dropped | | closed 2026-11-24 by the KAN-38 owner: its acceptance already held on `main` (`test_serving_builds_a_complete_fake_book`), and the remaining seam, the golden runner's fakes, is KAN-132 |
 | S8 | merged | [#51](https://github.com/keithfernandes12/young-illustrators-primer/pull/51) | merged 2026-11-25 as `b1d7421`. `scripts/audit_open_questions.py`: lists open questions with neither a Jira key nor a slice; 13 of 47 on `main` (numbered lists counted, struck-through questions skipped). Built under KAN-38, the plan's key; a separate key was not created |
-| S9 | merged | [#59](https://github.com/keithfernandes12/young-illustrators-primer/pull/59) | `scan_duplicates.py` warns only on findings missing from `scripts/scan_duplicates.baseline.json` (6 accepted on `main`, all KAN-131) and on stale entries; `--all` for `seams`; `review-pr` reads a baseline diff as a finding |
-| S10 | merged | [#60](https://github.com/keithfernandes12/young-illustrators-primer/pull/60) | `engineering-loop` step 6, `loop-worker` step 5 and the process doc find the branch point as `review-pr` does. On #45, read at `f23fb7f`, the old form showed 8 commits and the new 127. The PR-template line is S10b, [#61](https://github.com/keithfernandes12/young-illustrators-primer/pull/61), a separate `.github/` PR that merges after this one |
-| S11 | merged | [#64](https://github.com/keithfernandes12/young-illustrators-primer/pull/64) | merged 2026-12-02 as `6f86dab`. five loaders in `tests/` now use `load_script`, each as a session fixture named after its module; only `tests/conftest.py` calls `spec_from_file_location`; 1,808 tests collected before and after (on `main` at `16a3e05` and on this branch). `scripts/check_pr.py` and `scripts/scan_duplicates.py` keep their own (not tests; S12 removes the second) |
-| S12 | not started | | convention allowlists in a shared module, beside S2's helper; unblocked now that S2 has merged |
+| S9 | merged | [#59](https://github.com/keithfernandes12/young-illustrators-primer/pull/59) | merged 2026-12-02 as `9930f69`. `scan_duplicates.py` warns only on findings missing from `scripts/scan_duplicates.baseline.json` (6 accepted on `main`, all KAN-131) and on stale entries; `--all` for `seams`; `review-pr` reads a baseline diff as a finding |
+| S10 | merged | [#60](https://github.com/keithfernandes12/young-illustrators-primer/pull/60), [#61](https://github.com/keithfernandes12/young-illustrators-primer/pull/61) | merged 2026-12-02 as `6e3f9f8`, with S10b (#61, the PR-template line, a separate `.github/` PR) as `58300a9`. `engineering-loop` step 6, `loop-worker` step 5 and the process doc find the branch point as `review-pr` does. On #45, read at `f23fb7f`, the old form showed 8 commits and the new 127 |
+| S11 | merged | [#64](https://github.com/keithfernandes12/young-illustrators-primer/pull/64) | merged 2026-12-02 as `6f86dab`. five loaders in `tests/` now use `load_script`, each as a session fixture named after its module; only `tests/conftest.py` calls `spec_from_file_location`; 1,808 tests collected before and after (on `main` at `16a3e05` and on this branch). `scripts/check_pr.py` and `scripts/scan_duplicates.py` keep their own (not tests; S12 points the scan's at the shared module, not a test file) |
+| S12 | in review | [#65](https://github.com/keithfernandes12/young-illustrators-primer/pull/65) | `src/primer/_conventions.py` holds the four allowlists, `Allowed`, `REQUIRED_TAGS`, `SHARED_LOGGER` and `SHARED_GIT`. `tests/test_conventions.py` loads it with `load_script` (a `conventions` fixture) and `scan_duplicates.py` loads it by path from `--root`, so the scan no longer executes a test file. Scan on `main`: the same 17 findings, the same known/new split; only the `git-rev-parse` hint names the new file |
 
 ## Decisions
 
@@ -611,6 +611,23 @@ constants (`SHARED_LOGGER`, `SHARED_GIT`) into one plain module that both import
   entry without one, so `--update-baseline` cannot quietly accept a finding nobody owns.
   `review-pr` now reads a change to the baseline file as something to review: adding an entry or
   raising a count hides a duplicate from every later scan.
+
+- **2026-12-01** — S12's module is `src/primer/_conventions.py`, beside `_git.py`, because the
+  plan ties it to the git helper's home; if the repository owner moves `_git.py`, this moves with it.
+  - **Both readers load it by path from the tree they check,** never `import primer._conventions`.
+    The editable install points `primer` at the main checkout's `src/`, so an import would read the
+    wrong allowlists when `review-pr` runs the test or the scan on an exported PR head (`--root`).
+    The test uses `load_script`, so `tests/` still has one loader (S11).
+  - **The scan keeps its own loader** (`spec_from_file_location` in `scan_duplicates.py`), because it
+    runs as a script outside pytest and so cannot use the `load_script` fixture. It now loads the
+    shared module, not a test file.
+  - **`REQUIRED_TAGS` and `Allowed` moved too,** because the scan and the test both read them. The
+    scan keeps its fallback `REQUIRED_TAGS` for a tree with no module; a test still holds the two
+    equal.
+  - **The test's verdict helpers take the module as their first argument** rather than reading
+    globals: a plain function cannot receive a fixture.
+  - **A CODEOWNERS line for the new module** goes in its own `.github/` PR (S12b), as #63 did for
+    `_git.py`.
 
 ## Verified facts
 

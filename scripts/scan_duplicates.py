@@ -66,7 +66,7 @@ from types import ModuleType
 ROOT = Path(__file__).resolve().parents[1]
 FOLDERS = ("src", "scripts")
 #: `docs/engineering/model-development.md` -> Tracking conventions. Only a fallback: the scan reads
-#: the set from `tests/test_conventions.py` when it can, so the two cannot drift.
+#: the set from `src/primer/_conventions.py` when it can, so the two cannot drift.
 REQUIRED_TAGS = frozenset({"stage", "owner", "data_version", "git_sha", "base_model", "gate_group", "where"})
 TAG_SET_MIN = 4  # required-tag keys in one dict that make it a hand-written tag set
 EXPERIMENT = re.compile(r"^yip-[a-z][a-z0-9-]*$")
@@ -78,6 +78,8 @@ SLICE_SEPARATOR = "/"
 #: (cross-slice-coherence Verified facts, 2026-11-23).
 OWN_KNOWN = {("git-rev-parse", "src/primer/data/versioning.py")}
 BASELINE = "scripts/scan_duplicates.baseline.json"
+#: S1's allowlists and shared names, shared with `tests/test_conventions.py` (S12).
+CONVENTIONS = "src/primer/_conventions.py"
 LINE_NUMBER = re.compile(r":\d+")
 
 
@@ -152,7 +154,7 @@ def blind_spots(name: str, tree: ast.Module, required: frozenset[str] = REQUIRED
                 yield Finding(
                     "git-rev-parse",
                     where,
-                    "reads the commit by hand (SHARED_GIT in tests/test_conventions.py is the shared helper)",
+                    "reads the commit by hand (SHARED_GIT in src/primer/_conventions.py is the shared helper)",
                 )
         if isinstance(node, ast.ImportFrom) and node.module == "mlflow":
             for alias in node.names:
@@ -287,8 +289,13 @@ def scan(root: Path = ROOT) -> list[Finding]:
 
 @functools.cache
 def _conventions(root: Path) -> ModuleType | None:
-    """`tests/test_conventions.py` loaded once, or None when it is missing or will not import."""
-    path = root / "tests" / "test_conventions.py"
+    """The shared conventions module (S1's allowlists and shared names) loaded once from ``root``.
+
+    None when it is missing or will not import. It is loaded by path, not imported, so ``--root``
+    checks that tree's allowlists rather than the installed package's. Before cross-slice-coherence
+    S12 this executed ``tests/test_conventions.py``, a test file, to read the same constants.
+    """
+    path = root / CONVENTIONS
     if not path.exists():
         return None
     spec = importlib.util.spec_from_file_location("_conventions", path)
@@ -298,7 +305,7 @@ def _conventions(root: Path) -> ModuleType | None:
     sys.modules["_conventions"] = module
     try:
         spec.loader.exec_module(module)
-    except Exception:  # noqa: BLE001 -- advisory: a broken test file must not stop the scan
+    except Exception:  # noqa: BLE001 -- advisory: a broken conventions module must not stop the scan
         return None
     return module
 
@@ -402,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
     if not any((args.root / folder).is_dir() for folder in FOLDERS):
         print(f"ERROR  {args.root} has no {' or '.join(FOLDERS)} folder, so there is nothing to scan")
         return 2
-    conventions = args.root / "tests" / "test_conventions.py"
+    conventions = args.root / CONVENTIONS
     try:
         findings = mark_known(scan(args.root), _allowlisted(args.root))
     except Exception as exc:  # noqa: BLE001 -- name the crash; verify shows this line under WARN
