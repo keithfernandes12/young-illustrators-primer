@@ -66,7 +66,7 @@ that one file and merged; this plan is about the class of problem, not that file
 
 > One slice = one PR. S0, S1, S3, S4, S5, S6 and S8 have merged (#46 to #54), and so have S9 (#59)
 > and S10 (#60, with S10b #61); S7 is dropped (KAN-132). S2 has merged (#62, with its CODEOWNERS line #63), so S12 is unblocked;
-> once it merges; then a second `seams` run (2026-12-01). S11 can go in alongside any of them.
+> then a second `seams` run (2026-12-01). S11 can go in alongside any of them.
 
 ### S0 · Move `sensitivity.py` onto `tracking.py`
 
