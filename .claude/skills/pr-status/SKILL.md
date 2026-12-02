@@ -28,6 +28,10 @@ One of: `local-branch`, `draft`, `needs-reviewer`, `in-review`, `changes-request
 has every finding dispositioned and CI is green; a teammate's approval is not required), `approved`
 (a teammate approved), `blocked` (CI red, conflicts, or base PR not merged), `merged`, `closed`.
 
+Precedence when several apply: `blocked`, then `follow-up-needed`, then `ready-to-merge`, then
+`approved`. `ready-to-merge` needs the latest review round to cover the PR's current head, so a
+newer commit makes it `follow-up-needed` until the round is repeated.
+
 Judge approval from the latest review by each reviewer, not from an empty `reviewDecision`. A check
 that could not be read is unknown, not passing.
 
@@ -39,4 +43,5 @@ that could not be read is unknown, not passing.
 Then blockers, and the one skill to run next (`fix-feedback`, `review-pr`, `create-pr`, or "needs
 an independent review round"). A PR whose latest review round has every finding dispositioned and
 CI green is ready for the person to merge; a teammate's approval is not required (`AGENTS.md`). A
-stacked PR is `blocked` only until its base PR merges, then it needs `gh pr edit <n> --base main`.
+stacked PR is `blocked` only until its base PR merges, then it needs `gh pr edit <n> --base main`
+and one more merge of `main` into its branch (`AGENTS.md` -> Stacks).

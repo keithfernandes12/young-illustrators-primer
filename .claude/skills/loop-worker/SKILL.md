@@ -14,7 +14,7 @@ for the loop to read.
 1. **Orient.** Read `AGENTS.md`, the plan you are told to work (default
    `docs/plans/mvp-cloud-deploy.md`), its Status table, Decisions, Verified facts and Open
    questions. Run `gh pr list --label agent-authored --state open`. If a stack is already 3 deep
-   and its bottom PR has not merged, do not add a fourth to it (`LOOP_WAIT <slice> stack-full`).
+   and its bottom PR has not merged, do not add a fourth to it (step 2 says what to print).
    Then run `gh pr list --state open --json number,title,headRefName,files`
    (all open PRs, not only labelled ones) for step 2: a helper file or module an open PR adds that
    a slice's *Touches* would also use is a reason to wait.
@@ -41,12 +41,13 @@ for the loop to read.
    step 6, not `git merge-base HEAD origin/main`, which misses everything before the last merge of
    `main`) and the open PRs, reuse anything that landed in this slice's area, and run
    `tests/test_conventions.py`. If a merge of `main` is needed, do it now, before the proof below,
-   so the proof describes the tree you push. When stacked, merge `main` into the bottom branch
-   and then each branch up into the next one, never rebase, but only into a branch this loop
-   created that has no review round open: for any other branch, push nothing and print
-   `LOOP_WAIT <slice> needs-merge-forward-on-#<pr>`, because a push would move the head a review
-   round is anchored to. Then append dated Decisions and Verified facts to the plan and fix any
-   document the change made untrue.
+   so the proof describes the tree you push. When stacked, merge forward as `AGENTS.md` -> Stacks
+   says (`main` into the bottom branch when it requires, then each branch into the one above it),
+   never rebase. Push a merge only to the branch of an `agent-authored` PR that has no
+   `review-pr-manifest` comment for its current head (`gh pr view <n> --comments`), because a push
+   moves the head a review round is anchored to. If a branch fails that test, keep what you built
+   locally, push nothing, and print `LOOP_WAIT <slice> needs-merge-forward-on-#<pr>`. Then append
+   dated Decisions and Verified facts to the plan and fix any document the change made untrue.
 6. **Prove.** Full `python .claude/skills/verify/scripts/verify.py` must print `VERIFY_RESULT: PASS`.
    Model slices also need `golden-gate` for their group; slices touching child data, logs,
    prompts or storage need `privacy-guard`. At most 3 fix attempts on the same failure; then
