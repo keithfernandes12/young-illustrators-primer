@@ -35,5 +35,5 @@
 /src/primer/_git.py     @keithfernandes12 @rishiparekh @kushpatel02 @Adit-Vakil @rutvijsurti @DiyaKaswa11
 # The convention allowlists (cross-slice-coherence S12), read by tests/test_conventions.py and
 # scripts/scan_duplicates.py. An entry added here silences both drift checks for that file, so it is
-# reviewed by someone other than the author.
+# review is requested from a collaborator other than the author.
 /src/primer/_conventions.py @keithfernandes12 @rishiparekh @kushpatel02 @Adit-Vakil @rutvijsurti @DiyaKaswa11
