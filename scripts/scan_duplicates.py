@@ -415,7 +415,15 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # noqa: BLE001 -- name the crash; verify shows this line under WARN
         print(f"ERROR  the scan crashed: {exc!r}")
         return 2
-    if conventions.exists() and _conventions(args.root) is None:
+    if not conventions.exists():
+        # A tree older than cross-slice-coherence S12 kept the allowlists in its test file, which
+        # the scan no longer executes, so every S1-allowlisted finding reads as new there.
+        print(
+            f"warning: {conventions} is missing (a tree older than cross-slice-coherence S12?), so "
+            "no finding can be marked known and the allowlisted sites count as new",
+            file=sys.stderr,
+        )
+    elif _conventions(args.root) is None:
         print(f"warning: {conventions} did not import, so the allowlist is unavailable", file=sys.stderr)
     path = args.root / BASELINE
     try:
