@@ -5,12 +5,10 @@ at most 3 deep). If no slice is ready and none is only waiting on an open PR, ou
 stop the loop; if one is waiting, output the loop-worker's LOOP_WAIT line instead (the plan is not
 finished).
 
-**`loop-worker` no longer has a review-queue rule**; a stack that is 3 deep prints
-`LOOP_WAIT <slice> stack-full` instead. This prompt used to override that rule, counting only this
-stage's PRs, so the stage-specific count is gone with it. One cap stays, because humans still
-review and more open PRs make that worse, not better: stop with `LOOP_WAIT review-queue-full` when
-more than **5** agent-authored PRs are open across the whole repository. Raising it is a person's
-decision, not a loop's.
+**Stack limit and cap.** A stack that is 3 deep prints `LOOP_WAIT <slice> stack-full` (`loop-worker`
+step 2). On top of that, stop with `LOOP_WAIT review-queue-full` when more than **5**
+agent-authored PRs are open across the whole repository, because humans review and more open PRs
+make that worse, not better. Raising it is a person's decision, not a loop's.
 
 `AGENTS.md` is the rule set and `loop-worker` reads it at the start of every iteration; it is not
 repeated here. What follows is only what is specific to this stage.

@@ -39,7 +39,8 @@ description: Split work into smaller pull requests — extract the staged change
 Once pushed, a stack is kept current by merging forward, never by rebasing (`AGENTS.md` -> Stacks):
 merge `main` into the bottom branch, then each branch into the one above it. A fix goes on the
 branch with the defect and is merged up the same way. When the bottom PR merges (with a merge
-commit), point the next PR at `main` with `gh pr edit <n> --base main`; no force-push is needed.
+commit), point the next PR at `main` with `gh pr edit <n> --base main` and merge `main` into its
+branch once more, so its checks are up to date; no force-push is needed.
 
 ## Never
 

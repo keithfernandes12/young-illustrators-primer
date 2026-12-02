@@ -157,8 +157,8 @@ lost, so an agent could write to Jira or submit a PR review without checking. Sa
   touches the stack's files lands), then merge each branch into the one above it. A review fix
   goes on the branch with the defect and is merged up the same way. When the bottom PR merges,
   point the next one at `main` (`gh pr edit <n> --base main`) and merge `main` into it once more:
-  the required checks must be up to date with `main`, which now holds the merge commit. Rebasing is only for local commits
-  that have never been pushed.
+  the required checks must be up to date with `main`, which now holds the merge commit. Rebasing
+  is only for local commits that have never been pushed.
 
 ## Tests and CI
 
