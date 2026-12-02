@@ -1,14 +1,12 @@
 """Every document in docs/<type>/ follows the frontmatter rules (scripts/check_docs.py)."""
 
-import importlib.util
-from pathlib import Path
-
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("check_docs", ROOT / "scripts" / "check_docs.py")
-check_docs = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(check_docs)
+
+@pytest.fixture(scope="session")
+def check_docs(load_script):
+    return load_script("scripts/check_docs.py", "check_docs")
+
 
 GOOD = """---
 title: Example plan
@@ -24,7 +22,7 @@ related: [other-plan]
 """
 
 
-def test_repository_docs_are_valid():
+def test_repository_docs_are_valid(check_docs):
     assert check_docs.check() == []
 
 
@@ -44,7 +42,7 @@ def docs(tmp_path):
     return root
 
 
-def test_a_valid_document_passes(docs):
+def test_a_valid_document_passes(check_docs, docs):
     write(docs, "plans/example-plan.md", GOOD)
     assert check_docs.check(docs) == []
 
@@ -66,13 +64,13 @@ def test_a_valid_document_passes(docs):
     ("plans/example-plan.md", GOOD.replace("jira:", "owner: x\njira:"), "unknown field `owner`"),
     ("plans/example-plan.md", GOOD.replace("status: active", "status: superseded"), "superseded_by"),
 ])
-def test_problems_are_reported(docs, rel, text, expected):
+def test_problems_are_reported(check_docs, docs, rel, text, expected):
     write(docs, rel, text)
     problems = check_docs.check(docs)
     assert any(expected in p for p in problems), problems
 
 
-def test_dated_meeting_note_name_is_accepted(docs):
+def test_dated_meeting_note_name_is_accepted(check_docs, docs):
     note = GOOD.replace("type: plan", "type: meeting-note").replace("status: active", "status: final")
     write(docs, "meeting-notes/2026-10-25-weekly-sync.md", note)
     assert check_docs.check(docs) == []

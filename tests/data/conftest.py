@@ -1,6 +1,3 @@
-import importlib.util
-from pathlib import Path
-
 import pytest
 
 from primer.data.config import SourceConfig
@@ -25,10 +22,6 @@ def tinystories_config():
 
 
 @pytest.fixture
-def dashboard_loaders():
+def dashboard_loaders(load_script):
     """The tracker dashboard's loaders module, to check it reads what the pipeline writes."""
-    path = Path(__file__).resolve().parents[2] / "dashboards" / "tracker" / "loaders.py"
-    spec = importlib.util.spec_from_file_location("tracker_loaders", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_script("dashboards/tracker/loaders.py", "tracker_loaders")

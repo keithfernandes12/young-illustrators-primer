@@ -6,7 +6,6 @@ on VERIFY_RESULT: PASS, so that one regex stopped the loops working. The first t
 exact line.
 """
 
-import importlib.util
 import subprocess
 import sys
 from pathlib import Path
@@ -15,14 +14,19 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / ".claude" / "skills" / "privacy-guard" / "scripts" / "privacy_lint.py"
-spec = importlib.util.spec_from_file_location("privacy_lint", SCRIPT)
-assert spec and spec.loader
-privacy_lint = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(privacy_lint)
 
 
-def findings_for(source: str) -> list[str]:
-    return privacy_lint.python_log_findings(Path("sample.py"), source, source.splitlines())
+@pytest.fixture(scope="session")
+def privacy_lint(load_script):
+    return load_script(SCRIPT.relative_to(REPO_ROOT).as_posix(), "privacy_lint")
+
+
+@pytest.fixture
+def findings_for(privacy_lint):
+    def findings(source: str) -> list[str]:
+        return privacy_lint.python_log_findings(Path("sample.py"), source, source.splitlines())
+
+    return findings
 
 
 @pytest.mark.parametrize(
@@ -38,7 +42,7 @@ def findings_for(source: str) -> list[str]:
         'print("usage: primer-data --email-report")',
     ],
 )
-def test_privacy_words_in_a_message_are_not_findings(source):
+def test_privacy_words_in_a_message_are_not_findings(findings_for, source):
     assert findings_for(source) == []
 
 
@@ -56,15 +60,15 @@ def test_privacy_words_in_a_message_are_not_findings(source):
         'log.info("row %s", row["email"])',
     ],
 )
-def test_private_values_reaching_a_sink_are_findings(source):
+def test_private_values_reaching_a_sink_are_findings(findings_for, source):
     assert findings_for(source), source
 
 
-def test_privacy_ok_suppresses_a_line():
+def test_privacy_ok_suppresses_a_line(findings_for):
     assert findings_for('log.info("page for %s", child_name)  # privacy: ok') == []
 
 
-def test_non_sink_calls_are_ignored():
+def test_non_sink_calls_are_ignored(findings_for):
     """Only calls that send data somewhere are checked; ordinary code may pass PII around."""
     assert findings_for("page = render(child_name)") == []
     assert findings_for("name = record.child_name") == []
