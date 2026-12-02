@@ -1,4 +1,6 @@
-<!-- Title: type(scope): summary (KAN-<n>). CI checks it; PRs merge with a merge commit (AGENTS.md). For a stacked PR, start the body with a **Stack** line: the PRs below and above, and the merge order. -->
+<!-- Title: type(scope): summary (KAN-<n>). CI checks it. PRs merge with a merge commit (AGENTS.md). -->
+
+<!-- Stacked PR? Start the body with a **Stack** line: the PRs below and above, and the merge order. -->
 
 ## What changed
 
@@ -28,7 +30,7 @@ Reconciled with main at `<sha>`: reused â€¦ / not applicable / differs because â
 
 ## Reviewer
 
-- [ ] Reviewer: ___ <!-- The independent review round (a separate agent session) or a teammate; whoever claims it writes it here and removes the needs-reviewer label. -->
+- [ ] Reviewer: ___ <!-- Write the reviewer's GitHub login, or the review session id for an independent agent round (a separate session), and remove the needs-reviewer label when a round claims the PR. -->
 
 ## Agent provenance
 
