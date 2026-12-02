@@ -16,7 +16,7 @@
 
 Reconciled with main at `<sha>`: reused … / not applicable / differs because …
 
-<!-- <sha> is the origin/main commit you read up to (git log --stat <merge-base>..origin/main, and the open PRs). Keep one line; say what you reused. On the second pass, read from this line's sha, because the merge base moves. See docs/engineering/engineering-loop.md step 6. -->
+<!-- <sha> is the origin/main commit you read up to. Read everything since the branch point and the open PRs, as the engineering-loop skill's step 6 does it, not from git merge-base, which misses what came before your last merge of main. Keep one line; say what you reused. On the second pass, read from this line's sha, because the merge base moves. See docs/engineering/engineering-loop.md step 6. -->
 
 ## Where the reviewer's judgement is needed
 
