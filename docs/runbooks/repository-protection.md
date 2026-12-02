@@ -185,11 +185,13 @@ nothing stops a merge.
 - **Nobody can merge anything.** With one required approval and `require_last_push_approval`, a
   solo author is stuck by design. Someone else approves, or an admin temporarily disables the
   ruleset as above. Adding a `bypass_actors` entry is the durable fix if the team decides admins
-  should be able to override. Bypass actors are roles, teams or apps, not individual users, and on
-  this personal-account repository the Write role is every collaborator. This also conflicts with
+  should be able to override. Bypass actors are roles, teams or apps, not individual users, and a
+  bypass skips the ruleset's rules (GitHub does not describe a per-rule bypass), so assume it also
+  skips required CI. On this personal-account repository the Write role is every collaborator but
+  the admin, and an Admin bypass would not let a non-admin owner merge. This also conflicts with
   `AGENTS.md`, which lets the owner merge on an independent agent review round without a
   teammate's approval (`docs/adrs/owner-merges-on-agent-review.md`): before applying the ruleset,
-  the team must drop the approval rules or add a bypass, knowing what the role covers.
+  the team must drop the approval rules (keeping CI) or add a bypass, knowing what it skips.
 
 - **Undo entirely.** `gh api -X DELETE repos/keithfernandes12/young-illustrators-primer/rulesets/<ID>`
   removes the ruleset. Nothing else in this runbook changes repository content, so there is no

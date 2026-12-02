@@ -13,9 +13,10 @@ related: [ai-coding-framework, cross-slice-coherence, mvp-cloud-deploy]
 
 > **Draft until the team agrees.** Decided by the KAN-38 owner on 2026-12-02 and written into
 > `AGENTS.md`, the engineering docs and the skills by #71 and #72. It changes how every teammate
-> works, so it becomes `accepted` only once the team has agreed. Agreement is recorded as a comment
-> on #71 from each teammate (or a KAN-38 Jira comment), and the status changes to `accepted` in the
-> PR that links that record.
+> works, so it becomes `accepted` only once the team has agreed. Agreement is a comment on the KAN-38
+> Jira issue from each collaborator listed in `.github/CODEOWNERS`; Jira is where it lasts, because
+> #71 is merged by the owner first. The KAN-38 owner changes the status to `accepted` in the PR that
+> links those comments.
 
 ## Context
 
@@ -26,8 +27,10 @@ squash-merged, and stacks go at most 2 deep (`AGENTS.md`; the CODEOWNERS decisio
 In practice that stalled the MVP plan (`docs/plans/mvp-cloud-deploy.md`):
 
 - **Approvals were the queue.** Agent PRs waited on a teammate's approval, and `loop-worker`'s
-  review-queue rule (on `main` until #71) stopped a loop at three waiting agent PRs. The old
-  `goal-drawing-stage.md` recorded that this stopped the drawing-stage loop before it built anything.
+  review-queue rule stopped a loop at three waiting agent PRs
+  (`.claude/skills/loop-worker/SKILL.md` at `e18b8f6`, before #71 removed it). The loop prompt
+  `.claude/loops/goal-drawing-stage.md` at the same commit recorded that this stopped the
+  drawing-stage loop before it built anything.
 - **Two-deep stacks don't fit the work.** S6d (training, then re-measuring the fine-tuned model) and
   S6g → S6g2 need dependency chains, and slices waited for plan-status PRs to reach `main`.
 - **Squash merges and the "rebase the upper branch" step need a force-push.** Agents can't
@@ -74,11 +77,15 @@ branch into the one above), never by rebasing a pushed branch.
   1 approving review and last-push approval. On 2026-12-02 it was **not applied**: the repository
   had no rulesets and `main` reported `protected: false`. Applied as written, it would stop the
   owner merging under this rule. Before applying it, an admin either drops the approval
-  requirement (keeping required CI) or adds a bypass actor, and updates `docs/engineering/ci.md`
-  to match. Bypass actors are roles, teams or apps, not individual users, so on this
-  personal-account repository a bypass for the Write role covers every collaborator and removes the
-  approval gate for all of them; a bypass for Admin covers only the admin. That is the admins'
-  decision, not an agent's.
+  requirement (keeping required CI, which is the option that keeps it) or adds a bypass actor, and
+  updates `docs/engineering/ci.md` to match. A bypass is not the same trade. Bypass actors are
+  roles, teams or apps, not individual users. GitHub describes a bypass as letting the actor bypass
+  "the rules in the ruleset" and does not describe limiting it to one rule, so assume it also skips
+  required CI, the up-to-date check and the protections against force-push and deletion. Five of the
+  six collaborators, including the author, have the Write role and one has Admin, so a bypass for
+  Write covers every collaborator and drops those rules for all of them, while a bypass for Admin
+  lets only the admin merge and does not enable a non-admin owner. That is the admins' decision,
+  not an agent's.
 - **Until a ruleset is applied, GitHub enforces nothing on `main`,** including passing CI. The
   person merging checks that CI is green on the PR's latest commit.
 - **Supersedes in part** the 2026-10-25 CODEOWNERS decision's premise that a teammate's approval

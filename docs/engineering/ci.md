@@ -48,8 +48,10 @@ on the latest commit. `.github/rulesets/protect-main.json` was written when a te
 gated every merge. Since 2026-12-02 the owner merges on a clean agent review round
 (`docs/adrs/owner-merges-on-agent-review.md`), so before applying it an admin drops the
 approval requirement (keeping required CI) or adds a bypass actor (a role, team or app, not an
-individual: on this repository the Write role is every collaborator), then updates this row and the
-conflict note in `docs/runbooks/repository-protection.md`.
+individual), then updates this row and the conflict note in
+`docs/runbooks/repository-protection.md`. A bypass skips the ruleset's rules, so assume it also
+skips required CI; on this repository the Write role is every collaborator but the admin, and an
+Admin bypass would not let a non-admin owner merge (ADR, Consequences).
 
 ## Principles
 
