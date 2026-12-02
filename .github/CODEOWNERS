@@ -37,3 +37,7 @@
 # scripts/scan_duplicates.py. An entry added here silences both drift checks for that file, so
 # review is requested from a collaborator other than the author.
 /src/primer/_conventions.py @keithfernandes12 @rishiparekh @kushpatel02 @Adit-Vakil @rutvijsurti @DiyaKaswa11
+# The duplicate scan's baseline (cross-slice-coherence S9). An entry added here, or a raised count,
+# hides a duplicate from every later scan, so review is requested from a collaborator other than
+# the author, as for the allowlists above.
+/scripts/scan_duplicates.baseline.json @keithfernandes12 @rishiparekh @kushpatel02 @Adit-Vakil @rutvijsurti @DiyaKaswa11
