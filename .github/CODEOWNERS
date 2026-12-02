@@ -1,7 +1,8 @@
 # Agent guidance, guardrails and team process. Changes here change how every agent behaves, so
 # they are reviewed by a collaborator other than the author. The production files listed are the
 # shared git-state helper, src/primer/_git.py, and the convention allowlists beside it,
-# src/primer/_conventions.py (see their entries at the end).
+# src/primer/_conventions.py. The duplicate scan's baseline, scripts/scan_duplicates.baseline.json,
+# is listed too (see their entries at the end).
 #
 # Every collaborator is listed deliberately. GitHub never requests review from the author of a
 # pull request, and an author's own approval never satisfies a code-owner requirement, so listing
@@ -37,3 +38,7 @@
 # scripts/scan_duplicates.py. An entry added here silences both drift checks for that file, so
 # review is requested from a collaborator other than the author.
 /src/primer/_conventions.py @keithfernandes12 @rishiparekh @kushpatel02 @Adit-Vakil @rutvijsurti @DiyaKaswa11
+# The duplicate scan's baseline (cross-slice-coherence S9). An entry added here, or a raised count,
+# hides a duplicate from every later scan, so review is requested from a collaborator other than
+# the author, as for the allowlists above.
+/scripts/scan_duplicates.baseline.json @keithfernandes12 @rishiparekh @kushpatel02 @Adit-Vakil @rutvijsurti @DiyaKaswa11
