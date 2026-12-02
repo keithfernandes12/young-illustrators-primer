@@ -419,8 +419,8 @@ def main(argv: list[str] | None = None) -> int:
         # A tree older than cross-slice-coherence S12 kept the allowlists in its test file, which
         # the scan no longer executes, so every S1-allowlisted finding reads as new there.
         print(
-            f"warning: {conventions} is missing (a tree older than S12?), so no finding can be "
-            "marked known and S1's allowlisted sites count as new",
+            f"warning: {conventions} is missing (a tree older than cross-slice-coherence S12?), so "
+            "no finding can be marked known and the allowlisted sites count as new",
             file=sys.stderr,
         )
     elif _conventions(args.root) is None:

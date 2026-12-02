@@ -176,6 +176,8 @@ def test_a_tree_without_the_conventions_file_says_nothing_can_be_known(scan_dupl
 
 
 def test_a_tree_with_the_conventions_file_gives_no_warning(scan_duplicates, tmp_path, capsys):
+    # A guard, not proof of the fix: it passes without it too, and only catches a warning that
+    # always fires.
     root = _tree(tmp_path, {"src/primer/_conventions.py": CONVENTIONS, "src/a.py": "x = 1\n"})
 
     scan_duplicates.main(["--root", str(root)])
