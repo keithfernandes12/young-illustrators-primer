@@ -305,6 +305,8 @@ def test_the_metrics_file_records_the_commit_and_whether_the_tree_was_dirty(monk
     from primer.evaluation import golden
 
     seen = []
+    # Not run from the repository root, so `Path.cwd()` cannot pass for it.
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(golden, "git_state", lambda package: seen.append(package) or ("abc1234", True))
     out = tmp_path / "metrics.json"
 

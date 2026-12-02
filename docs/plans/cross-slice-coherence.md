@@ -54,7 +54,8 @@ that one file and merged; this plan is about the class of problem, not that file
   refactor of the other areas' logging in the first slices. Existing offenders are listed and
   tracked, not fixed here.
 - **Patterns to follow** — `drawing/tracking.py` (`run_tags`, `run_params`, `log_run`) for logging;
-  `drawing/evaluate._git_state` (cwd is the package, with a dirty flag) for git state;
+  `primer/_git.py:git_state(package)` (takes the caller's folder, keeps the dirty flag) for git
+  state;
   `tests/drawing/` for tests that scan code.
 - **Boundaries** — a shared helper lives in one module that model areas may import and that imports no
   model area. Where it lives is decided in S2.
@@ -497,7 +498,7 @@ constants (`SHARED_LOGGER`, `SHARED_GIT`) into one plain module that both import
 |---|---|---|---|
 | S0 | merged | [#46](https://github.com/keithfernandes12/young-illustrators-primer/pull/46) | confirmed against #46 at `2f418ed`, re-checked at `3db5f56`: tags built by `run_tags` (the CLI test asserts equality), owner from `--owner`, no literal owner, `git_dirty` `unknown`/`true`/`false`. Merged 2026-11-23 as `2d3f077` |
 | S1 | merged | [#47](https://github.com/keithfernandes12/young-illustrators-primer/pull/47) | merged 2026-11-23 as `c331364`. `tests/test_conventions.py`: four scans, count-based allowlists with reasons and keys, stale entries fail |
-| S2 | in review | [#62](https://github.com/keithfernandes12/young-illustrators-primer/pull/62) | `src/primer/_git.py` `git_state(package)`: drawing (`evaluate`, `sensitivity`) and the golden runner use it; golden now records `git_dirty`, checked at the repo root; `$PRIMER_GIT_SHA` is the fallback when git cannot answer. The CODEOWNERS line is its own `.github/` PR |
+| S2 | in review | [#62](https://github.com/keithfernandes12/young-illustrators-primer/pull/62) | `src/primer/_git.py` `git_state(package)`: drawing (`evaluate`, `sensitivity`) and the golden runner use it; golden now records `git_dirty`, checked at the repo root; `$PRIMER_GIT_SHA` is the fallback when git cannot answer. The CODEOWNERS line is its own `.github/` PR (#63) |
 | S3 | merged | [#48](https://github.com/keithfernandes12/young-illustrators-primer/pull/48), [#49](https://github.com/keithfernandes12/young-illustrators-primer/pull/49) | reconcile step in `engineering-loop`, `loop-worker`, `create-pr` and the process doc; merge-order rule in the plan template and `docs/plans/AGENTS.md`. Needed #47 first (it links this plan and `tests/test_conventions.py`); #47 merged as `c331364`; #48 merged as `93d441e`. Also the slice-naming rule (plan slug in front, outside the plan). #48 merged as the skills and docs half; #49 adds the PR-template line (`.github/`), which goes in its own PR |
 | S4 | merged | [#54](https://github.com/keithfernandes12/young-illustrators-primer/pull/54) | merged 2026-11-25 as `027a89d`. the cross-slice question in the review checklist and `review-pr` (step 2 gathers open PRs and `main` since the branch point (`git rev-list --no-merges`, so it works for a stacked PR); step 3 asks it; follow-up mode re-asks it after a merge of `main`); a yes is a Fix |
 | S5 | merged | [#53](https://github.com/keithfernandes12/young-illustrators-primer/pull/53) | merged 2026-11-25 as `b18927b`. `scripts/scan_duplicates.py`, advisory in `verify` (`WARN  duplicates`, never fails): 18 findings on `main`, 6 new, 12 known (five `git rev-parse` sites, six `start_run` sites and the shared logger's tag set, known; four hand-written tag sets and two slice-name styles, new) |

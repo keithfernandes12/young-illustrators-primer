@@ -24,6 +24,8 @@ def _fake_git(monkeypatch, *, sha: str | None = "abc1234\n", porcelain: str | No
 
     def fake_run(command, **kwargs):
         calls.append((command, kwargs.get("cwd")))
+        # A hung git must not stall a run: the call is bounded, by the module's own limit.
+        assert kwargs.get("timeout") == _git.TIMEOUT_S and 0 < _git.TIMEOUT_S <= 60
         answer = sha if command[1] == "rev-parse" else porcelain
         if answer is None:
             raise OSError("git is not installed")
