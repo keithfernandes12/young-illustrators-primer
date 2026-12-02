@@ -82,6 +82,38 @@ def test_a_git_that_exits_non_zero_reads_as_unknown(monkeypatch, tmp_path):
     assert git_state(tmp_path) == ("unknown", None)
 
 
+def test_a_failing_status_is_unknown_never_clean(monkeypatch, tmp_path):
+    # The commit reads fine but `git status` exits non-zero with nothing on stdout. Reading that empty
+    # stdout as "no changes" would report a clean tree that nobody checked.
+    def run(command, **kwargs):
+        if command[1] == "rev-parse":
+            return SimpleNamespace(returncode=0, stdout="abc1234\n")
+        return SimpleNamespace(returncode=128, stdout="")
+
+    monkeypatch.setattr(subprocess, "run", run)
+
+    assert git_state(tmp_path) == ("abc1234", None)
+
+
+def test_a_git_that_times_out_reads_as_unknown(monkeypatch, tmp_path):
+    monkeypatch.delenv(_git.SHA_ENV, raising=False)
+
+    def hangs(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, kwargs.get("timeout", _git.TIMEOUT_S))
+
+    monkeypatch.setattr(subprocess, "run", hangs)
+    assert git_state(tmp_path) == ("unknown", None)
+
+    # A timeout in the dirty check alone keeps the commit and leaves the flag unknown.
+    def status_hangs(command, **kwargs):
+        if command[1] == "status":
+            raise subprocess.TimeoutExpired(command, _git.TIMEOUT_S)
+        return SimpleNamespace(returncode=0, stdout="abc1234\n")
+
+    monkeypatch.setattr(subprocess, "run", status_hangs)
+    assert git_state(tmp_path) == ("abc1234", None)
+
+
 def test_undecodable_git_output_does_not_raise(monkeypatch, tmp_path):
     # `text=True` alone decodes strictly, so bytes git printed that the locale's encoding rejects (a
     # file name in a legacy encoding, in `status`) would raise out of a function documented never to.

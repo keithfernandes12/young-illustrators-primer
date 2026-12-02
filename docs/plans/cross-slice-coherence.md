@@ -136,15 +136,18 @@ their area's ticket.
 - **Testing** — the S1 git-state check fails if `golden.py`'s private copy comes back.
 - **Depends on** — S1. **Jira** — KAN-38 (decide whether the helper needs its own key).
 - **Prep (2026-11-24)** — ready to build once the Open question on its home is answered.
-  *Superseded where it differs from the 2026-12-01 Decision and the built code: the golden runner
-  passes the repository root, not its own folder, and the tests are the ones named in the proof
-  table below.*
+  *Superseded where it differs from the 2026-12-01 Decision and the built code. The golden runner
+  passes the repository root, not its own folder. The drawing modules pass `evaluate.PACKAGE`
+  (defined once, `Path(__file__).resolve().parent`), not `Path(__file__).parent`. Callers use
+  `from primer._git import git_state` and keep no wrapper, so tests patch `evaluate.git_state`,
+  `sensitivity.git_state` and `golden.git_state` and capture the argument, not `_git_state` or
+  `primer._git.git_state`. The tests are the ones named in the proof table below.*
   - **The helper takes the caller's package folder.** `_git_state` runs git with `cwd` set to its
     own folder and scopes the dirty check to it (`git status --porcelain -- .`). Moved unchanged
     into a shared module, it would report whether *that module's* folder is dirty, not the
     caller's package. The shared function is therefore
-    `git_state(package: Path) -> tuple[str, bool | None]`, and each caller passes
-    `Path(__file__).parent`.
+    `git_state(package: Path) -> tuple[str, bool | None]`, and each caller passes its own folder
+    (as built, `evaluate.PACKAGE` for both drawing modules; see the note above).
   - **`golden.py`'s copy is different.** It runs at the repository root and has no dirty flag.
     Switching it means recording `git_dirty` in the golden metrics file. That is additive:
     `check_gate.py` reads only the keys `thresholds.json` names and `fake_models`, and nothing
@@ -154,24 +157,26 @@ their area's ticket.
     as its copy did, because a gate result depends on every area and on `configs/golden/`
     (2026-12-01 Decision).
     *Recommended:* switch it in S2, add `git_dirty`, and tell the golden-gate owner (KAN-89).
-  - **Patch points.** Tests patch `evaluate._git_state` and `sensitivity._git_state`
-    (`tests/drawing/test_stability.py`, `tests/drawing/test_sensitivity.py`). Do not keep a thin
-    `def _git_state` in each caller: S1's scan flags every function named for git state except
-    `SHARED_GIT`, so the wrapper would turn S2's own check red (`sensitivity.py` has no
-    definition of its own: it imports the name from `drawing/evaluate.py`). Call the helper through its module
-    (`_git.git_state(...)`) and move the patches to `primer._git.git_state` in the same PR, which
-    covers both callers; or bind the old name by assignment (`_git_state = functools.partial(...)`),
-    which a `FunctionDef` scan does not see.
+  - **Patch points.** Before S2, tests patched `evaluate._git_state` and `sensitivity._git_state`
+    (`tests/drawing/test_stability.py`, `tests/drawing/test_sensitivity.py`). The prep advised
+    against keeping a thin `def _git_state` in each caller: S1's scan flags every function named
+    for git state except `SHARED_GIT`, so the wrapper would turn S2's own check red. It offered two
+    ways round it: call the helper through its module and patch `primer._git.git_state`, or bind
+    the old name by assignment. **As built, neither:** callers import the function by name
+    (`from primer._git import git_state`), so each patches its own name, `evaluate.git_state` and
+    `sensitivity.git_state` (it imports the folder, `PACKAGE`, from `drawing/evaluate.py`, not a git function),
+    and `golden.git_state`. A patch on `primer._git.git_state` would not reach them. Any other
+    branch whose tests patch `_git_state` must move to these names after S2 merges.
   - **`data/versioning.py:_git_commit` stays out.** It records a dataset version's full commit,
     not a run's provenance (Verified facts, 2026-11-23).
   - **Proof table:**
 
     | File | Covered by |
     |---|---|
-    | the new helper module | `tests/test_git.py`: `test_the_recorded_commit_is_the_packages_not_the_callers` (moved from `tests/drawing/test_top5.py`), `test_dirty_follows_git_status`, and `test_git_runs_in_the_package_given_not_the_working_directory`, which checks that git runs in the folder passed and that the dirty check is scoped to `.` there. The built tests do not run two packages and compare their flags; the scoping is checked on the command, not end to end. |
+    | the new helper module | `tests/test_git.py`: `test_the_recorded_commit_is_the_packages_not_the_callers` (moved from `tests/drawing/test_top5.py`), `test_dirty_follows_git_status`, and `test_git_runs_in_the_package_given_not_the_working_directory`, which checks that git runs in the folder passed and that the dirty check is scoped to `.` there. The failure paths are pinned too: a non-zero exit, a failing `status` after a readable commit (never a false clean), a timeout, and undecodable output. The built tests do not run two packages and compare their flags; the scoping is checked on the command, not end to end. |
     | each caller passes its own folder | `tests/drawing/test_stability.py`, `test_top5.py` and `test_sensitivity.py` capture the argument and assert it is `evaluate.PACKAGE`; `test_package_is_the_folder_drawing_lives_in` pins `PACKAGE` to the folder of `evaluate.py` |
-    | `drawing/evaluate.py`, `drawing/sensitivity.py` | their existing CLI tests, whose patches still apply |
-    | `evaluation/golden.py` | `tests/evaluation/` plus a check that the metrics file carries `git_dirty` |
+    | `drawing/evaluate.py`, `drawing/sensitivity.py` | their CLI tests, edited in S2: the patches moved from `_git_state` to `git_state` and now capture the argument (rows above). The old patches no longer apply. |
+    | `evaluation/golden.py` | `tests/evaluation/test_golden.py::test_the_metrics_file_records_the_commit_and_whether_the_tree_was_dirty`: the metrics file carries `git_sha` and `git_dirty`, and git was asked about the repository root |
     | `tests/test_conventions.py` | `SHARED_GIT` points at the new home; the `golden.py` entry is deleted, so the stale check proves the copy is gone |
 
 ### S3 · The reconcile-with-main step, in the loop skills

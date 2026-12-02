@@ -313,4 +313,3 @@ def test_the_metrics_file_records_the_commit_and_whether_the_tree_was_dirty(monk
     metrics = json.loads(out.read_text(encoding="utf-8"))
     assert (metrics["git_sha"], metrics["git_dirty"]) == ("abc1234", True)
     assert seen == [REPO_ROOT], "a gate result depends on the whole tree, so the root is checked"
-
