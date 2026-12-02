@@ -145,7 +145,7 @@ lost, so an agent could write to Jira or submit a PR review without checking. Sa
   review round, run in a separate session, has come back with every finding dispositioned
   (`review-pr`, then `fix-feedback`). A teammate's approval is welcome but not required
   (`docs/adrs/owner-merges-on-agent-review.md`). The `protect-main` ruleset as written would block
-  this; it is not applied (`docs/engineering/ci.md` -> Branch protection).
+  this (`docs/engineering/ci.md` -> Branch protection says where it stands).
 - Agents may commit and push their own branch, open draft PRs, and comment on PRs and Jira issues.
   They ask first before creating or moving a Jira issue, submitting a PR review, or pushing a tag.
 - **Stacks.** A slice that depends on an unmerged slice is built on that slice's branch, at most 3
