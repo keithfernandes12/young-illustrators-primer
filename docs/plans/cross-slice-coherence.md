@@ -66,7 +66,7 @@ that one file and merged; this plan is about the class of problem, not that file
 
 > One slice = one PR. S0, S1, S3, S4, S5, S6 and S8 have merged (#46 to #54), and so have S9 (#59)
 > and S10 (#60, with S10b #61); S7 is dropped (KAN-132). S2 has merged (#62, with its CODEOWNERS line #63), so S12 is unblocked;
-> then a second `seams` run (2026-12-01). S11 can go in alongside any of them.
+> then a second `seams` run (2026-12-01). S11 (#64) has merged.
 
 ### S0 · Move `sensitivity.py` onto `tracking.py`
 
@@ -507,7 +507,7 @@ constants (`SHARED_LOGGER`, `SHARED_GIT`) into one plain module that both import
 | S8 | merged | [#51](https://github.com/keithfernandes12/young-illustrators-primer/pull/51) | merged 2026-11-25 as `b1d7421`. `scripts/audit_open_questions.py`: lists open questions with neither a Jira key nor a slice; 13 of 47 on `main` (numbered lists counted, struck-through questions skipped). Built under KAN-38, the plan's key; a separate key was not created |
 | S9 | merged | [#59](https://github.com/keithfernandes12/young-illustrators-primer/pull/59) | `scan_duplicates.py` warns only on findings missing from `scripts/scan_duplicates.baseline.json` (6 accepted on `main`, all KAN-131) and on stale entries; `--all` for `seams`; `review-pr` reads a baseline diff as a finding |
 | S10 | merged | [#60](https://github.com/keithfernandes12/young-illustrators-primer/pull/60) | `engineering-loop` step 6, `loop-worker` step 5 and the process doc find the branch point as `review-pr` does. On #45, read at `f23fb7f`, the old form showed 8 commits and the new 127. The PR-template line is S10b, [#61](https://github.com/keithfernandes12/young-illustrators-primer/pull/61), a separate `.github/` PR that merges after this one |
-| S11 | in review | [#64](https://github.com/keithfernandes12/young-illustrators-primer/pull/64) | five loaders in `tests/` now use `load_script`, each as a session fixture named after its module; only `tests/conftest.py` calls `spec_from_file_location`; 1,808 tests collected before and after (on `main` at `16a3e05` and on this branch). `scripts/check_pr.py` and `scripts/scan_duplicates.py` keep their own (not tests; S12 removes the second) |
+| S11 | merged | [#64](https://github.com/keithfernandes12/young-illustrators-primer/pull/64) | five loaders in `tests/` now use `load_script`, each as a session fixture named after its module; only `tests/conftest.py` calls `spec_from_file_location`; 1,808 tests collected before and after (on `main` at `16a3e05` and on this branch). `scripts/check_pr.py` and `scripts/scan_duplicates.py` keep their own (not tests; S12 removes the second) |
 | S12 | not started | | convention allowlists in a shared module, beside S2's helper; unblocked now that S2 has merged |
 
 ## Decisions
