@@ -6,6 +6,7 @@ The fake-`subprocess` tests are hermetic. The last two read this checkout's real
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -79,6 +80,20 @@ def test_a_git_that_exits_non_zero_reads_as_unknown(monkeypatch, tmp_path):
     )
 
     assert git_state(tmp_path) == ("unknown", None)
+
+
+def test_undecodable_git_output_does_not_raise(monkeypatch, tmp_path):
+    # `text=True` alone decodes strictly, so bytes git printed that the locale's encoding rejects (a
+    # file name in a legacy encoding, in `status`) would raise out of a function documented never to.
+    # Real `subprocess.run` here, with the git command swapped for a process that prints such bytes.
+    # 0xff is invalid UTF-8 and 0x81 is undefined in cp1252, so it fails to decode on any platform.
+    real_run = subprocess.run
+    printer = [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'caf\\xff\\x81\\n')"]
+    monkeypatch.setattr(subprocess, "run", lambda command, **kwargs: real_run(printer, **kwargs))
+
+    sha, dirty = git_state(tmp_path)
+
+    assert sha.startswith("caf") and dirty is True, "the output decoded with replacement, not an error"
 
 
 def test_the_recorded_commit_is_the_packages_not_the_callers(monkeypatch, tmp_path):

@@ -95,12 +95,18 @@ merges these into one file, and `golden-gate` reads it.
   "model_uri": "models:/primer-drawing/7",
   "data_version": "v1.1",
   "git_sha": "afa1e9a",
+  "git_dirty": false,
   "overall":  { "drawing_top5_acc": 0.87 },
   "baseline": { "drawing_top5_acc": 0.71 },
   "slices": [ { "key": "country_code", "value": "US", "n": 1240,
                 "metrics": { "drawing_top5_acc": 0.89 } } ]
 }
 ```
+
+`git_sha` and `git_dirty` come from one helper, `primer._git.git_state`: the short commit the code
+ran at, and whether the folder passed in had uncommitted changes (`null` when git could not say, as
+in a container). A number whose file says `"git_dirty": true` was not produced by that commit alone.
+The golden runner records them for the whole repository, an area's `evaluate.py` for its own folder.
 
 `src/primer/evaluation/contract.py` is the authority on keys, and it draws a distinction worth
 keeping straight. `GOLDEN_METRIC_KEYS` is **eleven** keys: the ten in

@@ -46,7 +46,14 @@ def git_state(package: Path) -> tuple[str, bool | None]:
     def git(*args: str) -> str | None:
         try:
             result = subprocess.run(
-                ["git", *args], capture_output=True, text=True, check=False, timeout=TIMEOUT_S, cwd=package
+                ["git", *args],
+                capture_output=True,
+                text=True,
+                # Undecodable bytes (a path in a legacy encoding) must not raise: this never raises.
+                errors="replace",
+                check=False,
+                timeout=TIMEOUT_S,
+                cwd=package,
             )
         except (OSError, subprocess.SubprocessError):
             return None

@@ -293,6 +293,9 @@ def _test_split_frame(rows: int) -> pd.DataFrame:
 
 def test_the_cli_scores_the_test_split_end_to_end(monkeypatch, tmp_path):
     devices = _stub_world(monkeypatch, _test_split_frame(6), winner="The Eiffel Tower")
+    asked: list[object] = []
+    real_git_state = evaluate.git_state
+    monkeypatch.setattr(evaluate, "git_state", lambda package: asked.append(package) or real_git_state(package))
     out = tmp_path / "m.json"
     model_yaml = ROOT / "src" / "primer" / "drawing" / "configs" / "drawing_baseline.yaml"
 
@@ -310,6 +313,8 @@ def test_the_cli_scores_the_test_split_end_to_end(monkeypatch, tmp_path):
     assert result["license"] == ["CC-BY-4.0"] and result["attribution"] == ["Quick, Draw!"]
     assert result["gate_eligible"] is True and result["data_uri"] == "gs://bucket"
     assert isinstance(result["git_dirty"], bool) and result["git_sha"] != "unknown"
+    # Drawing's own folder, not the working directory: the dirty flag is scoped to it.
+    assert asked == [evaluate.PACKAGE]
     assert result["preprocessing"] == asdict(evaluate.default_prepare_config())
 
 

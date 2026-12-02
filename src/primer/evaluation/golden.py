@@ -5,7 +5,8 @@
 Every model area writes its own `metrics.json`; this merges them into one flat file, because
 `.claude/skills/golden-gate/scripts/check_gate.py` looks each threshold key up at the top level. The
 writer emits exactly `contract.GOLDEN_METRIC_KEYS`, so a key that is never written is reported by the
-gate as ``metric missing`` and fails it.
+gate as ``metric missing`` and fails it. It also records ``git_sha`` and ``git_dirty`` for the whole
+repository (``primer._git.git_state``), so a result says whether it came from uncommitted code.
 
 No area under `src/primer/<area>/` is implemented yet, so `--fake-models` is currently the only mode
 that runs; it is also what CI would use, since the real stages need GPUs.

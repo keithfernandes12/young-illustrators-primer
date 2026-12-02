@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from primer.drawing import sensitivity
+from primer.drawing import evaluate, sensitivity
 from primer.drawing.evaluate import scored
 from primer.drawing.render import default_config, render_strokes
 from primer.drawing.sensitivity import (
@@ -505,7 +505,8 @@ def test_the_cli_runs_end_to_end_on_a_stubbed_world(monkeypatch, tmp_path):
     monkeypatch.setattr(catalog, "read_dataset", lambda *a, **k: _val_frame(4))
     monkeypatch.setattr(storage, "Store", lambda: SimpleNamespace(uri="gs://bucket"))
     monkeypatch.setattr(model, "SiglipEncoder", FakeEncoder)
-    monkeypatch.setattr(sensitivity, "git_state", lambda package: ("abc1234", True))
+    asked: list[object] = []
+    monkeypatch.setattr(sensitivity, "git_state", lambda package: asked.append(package) or ("abc1234", True))
     logged: dict[str, object] = {}
 
     class Run:
@@ -566,6 +567,8 @@ def test_the_cli_runs_end_to_end_on_a_stubbed_world(monkeypatch, tmp_path):
     # The commit and dirty flag come from `primer._git.git_state`, in the file and in the MLflow tags.
     assert (result["git_sha"], result["git_dirty"]) == ("abc1234", True)
     assert logged["tags"]["git_sha"] == "abc1234" and logged["tags"]["git_dirty"] == "true"
+    # Drawing's own folder, the same one the accuracy and stability runs pass.
+    assert asked == [evaluate.PACKAGE]
     # The tags model-development.md requires on every run.
     required = {"stage", "owner", "data_version", "git_sha", "base_model", "gate_group", "where"}
     assert required <= logged["tags"].keys()

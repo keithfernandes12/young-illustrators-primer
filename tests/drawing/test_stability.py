@@ -409,12 +409,16 @@ def test_the_stability_summary_records_the_commit_it_ran_at(monkeypatch, tmp_pat
     import json
 
     CliWorld(monkeypatch)
-    monkeypatch.setattr(evaluate, "git_state", lambda package: ("abc1234", False))
+    asked: list[object] = []
+    monkeypatch.setattr(evaluate, "git_state", lambda package: asked.append(package) or ("abc1234", False))
 
     code, out = run_cli(tmp_path)
 
     result = json.loads(out.read_text(encoding="utf-8"))
     assert code == 0 and result["git_sha"] == "abc1234" and result["git_dirty"] is False
+    # Drawing passes its own folder, not the working directory, so a run started elsewhere still
+    # records drawing's commit (the helper cannot know the caller's folder itself).
+    assert asked == [evaluate.PACKAGE]
 
 
 def test_stability_mlflow_logs_the_written_summary(monkeypatch, tmp_path):
