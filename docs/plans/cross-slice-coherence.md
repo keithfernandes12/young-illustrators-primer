@@ -54,7 +54,8 @@ that one file and merged; this plan is about the class of problem, not that file
   refactor of the other areas' logging in the first slices. Existing offenders are listed and
   tracked, not fixed here.
 - **Patterns to follow** — `drawing/tracking.py` (`run_tags`, `run_params`, `log_run`) for logging;
-  `drawing/evaluate._git_state` (cwd is the package, with a dirty flag) for git state;
+  `primer/_git.py:git_state(package)` (takes the caller's folder, keeps the dirty flag) for git
+  state;
   `tests/drawing/` for tests that scan code.
 - **Boundaries** — a shared helper lives in one module that model areas may import and that imports no
   model area. Where it lives is decided in S2.
@@ -63,10 +64,9 @@ that one file and merged; this plan is about the class of problem, not that file
 
 ## Slices
 
-> One slice = one PR. S0, S1, S3, S4, S5, S6 and S8 have merged (#46 to #54); S7 is dropped
-> (KAN-132). S9 (#59) and S10 (#60, with S10b #61 after it) are in review. Next, in order
-> (2026-12-01): a second `seams` run, then S2 with S12 once the helper's home is decided. S11 can
-> go in alongside any of them.
+> One slice = one PR. S0, S1, S3, S4, S5, S6 and S8 have merged (#46 to #54), and so have S9 (#59)
+> and S10 (#60, with S10b #61); S7 is dropped (KAN-132). S2 is in review (#62), with S12 unblocked
+> once it merges; then a second `seams` run (2026-12-01). S11 can go in alongside any of them.
 
 ### S0 · Move `sensitivity.py` onto `tracking.py`
 
@@ -132,40 +132,52 @@ their area's ticket.
 - **Touches** — the new helper module; `drawing/evaluate.py`, `drawing/sensitivity.py`,
   `evaluation/golden.py`; the S1 allowlist.
 - **Acceptance** — one definition of git state for those three modules; the regression test
-  `test_the_recorded_commit_is_the_packages_not_the_callers` still passes against the new location.
+  `test_the_recorded_commit_is_the_packages_not_the_callers` still passes, now in `tests/test_git.py`
+  against the new location.
 - **Testing** — the S1 git-state check fails if `golden.py`'s private copy comes back.
 - **Depends on** — S1. **Jira** — KAN-38 (decide whether the helper needs its own key).
 - **Prep (2026-11-24)** — ready to build once the Open question on its home is answered.
+  *Superseded where it differs from the 2026-12-01 Decision and the built code. The golden runner
+  passes the repository root, not its own folder. The drawing modules pass `evaluate.PACKAGE`
+  (defined once, `Path(__file__).resolve().parent`), not `Path(__file__).parent`. Callers use
+  `from primer._git import git_state` and keep no wrapper, so tests patch `evaluate.git_state`,
+  `sensitivity.git_state` and `golden.git_state` and capture the argument, not `_git_state` or
+  `primer._git.git_state`. The tests are the ones named in the proof table below.*
   - **The helper takes the caller's package folder.** `_git_state` runs git with `cwd` set to its
     own folder and scopes the dirty check to it (`git status --porcelain -- .`). Moved unchanged
     into a shared module, it would report whether *that module's* folder is dirty, not the
     caller's package. The shared function is therefore
-    `git_state(package: Path) -> tuple[str, bool | None]`, and each caller passes
-    `Path(__file__).parent`.
+    `git_state(package: Path) -> tuple[str, bool | None]`, and each caller passes its own folder
+    (as built, `evaluate.PACKAGE` for both drawing modules; see the note above).
   - **`golden.py`'s copy is different.** It runs at the repository root and has no dirty flag.
     Switching it means recording `git_dirty` in the golden metrics file. That is additive:
     `check_gate.py` reads only the keys `thresholds.json` names and `fake_models`, and nothing
     reads `git_sha` or `git_dirty` today, so no reader needs updating. Its dirty flag is scoped to
-    the folder it is given: `golden.py` passes `Path(__file__).parent`, so it reports whether
-    `src/primer/evaluation` is dirty, where its copy today runs at the repository root.
+    the folder it is given. This prep proposed passing `Path(__file__).parent`, which would report
+    only whether `src/primer/evaluation` is dirty; as built, `golden.py` passes the repository root,
+    as its copy did, because a gate result depends on every area and on `configs/golden/`
+    (2026-12-01 Decision).
     *Recommended:* switch it in S2, add `git_dirty`, and tell the golden-gate owner (KAN-89).
-  - **Patch points.** Tests patch `evaluate._git_state` and `sensitivity._git_state`
-    (`tests/drawing/test_stability.py`, `tests/drawing/test_sensitivity.py`). Do not keep a thin
-    `def _git_state` in each caller: S1's scan flags every function named for git state except
-    `SHARED_GIT`, so the wrapper would turn S2's own check red (`sensitivity.py` has no
-    definition of its own: it imports the name from `drawing/evaluate.py`). Call the helper through its module
-    (`_git.git_state(...)`) and move the patches to `primer._git.git_state` in the same PR, which
-    covers both callers; or bind the old name by assignment (`_git_state = functools.partial(...)`),
-    which a `FunctionDef` scan does not see.
+  - **Patch points.** Before S2, tests patched `evaluate._git_state` and `sensitivity._git_state`
+    (`tests/drawing/test_stability.py`, `tests/drawing/test_sensitivity.py`). The prep advised
+    against keeping a thin `def _git_state` in each caller: S1's scan flags every function named
+    for git state except `SHARED_GIT`, so the wrapper would turn S2's own check red. It offered two
+    ways round it: call the helper through its module and patch `primer._git.git_state`, or bind
+    the old name by assignment. **As built, neither:** callers import the function by name
+    (`from primer._git import git_state`), so each patches its own name, `evaluate.git_state` and
+    `sensitivity.git_state` (it imports the folder, `PACKAGE`, from `drawing/evaluate.py`, not a git function),
+    and `golden.git_state`. A patch on `primer._git.git_state` would not reach them. Any other
+    branch whose tests patch `_git_state` must move to these names after S2 merges.
   - **`data/versioning.py:_git_commit` stays out.** It records a dataset version's full commit,
     not a run's provenance (Verified facts, 2026-11-23).
   - **Proof table:**
 
     | File | Covered by |
     |---|---|
-    | the new helper module | `tests/drawing/test_top5.py::test_the_recorded_commit_is_the_packages_not_the_callers` and `::test_git_dirty_follows_git_status` (which asserts the `cwd` is the module's folder), both moved to point at it and asserting the folder passed in; plus a test that two packages get their own dirty flag |
-    | `drawing/evaluate.py`, `drawing/sensitivity.py` | their existing CLI tests, whose patches still apply |
-    | `evaluation/golden.py` | `tests/evaluation/` plus a check that the metrics file carries `git_dirty` |
+    | the new helper module | `tests/test_git.py`: `test_the_recorded_commit_is_the_packages_not_the_callers` (moved from `tests/drawing/test_top5.py`), `test_dirty_follows_git_status`, and `test_git_runs_in_the_package_given_not_the_working_directory`, which checks that git runs in the folder passed and that the dirty check is scoped to `.` there. The failure paths are pinned too: a non-zero exit, a failing `status` after a readable commit (never a false clean), a timeout, and undecodable output. The built tests do not run two packages and compare their flags; the scoping is checked on the command, not end to end. |
+    | each caller passes its own folder | `tests/drawing/test_stability.py`, `test_top5.py` and `test_sensitivity.py` capture the argument and assert it is `evaluate.PACKAGE`; `test_package_is_the_folder_drawing_lives_in` pins `PACKAGE` to the folder of `evaluate.py` |
+    | `drawing/evaluate.py`, `drawing/sensitivity.py` | their CLI tests, edited in S2: the patches moved from `_git_state` to `git_state` and now capture the argument (rows above). The old patches no longer apply. |
+    | `evaluation/golden.py` | `tests/evaluation/test_golden.py::test_the_metrics_file_records_the_commit_and_whether_the_tree_was_dirty`: the metrics file carries `git_sha` and `git_dirty`, and git was asked about the repository root |
     | `tests/test_conventions.py` | `SHARED_GIT` points at the new home; the `golden.py` entry is deleted, so the stale check proves the copy is gone |
 
 ### S3 · The reconcile-with-main step, in the loop skills
@@ -486,17 +498,17 @@ constants (`SHARED_LOGGER`, `SHARED_GIT`) into one plain module that both import
 |---|---|---|---|
 | S0 | merged | [#46](https://github.com/keithfernandes12/young-illustrators-primer/pull/46) | confirmed against #46 at `2f418ed`, re-checked at `3db5f56`: tags built by `run_tags` (the CLI test asserts equality), owner from `--owner`, no literal owner, `git_dirty` `unknown`/`true`/`false`. Merged 2026-11-23 as `2d3f077` |
 | S1 | merged | [#47](https://github.com/keithfernandes12/young-illustrators-primer/pull/47) | merged 2026-11-23 as `c331364`. `tests/test_conventions.py`: four scans, count-based allowlists with reasons and keys, stale entries fail |
-| S2 | not started | | prepped 2026-11-24; S1 merged; waits on the Open question on the helper's home |
+| S2 | in review | [#62](https://github.com/keithfernandes12/young-illustrators-primer/pull/62) | `src/primer/_git.py` `git_state(package)`: drawing (`evaluate`, `sensitivity`) and the golden runner use it; golden now records `git_dirty`, checked at the repo root; `$PRIMER_GIT_SHA` is the fallback when git cannot answer. The CODEOWNERS line is its own `.github/` PR (#63) |
 | S3 | merged | [#48](https://github.com/keithfernandes12/young-illustrators-primer/pull/48), [#49](https://github.com/keithfernandes12/young-illustrators-primer/pull/49) | reconcile step in `engineering-loop`, `loop-worker`, `create-pr` and the process doc; merge-order rule in the plan template and `docs/plans/AGENTS.md`. Needed #47 first (it links this plan and `tests/test_conventions.py`); #47 merged as `c331364`; #48 merged as `93d441e`. Also the slice-naming rule (plan slug in front, outside the plan). #48 merged as the skills and docs half; #49 adds the PR-template line (`.github/`), which goes in its own PR |
 | S4 | merged | [#54](https://github.com/keithfernandes12/young-illustrators-primer/pull/54) | merged 2026-11-25 as `027a89d`. the cross-slice question in the review checklist and `review-pr` (step 2 gathers open PRs and `main` since the branch point (`git rev-list --no-merges`, so it works for a stacked PR); step 3 asks it; follow-up mode re-asks it after a merge of `main`); a yes is a Fix |
 | S5 | merged | [#53](https://github.com/keithfernandes12/young-illustrators-primer/pull/53) | merged 2026-11-25 as `b18927b`. `scripts/scan_duplicates.py`, advisory in `verify` (`WARN  duplicates`, never fails): 18 findings on `main`, 6 new, 12 known (five `git rev-parse` sites, six `start_run` sites and the shared logger's tag set, known; four hand-written tag sets and two slice-name styles, new) |
 | S6 | merged | [#52](https://github.com/keithfernandes12/young-illustrators-primer/pull/52) | merged 2026-11-25 as `1ef3bfb`. `.claude/skills/seams` plus its first report, `docs/briefs/seams-2026-11-24.md`: 7 findings, 3 new (three slice-metric styles and two copies of the function, the tag set written five times, a record golden.py points to that is not there); the golden fakes' mismatch is known per stage, not coordinated; 13 questions with no owner. Stacked on S8 |
 | S7 | dropped | | closed 2026-11-24 by the KAN-38 owner: its acceptance already held on `main` (`test_serving_builds_a_complete_fake_book`), and the remaining seam, the golden runner's fakes, is KAN-132 |
 | S8 | merged | [#51](https://github.com/keithfernandes12/young-illustrators-primer/pull/51) | merged 2026-11-25 as `b1d7421`. `scripts/audit_open_questions.py`: lists open questions with neither a Jira key nor a slice; 13 of 47 on `main` (numbered lists counted, struck-through questions skipped). Built under KAN-38, the plan's key; a separate key was not created |
-| S9 | in review | [#59](https://github.com/keithfernandes12/young-illustrators-primer/pull/59) | `scan_duplicates.py` warns only on findings missing from `scripts/scan_duplicates.baseline.json` (6 accepted on `main`, all KAN-131) and on stale entries; `--all` for `seams`; `review-pr` reads a baseline diff as a finding |
-| S10 | in review | [#60](https://github.com/keithfernandes12/young-illustrators-primer/pull/60) | `engineering-loop` step 6, `loop-worker` step 5 and the process doc find the branch point as `review-pr` does. On #45, read at `f23fb7f`, the old form showed 8 commits and the new 127. The PR-template line is S10b, [#61](https://github.com/keithfernandes12/young-illustrators-primer/pull/61), a separate `.github/` PR that merges after this one |
+| S9 | merged | [#59](https://github.com/keithfernandes12/young-illustrators-primer/pull/59) | `scan_duplicates.py` warns only on findings missing from `scripts/scan_duplicates.baseline.json` (6 accepted on `main`, all KAN-131) and on stale entries; `--all` for `seams`; `review-pr` reads a baseline diff as a finding |
+| S10 | merged | [#60](https://github.com/keithfernandes12/young-illustrators-primer/pull/60) | `engineering-loop` step 6, `loop-worker` step 5 and the process doc find the branch point as `review-pr` does. On #45, read at `f23fb7f`, the old form showed 8 commits and the new 127. The PR-template line is S10b, [#61](https://github.com/keithfernandes12/young-illustrators-primer/pull/61), a separate `.github/` PR that merges after this one |
 | S11 | in review | [#64](https://github.com/keithfernandes12/young-illustrators-primer/pull/64) | five loaders in `tests/` now use `load_script`, each as a session fixture named after its module; only `tests/conftest.py` calls `spec_from_file_location`; 1,797 tests collected before and after. `scripts/check_pr.py` and `scripts/scan_duplicates.py` keep their own (not tests; S12 removes the second) |
-| S12 | not started | | convention allowlists in a shared module, beside S2's helper; waits on S2 |
+| S12 | not started | | convention allowlists in a shared module, beside S2's helper; unblocked once S2 merges |
 
 ## Decisions
 
@@ -568,6 +580,28 @@ constants (`SHARED_LOGGER`, `SHARED_GIT`) into one plain module that both import
   follow-ups, and put the status table right (S4, S5, S6 and S8 merged on 2026-11-25). S9 uses a
   committed baseline rather than a diff against `origin/main` (reasons in S9). S12 waits on S2,
   because both live in the module whose home the repository owner has not yet chosen.
+
+- **2026-12-01** — S2's helper lives in `src/primer/_git.py`, chosen by the KAN-38 owner in the
+  repository owner's absence. The plan gave that choice to the repository owner, who was asked on #50
+  on 2026-11-25 and had not replied. So this is the KAN-38 owner's call, made to unblock S2 and S12,
+  not the repository owner's sign-off; @keithfernandes12 can move it in review, and then only
+  `SHARED_GIT` in `tests/test_conventions.py` and the imports change.
+  - **Why `_git.py` over `primer/evaluation/`.** A closer look corrected one earlier argument:
+    areas already import `primer.evaluation.contract`, and both packages' `__init__` files are empty,
+    so `evaluation/` would not drag in the golden runner. The real difference is ownership. In
+    `evaluation/`, git reading would be reviewed with the golden runner, which KAN-132 is about to
+    rework. In `_git.py` it belongs to no area, which needs a CODEOWNERS line so it is not orphaned.
+  - **`git_state(package)` takes the caller's folder,** because the dirty check is scoped to the
+    folder git runs in. Moved unchanged, it would have reported the shared module's folder for
+    everyone.
+  - **The golden runner passes the repository root:** a gate result depends on every area and on
+    `configs/golden/`. Its recorded commit is unchanged, and it now records `git_dirty` too.
+  - **`$PRIMER_GIT_SHA` is a fallback, never an override.** An installed package (a container, a
+    Vertex AI job) has no `.git`, so every cloud run would record `unknown`. The image can set it at
+    build time. A local run is not affected by a stray variable, and `dirty` stays None (unknown) in a
+    container rather than claiming clean.
+  - **Stated limits, in the docstring:** changes outside the folder passed are not seen; untracked
+    files count as dirty; the commit is short.
 
 - **2026-12-01** — S9 counts each baseline fingerprint, rather than storing it once. Line numbers
   are left out of a fingerprint, so `story/grid.py`'s two hand-written tag sets (`:228`, `:341`)
@@ -654,7 +688,9 @@ constants (`SHARED_LOGGER`, `SHARED_GIT`) into one plain module that both import
   `primer/evaluation/`. *Recommended:* a leaf module with no model-area imports, chosen in S2. *Decides:*
   the repository owner. **The KAN-38 owner proposes `src/primer/_git.py` (2026-11-24):**
   `evaluation/` is the golden runner's area, so every model area would depend on the gate's package.
-  Asked on #50; awaiting the repository owner.
+  Asked on #50; awaiting the repository owner. **Answered 2026-12-01 by the KAN-38 owner,
+  provisionally: `src/primer/_git.py`** (Decisions, same date). The repository owner had not replied
+  on #50 in six days, and can still move it in S2's review.
 - **Should the other areas' logging move onto one shared helper, not only the drawing one?**
   `tracking.py` is drawing-specific (`STAGE = "drawing"`). *Recommended:* a separate slice after S1,
   led by whoever owns speech logging (KAN-128), generalising the helper rather than copying it.
