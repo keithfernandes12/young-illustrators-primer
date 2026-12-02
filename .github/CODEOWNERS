@@ -26,3 +26,6 @@
 /.mcp.json              @keithfernandes12 @rishiparekh @kushpatel02 @Adit-Vakil @rutvijsurti @DiyaKaswa11
 /docs/engineering/      @keithfernandes12 @rishiparekh @kushpatel02 @Adit-Vakil @rutvijsurti @DiyaKaswa11
 /scripts/check_docs.py  @keithfernandes12 @rishiparekh @kushpatel02 @Adit-Vakil @rutvijsurti @DiyaKaswa11
+# The shared git-state helper (cross-slice-coherence S2): every area records provenance through it, and
+# no area owns it, so a change to it is reviewed like the rest of the shared guardrails.
+/src/primer/_git.py     @keithfernandes12 @rishiparekh @kushpatel02 @Adit-Vakil @rutvijsurti @DiyaKaswa11
