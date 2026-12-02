@@ -332,6 +332,8 @@ def literal_owners(c: ModuleType, root: Path) -> dict[str, int]:
 
 
 # --------------------------------------------------------------------------------------- verdicts
+# Helpers take the module as `c` and its entries as `Any`: the module is loaded by path, so its
+# types cannot be imported for annotations.
 
 
 def start_run_problems(c: ModuleType, counts: dict[str, int], allowed: dict[str, Any]) -> list[str]:

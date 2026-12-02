@@ -305,7 +305,7 @@ def _conventions(root: Path) -> ModuleType | None:
     sys.modules["_conventions"] = module
     try:
         spec.loader.exec_module(module)
-    except Exception:  # noqa: BLE001 -- advisory: a broken test file must not stop the scan
+    except Exception:  # noqa: BLE001 -- advisory: a broken conventions module must not stop the scan
         return None
     return module
 

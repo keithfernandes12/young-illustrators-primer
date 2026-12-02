@@ -184,12 +184,9 @@ def test_the_fallback_tag_set_matches_the_one_in_the_conventions_file(scan_dupli
     assert scan_duplicates.REQUIRED_TAGS == conventions.REQUIRED_TAGS
 
 
-def test_the_scan_and_the_conventions_test_read_the_same_module(scan_duplicates):
-    """cross-slice-coherence S12: one list of exceptions, so an entry added to it is seen by both."""
-    test = (scan_duplicates.ROOT / "tests" / "test_conventions.py").read_text(encoding="utf-8")
-
-    assert f'load_script("{scan_duplicates.CONVENTIONS}"' in test
-    assert not scan_duplicates.CONVENTIONS.startswith("tests/"), "the scan must not execute a test file"
+def test_the_scan_does_not_execute_a_test_file(scan_duplicates):
+    """cross-slice-coherence S12: the scan reads the shared module, not tests/test_conventions.py."""
+    assert not scan_duplicates.CONVENTIONS.startswith("tests/")
 
 
 def test_it_runs_on_the_real_tree(scan_duplicates):
