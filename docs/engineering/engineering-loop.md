@@ -77,11 +77,12 @@ with `main` (step 6) and open a draft PR with the `create-pr` skill.
 Slices are built in parallel by agents that never read each other's branches, so one can copy what
 another just landed (`mvp-cloud-deploy S6f` wrote its own MLflow logging before
 `drawing/tracking.py` existed). Before opening the PR and again before marking it ready, fetch
-`main`, read what landed since the branch point and the open PRs. The branch point is where the
-oldest commit of the branch's own (`git rev-list --no-merges origin/main..HEAD | tail -1`) left
-`main`; `git merge-base HEAD origin/main` is not it once the branch has merged `main`, and shows
-only what landed since that merge. The commands are in the `engineering-loop` skill, step 6.
-For every new helper in the slice's area, either use it or say in the PR body why not. Run `tests/test_conventions.py`: it fails on the known kinds of drift. The PR
+`main`, read what landed since the branch point and the open PRs. The branch point is the commit
+on `main` that the branch's oldest own commit was made on. `git merge-base HEAD origin/main` is not
+it once the branch has merged `main`: it returns the commit that was merged, so it shows only what
+landed since that merge. The commands that find the branch point are in the `engineering-loop`
+skill, step 6. For every new helper in the slice's area, either use it or say in the PR body why
+not. Run `tests/test_conventions.py`: it fails on the known kinds of drift. The PR
 body says `Reconciled with main at <sha>: …`, where `<sha>` is the `origin/main` commit you read up
 to. On the second pass, read from the `<sha>` of the earlier line, because the merge base moves
 when you merge `main`.

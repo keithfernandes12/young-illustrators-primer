@@ -70,13 +70,21 @@ a fresh subagent that did not write the code. Check:
   <scratch>`, and run both with the repo venv interpreter (`.venv/Scripts/python.exe`; a bare
   `python -m pytest` lacks the dependencies): the scan with `--root <scratch>`, pytest on
   `<scratch>/tests/test_conventions.py` (it finds its own root). The scan reads the whole tree,
-  and "new" means not in any S1 allowlist, not new in this PR: report only what differs
-  between the two runs, comparing without the `:<line>` suffixes, which shift when a PR edits
-  a file. Exit 1 is a signal to read, not a failed check; 2 means it crashed or the root has
-  nothing to scan. In local mode `git archive HEAD` leaves out uncommitted work, so scan a copy
-  of the working tree instead, against the base at `git merge-base origin/main HEAD`. A yes is
-  a **Fix**: name the existing helper or the sibling PR, by `path:line` or number, and name
-  slices with their plan's slug.
+  and "new" means in neither an S1 allowlist nor the committed baseline
+  (`scripts/scan_duplicates.baseline.json`, S9), not new in this PR. Run the head's
+  `scripts/scan_duplicates.py` with `--all` and `--root` set to each export (a base older than S9
+  has no `--all`), and compare all three sets, `[baseline]` and `[known]` as well as the new
+  ones, which carry no tag, without the `:<line>` suffixes, which shift when a PR edits a file:
+  the default output hides what the head's own baseline accepts, so a PR that adds a duplicate
+  and its baseline entry prints the same as its base, and a base older than S9 has no baseline
+  at all. **A change to the baseline file in the diff accepts findings, so read it:** each added
+  entry, or a raised `count`, hides a duplicate from every later scan, and needs a Jira key and
+  a reason it is not fixed in this PR. A removed entry is the good direction. Exit 1 is a
+  signal to read, not a failed check; 2 means it crashed or the root has nothing to scan. In
+  local mode `git archive HEAD` leaves out uncommitted work, so scan a copy of the working tree
+  instead, against the base at `git merge-base origin/main HEAD`. A yes is a **Fix**: name the
+  existing helper or the sibling PR, by `path:line` or number, and name slices with their
+  plan's slug.
 - **Every checklist line**, especially data rules (raw/, licence, GCS in tests, split by book),
   privacy, and secrets.
 - **Docs** — is any document now untrue? Is the plan's status table updated?

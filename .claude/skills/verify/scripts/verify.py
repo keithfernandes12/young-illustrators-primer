@@ -12,7 +12,8 @@ Runs, in order, and stops at nothing (every check reports):
   5. terraform fmt -check and validate, only when infra/ contains *.tf files
   6. npm run lint / test / build in app/, only when app/package.json exists
   7. advisory: scripts/scan_duplicates.py (cross-slice-coherence S5). It prints `WARN  duplicates`
-     when it finds new duplicated helpers or conventions, and never changes VERIFY_RESULT.
+     when it finds duplicated helpers or conventions missing from its committed baseline, or a
+     baseline entry that is now stale (S9), and never changes VERIFY_RESULT.
 
 Prints one line per check and a final line that a /goal evaluator can read:
   VERIFY_RESULT: PASS

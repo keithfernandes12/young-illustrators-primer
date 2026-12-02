@@ -34,10 +34,10 @@ for the loop to read.
 5. **Reconcile** with `main` and update the record (`engineering-loop` step 6, up to opening the
    PR): fetch, read what landed since the branch point (the two commands in `engineering-loop`
    step 6, not `git merge-base HEAD origin/main`, which misses everything before the last merge of
-   `main`) and the open PRs, reuse anything that
-   landed in this slice's area, and run `tests/test_conventions.py`. If a merge of `main` is needed,
-   do it now, before the proof below, so the proof describes the tree you push. Then append dated
-   Decisions and Verified facts to the plan and fix any document the change made untrue.
+   `main`) and the open PRs, reuse anything that landed in this slice's area, and run
+   `tests/test_conventions.py`. If a merge of `main` is needed, do it now, before the proof below,
+   so the proof describes the tree you push. Then append dated Decisions and Verified facts to the
+   plan and fix any document the change made untrue.
 6. **Prove.** Full `python .claude/skills/verify/scripts/verify.py` must print `VERIFY_RESULT: PASS`.
    Model slices also need `golden-gate` for their group; slices touching child data, logs,
    prompts or storage need `privacy-guard`. At most 3 fix attempts on the same failure; then

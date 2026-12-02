@@ -64,8 +64,9 @@ that one file and merged; this plan is about the class of problem, not that file
 ## Slices
 
 > One slice = one PR. S0, S1, S3, S4, S5, S6 and S8 have merged (#46 to #54); S7 is dropped
-> (KAN-132). Next, in order (2026-11-25): S9, S10, then a second `seams` run, then S2 with S12
-> once the helper's home is decided. S11 can go in alongside any of them.
+> (KAN-132). S9 (#59) and S10 (#60, with S10b #61 after it) are in review. Next, in order
+> (2026-12-01): a second `seams` run, then S2 with S12 once the helper's home is decided. S11 can
+> go in alongside any of them.
 
 ### S0 · Move `sensitivity.py` onto `tracking.py`
 
@@ -244,8 +245,8 @@ name, and functions with the same normalised body, in more than one module, and 
 written out by hand (a tag set, a slice-metric separator, an experiment name; see the 2026-11-24
 Decision for why not any repeated literal). It warns and prints; it does not fail, so it cannot
 block a slice.
-A person turns a finding that stays open into an Open question in the owning plan; the scan keeps
-no state (a baseline is an Open question below).
+A person turns a finding that stays open into an Open question in the owning plan; until S9
+the scan kept no state, and S9 adds a committed baseline (below).
 
 - **Why separate** — heuristic, so it must not share a PR with the hard tests.
 - **Touches** — `scripts/scan_duplicates.py`, the `verify` skill's script list.
@@ -430,8 +431,8 @@ reviewers, finding the branch point with `git rev-list --no-merges origin/main..
 
 - **Why separate** — it is S3's follow-up, and it touches the loop skills every agent runs.
 - **Touches** — `.claude/skills/engineering-loop/SKILL.md`, `.claude/skills/loop-worker/SKILL.md`,
-  `.claude/skills/create-pr/SKILL.md`, `docs/engineering/engineering-loop.md`, and S3's text in this
-  plan. The same command is in `.github/pull_request_template.md`, which goes in its own one-line PR
+  `.claude/skills/create-pr/SKILL.md` (checked: it has no merge-base command, so unchanged),
+  `docs/engineering/engineering-loop.md`, and S3's text in this plan. The same command is in `.github/pull_request_template.md`, which goes in its own one-line PR
   (S10b), because `AGENTS.md` puts `.github/` changes there.
 - **Acceptance** — every author-side reconcile command finds the branch point the way S4 does, and
   says what to read when the branch has no commits of its own yet. `scripts/check_docs.py` passes.
@@ -492,8 +493,8 @@ constants (`SHARED_LOGGER`, `SHARED_GIT`) into one plain module that both import
 | S6 | merged | [#52](https://github.com/keithfernandes12/young-illustrators-primer/pull/52) | merged 2026-11-25 as `1ef3bfb`. `.claude/skills/seams` plus its first report, `docs/briefs/seams-2026-11-24.md`: 7 findings, 3 new (three slice-metric styles and two copies of the function, the tag set written five times, a record golden.py points to that is not there); the golden fakes' mismatch is known per stage, not coordinated; 13 questions with no owner. Stacked on S8 |
 | S7 | dropped | | closed 2026-11-24 by the KAN-38 owner: its acceptance already held on `main` (`test_serving_builds_a_complete_fake_book`), and the remaining seam, the golden runner's fakes, is KAN-132 |
 | S8 | merged | [#51](https://github.com/keithfernandes12/young-illustrators-primer/pull/51) | merged 2026-11-25 as `b1d7421`. `scripts/audit_open_questions.py`: lists open questions with neither a Jira key nor a slice; 13 of 47 on `main` (numbered lists counted, struck-through questions skipped). Built under KAN-38, the plan's key; a separate key was not created |
-| S9 | not started | | `scan_duplicates.py` warns only on findings missing from a committed baseline; stale baseline entries reported. Next to build |
-| S10 | in review | [#60](https://github.com/keithfernandes12/young-illustrators-primer/pull/60) | `engineering-loop` step 6, `loop-worker` step 5 and the process doc find the branch point as `review-pr` does. On #45 the old form showed 8 commits and the new 127. The PR-template line is S10b, [#61](https://github.com/keithfernandes12/young-illustrators-primer/pull/61), a separate `.github/` PR that merges after this one |
+| S9 | in review | [#59](https://github.com/keithfernandes12/young-illustrators-primer/pull/59) | `scan_duplicates.py` warns only on findings missing from `scripts/scan_duplicates.baseline.json` (6 accepted on `main`, all KAN-131) and on stale entries; `--all` for `seams`; `review-pr` reads a baseline diff as a finding |
+| S10 | in review | [#60](https://github.com/keithfernandes12/young-illustrators-primer/pull/60) | `engineering-loop` step 6, `loop-worker` step 5 and the process doc find the branch point as `review-pr` does. On #45, read at `f23fb7f`, the old form showed 8 commits and the new 127. The PR-template line is S10b, [#61](https://github.com/keithfernandes12/young-illustrators-primer/pull/61), a separate `.github/` PR that merges after this one |
 | S11 | not started | | remaining script loaders in `tests/` use `load_script` |
 | S12 | not started | | convention allowlists in a shared module, beside S2's helper; waits on S2 |
 
@@ -568,6 +569,15 @@ constants (`SHARED_LOGGER`, `SHARED_GIT`) into one plain module that both import
   committed baseline rather than a diff against `origin/main` (reasons in S9). S12 waits on S2,
   because both live in the module whose home the repository owner has not yet chosen.
 
+- **2026-12-01** — S9 counts each baseline fingerprint, rather than storing it once. Line numbers
+  are left out of a fingerprint, so `story/grid.py`'s two hand-written tag sets (`:228`, `:341`)
+  share one. A baseline that held the fingerprint once would hide a third copy in that file, so an
+  entry records how many are accepted, and one more is new. Every entry also names the Jira issue
+  that tracks it and the reason it stays, the rule S1's allowlists follow. A test refuses an
+  entry without one, so `--update-baseline` cannot quietly accept a finding nobody owns.
+  `review-pr` now reads a change to the baseline file as something to review: adding an entry or
+  raising a count hides a duplicate from every later scan.
+
 ## Verified facts
 
 - **2026-11-22** — On `origin/main`, `mlflow.start_run(` appears in `drawing/tracking.py`,
@@ -621,8 +631,16 @@ constants (`SHARED_LOGGER`, `SHARED_GIT`) into one plain module that both import
   - **The open-questions probe:** 37 questions, 13 without a key, 5 with neither a key nor a
     slice, counting `- ` bullets only. The script, which also reads numbered lists, finds 13 of 47.
 
+- **2026-12-01** — S9 on `main` at `f23fb7f`:
+  - **Before the baseline:** the scan reported 18 findings, 12 known (S1) and 6 new: four
+    hand-written tag sets (illustration, speech, and story twice) and two slice-name styles
+    (illustration's `:`, story's `_`). All six are KAN-131's.
+  - **After:** with those accepted, it reads `18 findings (0 new, 6 in baseline, 12 known); 0 stale
+    baseline entries` and exits 0, so `verify` prints `OK  duplicates`.
+  - **Mutation checks,** each caught by one test: keeping line numbers in the fingerprint,
+    ignoring the count, and not warning on a stale entry.
 - **2026-12-01** — S10's proof, on #45's branch (`feat/KAN-38-drawing-bias-report`), which has
-  merged `main` several times:
+  merged `main` several times, read at `f23fb7f` (at `9930f69` the counts are 13 and 132):
   - `git log $(git merge-base <branch> origin/main)..origin/main` shows **8** commits: only what
     landed since #45 last merged `main`.
   - The branch-point form (`O` = the oldest of #45's own commits, `8e7bdb0`, then
@@ -656,12 +674,17 @@ constants (`SHARED_LOGGER`, `SHARED_GIT`) into one plain module that both import
   committed baseline file, or a diff against `origin/main`, as a follow-up to S5; reading
   `tests/test_conventions.py`'s constants without executing it belongs with the shared module
   (S2). *Decides:* the KAN-38 owner. **Tracked 2026-11-25 by the KAN-38 owner:** S9 (the baseline), and S12 for the constants.
+  **Answered 2026-12-01, S9 ([#59](https://github.com/keithfernandes12/young-illustrators-primer/pull/59)):**
+  a committed baseline, so a branch is warned only about what it adds.
 - **Should S3's author-side commands use the branch point too?** `engineering-loop`,
   `loop-worker`, `docs/engineering/engineering-loop.md`, the PR template and S3's text above say
   `git log --stat <merge-base>..origin/main`, which is empty once the branch has merged `main`.
   S4 gives the form that works (`git rev-list --no-merges origin/main..<head> | tail -1`).
   *Recommended:* change them in a small follow-up to S3. *Decides:* the KAN-38 owner.
   **Tracked 2026-11-25 by the KAN-38 owner:** S10, with the PR-template line as S10b.
+  **Answered 2026-12-01, S10 ([#60](https://github.com/keithfernandes12/young-illustrators-primer/pull/60)):**
+  the skills and the process doc now use the branch-point form; the PR template is S10b,
+  [#61](https://github.com/keithfernandes12/young-illustrators-primer/pull/61).
 - **Should the other inline script loaders in `tests/` use `load_script`?** #51 adds the shared
   fixture in `tests/conftest.py`; `scripts/check_pr.py`, `tests/test_docs.py`,
   `tests/data/conftest.py` and three `tests/agent_hooks/` files still load scripts their own way.

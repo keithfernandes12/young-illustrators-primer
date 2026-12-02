@@ -82,8 +82,9 @@ landed while it was being built. Before opening the PR, and again before marking
   Not `git merge-base HEAD origin/main`: once the branch has merged `main`, that is the commit it
   merged, so the range shows only what landed since the last merge, and nothing right after one.
   This form also works for a stacked branch, whose first commit sits on a lower PR's branch. If `O`
-  is empty, the branch has no commits of its own yet: read `git log --stat HEAD..origin/main`. For every module or helper that landed in
-  the area of this slice, either use it or say in the PR body why not.
+  is empty, the branch has no commits of its own yet: read `git log --stat HEAD..origin/main`.
+  For every module or helper that landed in the area of this slice, either use it or say in the PR
+  body why not.
 - `gh pr list --state open --json number,title,headRefName,files`: for any open PR that adds a helper
   this slice also adds, or touches the same convention (logging, git state, tags, a shared config),
   either depend on it (list it under *Depends on* and wait for it) or say why they stay separate.
