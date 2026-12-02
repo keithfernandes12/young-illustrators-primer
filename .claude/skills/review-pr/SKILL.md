@@ -77,7 +77,11 @@ a fresh subagent that did not write the code. Check:
   ones, which carry no tag, without the `:<line>` suffixes, which shift when a PR edits a file:
   the default output hides what the head's own baseline accepts, so a PR that adds a duplicate
   and its baseline entry prints the same as its base, and a base older than S9 has no baseline
-  at all. **A change to the baseline file in the diff accepts findings, so read it:** each added
+  at all. A base older than S12 has no `src/primer/_conventions.py` (its allowlists were in its
+  test file, which the scan no longer executes), so the scan warns on stderr and prints every
+  S1-allowlisted site as new: on `main` before `837ad31`, 11 new and 0 known where the head says
+  0 new and 11 known. That is not a finding; for such a base compare the findings without their
+  tags. **A change to the baseline file in the diff accepts findings, so read it:** each added
   entry, or a raised `count`, hides a duplicate from every later scan, and needs a Jira key and
   a reason it is not fixed in this PR. A removed entry is the good direction. Exit 1 is a
   signal to read, not a failed check; 2 means it crashed or the root has nothing to scan. In

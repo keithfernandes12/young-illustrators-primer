@@ -164,6 +164,25 @@ def test_a_conventions_file_that_will_not_import_is_named_on_stderr(scan_duplica
     assert "allowlist is unavailable" in capsys.readouterr().err
 
 
+def test_a_tree_without_the_conventions_file_says_nothing_can_be_known(scan_duplicates, tmp_path, capsys):
+    # review-pr runs the head's scan on its base; a base older than S12 has no conventions file.
+    root = _tree(tmp_path, {"src/a.py": "x = 1\n"})
+
+    assert scan_duplicates.main(["--root", str(root)]) == 0
+
+    err = capsys.readouterr().err
+    assert scan_duplicates.CONVENTIONS in err.replace("\\", "/")
+    assert "is missing" in err and "count as new" in err
+
+
+def test_a_tree_with_the_conventions_file_gives_no_warning(scan_duplicates, tmp_path, capsys):
+    root = _tree(tmp_path, {"src/primer/_conventions.py": CONVENTIONS, "src/a.py": "x = 1\n"})
+
+    scan_duplicates.main(["--root", str(root)])
+
+    assert capsys.readouterr().err == ""
+
+
 def test_a_scan_that_crashes_says_so_and_exits_2(scan_duplicates, tmp_path, capsys):
     root = _tree(tmp_path, {"src/a.py": "def broken(:\n"})
 
