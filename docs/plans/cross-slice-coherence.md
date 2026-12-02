@@ -572,10 +572,10 @@ constants (`SHARED_LOGGER`, `SHARED_GIT`) into one plain module that both import
   are left out of a fingerprint, so `story/grid.py`'s two hand-written tag sets (`:228`, `:341`)
   share one. A baseline that held the fingerprint once would hide a third copy in that file, so an
   entry records how many are accepted, and one more is new. Every entry also names the Jira issue
-  that tracks it and the reason it stays, the rule S1's allowlists follow. A test refuses an entry without one, so
-  `--update-baseline` cannot quietly accept a finding nobody owns. `review-pr` now reads a change to
-  the baseline file as something to review: adding an entry or raising a count hides a duplicate
-  from every later scan.
+  that tracks it and the reason it stays, the rule S1's allowlists follow. A test refuses an
+  entry without one, so `--update-baseline` cannot quietly accept a finding nobody owns.
+  `review-pr` now reads a change to the baseline file as something to review: adding an entry or
+  raising a count hides a duplicate from every later scan.
 
 ## Verified facts
 

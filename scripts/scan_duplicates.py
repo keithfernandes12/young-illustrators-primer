@@ -418,11 +418,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.update_baseline:
         written = write_baseline(path, findings, baseline)
-        unnamed = sum(1 for entry in written.values() if not entry.tracked)
+        incomplete = sum(1 for entry in written.values() if not (entry.tracked and entry.reason))
         print(
             f"wrote {path.relative_to(args.root).as_posix()}: "
             f"{sum(e.count for e in written.values())} findings in {len(written)} entries, "
-            f"{unnamed} without a Jira key"
+            f"{incomplete} without a Jira key or a reason"
         )
         return 0
     new, accepted, stale = compare(findings, baseline)

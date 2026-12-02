@@ -23,7 +23,8 @@ Loops should state their goal in terms of that line, for example
   `scripts/scan_duplicates.py` found a duplicated helper or hand-written convention that neither
   an S1 allowlist nor `scripts/scan_duplicates.baseline.json` lists, or a baseline entry the code
   no longer produces (stale). Say which are yours in the PR body. Do not edit an allowlist or the
-  baseline to silence a finding: clear a stale entry with `--update-baseline`, and note that a
-  new entry needs a Jira key and a reason, so accepting one is the owner's call.
+  baseline to silence a finding. Run `--update-baseline` only when the output is stale lines and
+  nothing new, because it accepts every new finding too, with no Jira key or reason; those are
+  the owner's call.
 - `--quick` is for iteration only. The PR is not ready until the full run passes.
 - The script never touches GCS or the network beyond `git diff origin/main` (local refs).
