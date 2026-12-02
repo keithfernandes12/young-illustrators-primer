@@ -291,6 +291,18 @@ def _test_split_frame(rows: int) -> pd.DataFrame:
     )
 
 
+def test_package_is_the_folder_drawing_lives_in():
+    # The call-site tests assert that git_state gets `evaluate.PACKAGE`; this pins what that is, so
+    # `PACKAGE = Path(".")` (the working directory again) cannot pass them. Computed independently
+    # from the module files, not from PACKAGE itself.
+    from primer.drawing import sensitivity
+
+    folder = Path(evaluate.__file__).resolve().parent
+    assert evaluate.PACKAGE == folder and evaluate.PACKAGE.is_absolute()
+    assert Path(sensitivity.__file__).resolve().parent == evaluate.PACKAGE, "one folder, defined once"
+    assert folder.name == "drawing" and (folder / "evaluate.py").is_file()
+
+
 def test_the_cli_scores_the_test_split_end_to_end(monkeypatch, tmp_path):
     devices = _stub_world(monkeypatch, _test_split_frame(6), winner="The Eiffel Tower")
     asked: list[object] = []

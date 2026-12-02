@@ -131,10 +131,14 @@ their area's ticket.
 - **Touches** — the new helper module; `drawing/evaluate.py`, `drawing/sensitivity.py`,
   `evaluation/golden.py`; the S1 allowlist.
 - **Acceptance** — one definition of git state for those three modules; the regression test
-  `test_the_recorded_commit_is_the_packages_not_the_callers` still passes against the new location.
+  `test_the_recorded_commit_is_the_packages_not_the_callers` still passes, now in `tests/test_git.py`
+  against the new location.
 - **Testing** — the S1 git-state check fails if `golden.py`'s private copy comes back.
 - **Depends on** — S1. **Jira** — KAN-38 (decide whether the helper needs its own key).
 - **Prep (2026-11-24)** — ready to build once the Open question on its home is answered.
+  *Superseded where it differs from the 2026-12-01 Decision and the built code: the golden runner
+  passes the repository root, not its own folder, and the tests are the ones named in the proof
+  table below.*
   - **The helper takes the caller's package folder.** `_git_state` runs git with `cwd` set to its
     own folder and scopes the dirty check to it (`git status --porcelain -- .`). Moved unchanged
     into a shared module, it would report whether *that module's* folder is dirty, not the
@@ -145,8 +149,10 @@ their area's ticket.
     Switching it means recording `git_dirty` in the golden metrics file. That is additive:
     `check_gate.py` reads only the keys `thresholds.json` names and `fake_models`, and nothing
     reads `git_sha` or `git_dirty` today, so no reader needs updating. Its dirty flag is scoped to
-    the folder it is given: `golden.py` passes `Path(__file__).parent`, so it reports whether
-    `src/primer/evaluation` is dirty, where its copy today runs at the repository root.
+    the folder it is given. This prep proposed passing `Path(__file__).parent`, which would report
+    only whether `src/primer/evaluation` is dirty; as built, `golden.py` passes the repository root,
+    as its copy did, because a gate result depends on every area and on `configs/golden/`
+    (2026-12-01 Decision).
     *Recommended:* switch it in S2, add `git_dirty`, and tell the golden-gate owner (KAN-89).
   - **Patch points.** Tests patch `evaluate._git_state` and `sensitivity._git_state`
     (`tests/drawing/test_stability.py`, `tests/drawing/test_sensitivity.py`). Do not keep a thin
@@ -162,7 +168,8 @@ their area's ticket.
 
     | File | Covered by |
     |---|---|
-    | the new helper module | `tests/drawing/test_top5.py::test_the_recorded_commit_is_the_packages_not_the_callers` and `::test_git_dirty_follows_git_status` (which asserts the `cwd` is the module's folder), both moved to point at it and asserting the folder passed in; plus a test that two packages get their own dirty flag |
+    | the new helper module | `tests/test_git.py`: `test_the_recorded_commit_is_the_packages_not_the_callers` (moved from `tests/drawing/test_top5.py`), `test_dirty_follows_git_status`, and `test_git_runs_in_the_package_given_not_the_working_directory`, which checks that git runs in the folder passed and that the dirty check is scoped to `.` there. The built tests do not run two packages and compare their flags; the scoping is checked on the command, not end to end. |
+    | each caller passes its own folder | `tests/drawing/test_stability.py`, `test_top5.py` and `test_sensitivity.py` capture the argument and assert it is `evaluate.PACKAGE`; `test_package_is_the_folder_drawing_lives_in` pins `PACKAGE` to the folder of `evaluate.py` |
     | `drawing/evaluate.py`, `drawing/sensitivity.py` | their existing CLI tests, whose patches still apply |
     | `evaluation/golden.py` | `tests/evaluation/` plus a check that the metrics file carries `git_dirty` |
     | `tests/test_conventions.py` | `SHARED_GIT` points at the new home; the `golden.py` entry is deleted, so the stale check proves the copy is gone |
