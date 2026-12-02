@@ -127,8 +127,15 @@ a hidden manifest:
 Before posting, check the head has not moved (`gh pr view <n> --json headRefOid`). If a manifest
 for this same head already exists, do not post again.
 
-**Never approve.** Approving is the reviewer's own decision in the GitHub UI, and only once every
-finding has a valid disposition.
+**Never approve.** The merge decision is the person's, and only once every finding has a valid
+disposition. A clean review round (every finding dispositioned) is what the person merges on; a
+teammate's approval is not required (`AGENTS.md`).
+
+**Reviewing a stack.** Given a stack (up to 3 PRs, each based on the one below), review each PR
+against its own base (`origin/<baseRefName>...<head>`, step 2), then the top against `main`
+(`origin/main...<top head>`) for what only shows across the stack: a helper one PR adds and the
+next copies, a contract the upper PR assumes that the lower one changed. Post one review per PR;
+put stack-wide findings on the lowest PR they touch.
 
 ## 7. Follow-up mode
 

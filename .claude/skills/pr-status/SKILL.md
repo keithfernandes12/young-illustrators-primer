@@ -35,5 +35,7 @@ that could not be read is unknown, not passing.
 | PR | State | Next action | Why |
 |---|---|---|---|
 
-Then blockers, and the one skill to run next (`fix-feedback`, `review-pr`, `create-pr`, or "a
-teammate needs to claim review").
+Then blockers, and the one skill to run next (`fix-feedback`, `review-pr`, `create-pr`, or "needs
+an independent review round"). A PR whose latest review round has every finding dispositioned and
+CI green is ready for the person to merge; a teammate's approval is not required (`AGENTS.md`). A
+stacked PR is `blocked` only until its base PR merges, then it needs `gh pr edit <n> --base main`.

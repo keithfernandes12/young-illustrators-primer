@@ -21,7 +21,7 @@ description: Split work into smaller pull requests — extract the staged change
    docs. Docs-only and CI-only changes are quick to review — give them their own PR.
 3. **Choose a shape:**
    - *Parallel* — groups do not depend on each other; each branches from `main`. Prefer this.
-   - *Stacked* — B needs A. At most 2 deep (repo rule).
+   - *Stacked* — B needs A. At most 3 deep (repo rule).
    Size alone is not a reason to stack.
    Guide: 300–600 lines → 2 PRs, 600–1200 → 3, 1200–2000 → 4, more → reconsider the scope.
    Show the plan to the person before creating branches.
@@ -36,9 +36,10 @@ description: Split work into smaller pull requests — extract the staged change
 
 ## Stacks
 
-Fixes go on the top branch; never rewrite a branch below one that has been reviewed. When the lower
-PR merges, rebase the upper branch on `main` and ask the person to force-push it
-(`! git push --force-with-lease`).
+Once pushed, a stack is kept current by merging forward, never by rebasing (`AGENTS.md` -> Stacks):
+merge `main` into the bottom branch, then each branch into the one above it. A fix goes on the
+branch with the defect and is merged up the same way. When the bottom PR merges (with a merge
+commit), point the next PR at `main` with `gh pr edit <n> --base main`; no force-push is needed.
 
 ## Never
 
