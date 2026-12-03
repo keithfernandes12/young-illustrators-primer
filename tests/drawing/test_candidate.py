@@ -9,13 +9,22 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 
 import pandas as pd
 import pytest
+from drawing_fakes import safetensors_bytes, write_candidate
 
 from primer.drawing import bias_report, evaluate, tracking, train
-from primer.drawing.model import CANDIDATE_MANIFEST, DrawingConfig, SiglipEncoder, read_candidate
+from primer.drawing.model import (
+    CANDIDATE_MANIFEST,
+    DrawingConfig,
+    SiglipEncoder,
+    file_sha256,
+    prompts_sha256,
+    read_candidate,
+    safetensors_names,
+    verified_bytes,
+)
 
 
 @pytest.fixture
@@ -24,24 +33,7 @@ def config():
 
 
 def candidate(tmp_path, config, **overrides):
-    folder = tmp_path / "cand"
-    folder.mkdir(exist_ok=True)
-    (folder / "vision.safetensors").write_bytes(b"weights")
-    manifest = {
-        "weights": "vision.safetensors",
-        "module": "vision_model",
-        "encoder": config.encoder,
-        "encoder_revision": config.encoder_revision,
-        "prompt_template": config.prompt_template,
-        "prompts_sha256": hashlib.sha256("\n".join(config.prompts()).encode()).hexdigest(),
-        "data_version": "v1.1",
-        "steps": 300,
-        "git_sha": "abc1234",
-        "git_dirty": False,
-    }
-    manifest.update(overrides)
-    (folder / CANDIDATE_MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
-    return folder
+    return write_candidate(tmp_path / "cand", config, **overrides)
 
 
 # ------------------------------------------------------------------------------- the candidate
@@ -50,7 +42,7 @@ def candidate(tmp_path, config, **overrides):
 def test_a_matching_candidate_is_identified_by_its_weights_hash_and_manifest(tmp_path, config):
     identity = read_candidate(candidate(tmp_path, config), config)
 
-    assert identity["weights_sha256"] == hashlib.sha256(b"weights").hexdigest()
+    assert identity["weights_sha256"] == hashlib.sha256(safetensors_bytes()).hexdigest()
     assert (identity["steps"], identity["data_version"], identity["git_sha"]) == (300, "v1.1", "abc1234")
 
 
@@ -66,6 +58,91 @@ def test_a_matching_candidate_is_identified_by_its_weights_hash_and_manifest(tmp
 def test_a_candidate_trained_for_another_scoring_config_is_refused(tmp_path, config, override, named):
     with pytest.raises(ValueError, match=named):
         read_candidate(candidate(tmp_path, config, **override), config)
+
+
+def test_the_prompts_hash_is_one_definition_for_the_scoring_file_and_the_manifest(config):
+    from primer.drawing import sensitivity
+
+    prompts = config.prompts()
+
+    assert prompts_sha256(prompts) == hashlib.sha256("\n".join(prompts).encode()).hexdigest()
+    assert evaluate.scored_under(config, "cpu", "float32")["prompts_sha256"] == prompts_sha256(prompts)
+    assert sensitivity.prompts_sha256 is prompts_sha256, "sensitivity records it through the same function"
+    assert prompts_sha256(prompts[::-1]) != prompts_sha256(prompts), "order is part of the hash"
+
+
+def test_a_file_is_hashed_in_chunks_to_the_same_digest(tmp_path):
+    data = safetensors_bytes(padding=(1 << 20) * 2 + 7)  # more than two reads of the chunk size
+    path = tmp_path / "w.safetensors"
+    path.write_bytes(data)
+
+    assert file_sha256(path) == hashlib.sha256(data).hexdigest()
+
+
+def test_weights_that_changed_after_the_check_are_refused_at_load(tmp_path, config):
+    folder = candidate(tmp_path, config)
+    identity = read_candidate(folder, config)
+    weights = folder / identity["weights"]
+
+    assert verified_bytes(weights, identity["weights_sha256"]) == safetensors_bytes()
+    weights.write_bytes(safetensors_bytes(("weight", "bias")))  # replaced between check and load
+    with pytest.raises(ValueError, match="changed after it was checked"):
+        verified_bytes(weights, identity["weights_sha256"])
+
+
+def test_tensor_names_come_from_the_header_alone(tmp_path):
+    path = tmp_path / "w.safetensors"
+    path.write_bytes(safetensors_bytes(("b", "a")))
+
+    assert safetensors_names(path) == ["a", "b"]
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [b"", b"weights", b"\xff" * 8 + b"x", (5).to_bytes(8, "little") + b"[1,2]"],
+    ids=["empty", "not safetensors", "absurd header length", "header not an object"],
+)
+def test_a_file_that_is_not_safetensors_is_refused_with_the_arguments(tmp_path, config, contents):
+    folder = candidate(tmp_path, config, weights_bytes=contents)
+
+    with pytest.raises(ValueError, match="not a safetensors file"):
+        read_candidate(folder, config)
+
+
+def test_a_checkpoint_with_no_tensors_is_refused(tmp_path, config):
+    folder = candidate(tmp_path, config, weights_bytes=safetensors_bytes(()))
+
+    with pytest.raises(ValueError, match="holds no tensors"):
+        read_candidate(folder, config)
+
+
+@pytest.mark.parametrize("manifest", ["[]", "null", '"text"', "3"])
+def test_a_manifest_that_is_not_a_json_object_is_refused_not_an_attribute_error(tmp_path, config, manifest):
+    folder = candidate(tmp_path, config)
+    (folder / CANDIDATE_MANIFEST).write_text(manifest, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="not a JSON object"):
+        read_candidate(folder, config)
+
+
+@pytest.mark.parametrize(
+    "name", ["../outside.safetensors", "sub/vision.safetensors", "..", ".", "", None, 7], ids=repr
+)
+def test_a_weights_name_that_leaves_the_folder_is_refused(tmp_path, config, name):
+    folder = candidate(tmp_path, config, weights=name)
+    (tmp_path / "outside.safetensors").write_bytes(safetensors_bytes())
+
+    with pytest.raises(ValueError, match="not a file name in the folder"):
+        read_candidate(folder, config)
+
+
+def test_an_absolute_weights_path_is_refused(tmp_path, config):
+    outside = tmp_path / "elsewhere.safetensors"
+    outside.write_bytes(safetensors_bytes())
+    folder = candidate(tmp_path, config, weights=str(outside))
+
+    with pytest.raises(ValueError, match="not a file name in the folder"):
+        read_candidate(folder, config)
 
 
 def test_a_candidate_without_its_weights_or_manifest_is_refused(tmp_path, config):
@@ -203,9 +280,10 @@ def test_the_weights_load_whole_or_not_at_all(tmp_path, config):
         {k: v.contiguous() for k, v in source.vision_model.state_dict().items()},
         str(folder / "vision.safetensors"),
     )
+    identity = read_candidate(folder, config)
     target = Model()
 
-    load_candidate_weights(target, folder, torch.float32)
+    load_candidate_weights(target, folder, torch.float32, identity)
 
     assert all(
         torch.equal(target.vision_model.state_dict()[k], v)
@@ -213,4 +291,11 @@ def test_the_weights_load_whole_or_not_at_all(tmp_path, config):
     )
     safetensors.save_file({"weight": torch.zeros(2, 3)}, str(folder / "vision.safetensors"))
     with pytest.raises(ValueError, match="does not match the vision tower"):
-        load_candidate_weights(Model(), folder, torch.float32)
+        load_candidate_weights(Model(), folder, torch.float32, read_candidate(folder, config))
+    safetensors.save_file(
+        {k: v.contiguous() for k, v in source.vision_model.state_dict().items()},
+        str(folder / "vision.safetensors"),
+    )
+    stale = dict(identity, weights_sha256="0" * 64)  # the names match, but not the bytes that were checked
+    with pytest.raises(ValueError, match="changed after it was checked"):
+        load_candidate_weights(Model(), folder, torch.float32, stale)

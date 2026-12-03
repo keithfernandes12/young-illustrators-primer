@@ -483,6 +483,13 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         f"prompt `{prov['prompt_template']}`, commit `{prov['git_sha']}`. "
         f"Top-5 {overall['top5']:.4f}, top-1 {overall['top1']:.4f}."
     )
+    candidate = prov.get("candidate")
+    if candidate:
+        # A candidate's report must not read as the baseline's: say whose weights it is, up here.
+        summary += (
+            f" Candidate weights `{str(candidate.get('weights_sha256'))[:12]}`, "
+            f"{candidate.get('steps')} steps, trained on data `{candidate.get('data_version')}`."
+        )
     heading = (
         f"## Country ({country['judged']} of {country['slices']} judged, n ≥ {SMALL_SLICE}; "
         f"{country['judged_drawings']:,} drawings)"

@@ -19,10 +19,11 @@ import numpy as np
 import pandas as pd
 import pytest
 import yaml
+from drawing_fakes import safetensors_bytes
 from PIL import Image
 
 from primer.drawing import data, tracking, train
-from primer.drawing.model import DrawingConfig, flattened
+from primer.drawing.model import DrawingConfig, flattened, read_candidate
 from primer.drawing.preprocess import prepare_drawing
 from primer.drawing.render import render_strokes, render_strokes_png
 from primer.drawing.train import (
@@ -432,7 +433,7 @@ class FakeTrainer:
         return 123
 
     def save(self, out):
-        (out / train.WEIGHTS).write_bytes(b"weights")
+        (out / train.WEIGHTS).write_bytes(safetensors_bytes())
         return True
 
 
@@ -468,6 +469,19 @@ def test_main_trains_to_the_cap_writes_its_record_and_logs_it(monkeypatch, tmp_p
     assert logged_record["dtype"] == "bfloat16"
 
 
+def test_what_main_writes_is_what_the_scorer_reads(monkeypatch, tmp_path):
+    # The two halves of the checkpoint contract, run against each other: `main` writes the folder
+    # and `read_candidate` (S6d-2a) must accept it and identify it by what `main` recorded.
+    _, out, _ = _main_with(monkeypatch, tmp_path, FakeTrainer)
+
+    identity = read_candidate(out, DrawingConfig.from_yaml())
+
+    assert identity["weights"] == train.WEIGHTS
+    assert identity["weights_sha256"] == hashlib.sha256((out / train.WEIGHTS).read_bytes()).hexdigest()
+    assert (identity["steps"], identity["data_version"]) == (12, "v1.1")
+    assert (identity["git_sha"], identity["git_dirty"]) == ("abc1234", False)
+
+
 def test_a_run_that_goes_non_finite_writes_nothing_and_logs_nothing(monkeypatch, tmp_path, capsys):
     class DivergingTrainer(FakeTrainer):
         def step(self, images, labels, learning_rate):
@@ -482,7 +496,8 @@ def test_a_run_that_goes_non_finite_writes_nothing_and_logs_nothing(monkeypatch,
 
 
 def _main_with(monkeypatch, tmp_path, trainer, **overrides):
-    items = [(np.zeros((224, 224, 3), np.uint8), i % 3) for i in range(20)]
+    # Each drawing's pixels are its index, so a trainer can say which drawings a batch held.
+    items = [(np.full((224, 224, 3), i, np.uint8), i % 3) for i in range(20)]
 
     class Split:
         # Half the drawings from one country: the cap, when a test sets it, has something to do.
@@ -526,6 +541,59 @@ def _main_with(monkeypatch, tmp_path, trainer, **overrides):
         ]
     )
     return code, out, logged
+
+
+def _recording_trainer(batches):
+    class Recording(FakeTrainer):
+        def step(self, images, labels, learning_rate):
+            batches.append([int(image[0, 0, 0]) for image in images])  # the drawings' indexes
+            return super().step(images, labels, learning_rate)
+
+    return Recording
+
+
+US_DRAWINGS = range(10)  # `_main_with`'s split: the first ten of twenty drawings are from the US
+
+
+def test_main_samples_the_training_drawings_by_the_country_cap(monkeypatch, tmp_path):
+    batches: list[list[int]] = []
+
+    code, out, _ = _main_with(
+        monkeypatch, tmp_path, _recording_trainer(batches), max_steps=200, max_country_share=0.3
+    )
+
+    drawn = [j for batch in batches for j in batch]
+    us_share = sum(j in US_DRAWINGS for j in drawn) / len(drawn)
+    assert code == 0 and len(drawn) == 800
+    # Uniform would give the US 0.5 of 800 draws; the cap gives it 0.3 (standard error 0.016).
+    assert 0.2 < us_share < 0.4
+    shares = json.loads((out / train.RECORD).read_text(encoding="utf-8"))["country_shares"]
+    assert shares["US"] == pytest.approx(0.3) and sum(shares.values()) == pytest.approx(1.0)
+
+
+def test_main_without_a_cap_draws_exactly_as_s6d1_did(monkeypatch, tmp_path):
+    batches: list[list[int]] = []
+
+    _, out, _ = _main_with(monkeypatch, tmp_path, _recording_trainer(batches), max_steps=20)
+
+    rng = np.random.default_rng(settings()["seed"])
+    assert batches == [[int(j) for j in rng.integers(0, 20, size=4)] for _ in range(20)]
+    shares = json.loads((out / train.RECORD).read_text(encoding="utf-8"))["country_shares"]
+    assert shares["US"] == pytest.approx(0.5), "the shares are recorded even when nothing is capped"
+
+
+def test_a_cap_below_one_over_the_countries_is_a_usage_error_before_the_trainer_exists(
+    monkeypatch, tmp_path, capsys
+):
+    class NoTrainer:
+        def __init__(self, *args, **kwargs):
+            raise AssertionError("the trainer, and so the GPU, must not be touched")
+
+    with pytest.raises(SystemExit):  # six countries cannot each hold under 1/6
+        _main_with(monkeypatch, tmp_path, NoTrainer, max_country_share=0.1)
+
+    assert "can't cap 6 groups" in capsys.readouterr().err
+    assert not (tmp_path / "run").exists()
 
 
 def test_the_wall_clock_stops_main_cleanly_and_saves(monkeypatch, tmp_path):
