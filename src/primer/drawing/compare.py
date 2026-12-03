@@ -171,6 +171,10 @@ def bar_chart(
     values = [v for name in names for v in series[name]]
     extra = [reference[1]] if reference else []
     top, bottom = max([0.0, *values, *extra]), min([0.0, *values, *extra])
+    # Headroom above the highest bar and below the lowest, so their value labels stay inside the
+    # plot rather than on the title or the axis labels.
+    margin = 0.08 * ((top - bottom) or 1.0)
+    top, bottom = top + (margin if top > 0 else 0.0), bottom - (margin if bottom < 0 else 0.0)
     span = (top - bottom) or 1.0
     left, right, head, foot = 48, 16, 36, 56
     plot_w, plot_h = width - left - right, height - head - foot
