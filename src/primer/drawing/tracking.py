@@ -111,8 +111,9 @@ def run_params(result: Mapping[str, Any]) -> dict[str, str]:
             params[key] = str(result[key])
     if "license" in result:
         params["license"] = ",".join(result["license"])
-    for group in ("scoring", "preprocessing"):
-        for key, value in result.get(group, {}).items():
+    # `candidate` (S6d-2a): whose weights were scored, so a candidate run is never read as the baseline.
+    for group in ("scoring", "preprocessing", "candidate"):
+        for key, value in (result.get(group) or {}).items():
             text = json.dumps(value, sort_keys=True) if isinstance(value, dict | list) else str(value)
             params[f"{group}.{metric_part(key)}"] = text
     return params

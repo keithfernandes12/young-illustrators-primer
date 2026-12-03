@@ -6,6 +6,11 @@
 ``check_gate.py --metrics drawing_metrics.json --only drawing``. Every drawing of S6b2's split is
 rendered by ``render_strokes`` and scored through the encoder as an upload would be.
 
+``--candidate <dir>`` (S6d-2a, on both paths) scores an S6d-1 checkpoint folder instead of the base
+tower. The folder is checked against the scoring config before the bucket is read, and its
+identity -- the weights' sha256, steps, data version and commit -- is written into the output as
+``candidate``, beside the contract's keys; without the flag nothing about the output changes.
+
 Writes the shape in ``primer.evaluation.contract``: ``overall`` carries this stage's gated keys,
 ``baseline`` is what the model must beat and is never omitted -- chance, 5 of 345 -- and ``slices``
 carries the per-country breakdown. The gated key is repeated at the top level so the release gate
@@ -48,6 +53,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from primer._git import git_state
+from primer.drawing.model import prompts_sha256
 from primer.drawing.preprocess import PrepareConfig, default_prepare_config
 from primer.evaluation import contract
 
@@ -217,7 +223,7 @@ def scored_under(config: Any, device: str, dtype: str) -> dict[str, Any]:
         "dtype": dtype,
         "scoring": scoring,
         "prompt_count": len(prompts),
-        "prompts_sha256": hashlib.sha256("\n".join(prompts).encode()).hexdigest(),
+        "prompts_sha256": prompts_sha256(prompts),
     }
 
 
@@ -289,6 +295,41 @@ def log_to_mlflow(
     return run_id
 
 
+def add_candidate_argument(parser: argparse.ArgumentParser) -> None:
+    """``--candidate``, the same on every drawing evaluation that scores through the tower (S6d-2a)."""
+    parser.add_argument(
+        "--candidate",
+        type=Path,
+        default=None,
+        help="an S6d-1 checkpoint folder (manifest.json + vision weights) to score instead of the "
+        "base tower; its identity is recorded in the output. Default: the base checkpoint",
+    )
+
+
+def check_candidate(parser: argparse.ArgumentParser, folder: Path | None, config: Any) -> None:
+    """A parser error now, before the bucket or the GPU is touched, if ``folder`` is not a candidate
+    for ``config``.
+
+    Only a check: it hashes the weights (a second or so for 1.4 GB) and the encoder hashes them
+    again when it is built, so the identity the result records is the encoder's, taken after
+    scoring. The third hash is at load, where it is compared with that one.
+    """
+    if folder is None:
+        return
+    from primer.drawing.model import read_candidate
+
+    try:
+        read_candidate(folder, config)
+    except ValueError as error:
+        parser.error(str(error))
+
+
+def candidate_kwargs(folder: Path | None) -> dict[str, Any]:
+    """``{"candidate": folder}``, or nothing at all: without ``--candidate`` the encoder is built
+    exactly as it was before S6d-2a."""
+    return {} if folder is None else {"candidate": folder}
+
+
 def stability_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="evaluate stability")
     parser.add_argument("--version", required=True)
@@ -300,6 +341,7 @@ def stability_parser() -> argparse.ArgumentParser:
         help="default: cuda if available, else cpu. Pass cpu to reproduce the recorded CPU baseline "
         "(fp32) on a machine with a GPU, whose bf16 moves the thin margins",
     )
+    add_candidate_argument(parser)
     add_mlflow_arguments(parser)
     return parser
 
@@ -316,6 +358,8 @@ def _stability(argv: list[str]) -> int:
     out = Path(args.out)
     if not out.resolve().parent.is_dir():
         parser.error(f"--out's folder does not exist: {out.parent}; the run takes minutes, so say so now")
+    config = DrawingConfig.from_yaml()
+    check_candidate(parser, args.candidate, config)
 
     store = Store()
     frame = catalog.read_dataset("character_drawings", store, ["amateur_drawings"], version=args.version)
@@ -336,11 +380,11 @@ def _stability(argv: list[str]) -> int:
                 raise ValueError(f"{row.Index}: the image bytes do not match the recorded image_sha256")
             yield data, (row.bbox_x, row.bbox_y, row.bbox_width, row.bbox_height)
 
-    config = DrawingConfig.from_yaml()
     # Read before the run, as S6c does: an edit meanwhile should not be recorded as the code.
     git_sha, git_dirty = git_state(PACKAGE)
+    # Built before the timer: a candidate's weights are hashed here, which is not scoring time.
+    encoder = SiglipEncoder(config, device=args.device, **candidate_kwargs(args.candidate))
     start = time.perf_counter()
-    encoder = SiglipEncoder(config, device=args.device)
     summary = measure_stability(drawings(), encoder, config.prompts())
     labels = config.labels()
     for stats in summary["variants"].values():
@@ -361,6 +405,9 @@ def _stability(argv: list[str]) -> int:
             **describe_run(config, str(encoder.device), encoder.dtype_name or "unknown"),
         }
     )
+    if args.candidate is not None:
+        # The encoder's, taken after scoring: its weights were hashed again as they loaded.
+        summary["candidate"] = encoder.candidate_identity
     out.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2))
     if args.mlflow:
@@ -583,6 +630,7 @@ def accuracy_parser() -> argparse.ArgumentParser:
         help="also write one row per scored drawing (record id, label, country, rank, hit) as "
         "gzipped CSV, for `python -m primer.drawing.bias_report` (S6g). Must end in .gz. Written after --out",
     )
+    add_candidate_argument(parser)
     add_mlflow_arguments(parser)
     return parser
 
@@ -673,6 +721,7 @@ def _evaluate_accuracy(argv: list[str]) -> int:
             "prompt; a template without {label} makes every score identical"
         )
     index = label_index(labels)
+    check_candidate(parser, args.candidate, config)
 
     store = Store()
     frame = catalog.read_dataset("drawings", store=store, sources=["quickdraw"], version=args.version)
@@ -707,8 +756,9 @@ def _evaluate_accuracy(argv: list[str]) -> int:
 
     # Read before the run: it takes minutes, and an edit meanwhile should not be recorded as the code.
     git_sha, git_dirty = git_state(PACKAGE)
+    # Built before the timer: a candidate's weights are hashed here, which is not scoring time.
+    encoder = SiglipEncoder(config, device=args.device, **candidate_kwargs(args.candidate))
     start = time.perf_counter()
-    encoder = SiglipEncoder(config, device=args.device)
     ranks = true_label_ranks(drawings(), encoder, prompts, progress)
     hits = hits_from_ranks(ranks)
     groups = {key: list(slice_values(part, key)) for key in SLICE_KEYS}
@@ -734,6 +784,10 @@ def _evaluate_accuracy(argv: list[str]) -> int:
         **scored_under(config, str(encoder.device), encoder.dtype_name or "unknown"),
         preprocessing=asdict(encoder.prepare or default_prepare_config()),
     )
+    if args.candidate is not None:
+        # Beside, not inside, the contract's keys: the gate reads `overall`; this says whose it is.
+        # The encoder's identity, taken after scoring: its weights were hashed again as they loaded.
+        result["candidate"] = encoder.candidate_identity
     write_atomic(args.out, json.dumps(result, indent=2) + "\n")
     if args.per_drawing is not None:
         import pandas as pd

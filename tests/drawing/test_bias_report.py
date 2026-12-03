@@ -877,6 +877,36 @@ def test_a_report_that_does_not_say_what_it_scored_is_refused_not_tagged_none(wo
         bias_result(written)
 
 
+CANDIDATE = {
+    "weights": "vision.safetensors",
+    "weights_sha256": "ab12cd34ef56" + "0" * 52,
+    "steps": 300,
+    "data_version": "v1.1",
+    "git_sha": "abc1234",
+    "git_dirty": False,
+}
+
+
+def test_a_candidates_identity_is_in_the_provenance_and_the_markdown_summary(world):
+    rows, metrics = world
+
+    report = build_report(rows, metrics | {"candidate": CANDIDATE})
+
+    assert report["provenance"]["candidate"] == CANDIDATE
+    assert bias_report.report_to_json(report)["provenance"]["candidate"] == CANDIDATE
+    summary = bias_report.render_markdown(report).splitlines()[2]
+    assert "`ab12cd34ef56`" in summary and "300 steps" in summary and "data `v1.1`" in summary
+
+
+def test_the_base_towers_report_names_no_candidate(world):
+    rows, metrics = world
+
+    report = build_report(rows, metrics)
+
+    assert report["provenance"]["candidate"] is None
+    assert "Candidate weights" not in bias_report.render_markdown(report)
+
+
 def test_the_licence_and_attribution_travel_with_the_report_into_the_run(world):
     # The rows are a derivative of CC-BY Quick, Draw! records; the sensitivity file records the
     # licence and `run_params` logs it, so the bias run must too.

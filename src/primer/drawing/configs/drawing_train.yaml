@@ -30,3 +30,7 @@ val_size: 512
 val_seed: 0
 # Loss is kept every this many steps, in `train.json` and as an MLflow series.
 log_every: 10
+# The most of the drawings trained on that any one country may supply (S6g's mitigation in
+# `CARD.md` Slices; S6d-2a). null trains on `train` uniformly, as S6d-1 did. The value for the
+# candidate run is the KAN-38 owner's call (S6d-2b): the US is about 45% of `train`.
+max_country_share: null

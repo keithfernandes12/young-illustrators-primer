@@ -101,8 +101,17 @@ class TrainConfig:
     val_size: int
     val_seed: int
     log_every: int
+    #: The most of the drawings trained on that any one country may supply (S6g's mitigation,
+    #: `CARD.md` Slices; S6d-2a). None trains on `train` uniformly, as S6d-1 did. Optional in the
+    #: yaml, so a config written before it still loads and means "off".
+    max_country_share: float | None = None
 
     def __post_init__(self) -> None:
+        share = self.max_country_share
+        if share is not None and (
+            isinstance(share, bool) or not isinstance(share, int | float) or not 0 < share <= 1
+        ):
+            raise ValueError(f"max_country_share must be null or above 0 and at most 1, not {share!r}")
         for field in ("max_steps", "batch_size", "val_size", "log_every"):
             value = getattr(self, field)
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
@@ -134,10 +143,31 @@ class TrainConfig:
                 f"{path} has no {' or '.join(missing_caps)}: an agent may train only inside both caps "
                 "(docs/adrs/bounded-local-training-for-agents.md, clause 2)"
             )
-        missing = [f.name for f in fields(cls) if f.name not in raw]
+        optional = {"max_country_share"}
+        missing = [f.name for f in fields(cls) if f.name not in raw and f.name not in optional]
         if missing:
             raise ValueError(f"{path} lacks {missing}")
-        return cls(**{f.name: raw[f.name] for f in fields(cls)})
+        return cls(**{f.name: raw[f.name] for f in fields(cls) if f.name in raw})
+
+
+def country_sampling(frame: Any, max_share: float | None) -> tuple[Any, dict[str, float]]:
+    """Each training drawing's probability of being drawn, and the countries' effective shares.
+
+    ``max_share`` None gives ``(None, shares)``: sample uniformly, exactly as S6d-1 did, so its runs
+    reproduce. Otherwise the weights are `primer.data.bias.capped_weights` over ``country_code``
+    (read through `slices.slice_values`, a missing code as ``unknown``), so no country supplies more
+    than ``max_share`` of the drawings in expectation. The shares returned are the ten largest,
+    after the cap, for `train.json`.
+    """
+    from primer.data.bias import capped_weights, effective_shares
+    from primer.drawing.slices import slice_values
+
+    countries = slice_values(frame, "country_code").reset_index(drop=True)
+    if max_share is None:
+        return None, effective_shares(countries).to_dict()
+    weights = capped_weights(countries, max_share)
+    probabilities = (weights / weights.sum()).to_numpy()
+    return probabilities, effective_shares(countries, weights).to_dict()
 
 
 def learning_rate_at(step: int, config: TrainConfig) -> float:
@@ -466,6 +496,13 @@ def main(argv: list[str] | None = None) -> int:
     store = Store()
     splits = read_datasets(args.data_version, {"train": train.seed, "val": train.val_seed}, store=store)
     train_split, val_split = splits["train"], splits["val"]
+    # How many countries the split has is known only once its frame is read, so this is the earliest
+    # a cap below 1/(number of countries) can be refused: before the trainer is built and the GPU is
+    # touched, as a usage error rather than a traceback.
+    try:
+        probabilities, country_shares = country_sampling(train_split.frame, train.max_country_share)
+    except ValueError as error:
+        cli.error(str(error))
     if train.val_size > len(val_split):
         cli.error(f"val_size {train.val_size} is more than the val split holds ({len(val_split)})")
     val_rng = np.random.default_rng(train.val_seed)
@@ -478,10 +515,16 @@ def main(argv: list[str] | None = None) -> int:
     val_top5_start = trainer.top5(val_images, val_labels)
     rng = np.random.default_rng(train.seed)
 
+    def draw() -> Any:
+        # Uniform when the cap is off: the same call S6d-1 made, so its runs reproduce.
+        if probabilities is None:
+            return rng.integers(0, len(train_split), size=train.batch_size)
+        return rng.choice(len(train_split), size=train.batch_size, p=probabilities)
+
     def step(i: int) -> float:
         # One epoch is far beyond any capped run, so drawings are sampled with replacement and the
         # augmentation seed stays the epoch-0 one.
-        batch = [train_split[int(j)] for j in rng.integers(0, len(train_split), size=train.batch_size)]
+        batch = [train_split[int(j)] for j in draw()]
         return trainer.step(
             [image for image, _ in batch], [label for _, label in batch], learning_rate_at(i, train)
         )
@@ -529,6 +572,8 @@ def main(argv: list[str] | None = None) -> int:
         git=git,
         data_uri=store.uri,
     )
+    # Who the drawings trained on came from, after any cap: the ten largest countries' shares.
+    record["country_shares"] = country_shares
     _write_json(
         args.out / MANIFEST,
         {
