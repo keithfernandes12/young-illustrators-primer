@@ -687,7 +687,7 @@ def test_the_mitigation_names_the_largest_country_from_the_numbers(world):
 
 LEGAL_NAME = re.compile(r"^[A-Za-z0-9_\-. /]+$")
 GROUP_FIGURES = 6  # drawings, hits, top5, top1, top5_low, top5_high
-TEST_FIGURES = 13  # a judged country's test, less the `drawings` its group already logs
+TEST_FIGURES = 14  # a judged country's test, less the `drawings` its group already logs
 
 
 def _written(world_rows, report_git=("feed123", False)):
@@ -813,7 +813,7 @@ def test_the_report_module_loads_neither_mlflow_nor_torch():
 
 
 def test_an_unloggable_report_is_refused_before_anything_is_written(tmp_path, monkeypatch):
-    monkeypatch.setattr(bias_report, "log_to_mlflow", lambda *args: pytest.fail("logged"))
+    monkeypatch.setattr(bias_report, "log_to_mlflow", lambda *args, **kwargs: pytest.fail("logged"))
     monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
     args = _cli_inputs(tmp_path)
     metrics = json.loads((tmp_path / "m.json").read_text(encoding="utf-8"))
@@ -921,7 +921,9 @@ def test_the_cli_logs_the_file_it_wrote_through_the_shared_helper(tmp_path, monk
     from primer.drawing import evaluate
 
     logged, asked = [], []
-    monkeypatch.setattr(bias_report, "log_to_mlflow", lambda *args: logged.append(args) or "run-1")
+    monkeypatch.setattr(
+        bias_report, "log_to_mlflow", lambda *args, **kwargs: logged.append((args, kwargs)) or "run-1"
+    )
     monkeypatch.setattr(bias_report, "git_state", lambda package: asked.append(package) or ("feed123", False))
     monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
     args = _cli_inputs(tmp_path)
@@ -930,15 +932,92 @@ def test_the_cli_logs_the_file_it_wrote_through_the_shared_helper(tmp_path, monk
 
     assert asked == [evaluate.PACKAGE], "the dirty check covers the drawing package, as S2's other callers do"
     assert bias_report.PACKAGE is evaluate.PACKAGE, "one definition of the folder"
-    ((kind, result, out, owner, run_name),) = logged
+    (((kind, result, out, owner, run_name), extra),) = logged
     written = json.loads(out.read_text(encoding="utf-8"))
     assert (kind, owner, run_name) == ("bias", "m1", "s6g-bias")
     assert out == tmp_path / "bias.json" and written["report_git_sha"] == "feed123"
     assert result["data_version"] == "v1.1" and result["country"] == written["country"]
+    assert extra == {"extra_artifacts": (tmp_path / "rows.csv.gz",)}, "the rows ride along as an artifact"
+
+
+def test_the_report_records_the_hash_of_the_rows_it_came_from(tmp_path):
+    import hashlib
+
+    args = _cli_inputs(tmp_path)
+    rows_bytes = (tmp_path / "rows.csv.gz").read_bytes()
+    assert bias_report.main(args) == 0
+
+    written = json.loads((tmp_path / "bias.json").read_text(encoding="utf-8"))
+    assert written["rows_sha256"] == hashlib.sha256(rows_bytes).hexdigest()
+    from primer.drawing.tracking import bias_params
+
+    assert bias_params(written)["rows_sha256"] == written["rows_sha256"]
+    assert "rows_sha256" not in bias_params(bias_report.report_to_json(build_report(*_world_rows())))
+
+
+def _world_rows():
+    rows = make_rows([("X", 0, "easy", 120, 60), ("Y", 0, "easy", 150, 75)])
+    return rows, metrics_for(rows)
+
+
+def test_log_run_logs_the_extra_artifacts_beside_the_metrics_file(world, monkeypatch, tmp_path):
+    from primer.drawing import tracking
+
+    written = _written(world)
+    logged = []
+
+    class Run:
+        info = SimpleNamespace(run_id="run-1")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    fake = SimpleNamespace(
+        set_experiment=lambda name: None,
+        start_run=lambda run_name, tags: Run(),
+        log_params=lambda params: None,
+        log_metrics=lambda metrics: None,
+        log_artifact=lambda path, artifact_path=None: logged.append((Path(path).name, artifact_path)),
+    )
+    monkeypatch.setitem(sys.modules, "mlflow", fake)
+    out, extra = tmp_path / "bias.json", tmp_path / "rows.csv.gz"
+    out.write_text("{}", encoding="utf-8")
+    extra.write_bytes(b"rows")
+
+    tracking.log_run(
+        kind="bias",
+        result=tracking.bias_result(written),
+        metrics_path=out,
+        owner="m1",
+        run_name="s6g-bias",
+        extra_artifacts=(extra,),
+    )
+
+    assert ("bias.json", "eval") in logged and ("rows.csv.gz", "eval") in logged
+    assert ("CARD.md", None) in logged
+
+    # A missing artifact is refused before any run starts, like a malformed file.
+    started = []
+    fake.start_run = lambda run_name, tags: started.append(run_name) or Run()
+    with pytest.raises(ValueError, match="does not exist"):
+        tracking.log_run(
+            kind="bias",
+            result=tracking.bias_result(written),
+            metrics_path=out,
+            owner="m1",
+            run_name="s6g-bias",
+            extra_artifacts=(tmp_path / "gone.csv.gz",),
+        )
+    assert started == []
 
 
 def test_without_mlflow_nothing_is_logged(tmp_path, monkeypatch):
-    monkeypatch.setattr(bias_report, "log_to_mlflow", lambda *args: pytest.fail("logged without --mlflow"))
+    monkeypatch.setattr(
+        bias_report, "log_to_mlflow", lambda *args, **kwargs: pytest.fail("logged without --mlflow")
+    )
 
     assert bias_report.main(_cli_inputs(tmp_path)) == 0
 

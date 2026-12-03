@@ -250,8 +250,18 @@ def check_mlflow_arguments(parser: argparse.ArgumentParser, args: argparse.Names
         )
 
 
-def log_to_mlflow(kind: str, result: dict[str, Any], out: Path, owner: str, run_name: str) -> str:
-    """Log ``out`` and print the run id. Imported lazily: the package is only needed here."""
+def log_to_mlflow(
+    kind: str,
+    result: dict[str, Any],
+    out: Path,
+    owner: str,
+    run_name: str,
+    extra_artifacts: Sequence[Path] = (),
+) -> str:
+    """Log ``out`` (and any ``extra_artifacts``, beside it under ``eval/``) and print the run id.
+
+    Imported lazily: the package is only needed here.
+    """
     from primer.drawing.tracking import log_run
 
     # The 3.x client prints an emoji when a run ends. On a cp1252 Windows console that raises
@@ -264,7 +274,14 @@ def log_to_mlflow(kind: str, result: dict[str, Any], out: Path, owner: str, run_
     if reconfigure is not None and previous is not None:
         reconfigure(errors="replace")
     try:
-        run_id = log_run(kind=kind, result=result, metrics_path=out, owner=owner, run_name=run_name)
+        run_id = log_run(
+            kind=kind,
+            result=result,
+            metrics_path=out,
+            owner=owner,
+            run_name=run_name,
+            extra_artifacts=extra_artifacts,
+        )
     finally:
         if reconfigure is not None and previous is not None:
             reconfigure(errors=previous)

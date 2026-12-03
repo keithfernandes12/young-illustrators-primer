@@ -52,6 +52,7 @@ own recogniser.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import sys
@@ -488,12 +489,16 @@ def render_markdown(report: Mapping[str, Any]) -> str:
 
 
 def report_to_json(
-    report: Mapping[str, Any], report_git: tuple[str, bool | None] = ("unknown", None)
+    report: Mapping[str, Any],
+    report_git: tuple[str, bool | None] = ("unknown", None),
+    rows_sha256: str | None = None,
 ) -> dict[str, Any]:
     """The report with its tables as records: the JSON file, and what ``--mlflow`` logs (S6g2).
 
     ``report_git`` is the commit of the code computing the report, which can differ from the
-    scoring run's ``provenance.git_sha``.
+    scoring run's ``provenance.git_sha``. ``rows_sha256`` is the hash of the rows file it was
+    computed from: `evaluate --per-drawing` writes byte-identical files for identical rows, so two
+    reports can be told to rest on the same rows without keeping the rows.
     """
 
     def table(frame: pd.DataFrame, index: str) -> list[dict[str, Any]]:
@@ -504,6 +509,7 @@ def report_to_json(
         "provenance": report["provenance"],
         "report_git_sha": report_git[0],
         "report_git_dirty": report_git[1],
+        "rows_sha256": rows_sha256,
         "overall": report["overall"],
         "alpha": ALPHA,
         "small_slice": SMALL_SLICE,
@@ -587,7 +593,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as error:
         # What `check_rows` and the tests refuse with: rows or metrics that are not the run they claim.
         raise SystemExit(f"cannot report on {args.rows} with {args.metrics}: {error}") from error
-    written = report_to_json(report, git_state(PACKAGE))
+    written = report_to_json(report, git_state(PACKAGE), hashlib.sha256(args.rows.read_bytes()).hexdigest())
     flat = None
     if args.mlflow:
         # Before anything is written: a file the shared run could not be tagged from is refused
@@ -606,7 +612,9 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     print(text)
     if flat is not None:
-        log_to_mlflow("bias", flat, args.out, args.owner, "s6g-bias")
+        # The rows file rides along under `eval/`: it is what the report was computed from, and the
+        # only copy of it that outlives this machine's scratch folder.
+        log_to_mlflow("bias", flat, args.out, args.owner, "s6g-bias", extra_artifacts=(args.rows,))
     return 0
 
 

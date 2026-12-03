@@ -814,6 +814,14 @@ slice makes it the fourth `kind`, `bias`, on `tracking.py` and on `evaluate.py`'
     The tags and `run_params` read the provenance flattened to the top level, and the tag `git_sha`
     is the **scoring run's**, so the run sits beside its accuracy run; the report's commit is a
     param. `gate_eligible` is always `false`.
+  - **The rows ride along (added after the first round trip).** `log_run` takes
+    `extra_artifacts`, logged beside the metrics file under `eval/`; `bias_report --mlflow` passes
+    its rows file. The report JSON records `rows_sha256`, the hash of that file, and it is also a
+    param. `evaluate --per-drawing` writes byte-identical files for identical rows, so two runs
+    can be told to rest on the same rows by hash. A judged country's test now carries
+    `outside_per_label_median` (S6g's warning figure), so a run logs one more figure per judged
+    country: 3,771 becomes 3,825 on the v1.1 report. Each extra artifact must exist before the
+    run starts.
   - **`bias_report.main`** takes `--mlflow` / `--owner` through `add_mlflow_arguments`, refuses a
     bad request with `check_mlflow_arguments` before reading either input, writes the files, then
     logs with `evaluate.log_to_mlflow("bias", …, run_name="s6g-bias")`. It does not import `mlflow`.
@@ -2058,15 +2066,16 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 
 ## Open questions
 
-- **What S6g2 does not settle: the rows are still in no durable store.** S6g2 re-ran the scoring
-  from clean `bb15acc` and logged the report (`eval/bias.json`, run `310cff6b`), and the same nine
-  countries came out named. The rows file (63,310 rows, `evaluate --per-drawing`) was not logged,
-  so the stricter reconciliation can be re-checked only by another 12-minute GPU run, and no
-  statement here says the figures in `CARD.md` equal that run's to the digit: the repo holds
-  neither file. *Not yet ticketed.* *Recommended:* log the rows file as an artifact too (the
-  rows are byte-reproducible now, so its hash can say whether two runs match), and let `CARD.md`
-  cite `bb15acc` and run `310cff6b` for what was checked. *Decides:* the KAN-38 owner, who also opens
-  the ticket.
+- **Run the rows artifact through the real server once.** S6g2 re-ran the scoring from clean
+  `bb15acc` and logged the report (`eval/bias.json`, run `310cff6b`), and the same nine countries
+  came out named. The rows file (63,310 rows) was not logged then, so no statement here says the
+  figures in `CARD.md` equal that run's to the digit: the repo holds neither file. The code now
+  logs the rows beside the report and records their hash (`rows_sha256`), with hermetic tests; the
+  real round trip for that has **not** been run (it needs the IAP tunnel and about 12 minutes on
+  the GPU), and it would also log the new `outside_per_label_median` figure. *Recommended:* one
+  run into `yip-drawing-scratch` before S6g2 merges, checking that `eval/` holds the rows file and
+  that the hash matches; then `CARD.md` can cite that run for its figures. *Decides:* the KAN-38
+  owner. Not a ticket: it is S6g2's own acceptance.
 - **Two branches will both edit `tracking.py`.** S6d-1 (#75, `feat/KAN-38-recogniser-finetune`)
   adds a fifth kind, `train`, with a `SERIES` hook in `log_run`; S6g2 adds `bias`. Both change
   the module docstring, `log_run`'s kind list and the end of `BUILDERS`, and the plan's rows. No

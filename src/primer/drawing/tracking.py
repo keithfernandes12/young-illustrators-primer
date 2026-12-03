@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import math
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -284,6 +284,7 @@ def bias_params(report: Mapping[str, Any]) -> dict[str, str]:
         "named_countries": ",".join(country["named"]),
         "raw_named_countries": ",".join(country["raw_named"]),
         "report_git_sha": str(report.get("report_git_sha") or "unknown"),
+        **({"rows_sha256": str(report["rows_sha256"])} if report.get("rows_sha256") else {}),
         "report_git_dirty": "unknown"
         if report.get("report_git_dirty") is None
         else str(report["report_git_dirty"]).lower(),
@@ -302,8 +303,12 @@ def log_run(
     owner: str,
     run_name: str,
     card_path: Path = CARD_PATH,
+    extra_artifacts: Sequence[Path] = (),
 ) -> str:
     """Log one run copying ``metrics_path`` and return its id.
+
+    ``extra_artifacts`` are logged beside the metrics file, under ``eval/``: S6g2's rows file, which
+    the report was computed from. Each must exist before the run starts.
 
     ``kind`` is ``accuracy``, ``stability``, ``sensitivity`` or ``bias``. The experiment is
     ``MLFLOW_EXPERIMENT_NAME`` if set, else ``yip-drawing``; the server is ``MLFLOW_TRACKING_URI``,
@@ -323,6 +328,9 @@ def log_run(
             raise ValueError(f"param {key!r} is {params[key]!r} in the file's settings and {value!r} here")
         params[key] = value
     metrics = build_metrics(result)
+    for artifact in extra_artifacts:
+        if not Path(artifact).is_file():
+            raise ValueError(f"artifact {str(artifact)!r} does not exist; nothing was logged")
 
     import mlflow
 
@@ -332,6 +340,8 @@ def log_run(
         mlflow.log_metrics(metrics)
         mlflow.log_artifact(str(metrics_path), artifact_path="eval")
         mlflow.log_artifact(str(card_path))
+        for artifact in extra_artifacts:
+            mlflow.log_artifact(str(artifact), artifact_path="eval")
         return str(run.info.run_id)
 
 
