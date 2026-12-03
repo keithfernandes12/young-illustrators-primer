@@ -2394,8 +2394,9 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
       and each judged country's `effective_outside`. `eval/` holds `bias.json` and the rows file.
 - **2026-12-03 — S6e2 (KAN-38): SAM's mask share of its box, over S6e's 82 real sheets.**
   - **What was measured.** Share is mask pixels over box pixels within `crop_bounds(box)`, which
-    is the region `cutouts` sees. It is not S6e's "31% of the box against the annotation's 40%",
-    which compared against the annotated box.
+    is the region `cutouts` sees. S6e's "31% of the box against the annotation's 40%" did not
+    record which box it divided by, so the two are not directly comparable. Inside the detected
+    box, the annotation's median share here is 0.424.
   - **How.** At clean `caaa6bb` (`main`), on the GPU: Florence-2 in bf16, SAM in fp32, 1.27 GiB
     peak VRAM, 49 s. The run uses the shipped `detect` → `characters_in` → `segment` path; caption,
     scoring and pose don't change boxes or masks.
@@ -2424,13 +2425,14 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 
     - Every one of the 11 masks under 0.15 is bad, with IoU 0.12–0.42. In each, the annotation
       covers more of the box than SAM's mask does (0.11–0.75 against 0.06–0.14), so these are SAM
-      under-covering a figure, not thin stick figures.
+      under-covering, not thin stick figures. Some may be composites boxed as one, where the
+      annotation holds both figures and SAM masked one; the box is still the right fallback.
     - The next two masks, at 0.153 and 0.154, match (IoU 0.70 and 0.67). Between 0.15 and 0.20, 4
       of the 8 masks match.
     - Across all 82, SAM share and annotation share are uncorrelated (r = −0.06). Share alone
       therefore cannot catch the 23 bad masks above 0.15.
   - **Chosen: `min_mask_share: 0.15`.** It is the largest cutoff on this grid that loses no mask
-    that matched the annotation. Any value in (0.136, 0.153] behaves the same on these sheets.
+    that matched the annotation. Any value from about 0.137 to 0.153 behaves the same on these sheets.
     **11 of the 82 sheets change behaviour:** each now keeps its unmasked box. It is not tuned
     beyond this sample of 40 drawings.
 
