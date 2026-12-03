@@ -271,43 +271,54 @@ def _dominated(x_counts, y_counts):
     return build_report(rows, metrics_for(rows))
 
 
-def test_a_country_that_dominates_its_labels_is_flagged_as_resting_on_few_outside_drawings():
-    # Y draws each label one fewer time than the line, so X's expectation for every label rests on
-    # that many outside drawings; Y's rests on X's 100 per label.
-    m = bias_report.MIN_OUTSIDE_PER_LABEL
-    labels = 12  # Y needs 100 drawings to be judged: 12 labels of m-1
-    report = _dominated([100] * labels, [m - 1] * labels)
+def test_a_thin_country_is_flagged_and_still_judged_and_tested():
+    # Y draws each label twice, so X's expectation for every label rests on 2 outside drawings,
+    # below the 2.4 the corrected test has been shown calibrated at. The KAN-38 owner's decision
+    # (2026-12-02): warn, never refuse -- X keeps its difference, interval and p-value.
+    report = _dominated([100] * 12, [2] * 12)
     tests = report["country"]["tests"]
 
-    assert tests.loc["X", "outside_per_label_median"] == m - 1
-    assert tests.loc["Y", "outside_per_label_median"] == 100
-    assert bool(tests.loc["X", "thin_outside"]) and not bool(tests.loc["Y", "thin_outside"])
+    assert tests.loc["X", "effective_outside"] == pytest.approx(2.0)
+    assert bool(tests.loc["X", "thin_outside"])
+    assert "X" in report["country"]["tests"].index and pd.notna(tests.loc["X", "p_label_mix"])
     warning = [line for line in bias_report.findings(report) if "outside drawings per label" in line]
     assert len(warning) == 1 and "1 judged countries" in warning[0] and "X" in warning[0]
-    assert "thin_outside" in bias_report.report_to_json(report)["country"]["tests"][0]
+    assert "still judged and tested" in warning[0]
+    first = bias_report.report_to_json(report)["country"]["tests"][0]
+    assert "thin_outside" in first and "effective_outside" in first
 
 
 def test_exactly_the_line_is_not_thin():
-    m = bias_report.MIN_OUTSIDE_PER_LABEL
-    report = _dominated([100] * 10, [m] * 10)  # Y: 10 labels of m is 100 drawings
+    # Equal weight on two labels with 2 and 3 outside drawings: the effective count is their
+    # harmonic mean, 2 / (1/2 + 1/3) = 2.4, the line itself.
+    tests = _dominated([100, 100], [2, 3])["country"]["tests"]
 
-    tests = report["country"]["tests"]
-    assert tests.loc["X", "outside_per_label_median"] == m and not bool(tests.loc["X", "thin_outside"])
+    assert tests.loc["X", "effective_outside"] == pytest.approx(bias_report.MIN_EFFECTIVE_OUTSIDE)
+    assert not bool(tests.loc["X", "thin_outside"])
 
 
-def test_thin_is_the_median_over_the_countrys_drawings_not_the_mean_or_the_minimum():
-    # Label 0 has 3 outside drawings and label 1 has 300. When most of X's drawings are on label 0
-    # the median is 3 (thin) though the mean is far above the line; when most are on label 1 the
-    # median is 300 (not thin) though the minimum is 3.
-    mostly_thin = _dominated([600, 400], [3, 300])["country"]["tests"]
-    mostly_fine = _dominated([300, 700], [3, 300])["country"]["tests"]
+def test_thin_is_weighted_as_the_variance_weights_labels_not_a_median_over_drawings():
+    # 300 of X's drawings are on one label with 2 outside drawings; the other 700 spread over 70
+    # labels with 300 outside each. A median over drawings says 300, but the variance weighs a
+    # label by k², so the one heavy thin label dominates: 97,000 / 45,023 = 2.15, thin.
+    x_counts, y_counts = [300] + [10] * 70, [2] + [300] * 70
+    tests = _dominated(x_counts, y_counts)["country"]["tests"]
 
-    assert mostly_thin.loc["X", "outside_per_label_median"] == 3 and bool(
-        mostly_thin.loc["X", "thin_outside"]
-    )
-    assert mostly_fine.loc["X", "outside_per_label_median"] == 300 and not bool(
-        mostly_fine.loc["X", "thin_outside"]
-    )
+    assert tests.loc["X", "outside_per_label_median"] == 300
+    assert tests.loc["X", "effective_outside"] == pytest.approx(97_000 / (45_000 + 7_000 / 300))
+    assert bool(tests.loc["X", "thin_outside"])
+
+
+def test_the_label_spread_is_unbiased_and_never_undefined():
+    hits = pd.Series([10.0, 0.0, 1.0, 5.0])
+    elsewhere = pd.Series([20.0, 20.0, 1.0, 5.0])
+
+    spread = bias_report.label_spread(hits, elsewhere)
+
+    assert spread[0] == pytest.approx(0.25 * 20 / 19), "p̂(1-p̂) times m/(m-1)"
+    assert spread[1] == 0.0, "a 0 or 1 outside rate is still zero here; the all-degenerate floor handles it"
+    assert spread[2] == pytest.approx((1.5 / 2) * (0.5 / 2)), "one outside drawing: half a hit, half a miss"
+    assert spread[3] == pytest.approx(1.0 * 0.0 * 5 / 4)
 
 
 def test_well_supported_countries_raise_no_outside_count_warning(world):
@@ -644,18 +655,20 @@ def test_a_console_that_cannot_print_the_report_does_not_fail_a_good_run(tmp_pat
 
 def test_the_expectation_s_own_uncertainty_is_in_the_test():
     # X scores 0.6 on a label that the only other country, Y, scored 0.5 on from just 20 drawings.
-    # By hand: own part 200 x 0.25 = 50; estimate part 200^2 x 0.25 / 20 = 500; sd = sqrt(550)/200,
-    # z = 0.1 / 0.1173 = 0.853, p = 0.394. Without the estimate's part, z would be 2.83, p 0.0047:
-    # a country named on a comparison with twenty drawings.
+    # By hand, with p(1-p) estimated without bias as 0.25 x 20/19 = 0.26316 (S6g3, KAN-135):
+    # own part 200 x 0.26316 = 52.63; estimate part 200^2 x 0.26316 / 20 = 526.32; sd =
+    # sqrt(578.95) / 200 = 0.12031, z = 0.1 / 0.12031 = 0.831, p = 0.406. Without the estimate's
+    # part, z would be 2.83, p 0.0047: a country named on a comparison with twenty drawings. The
+    # uncorrected plug-in gave sd 0.1173 and p 0.394.
     rows = make_rows([("X", 0, "easy", 200, 120), ("Y", 0, "easy", 20, 10)])
 
     tests = build_report(rows, metrics_for(rows))["country"]["tests"]
 
-    assert tests.loc["X", "p_label_mix"] == pytest.approx(0.3938, abs=1e-3)
+    assert tests.loc["X", "p_label_mix"] == pytest.approx(0.4059, abs=1e-3)
     assert not tests.loc["X", "named"]
-    # The 95% interval on the difference uses the same variance: 0.1 +- 1.96 x sqrt(550) / 200.
-    assert tests.loc["X", "difference_low"] == pytest.approx(0.1 - 0.22981, abs=1e-4)
-    assert tests.loc["X", "difference_high"] == pytest.approx(0.1 + 0.22981, abs=1e-4)
+    # The 95% interval on the difference uses the same variance: 0.1 +- 1.96 x 0.12031.
+    assert tests.loc["X", "difference_low"] == pytest.approx(0.1 - 0.23580, abs=1e-4)
+    assert tests.loc["X", "difference_high"] == pytest.approx(0.1 + 0.23580, abs=1e-4)
 
 
 def test_a_gap_against_outside_rates_of_exactly_one_is_not_read_as_no_evidence():
@@ -750,7 +763,7 @@ def test_the_mitigation_names_the_largest_country_from_the_numbers(world):
 # ------------------------------------------------------------------- S6g2: logging through tracking
 
 GROUP_FIGURES = 6  # drawings, hits, top5, top1, top5_low, top5_high
-TEST_FIGURES = 14  # a judged country's test, less the `drawings` its group already logs
+TEST_FIGURES = 15  # a judged country's test, with effective_outside, less the group's `drawings`
 
 
 def _written(world_rows, report_git=("feed123", False)):

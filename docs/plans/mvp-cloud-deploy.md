@@ -1039,7 +1039,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6f | merged | [#39](https://github.com/keithfernandes12/young-illustrators-primer/pull/39) | sensitivity: stroke drop, line width, erasure, prompt template, occlusion; paired bootstrap intervals; runs on `val`. Also carries the prompt switch to `a child's drawing of a {label}.` (S6c 0.5436 on `test`, S6c2 re-measured). Re-run under it: strokes -14.7 / -21.8, 7 px -2.5. KAN-38 |
 | S6f2 | merged | [#46](https://github.com/keithfernandes12/young-illustrators-primer/pull/46) | merged 2026-11-23 as `2d3f077`. `sensitivity --mlflow` through `tracking.py` as kind `sensitivity`, with the shared `--owner` and early refusals; metric names unchanged (98 = 98 on a real run, values identical). Round-tripped on the real server (run `8abefd45`; all 96 of `dfaee7e2`'s metrics reproduced exactly). KAN-38 |
 | S6g2 | in review | [#74](https://github.com/keithfernandes12/young-illustrators-primer/pull/74), stacked on #45 | real round trip done, with the rows: run `f4dd9b8c` in `yip-drawing-scratch`, 3,825 metrics, `eval/rows.csv.gz` byte-identical. log S6g's bias report through `tracking.py` as a fourth kind (`bias`), and give `bias_report` the shared `--mlflow` / `--owner`. Stacked on #45 (S6g); S6f2 merged (#46). KAN-38 |
-| S6g3 | not started | | calibrate the label-mix test's variance per label (KAN-135), re-derive the named countries and `CARD.md` from run `f4dd9b8c`'s rows; stacked on #74, merges before S6d-2. Below the threshold: warn, not refuse (decided 2026-12-02). KAN-135 |
+| S6g3 | in progress | branch `fix/KAN-135-bias-variance-calibration`, stacked on #76 | m/(m−1) variance, calibrated 4.3–5.2% at every simulated size; TH no longer named (8 of 54). calibrate the label-mix test's variance per label (KAN-135), re-derive the named countries and `CARD.md` from run `f4dd9b8c`'s rows; stacked on #74, merges before S6d-2. Below the threshold: warn, not refuse (decided 2026-12-02). KAN-135 |
 | S7a | in progress | branch `feat/KAN-42-controlnet-baseline` | pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b | not started | | needs S1, GPU quota in region, a working `consistency()`, and KAN-94 |
 | S8 | not started | | |
@@ -2157,6 +2157,39 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     file; the three hashes equal; and one new param, `license=CC-BY-4.0` (the provenance now
     carries it). Tags and params differ from `f4dd9b8c` only in the commits.
   - **Not covered:** a rows hash from another machine or zlib build.
+
+- **2026-12-03 — S6g3 (KAN-135): the label-mix test's variance, corrected and calibrated.**
+  - **The correction.** Each label's p(1−p) is estimated as p̂(1−p̂)·m/(m−1), which is unbiased,
+    instead of the plug-in p̂(1−p̂), which is biased low by (m−1)/m. A label with one outside
+    drawing takes half a hit and half a miss. The all-degenerate floor is unchanged.
+  - **Chosen by the null simulation** (`tests/drawing/null_calibration.py`, seed 2; 2,000 worlds
+    for the small and probe scenarios and 1,000 for the large one; ±0.5 points). Rejection rate at
+    p < 0.05 with no true disparity, for the US:
+
+    | Variant | Effective 2.4 (median 3) | Effective 5.1 (median 6) | Effective 25 |
+    |---|---|---|---|
+    | Plug-in (before) | 18.5% | **9.1%** | 5.9% |
+    | **Unbiased m/(m−1) (chosen)** | **4.3%** | **4.9%** | **5.2%** |
+    | Half-hit shrinkage, every label | 3.1% | 4.0% | 4.9% |
+    | Both together | 0.6% | 2.1% | 4.3% |
+
+    Every other country, with the chosen variant: 4.2% to 5.8%. **New:** the plug-in was still
+    miscalibrated at a median of 6, not only at 3, so the earlier warning line of 10 was well
+    founded.
+  - **The thin flag** now reads the effective outside count Σk²/Σ(k²/m), the weight the variance
+    gives a label, instead of a median over drawings. A country is flagged below
+    `MIN_EFFECTIVE_OUTSIDE = 2.4`, the lowest size simulated as calibrated. As decided, it is warned
+    about, not refused.
+  - **Re-derived on v1.1 `test` from a re-score at clean `bb15acc`** (top-5 0.5436, S6c exactly).
+    `main`'s uncorrected code on these rows gives exactly the nine countries and Holm p-values in
+    `CARD.md` before this slice, so the change below is this slice's alone.
+    - **Eight countries are named, not nine: TH drops** from Holm p 0.0495 to 0.0511. The other
+      eight keep their signs, with Holm p-values up by about 4%.
+    - **Intervals widened by at most 0.5%.**
+    - **No judged country is thin:** the smallest effective count is 98 (the US).
+    - **TH is named *above* its label mix,** so S6d-2's rejection bar is unchanged. That bar
+      covers countries below their label mix: RO, SA, GB and US, all still named.
+    - **Not yet logged to MLflow.** It needs the tunnel; the run id is added here once it is.
 
 ## Open questions
 

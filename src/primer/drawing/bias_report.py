@@ -80,15 +80,14 @@ from primer.drawing.tracking import bias_result
 Z95 = 1.959963984540054
 #: Family-wise error rate for naming a country, after Holm.
 ALPHA = 0.05
-#: Below this many outside drawings per label (the median over a country's own drawings) the
-#: expectation's estimation term, a plug-in, can be too small and a country's p-value too small.
-#: `tests/drawing/null_calibration.py` simulates a world with no disparity (seed 2, 345 labels): a
-#: country with a median of 3 outside drawings per label falsely rejected at p < 0.05 in 19% of 300
-#: worlds, and countries with a median of 10 to 12 (and 26 to 108) did so in 4% to 6%, which is
-#: nominal within noise. So the miscalibration is measured at 3 and not at 10; where it starts
-#: between them is not measured. 10 is the lowest value seen to be fine. The line is a warning, not
-#: a tested bound: no number in the report changes because of it.
-MIN_OUTSIDE_PER_LABEL = 10
+#: The lowest effective outside count per label (`effective_outside`) at which the corrected test
+#: has been shown calibrated. Below it a country is flagged ``thin_outside`` and **warned about, not
+#: refused** (the KAN-38 owner, 2026-12-02): it stays judged and tested, with an interval that is
+#: wide rather than wrong. `tests/drawing/null_calibration.py` (seed 2, 2,000 worlds with no
+#: disparity, S6g3) rejected at p < 0.05 in 4.3% of worlds for a country at an effective 2.4 (a
+#: median of 3), 4.9% at 5.1 (a median of 6) and 5.2% at 25, against 18.5%, 9.1% and 5.9% for the
+#: uncorrected plug-in. Nothing smaller was simulated, so below 2.4 calibration is unmeasured.
+MIN_EFFECTIVE_OUTSIDE = 2.4
 #: How many of the hardest and easiest categories the report lists.
 CATEGORY_LIST = 10
 #: What `slices.slice_values` calls a drawing with no country code.
@@ -225,15 +224,42 @@ def rates_by(rows: pd.DataFrame, key: str) -> pd.DataFrame:
     return frame.sort_values("drawings", ascending=False)
 
 
-def _mix_variance(drawn: pd.Series, elsewhere: pd.Series, rate: pd.Series, n: int) -> float:
+def label_spread(hits: pd.Series, elsewhere: pd.Series) -> pd.Series:
+    """An unbiased estimate of each label's p(1-p), from ``hits`` of ``elsewhere`` outside drawings.
+
+    The plug-in p̂(1-p̂) is biased low by (m-1)/m, which is what made a thin country's p-values too
+    small (KAN-135); multiplying by m/(m-1) removes that bias. A label seen once outside has no
+    unbiased estimate, so it takes half a hit and half a miss instead: (h+½)/(m+1). Chosen over
+    half-hit shrinkage for every label, and over both together, by the null simulation in
+    `tests/drawing/null_calibration.py` (S6g3): shrinkage alone was conservative at the thin end
+    (3.1% where 5% is nominal) and the two together badly so (0.6%), while this was 4.3% to 5.2% at
+    every size.
+    """
+    rate = hits / elsewhere
+    unbiased = rate * (1 - rate) * elsewhere / (elsewhere - 1).clip(lower=1)
+    shrunk = (hits + 0.5) / (elsewhere + 1)
+    return unbiased.where(elsewhere > 1, shrunk * (1 - shrunk))
+
+
+def _mix_variance(drawn: pd.Series, elsewhere: pd.Series, spread: pd.Series, n: int) -> float:
     """Variance of observed minus the label-mix expectation, for a country of ``n`` compared drawings.
 
-    Per label: ``drawn`` times here, ``elsewhere`` drawings in the other countries, ``rate`` their
-    accuracy. The country's own hits contribute k p(1-p); estimating p from ``elsewhere`` drawings
-    contributes k² p(1-p)/m.
+    Per label: ``drawn`` (k) times here, ``elsewhere`` (m) drawings in the other countries, and
+    ``spread`` an estimate of p(1-p). The country's own hits contribute k p(1-p); estimating p from
+    the m outside drawings contributes k² p(1-p)/m.
     """
-    spread = rate * (1 - rate)
     return float((drawn * spread).sum() + (drawn * drawn * spread / elsewhere).sum()) / (n * n)
+
+
+def effective_outside(drawn: pd.Series, elsewhere: pd.Series) -> float:
+    """The outside count per label that the estimation term actually rests on: Σk² / Σ(k²/m).
+
+    A label weighs in the variance by k², so a median over the country's drawings can miss a few
+    heavy labels with thin outside support. This is the m a country would have if every label had
+    the same outside count and the estimation term were unchanged.
+    """
+    weight = drawn * drawn
+    return float(weight.sum() / (weight / elsewhere).sum())
 
 
 def country_tests(rows: pd.DataFrame, judged: Sequence[str]) -> pd.DataFrame:
@@ -258,7 +284,7 @@ def country_tests(rows: pd.DataFrame, judged: Sequence[str]) -> pd.DataFrame:
         observed = float(usable["hit"].mean())
         expected = float(usable["p"].mean())
         # How much the expectation rests on: each compared drawing's label, counted in the other
-        # countries. The estimation term below is a plug-in, and it is too small when this is small.
+        # countries. The median is for reading; the warning uses `effective_outside` below.
         outside_median = float(own.join(per_label["count"].rename("m"), on="label_index")["m"].median())
         # Two sources of variance. The country's own hits vary around their expectations. And the
         # expectation is itself estimated, from the other countries' drawings of each label: label
@@ -268,16 +294,15 @@ def country_tests(rows: pd.DataFrame, judged: Sequence[str]) -> pd.DataFrame:
         k = usable.groupby("label_index").size()
         outside = per_label.loc[k.index]
 
-        variance = _mix_variance(k, outside["count"], outside["sum"] / outside["count"], n)
+        variance = _mix_variance(k, outside["count"], label_spread(outside["sum"], outside["count"]), n)
         if variance == 0:
-            # Every outside rate is exactly 0 or 1, so the plug-in variance is zero and any gap
+            # Every outside rate is exactly 0 or 1, so the estimated variance is zero and any gap
             # would read as "no evidence" (p=1). Add half a hit and half a miss to each outside
             # rate. This is a floor, not a model: it applies only when *every* compared label is
-            # exactly 0 or 1 (so it is a cliff, and identical to the plug-in everywhere else), and
-            # it gives a small variance only when the outside counts are large. With a handful of
-            # outside drawings the interval it yields is wide, which is the honest answer.
+            # exactly 0 or 1, and it gives a small variance only when the outside counts are large.
+            # With a handful of outside drawings the interval it yields is wide, the honest answer.
             shrunk_rate = (outside["sum"] + 0.5) / (outside["count"] + 1)
-            variance = _mix_variance(k, outside["count"], shrunk_rate, n)
+            variance = _mix_variance(k, outside["count"], shrunk_rate * (1 - shrunk_rate), n)
         z_mix = (observed - expected) / math.sqrt(variance)
         half_width = Z95 * math.sqrt(variance)
         rest_rate = float(rest["hit"].mean())
@@ -293,6 +318,7 @@ def country_tests(rows: pd.DataFrame, judged: Sequence[str]) -> pd.DataFrame:
                 "compared": n,
                 "no_outside_label": len(own) - n,
                 "outside_per_label_median": outside_median,
+                "effective_outside": effective_outside(k, outside["count"]),
                 "observed": observed,
                 "expected_from_label_mix": expected,
                 "difference": observed - expected,
@@ -308,7 +334,7 @@ def country_tests(rows: pd.DataFrame, judged: Sequence[str]) -> pd.DataFrame:
     frame["p_label_mix_holm"] = pd.Series(holm(frame["p_label_mix"].to_dict()))
     frame["p_raw_holm"] = pd.Series(holm(frame["p_raw"].to_dict()))
     frame["named"] = frame["p_label_mix_holm"] < ALPHA
-    frame["thin_outside"] = frame["outside_per_label_median"] < MIN_OUTSIDE_PER_LABEL
+    frame["thin_outside"] = frame["effective_outside"] < MIN_EFFECTIVE_OUTSIDE
     return frame.sort_values("difference")
 
 
@@ -412,11 +438,11 @@ def findings(report: Mapping[str, Any]) -> list[str]:
     thin = [str(code) for code in tests.index[tests["thin_outside"]]]
     if thin:
         out.append(
-            f"**{len(thin)} judged countries rest on fewer than {MIN_OUTSIDE_PER_LABEL} outside drawings per "
-            f"label** (median over their own drawings): {', '.join(thin[:10])}"
-            f"{', ...' if len(thin) > 10 else ''}. The expectation's estimation error is a plug-in and is too "
-            "small there, so their p-values can be too small; read them as indicative, and prefer the interval "
-            "on the difference. Nothing in the table changes because of this."
+            f"**{len(thin)} judged countries rest on fewer than {MIN_EFFECTIVE_OUTSIDE} outside drawings per "
+            f"label** (effective: weighted as the variance weights them): {', '.join(thin[:10])}"
+            f"{', ...' if len(thin) > 10 else ''}. They are still judged and tested, but the test has been "
+            "shown calibrated only down to that line, so read their p-values as indicative and prefer the "
+            "interval on the difference."
         )
     unknown = country["by_group"]
     if UNKNOWN_COUNTRY in unknown.index:

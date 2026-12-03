@@ -12,10 +12,17 @@ every country**; each country draws its labels from its own Dirichlet(20) mix, s
 in *what* they draw and not in how well. Any rejection is therefore a false alarm. A calibrated test
 rejects about 5% of the time for every country. Seeded (``--seed``, default 2), so a run is repeatable.
 
-The two scenarios differ only in size: ``large`` has the US at 28,000 drawings (about 26 outside
-drawings per label for it, with the six countries below), ``small`` is the same shape scaled down
-about 9x (about 11 per label). Standard error of a rate near 5% over R repeats is sqrt(.05*.95/R):
-about 1.3 points at R=300 and 2.8 at R=60.
+The scenarios differ only in size. ``large`` has the US at 28,000 drawings (a median of 26 outside
+drawings per label for it, effective 25); ``small`` is the same shape scaled down about 9x (the US at
+a median of 3, effective 2.4; the others at 10 to 12); ``probe`` sits between (the US at 6,
+effective 5.1).
+
+Results with the corrected variance (S6g3, `bias_report.label_spread`), seed 2: the US rejects in
+4.3% of 2,000 small worlds, 4.9% of 2,000 probe worlds and 5.2% of 1,000 large ones; every other
+country in 4.2% to 5.8%. The uncorrected plug-in gave 18.5%, 9.1% and 5.9% for the US.
+
+Standard error of a rate near 5% over R repeats is sqrt(.05*.95/R): about 0.5 points at R=2,000,
+1.3 at R=300 and 2.8 at R=60.
 """
 
 from __future__ import annotations
@@ -31,6 +38,9 @@ from primer.drawing import bias_report
 SCENARIOS = {
     "large": {"US": 28000, "GB": 4500, "DE": 2000, "FR": 1500, "JP": 700, "BR": 300, "CL": 102},
     "small": {"US": 3100, "GB": 500, "DE": 220, "FR": 170, "JP": 110, "BR": 100},
+    # Between the two (S6g3): the US at about 6 outside drawings per label, where the uncorrected
+    # plug-in was still miscalibrated (9.1%).
+    "probe": {"US": 3100, "GB": 1000, "DE": 450, "FR": 350, "JP": 220, "BR": 150},
 }
 LABELS = 345
 
