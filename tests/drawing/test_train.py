@@ -598,15 +598,10 @@ def _main_with(monkeypatch, tmp_path, trainer, **overrides):
 
 
 def test_the_wall_clock_stops_main_cleanly_and_saves(monkeypatch, tmp_path):
-    import time
-
-    class Slow(FakeTrainer):
-        def step(self, images, labels, learning_rate):
-            time.sleep(0.03)
-            return super().step(images, labels, learning_rate)
+    monkeypatch.setattr(train, "CLOCK", Clock(tick=1.0))  # 30 s of a fake clock, one second a read
 
     code, out, logged = _main_with(
-        monkeypatch, tmp_path, Slow, max_steps=1000, warmup_steps=2, wall_clock_minutes=0.002
+        monkeypatch, tmp_path, FakeTrainer, max_steps=1000, warmup_steps=2, wall_clock_minutes=0.5
     )
 
     result = json.loads((out / train.RECORD).read_text(encoding="utf-8"))
@@ -629,11 +624,42 @@ def test_an_interrupt_is_saved_and_logged_but_exits_non_zero(monkeypatch, tmp_pa
 
 
 def test_a_run_that_completed_no_step_writes_and_logs_nothing(monkeypatch, tmp_path, capsys):
-    code, out, logged = _main_with(monkeypatch, tmp_path, FakeTrainer, wall_clock_minutes=1e-9)
+    monkeypatch.setattr(train, "CLOCK", Clock(tick=1e6))  # the bucket read ate the whole clock
+
+    code, out, logged = _main_with(monkeypatch, tmp_path, FakeTrainer, wall_clock_minutes=1)
 
     assert code == 1 and logged == []
     assert not out.exists() or not any(out.iterdir())
     assert "after 0 steps" in capsys.readouterr().err
+
+
+def test_a_checkpoint_that_does_not_read_back_equal_is_refused(monkeypatch, tmp_path, capsys):
+    class BadRoundTrip(FakeTrainer):
+        def save(self, out):
+            super().save(out)
+            return False
+
+    code, out, logged = _main_with(monkeypatch, tmp_path, BadRoundTrip)
+
+    assert code == 1 and logged == []
+    assert not (out / train.MANIFEST).exists() and not (out / train.RECORD).exists()
+    assert "did not read back equal" in capsys.readouterr().err
+
+
+def test_the_weights_are_saved_before_the_closing_check(monkeypatch, tmp_path):
+    class InterruptedCheck(FakeTrainer):
+        calls = 0
+
+        def top5(self, images, labels):
+            type(self).calls += 1
+            if type(self).calls == 2:  # the closing check; the first is the opening one
+                raise KeyboardInterrupt
+            return super().top5(images, labels)
+
+    with pytest.raises(KeyboardInterrupt):
+        _main_with(monkeypatch, tmp_path, InterruptedCheck)
+
+    assert (tmp_path / "run" / train.WEIGHTS).exists(), "a finished run's weights survive a Ctrl-C"
 
 
 def test_a_val_size_beyond_the_split_is_refused_with_a_message(monkeypatch, tmp_path, capsys):

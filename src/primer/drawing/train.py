@@ -21,7 +21,9 @@ never the model.
 
 **What is saved.** ``max_steps`` and ``wall_clock`` exit 0. ``interrupt`` saves and logs the weights
 as they stand and exits 1 (a Ctrl-C inside an optimiser step can leave that step half applied). A
-run that completed no step, or stopped on ``non_finite_loss``, writes and logs nothing and exits 1:
+run that completed no step, or stopped on ``non_finite_loss``, writes and logs nothing and exits 1,
+as does a checkpoint that does not read back equal (the weights are saved before the closing ``val``
+check, so a Ctrl-C there cannot lose them):
 `SiglipTrainer.step` takes no optimiser step on a non-finite loss or gradient, but a run that went
 non-finite is a bug or a divergence, and its weights are not a candidate.
 
@@ -71,6 +73,8 @@ LOCAL_OUT = ROOT / ".local-data"
 WEIGHTS = "vision.safetensors"
 MANIFEST = "manifest.json"
 RECORD = "train.json"
+#: The run's clock, read as ``CLOCK()`` so a test can replace it. Nothing else reads time.
+CLOCK: Callable[[], float] = time.monotonic
 #: The ways a run can stop that still leave weights worth saving. A non-finite loss is not one.
 SAVED_STOPS = ("max_steps", "wall_clock", "interrupt")
 #: The ways a run can stop that are the run doing what it was asked: exit 0.
@@ -436,7 +440,7 @@ def build_record(
 
 
 def main(argv: list[str] | None = None) -> int:
-    started = time.monotonic()
+    started = CLOCK()
     cli = parser()
     args = cli.parse_args(argv)
     check_mlflow_arguments(cli, args)
@@ -475,7 +479,12 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     loop = run_loop(
-        step, max_steps=train.max_steps, deadline=deadline, log_every=train.log_every, started=started
+        step,
+        max_steps=train.max_steps,
+        deadline=deadline,
+        log_every=train.log_every,
+        clock=CLOCK,
+        started=started,
     )
     if loop.stopped_by not in SAVED_STOPS or loop.steps == 0:
         print(
@@ -484,9 +493,16 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
-    val_top5_end = trainer.top5(val_images, val_labels)
     args.out.mkdir(parents=True, exist_ok=True)
     roundtrip = trainer.save(args.out)
+    if not roundtrip:
+        print(
+            f"{WEIGHTS} did not read back equal to the trained weights: no manifest or record "
+            f"written, nothing logged, and {args.out / WEIGHTS} is not a candidate",
+            file=sys.stderr,
+        )
+        return 1
+    val_top5_end = trainer.top5(val_images, val_labels)
     git = git_state(PACKAGE)
     dtype = str(trainer.dtype).removeprefix("torch.")
     record = build_record(

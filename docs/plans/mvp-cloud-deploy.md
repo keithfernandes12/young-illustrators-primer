@@ -665,8 +665,10 @@ before an agent may run training at all, and no area has them yet.
 - **Test plan.** Hermetic: the loop takes an injected step function, so CI needs neither torch nor
   weights.
   - Each cap stops the run and writes the result, with its `stopped_by`.
-  - A run that goes non-finite, or completes no step, writes and logs nothing and exits 1; a
-    wall-clock stop saves and exits 0; an interrupt saves, logs and exits 1.
+  - A run that goes non-finite, or completes no step, writes and logs nothing and exits 1, as does
+    a checkpoint that does not read back equal; a wall-clock stop saves and exits 0; an interrupt
+    saves, logs and exits 1. The weights are saved before the closing `val` check. The clock is
+    read through `train.CLOCK`, so no test depends on real time.
   - A torch-gated test runs the real `step` on a stand-in tower: a non-finite loss or gradient
     leaves the weights unchanged, and a finite step moves them.
   - The in-loop top-5 ranks as `evaluate.scored` does, ties in vocabulary order.
@@ -697,7 +699,7 @@ checkpoint. It adds a loader that scores from that checkpoint, the country-cappe
 comparison logged through `tracking.py`. **Depends on** — S6d-1, S6g (#45) and S6g2 (#74).
 
 - **Scoring the candidate.** Score it through `SiglipEncoder` with the vision weights swapped in,
-  on both devices. S6d-1's `val` top-5 (0.555 → 0.832 in the wiring run) was measured in the
+  on both devices. S6d-1's `val` top-5 (0.555 → 0.832 at `66f8d0e`, 0.555 → 0.828 at `87b900c`) was measured in the
   training loop, on fp32 weights under bf16 autocast; scoring runs pure bf16 weights, so it is the
   same arithmetic but not the same numerics, and that figure is not a scoring result.
 - **One catalog read.** `train.main` calls `read_dataset` twice (`train`, then `val`), which reads
@@ -974,7 +976,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6c | merged | [#37](https://github.com/keithfernandes12/young-illustrators-primer/pull/37) | baseline `drawing_top5_acc` **0.5436** over all 63,310 rendered test drawings (GPU, bf16) under the prompt `a child's drawing of a {label}.` (switched 2026-11-16; was 0.4956 under the model card's prompt): gate FAIL against 0.85, chance 0.0145. MLflow run `b72bc442`, superseding `c2b68187`, in `yip-drawing`. The gate's number, not the product's. KAN-38 |
 | S6c2 | merged | [#33](https://github.com/keithfernandes12/young-illustrators-primer/pull/33) | 1,000 frozen drawings (unstratified), four variants: under the model card's prompt, top-1 moves 25% / 50% / 41% between adjacent variants and over half the drawings come out `squiggle`; under the shipped prompt (re-measured 2026-11-16) 34% / 66% / 50% and the most common answer is `The Great Wall of China`. Reproduces exactly. KAN-109 |
 | S6c3 | merged | [#44](https://github.com/keithfernandes12/young-illustrators-primer/pull/44) | `evaluate.py --mlflow --owner` for accuracy and stability through `tracking.py`; refuses probes, owner-less runs, a missing `MLFLOW_TRACKING_URI` and colliding names. Round-tripped on the real server. KAN-38 |
-| S6d-1 | in review | [#75](https://github.com/keithfernandes12/young-illustrators-primer/pull/75) | capped run `57ea62b5`: 300 steps in 241 s, loss 7.72 → 3.06, val-subset top-5 0.555 → 0.832 (wiring, not quality), 5.27 GB peak VRAM. `train.py` with config caps (`max_steps`, 30-min clock from process start), SigLIP sigmoid loss on the vision tower, logged as kind `train`; one capped GPU run proves the wiring. KAN-38 |
+| S6d-1 | in review | [#75](https://github.com/keithfernandes12/young-illustrators-primer/pull/75) | logged run `57ea62b5` (at `66f8d0e`): 300 steps in 241 s, loss 7.72 → 3.06, val-subset top-5 0.555 → 0.832; re-run after review at `87b900c` (not logged): 375 s, 7.72 → 3.07, 0.555 → 0.828; 5.27 GB peak VRAM in both (wiring, not quality). `train.py` with config caps (`max_steps`, 30-min clock from process start), SigLIP sigmoid loss on the vision tower, logged as kind `train`; one capped GPU run proves the wiring. KAN-38 |
 | S6d-2 | not started | | re-measure the S6d-1 candidate: top-5 vs 0.5436 on `test`, stability with confidence and margin, the bias report on the candidate, country-capped sampler. Waits on S6d-1, #45 and #74. KAN-38 |
 | S6e | merged | [#35](https://github.com/keithfernandes12/young-illustrators-primer/pull/35) | `sheet.py`: Florence-2 + SAM 2.1 + ViTPose beside SigLIP 2; every field filled on 82/82 real sheets; two figures found as two on 12/20. Unblocks KAN-42 |
 | S6e2 | not started | | measure SAM mask share over the 82 real sheets, then add `min_mask_share` to `drawing_sheet.yaml`. Not blocking: no consumer of `mask_ref` yet; must land before the first one. KAN-38 |
@@ -2003,12 +2005,15 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     non-finite guard in `step` and the in-loop top-5, which now ranks as `evaluate.scored` does.
     Same command, same seeds: 300 steps, `max_steps`, **375 s**, loss 7.72 at step 10 → 3.07 at
     step 300 (`loss_fell: true`), `val`-subset top-5 **0.5547 → 0.8281**, peak VRAM **5.27 GB**,
-    checkpoint round trip true. So the headline survives the new tie rule (0.832 → 0.828, two of
-    512 drawings); quote this pair, not the older one.
-  - **The loss fell.** The first logged value was 7.72 at step 10 and the last was 3.06 at step
+    checkpoint round trip true. The in-loop figure moved by two of 512 drawings (0.832 → 0.828),
+    and the final loss by 0.01, with the same seeds. The run took 375 s against 241 s; the cause
+    is not known (the GPU already held 1.4 GB for other work when it started, and the step now
+    also measures the gradient norm). Both are wiring runs; only the first is logged.
+  - **The loss fell** (at `66f8d0e`). The first logged value was 7.72 at step 10 and the last was 3.06 at step
     300; the mean of the last three logged values is below the first three. Single steps are noisy
     (2.05 at step 280, 3.06 at step 300).
-  - **The in-loop check: top-5 on a fixed 512-drawing `val` subset rose from 0.555 to 0.832.**
+  - **The in-loop check: top-5 on a fixed 512-drawing `val` subset rose from 0.555 to 0.832** (0.828
+    at `87b900c`, above).
     - **It is not `drawing_top5_acc`.** That is the whole `test` split, and S6d-2's to measure. At
       n = 512 a proportion near 0.8 carries about ±3.4 points (95%).
     - **It says nothing yet about the failure this stage fears most.** That is a gain on rendered
