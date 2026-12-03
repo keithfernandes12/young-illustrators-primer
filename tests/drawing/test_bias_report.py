@@ -279,6 +279,29 @@ def test_well_supported_countries_raise_no_outside_count_warning(world):
     assert not any("outside drawings per label" in line for line in bias_report.findings(report))
 
 
+def test_the_json_keeps_full_precision_so_a_tiny_p_is_not_written_as_zero():
+    # X scores 0.5 where Y's label rate is 0.9 over 600 drawings each: p far below 1e-10 but not zero.
+    # `DataFrame.to_json` rounds to 10 decimals and wrote exactly this as 0.
+    rows = make_rows([("X", 0, "easy", 600, 300), ("Y", 0, "easy", 600, 540)])
+    report = build_report(rows, metrics_for(rows))
+    tests = report["country"]["tests"]
+
+    written = {r["country_code"]: r for r in bias_report.report_to_json(report)["country"]["tests"]}
+
+    assert 0 < written["X"]["p_label_mix"] < 1e-10
+    for code in ("X", "Y"):
+        for column in (
+            "p_label_mix",
+            "p_label_mix_holm",
+            "difference",
+            "observed",
+            "expected_from_label_mix",
+        ):
+            assert written[code][column] == tests.loc[code, column], f"{column} lost digits for {code}"
+    by_group = {r["country_code"]: r for r in bias_report.report_to_json(report)["country"]["by_group"]}
+    assert by_group["X"]["top5_low"] == report["country"]["by_group"].loc["X", "top5_low"]
+
+
 def test_the_json_verdict_is_the_named_list_not_the_raw_one(world):
     # The durable, machine-readable verdict (and what S6g2 logs as `named_countries`).
     rows, metrics = world
