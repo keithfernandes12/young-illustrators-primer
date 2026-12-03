@@ -777,10 +777,11 @@ the licence constraint on each.
 
 *size: small*
 
-Today only an empty SAM mask falls back to the unmasked box. A mask covering a sliver of its box
-still whitens the rest, so a character sheet can lose most of its crop to paper. SAM covers 31% of
-the box against the annotation's 40% (S6e), but nobody has measured the distribution across
-sheets, and a cutoff cannot be chosen without it.
+As of S6e, only an empty SAM mask fell back to the unmasked box. A mask covering a sliver of its
+box still whitened the rest, so a character sheet could lose most of its crop to paper. SAM covered
+31% of the box against the annotation's 40% (S6e), but nobody had measured the distribution across
+sheets, and a cutoff cannot be chosen without it. This slice measured it and set
+`min_mask_share: 0.15` (#79; Verified facts, 2026-12-03).
 
 - **Why separate** — it needs a GPU pass over the real sheets and a measured number before any code
   changes, and nothing downstream reads masks yet, so it does not belong in S6e's PR.
@@ -2712,6 +2713,9 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   `drawing_sheet.yaml`.
   **Answered 2026-11-24 by the KAN-38 owner: measure, then set it, as slice S6e2.** It is not
   blocking: nothing reads `mask_ref` yet, and S6e2 must land before the first consumer does.
+  **Closed by S6e2 ([#79](https://github.com/keithfernandes12/young-illustrators-primer/pull/79)):**
+  measured over the 82 sheets and set to `min_mask_share: 0.15`; see the 2026-12-03 Verified fact
+  "S6e2 (KAN-38): SAM's mask share of its box". Masks below it now fall back to the unmasked box.
 - **The default artifact store is a process-lifetime dictionary.** `MemoryArtifactStore` never
   evicts a child's crops and masks, a `mem://` ref cannot be read by another process (KAN-42's
   worker), and a content-hash name means two children's identical crops would share one object

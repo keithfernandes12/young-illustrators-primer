@@ -536,12 +536,12 @@ def test_the_recogniser_applies_min_mask_share_from_the_config(config, drawing, 
     """End to end: the cutoff comes from `drawing_sheet.yaml`, not from a call site."""
     store = MemoryArtifactStore()
     built, _ = recogniser(config, models=SliverModels(share), store=store)
-    assert built.config.min_mask_share == 0.15
+    assert built.config.min_mask_share == CONFIG.min_mask_share
 
     (person,) = built.analyse(drawing).characters
 
     expected = np.ones((40, 20), dtype=bool)  # the person's box: 40 rows, 20 columns
-    if share >= 0.15:
+    if share >= CONFIG.min_mask_share:
         expected[round(40 * share) :] = False  # kept: SAM's own rows
     assert store.items[person.mask_ref] == expected.tobytes() + str(expected.shape).encode()
 
