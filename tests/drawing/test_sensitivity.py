@@ -227,8 +227,13 @@ def test_a_hit_is_the_fifth_place_but_not_the_sixth_and_matches_the_gated_metric
     confidences = [0.9 - 0.1 * i for i in range(8)]
     ranked = scored(confidences)
 
-    assert sensitivity.TOP_K == evaluate.TOP_K == 5
+    assert evaluate.TOP_K == 5
     assert sensitivity.hit(ranked, 4) and not sensitivity.hit(ranked, 5)
+    # One definition: the sensitivity baseline cannot drift from the gated metric.
+    assert all(
+        sensitivity.hit(ranked, label) == evaluate.hits_from_ranks([ranked.ranking.index(label)])[0]
+        for label in range(8)
+    )
 
 
 def test_occlusion_paints_paper_white_not_some_other_grey():
