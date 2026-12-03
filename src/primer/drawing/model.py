@@ -24,9 +24,12 @@ S6d has to beat.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
+import struct
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, Protocol
@@ -249,6 +252,144 @@ class Encoder(Protocol):
     def encode(self, image: bytes, prompts: Sequence[str], *, box: object = None) -> Encoding: ...
 
 
+def prompts_sha256(prompts: Sequence[str]) -> str:
+    """The hash of the prompt text, in order: what ties a score, or a candidate's weights, to its prompts.
+
+    One definition for every file that records it (scoring, sensitivity, the checkpoint manifest), so
+    two spellings of it cannot drift and make a candidate look like it was trained on other prompts.
+    """
+    return hashlib.sha256("\n".join(prompts).encode()).hexdigest()
+
+
+#: What `train.py` (S6d-1) writes beside a candidate's weights.
+CANDIDATE_MANIFEST = "manifest.json"
+
+#: A safetensors header is a few hundred kilobytes for a tower this size; this refuses a file whose
+#: first eight bytes are not a length at all, before it is read into memory.
+_MAX_HEADER_BYTES = 64 * 1024 * 1024
+
+
+def file_sha256(path: Path) -> str:
+    """The sha256 of a file, read in chunks: a checkpoint is over a gigabyte."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def safetensors_names(path: Path) -> list[str]:
+    """The tensor names in a safetensors file, read from its header alone (no torch, no tensors).
+
+    The format is an eight-byte little-endian header length, then that many bytes of JSON mapping
+    each tensor name to its dtype, shape and offsets. Reading it here is what lets a file that is
+    not a checkpoint at all be refused with the scoring arguments, and a tower mismatch be refused
+    before the tensors are read.
+    """
+    try:
+        with path.open("rb") as handle:
+            prefix = handle.read(8)
+            (size,) = struct.unpack("<Q", prefix)
+            if size > _MAX_HEADER_BYTES:
+                raise ValueError(f"its header claims {size} bytes")
+            header = json.loads(handle.read(size))
+        if not isinstance(header, dict):
+            raise ValueError("its header is not a JSON object")  # noqa: TRY004 -- callers catch ValueError
+    except (OSError, ValueError, struct.error) as error:
+        raise ValueError(f"{path} is not a safetensors file ({error})") from error
+    return sorted(name for name in header if name != "__metadata__")
+
+
+def read_candidate(folder: Path, config: DrawingConfig) -> dict[str, Any]:
+    """Check an S6d-1 checkpoint folder against ``config`` and return what identifies it.
+
+    No torch: this runs before the bucket or the weights are touched. A candidate trained on another
+    encoder, revision or prompt set is refused. Its vision weights were trained against those
+    prompts, so scoring it against others would measure a model nobody trained. The identity is the
+    weights file's sha256 plus the manifest's steps, data version and commit; it goes into every
+    result, so a candidate's number is never read as the baseline's. The weights are loaded later
+    and checked against this hash then (`load_candidate_weights`), so the identity recorded is the
+    identity of the bytes scored.
+    """
+    path = folder / CANDIDATE_MANIFEST
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ValueError(f"{folder} is not a candidate: {path.name} cannot be read ({error})") from error
+    if not isinstance(manifest, dict):
+        raise ValueError(f"{folder} is not a candidate: {path.name} is not a JSON object")  # noqa: TRY004
+    expected = {
+        "module": "vision_model",
+        "encoder": config.encoder,
+        "encoder_revision": config.encoder_revision,
+        "prompts_sha256": prompts_sha256(config.prompts()),
+    }
+    for key, value in expected.items():
+        if manifest.get(key) != value:
+            raise ValueError(
+                f"candidate {folder} has {key} {manifest.get(key)!r}, but the scoring config needs {value!r}"
+            )
+    name = manifest.get("weights")
+    # A bare file name, so a manifest cannot point the hash and the load at a file outside the folder.
+    if not isinstance(name, str) or not name or name in (".", "..") or Path(name).name != name:
+        raise ValueError(f"candidate {folder} names weights {name!r}, which is not a file name in the folder")
+    weights = folder / name
+    if not weights.is_file():
+        raise ValueError(f"candidate {folder} names weights {name!r}, which are not there")
+    if not safetensors_names(weights):
+        raise ValueError(f"candidate {folder}: {name} holds no tensors")
+    return {
+        "weights": name,
+        "weights_sha256": file_sha256(weights),
+        "steps": manifest.get("steps"),
+        "data_version": manifest.get("data_version"),
+        "git_sha": manifest.get("git_sha"),
+        "git_dirty": manifest.get("git_dirty"),
+    }
+
+
+def load_candidate_weights(model: Any, folder: Path, dtype: Any, identity: Mapping[str, Any]) -> None:
+    """Replace ``model.vision_model``'s weights with the candidate's, every tensor or none.
+
+    ``identity`` is what `read_candidate` returned. The file is read once, hashed, and compared with
+    the recorded hash before a tensor is built from those same bytes, so a file replaced between the
+    check and the load is refused rather than scored under the old hash.
+
+    The tensor names are compared with the tower's first, from the header alone: a checkpoint missing
+    a tensor would otherwise leave the base checkpoint's value in place, a model that is half one and
+    half the other, and a mismatch is refused before a gigabyte is read. ``strict=True`` stays as the
+    last guard.
+    """
+    from safetensors.torch import load as load_tensors
+
+    path = folder / identity["weights"]
+    vision = model.vision_model
+    own = vision.state_dict()
+    names = set(safetensors_names(path))
+    if names != own.keys():
+        missing, extra = sorted(own.keys() - names), sorted(names - own.keys())
+        raise ValueError(
+            f"candidate {folder} does not match the vision tower: missing {missing[:3]}, extra {extra[:3]}"
+        )
+    state = load_tensors(verified_bytes(path, identity["weights_sha256"]))
+    vision.load_state_dict({name: tensor.to(dtype) for name, tensor in state.items()}, strict=True)
+
+
+def verified_bytes(path: Path, expected_sha256: str) -> bytes:
+    """``path``'s bytes, read once, refused unless they hash to ``expected_sha256``.
+
+    The tensors are built from the very bytes that were hashed, so there is no gap between the
+    check and the use for a replaced file to slip through.
+    """
+    data = path.read_bytes()
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != expected_sha256:
+        raise ValueError(
+            f"{path} changed after it was checked (sha256 {actual[:12]}, recorded {expected_sha256[:12]})"
+        )
+    return data
+
+
 class SiglipEncoder:
     """SigLIP 2's image and text towers through ``transformers``, loaded on the first call.
 
@@ -263,13 +404,24 @@ class SiglipEncoder:
     """
 
     def __init__(
-        self, config: DrawingConfig, device: str | None = None, prepare: PrepareConfig | None = None
+        self,
+        config: DrawingConfig,
+        device: str | None = None,
+        prepare: PrepareConfig | None = None,
+        candidate: Path | None = None,
     ) -> None:
         self.config = config
         self.device = device
         #: How a decoded drawing becomes the tower's input (`preprocess.prepare_drawing`). None is
         #: the shipped `drawing_preprocess.yaml`; S6c2 passes its variants here.
         self.prepare = prepare
+        #: An S6d-1 checkpoint folder whose vision weights replace the base tower's (S6d-2a), and
+        #: what identifies it. Checked here, before any weights load, so a mismatched candidate
+        #: is refused at construction rather than after the bucket is read. The weights are hashed
+        #: again when they load (`load_candidate_weights`), so a result that records this identity
+        #: after scoring records the identity of the bytes that were scored.
+        self.candidate = candidate
+        self.candidate_identity = None if candidate is None else read_candidate(candidate, config)
         self._model: Any = None
         self._processor: Any = None
         self._dtype: Any = None
@@ -356,6 +508,9 @@ class SiglipEncoder:
             model = AutoModel.from_pretrained(
                 self.config.encoder, revision=self.config.encoder_revision, dtype=dtype
             ).to(device)
+            # Both are set together in `__init__`; the second test is for the type checker.
+            if self.candidate is not None and self.candidate_identity is not None:
+                load_candidate_weights(model, self.candidate, dtype, self.candidate_identity)
             model.eval()
             # Published last, and only once it is on the device and out of training mode. A
             # half-initialised encoder reachable from another thread is the failure this ordering

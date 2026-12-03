@@ -208,6 +208,13 @@ class RenderedSplit(Sequence[tuple[Image, int]]):
         self._prepare = prepare
         self._augmentation = augmentation
 
+    @property
+    def frame(self) -> pd.DataFrame:
+        """The split's rows, in item order (``frame.iloc[i]`` is item ``i``'s record). A copy, so a
+        caller cannot change what an item renders. The country-capped sampler (S6d-2a) reads
+        ``country_code`` from it through `slices.slice_values`."""
+        return self._frame.copy()
+
     def __len__(self) -> int:
         return len(self._frame)
 
