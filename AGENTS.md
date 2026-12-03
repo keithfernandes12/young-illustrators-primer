@@ -157,7 +157,9 @@ lost, so an agent could write to Jira or submit a PR review without checking. Sa
   goes on the branch with the defect and is merged up the same way. When the bottom PR merges,
   point the next one at `main` (`gh pr edit <n> --base main`) and merge `main` into it once more:
   the required checks must be up to date with `main`, which now holds the merge commit. Rebasing
-  is only for local commits that have never been pushed.
+  is only for local commits that have never been pushed. A merge after a review round moves the
+  PR's head, so it needs a short follow-up round on what the merge brought in (`pr-status`); do
+  the merges before the first round where you can.
 
 ## Tests and CI
 
