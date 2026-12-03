@@ -3,9 +3,9 @@
     python -m primer.drawing.evaluate --model M --version v1.1 --split test --out m.json \\
         --per-drawing rows.csv.gz
     python -m primer.drawing.bias_report --metrics m.json --rows rows.csv.gz \\
-        --out bias.json --markdown bias.md
+        --out bias.json --markdown bias.md [--mlflow --owner NAME]
 
-Step 3 of `docs/engineering/model-development.md` for the drawing stage, less its logging (S6g2):
+Step 3 of `docs/engineering/model-development.md` for the drawing stage, logged with ``--mlflow`` (S6g2):
 per-slice metrics over its two slice keys, ``country_code`` and category (the label), with every
 disparity either named or ruled out by the numbers, and a mitigation proposed or ruled out for
 `CARD.md`.
@@ -62,7 +62,8 @@ from typing import Any
 import pandas as pd
 from fairlearn.metrics import MetricFrame, count, selection_rate
 
-from primer.drawing.evaluate import TOP_K
+from primer._git import git_state
+from primer.drawing.evaluate import TOP_K, add_mlflow_arguments, check_mlflow_arguments, log_to_mlflow
 from primer.drawing.slices import SMALL_SLICE
 
 #: The two-sided z for a 95% interval.
@@ -72,6 +73,18 @@ ALPHA = 0.05
 #: How many of the hardest and easiest categories the report lists.
 CATEGORY_LIST = 10
 ROW_COLUMNS = ("record_id", "label_index", "label", "country_code", "rank", "hit")
+#: The scoring run's settings the report copies from the metrics file.
+PROVENANCE = (
+    "data_version",
+    "split",
+    "encoder",
+    "encoder_revision",
+    "device",
+    "dtype",
+    "git_sha",
+    "git_dirty",
+)
+PACKAGE = Path(__file__).resolve().parent
 
 
 # ------------------------------------------------------------------------------------- statistics
@@ -284,10 +297,7 @@ def build_report(rows: pd.DataFrame, metrics: Mapping[str, Any]) -> dict[str, An
     named = tests[tests["named"]]
     raw_named = tests[tests["p_raw_holm"] < ALPHA]
     return {
-        "provenance": {
-            key: metrics.get(key)
-            for key in ("data_version", "split", "encoder", "encoder_revision", "device", "dtype", "git_sha")
-        }
+        "provenance": {key: metrics.get(key) for key in PROVENANCE}
         | {"prompt_template": (metrics.get("scoring") or {}).get("prompt_template")},
         "overall": {
             "drawings": len(rows),
@@ -445,8 +455,14 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def report_to_json(report: Mapping[str, Any]) -> dict[str, Any]:
-    """The report with its tables as records, for the JSON file and later for MLflow."""
+def report_to_json(
+    report: Mapping[str, Any], report_git: tuple[str, bool | None] = ("unknown", None)
+) -> dict[str, Any]:
+    """The report with its tables as records: the JSON file, and what ``--mlflow`` logs (S6g2).
+
+    ``report_git`` is the commit of the code computing the report, which can differ from the
+    scoring run's ``provenance.git_sha``.
+    """
 
     def table(frame: pd.DataFrame, index: str) -> list[dict[str, Any]]:
         return json.loads(frame.rename_axis(index).reset_index().to_json(orient="records"))
@@ -454,6 +470,8 @@ def report_to_json(report: Mapping[str, Any]) -> dict[str, Any]:
     country, category = report["country"], report["category"]
     return {
         "provenance": report["provenance"],
+        "report_git_sha": report_git[0],
+        "report_git_dirty": report_git[1],
         "overall": report["overall"],
         "alpha": ALPHA,
         "small_slice": SMALL_SLICE,
@@ -481,6 +499,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--rows", required=True, type=Path, help="the rows evaluate --per-drawing wrote")
     p.add_argument("--out", required=True, type=Path, help="the report as JSON")
     p.add_argument("--markdown", type=Path, default=None, help="also write the report as Markdown")
+    # The shared --mlflow and --owner (S6g2): the same refusals and tags as the other drawing runs.
+    add_mlflow_arguments(p)
     return p
 
 
@@ -503,6 +523,8 @@ def main(argv: list[str] | None = None) -> int:
             cli.error(f"{flag} is a directory: {target}")
     if args.markdown is not None and args.markdown.resolve() == args.out.resolve():
         cli.error("--markdown and --out are the same file; the report would overwrite itself")
+    # Before either input is read: a missing owner or tracking server is refused up front.
+    check_mlflow_arguments(cli, args)
     try:
         metrics = json.loads(args.metrics.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -532,7 +554,8 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as error:
         # What `check_rows` and the tests refuse with: rows or metrics that are not the run they claim.
         raise SystemExit(f"cannot report on {args.rows} with {args.metrics}: {error}") from error
-    _write_text(args.out, json.dumps(report_to_json(report), indent=2) + "\n")
+    written = report_to_json(report, git_state(PACKAGE))
+    _write_text(args.out, json.dumps(written, indent=2) + "\n")
     text = render_markdown(report)
     if args.markdown is not None:
         _write_text(args.markdown, text)
@@ -541,6 +564,10 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     print(text)
+    if args.mlflow:
+        # `log_run` reads the scoring run's settings from the top level; the file keeps them under
+        # `provenance`. The report's own keys never share a name with them.
+        log_to_mlflow("bias", written["provenance"] | written, args.out, args.owner, "s6g-bias")
     return 0
 
 

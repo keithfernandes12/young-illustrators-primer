@@ -776,6 +776,76 @@ one set of rules.
   illustration tests.
 - **Depends on** — S6c3 (#44) and S6f (#39), both merged on 2026-11-23. **Jira** — KAN-38.
 
+### S6g2 · The bias report logs through `tracking.py`
+
+*size: small · stacked on S6g (#45)*
+
+S6g's `bias_report` writes its JSON and Markdown but logs nothing ("less its logging (S6g2)"). This
+slice makes it the fourth `kind`, `bias`, on `tracking.py` and on `evaluate.py`'s shared `--mlflow`
+/ `--owner`, so all four drawing evaluations log by one set of rules (S6c3's principles).
+
+- **What `log_run` cannot take as S6g writes it** — checked on #45's branch at `f149437`:
+  1. **Provenance is nested.** `run_tags` and `run_params` read `data_version`, `encoder`, `split`,
+     `device` and the rest from the top of the result; the report keeps them under `provenance`.
+     Passed as is, the tags fail on `data_version` and the params come out empty.
+  2. **`git_dirty` is not copied** into the provenance, so the tag would always read `unknown`.
+  3. **The report's own commit is not recorded.** The numbers depend on the scoring run's commit
+     (`provenance.git_sha`) and on `bias_report`'s statistics, which can change separately.
+  4. **`drawings` is in both country tables**, so a naive builder logs it twice and `_put` refuses.
+  5. **The verdicts are booleans** (`named`, `judged`), which `_numbers` rightly skips, so the main
+     result would not be in the run at all.
+- **Target behaviour.**
+  - **The report JSON gains** `provenance.git_dirty` (copied from the metrics file) and top-level
+    `report_git_sha` / `report_git_dirty` (`primer._git.git_state` on the drawing package, when the
+    report runs). Additive: every existing key is unchanged.
+  - **`tracking.bias_metrics(report)`** builds the metrics from the JSON `report_to_json` returns,
+    the same object that is written, so a run can be rebuilt from its `eval/` artifact:
+    - `drawings`, `top5`, `top1` from `overall`;
+    - `countries_judged`, `countries_named`, `countries_raw_named`, `categories_judged`,
+      `category_top5_min`, `category_top5_max`;
+    - `slice/country_code/<code>/<figure>` for every country's group figures (`drawings`, `hits`,
+      `top5`, `top1`, `top5_low`, `top5_high`), plus each judged country's test figures except its
+      second `drawings`;
+    - `slice/label/<label>/<figure>` for every category's group figures.
+  - **`tracking.bias_params(report)`**: `alpha`, `small_slice`, `named_countries` and
+    `raw_named_countries` (comma-joined, empty when none), `report_git_sha`, `report_git_dirty`,
+    and the prompt template.
+  - **`log_run(kind="bias", …)`** gets the shared tags, `run_params`, `eval/<file>` and `CARD.md`.
+    The tags and `run_params` read the provenance flattened to the top level, and the tag `git_sha`
+    is the **scoring run's**, so the run sits beside its accuracy run; the report's commit is a
+    param. `gate_eligible` is always `false`.
+  - **`bias_report.main`** takes `--mlflow` / `--owner` through `add_mlflow_arguments`, refuses a
+    bad request with `check_mlflow_arguments` before reading either input, writes the files, then
+    logs with `evaluate.log_to_mlflow("bias", …, run_name="s6g-bias")`. It does not import `mlflow`.
+- **Not doing** — any change to what S6g computes or how it names a disparity; logging the Markdown
+  (the JSON is the record); a new slice key in `evaluate`.
+- **Test plan** — S6c3's pattern: hermetic, a fake `mlflow`, each test failing when its behaviour is
+  reverted.
+  - The builder over a fixture report: names legal, the count pinned, `drawings` once per country,
+    the verdict counts and the named list present.
+  - The real vocabulary: every one of v1.1's 345 labels and every country code, `unknown` and `NA`
+    included, gives a distinct legal name.
+  - The tags carry the scoring run's `git_sha` and `git_dirty`; the params are non-empty and carry
+    `split`, `encoder_revision`, `device`, `dtype` and the report's commit.
+  - `--mlflow` without `--owner`, or without `MLFLOW_TRACKING_URI`, exits before either input is read.
+  - The CLI logs the file it wrote, `kind="bias"`, through the shared helper; `bias_report` does not
+    import `mlflow`.
+- **Proof table**
+
+  | File | Covered by |
+  |---|---|
+  | `src/primer/drawing/tracking.py` | `tests/drawing/test_bias_report.py` (bias builder over a built report, params, names, `kind`; it needs the report's fixtures) and `tests/drawing/test_tracking.py` (unchanged kinds) |
+  | `src/primer/drawing/bias_report.py` | `tests/drawing/test_bias_report.py` (provenance, CLI refusals, routing to `log_to_mlflow`, no `mlflow` import) |
+  | `docs/plans/mvp-cloud-deploy.md` | `scripts/check_docs.py` |
+
+- **Acceptance** — `python -m primer.drawing.bias_report … --mlflow --owner <name>` on a real S6c
+  scoring run's metrics and rows logs to a scratch experiment (`MLFLOW_EXPERIMENT_NAME`) with the
+  pinned metric count, the shared tags and params, and the JSON as `eval/`. That needs a GPU
+  `evaluate --per-drawing` run and the IAP tunnel, because S6g's own inputs were not kept. verify
+  passes, apart from the known Windows-only illustration tests.
+- **Depends on** — S6g (#45, unmerged: this branch is stacked on it) and S6f2 (#46, merged).
+  **Jira** — KAN-38.
+
 ### S7a · Illustration model, pretrained baseline
 
 *size: small*
@@ -904,7 +974,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6e2 | not started | | measure SAM mask share over the 82 real sheets, then add `min_mask_share` to `drawing_sheet.yaml`. Not blocking: no consumer of `mask_ref` yet; must land before the first one. KAN-38 |
 | S6f | merged | [#39](https://github.com/keithfernandes12/young-illustrators-primer/pull/39) | sensitivity: stroke drop, line width, erasure, prompt template, occlusion; paired bootstrap intervals; runs on `val`. Also carries the prompt switch to `a child's drawing of a {label}.` (S6c 0.5436 on `test`, S6c2 re-measured). Re-run under it: strokes -14.7 / -21.8, 7 px -2.5. KAN-38 |
 | S6f2 | merged | [#46](https://github.com/keithfernandes12/young-illustrators-primer/pull/46) | merged 2026-11-23 as `2d3f077`. `sensitivity --mlflow` through `tracking.py` as kind `sensitivity`, with the shared `--owner` and early refusals; metric names unchanged (98 = 98 on a real run, values identical). Round-tripped on the real server (run `8abefd45`; all 96 of `dfaee7e2`'s metrics reproduced exactly). KAN-38 |
-| S6g2 | not started | | log S6g's bias report through `tracking.py` as a fourth kind (`bias`), and give `bias_report` the shared `--mlflow` / `--owner`. Waits on #45 (S6g) and S6f2. KAN-38 |
+| S6g2 | in progress | branch `feat/KAN-38-bias-report-mlflow`, stacked on #45 | log S6g's bias report through `tracking.py` as a fourth kind (`bias`), and give `bias_report` the shared `--mlflow` / `--owner`. Waits on #45 (S6g) and S6f2. KAN-38 |
 | S7a | in progress | branch `feat/KAN-42-controlnet-baseline` | pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b | not started | | needs S1, GPU quota in region, a working `consistency()`, and KAN-94 |
 | S8 | not started | | |

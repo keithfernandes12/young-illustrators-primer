@@ -1,6 +1,6 @@
-"""Log the drawing stage's evaluation files to the shared MLflow server (S6c3, S6f2).
+"""Log the drawing stage's evaluation files to the shared MLflow server (S6c3, S6f2, S6g2).
 
-`evaluate.py --mlflow` and `sensitivity.py --mlflow` call this after their file is written, so a
+`evaluate.py`, `sensitivity.py` and `bias_report.py` call this with ``--mlflow`` after their file is written, so a
 run is a copy of a file that already exists on disk, never the only record of a number. The names follow
 `docs/engineering/model-development.md` (Tracking conventions): experiment ``yip-drawing``, the
 seven comparison tags, params from the settings the file records, ``overall`` and ``baseline``
@@ -201,6 +201,75 @@ def sensitivity_params(result: Mapping[str, Any]) -> dict[str, str]:
     return params
 
 
+#: Figures of a judged country's test that the group table already logs under the same name.
+_TESTS_ALREADY_IN_GROUP = frozenset({"drawings"})
+
+
+def bias_metrics(report: Mapping[str, Any]) -> dict[str, float]:
+    """S6g's report, as `bias_report.report_to_json` writes it: the overall rates, the verdict counts,
+    and ``slice/country_code/<code>/<figure>`` and ``slice/label/<label>/<figure>``.
+
+    Built from the JSON, not from the DataFrames behind it, so the run can be rebuilt from its
+    ``eval/`` copy. The verdicts are booleans and are not measurements, so they are logged as counts
+    here and as the list of codes in `bias_params`. A judged country's test repeats its ``drawings``;
+    that copy is skipped, not logged twice.
+    """
+    country, category = report["country"], report["category"]
+    low, high = category["spread"]
+    parts = [
+        _numbers("", report["overall"]),
+        {
+            "countries_judged": float(country["judged"]),
+            "countries_named": float(len(country["named"])),
+            "countries_raw_named": float(len(country["raw_named"])),
+            "categories_judged": float(category["judged"]),
+            "category_top5_min": float(low),
+            "category_top5_max": float(high),
+        },
+    ]
+    for key, groups, index in (
+        ("country_code", country["by_group"], "country_code"),
+        ("label", category["by_group"], "label"),
+    ):
+        for group in groups:
+            figures = {k: v for k, v in group.items() if k != index}
+            parts.append(
+                {slice_metric_name(key, group[index], k): v for k, v in _numbers("", figures).items()}
+            )
+    for test in country["tests"]:
+        figures = {k: v for k, v in test.items() if k != "country_code" and k not in _TESTS_ALREADY_IN_GROUP}
+        parts.append(
+            {
+                slice_metric_name("country_code", test["country_code"], k): v
+                for k, v in _numbers("", figures).items()
+            }
+        )
+    return _merge(*parts)
+
+
+def bias_params(report: Mapping[str, Any]) -> dict[str, str]:
+    """What S6g's report records beyond `run_params`: its thresholds, its verdicts and its own commit.
+
+    The tag ``git_sha`` is the scoring run's, so the run sits beside its accuracy run; the commit of
+    the code that computed the statistics is ``report_git_sha``.
+    """
+    country = report["country"]
+    params = {
+        "alpha": str(report["alpha"]),
+        "small_slice": str(report["small_slice"]),
+        "named_countries": ",".join(country["named"]),
+        "raw_named_countries": ",".join(country["raw_named"]),
+        "report_git_sha": str(report.get("report_git_sha") or "unknown"),
+        "report_git_dirty": "unknown"
+        if report.get("report_git_dirty") is None
+        else str(report["report_git_dirty"]).lower(),
+    }
+    template = (report.get("provenance") or {}).get("prompt_template")
+    if template is not None:
+        params["prompt_template"] = str(template)
+    return params
+
+
 def log_run(
     *,
     kind: str,
@@ -212,7 +281,7 @@ def log_run(
 ) -> str:
     """Log one run copying ``metrics_path`` and return its id.
 
-    ``kind`` is ``accuracy``, ``stability`` or ``sensitivity``. The experiment is
+    ``kind`` is ``accuracy``, ``stability``, ``sensitivity`` or ``bias``. The experiment is
     ``MLFLOW_EXPERIMENT_NAME`` if set, else ``yip-drawing``; the server is ``MLFLOW_TRACKING_URI``,
     which for the shared server is the IAP tunnel (`docs/runbooks/mlflow-server.md`).
     """
@@ -254,4 +323,5 @@ BUILDERS: dict[
     "accuracy": (accuracy_metrics, _no_params),
     "stability": (stability_metrics, _no_params),
     "sensitivity": (sensitivity_metrics, sensitivity_params),
+    "bias": (bias_metrics, bias_params),
 }

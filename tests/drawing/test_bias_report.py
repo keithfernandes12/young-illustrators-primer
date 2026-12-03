@@ -9,7 +9,11 @@ from __future__ import annotations
 
 import io
 import json
+import re
+import string
 import sys
+from pathlib import Path
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -588,3 +592,167 @@ def test_the_mitigation_names_the_largest_country_from_the_numbers(world):
     bigger = pd.concat([bigger, extra], ignore_index=True)
     again = bias_report.findings(build_report(bigger, metrics_for(bigger)))[0]
     assert "Z is 40% of the drawings" in again
+
+
+# ------------------------------------------------------------------- S6g2: logging through tracking
+
+LEGAL_NAME = re.compile(r"^[A-Za-z0-9_\-. /]+$")
+GROUP_FIGURES = 6  # drawings, hits, top5, top1, top5_low, top5_high
+TEST_FIGURES = 13  # a judged country's test, less the `drawings` its group already logs
+
+
+def _written(world_rows, report_git=("feed123", False)):
+    rows, metrics = world_rows
+    return bias_report.report_to_json(build_report(rows, metrics), report_git)
+
+
+def test_every_figure_is_logged_once_under_a_legal_name(world):
+    from primer.drawing.tracking import bias_metrics
+
+    names = bias_metrics(_written(world))
+
+    countries, judged, labels = 5, 4, 2
+    assert len(names) == 3 + 6 + countries * GROUP_FIGURES + judged * TEST_FIGURES + labels * GROUP_FIGURES
+    assert all(LEGAL_NAME.match(name) for name in names)
+    assert names["slice/country_code/B/drawings"] == 600, "the group's count, logged once"
+    assert "slice/country_code/S/difference" not in names, "a country under the floor is not tested"
+    assert names["slice/label/hard/top5"] == pytest.approx(400 / 4300)
+
+
+def test_the_verdict_is_logged_as_counts_and_named_codes(world):
+    from primer.drawing.tracking import bias_metrics, bias_params
+
+    written = _written(world)
+    metrics, params = bias_metrics(written), bias_params(written)
+
+    assert written["country"]["named"] == ["B"]
+    assert metrics["countries_named"] == 1 and metrics["countries_judged"] == 4
+    assert params["named_countries"] == "B"
+    assert params["report_git_sha"] == "feed123" and params["report_git_dirty"] == "false"
+    assert params["prompt_template"] == "a child's drawing of a {label}."
+
+
+def test_every_real_label_and_country_code_gets_its_own_legal_name():
+    from primer.drawing.tracking import slice_metric_name
+
+    path = Path(bias_report.__file__).parent / "configs" / "quickdraw_categories.txt"
+    labels = [
+        line for line in path.read_text(encoding="utf-8").splitlines() if line and not line.startswith("#")
+    ]
+    codes = [a + b for a in string.ascii_uppercase for b in string.ascii_uppercase] + ["unknown"]
+
+    assert len(labels) == 345
+    for key, values in (("label", labels), ("country_code", codes)):
+        names = {slice_metric_name(key, value, "top5") for value in values}
+        assert len(names) == len(values), f"two {key} values clean to one metric name"
+        assert all(LEGAL_NAME.match(name) for name in names)
+
+
+def test_the_run_is_tagged_with_the_scoring_run_and_carries_its_settings(world, monkeypatch, tmp_path):
+    from primer.drawing import tracking
+
+    rows, metrics = world
+    metrics = metrics | {"git_sha": "score99", "git_dirty": True}
+    written = bias_report.report_to_json(build_report(rows, metrics), ("feed123", False))
+    calls = {}
+
+    class Run:
+        info = SimpleNamespace(run_id="run-1")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    fake = SimpleNamespace(
+        set_experiment=lambda name: None,
+        start_run=lambda run_name, tags: calls.__setitem__("tags", tags) or Run(),
+        log_params=lambda params: calls.__setitem__("params", params),
+        log_metrics=lambda metrics: calls.__setitem__("metrics", metrics),
+        log_artifact=lambda path, artifact_path=None: None,
+    )
+    monkeypatch.setitem(sys.modules, "mlflow", fake)
+    out = tmp_path / "bias.json"
+    out.write_text("{}", encoding="utf-8")
+
+    tracking.log_run(
+        kind="bias", result=written["provenance"] | written, metrics_path=out, owner="m1", run_name="s6g-bias"
+    )
+
+    tags, params = calls["tags"], calls["params"]
+    assert tags["kind"] == "bias" and tags["gate_eligible"] == "false"
+    assert tags["git_sha"] == "score99" and tags["git_dirty"] == "true", "the scoring run's commit"
+    assert params["report_git_sha"] == "feed123", "the report's own commit is a param"
+    for key in ("split", "encoder_revision", "device", "dtype", "alpha", "named_countries"):
+        assert key in params
+
+
+def test_the_provenance_copies_whether_the_scoring_tree_was_dirty(world):
+    rows, metrics = world
+    report = build_report(rows, metrics | {"git_dirty": True})
+
+    assert report["provenance"]["git_dirty"] is True
+
+
+@pytest.mark.parametrize(
+    "extra, env, message",
+    [
+        (["--mlflow"], {"MLFLOW_TRACKING_URI": "http://localhost:5000"}, "--owner is required"),
+        (["--mlflow", "--owner", "m1"], {}, "MLFLOW_TRACKING_URI"),
+    ],
+    ids=["no-owner", "no-tracking-server"],
+)
+def test_a_bad_mlflow_request_is_refused_before_either_input_is_read(
+    tmp_path, monkeypatch, capsys, extra, env, message
+):
+    def boom(*args, **kwargs):
+        raise AssertionError("no input may be read before the request is checked")
+
+    monkeypatch.setattr(bias_report.pd, "read_csv", boom)
+    monkeypatch.setattr(Path, "read_text", boom)
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+
+    with pytest.raises(SystemExit):
+        bias_report.main(
+            ["--metrics", "m.json", "--rows", "r.csv.gz", "--out", str(tmp_path / "b.json"), *extra]
+        )
+    assert message in capsys.readouterr().err
+
+
+def test_the_cli_logs_the_file_it_wrote_through_the_shared_helper(tmp_path, monkeypatch):
+    logged = []
+    monkeypatch.setattr(bias_report, "log_to_mlflow", lambda *args: logged.append(args) or "run-1")
+    monkeypatch.setattr(bias_report, "git_state", lambda package: ("feed123", False))
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
+    args = _cli_inputs(tmp_path)
+
+    assert bias_report.main([*args, "--mlflow", "--owner", "m1"]) == 0
+
+    ((kind, result, out, owner, run_name),) = logged
+    written = json.loads(out.read_text(encoding="utf-8"))
+    assert (kind, owner, run_name) == ("bias", "m1", "s6g-bias")
+    assert out == tmp_path / "bias.json" and written["report_git_sha"] == "feed123"
+    assert result["data_version"] == "v1.1" and result["country"] == written["country"]
+
+
+def test_without_mlflow_nothing_is_logged(tmp_path, monkeypatch):
+    monkeypatch.setattr(bias_report, "log_to_mlflow", lambda *args: pytest.fail("logged without --mlflow"))
+
+    assert bias_report.main(_cli_inputs(tmp_path)) == 0
+
+
+def test_the_report_logs_through_the_shared_rules_and_never_imports_mlflow():
+    import ast
+    import inspect
+
+    from primer.drawing import evaluate
+
+    tree = ast.parse(inspect.getsource(bias_report))
+    modules = {
+        alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names
+    } | {node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+    assert not any(name.split(".")[0] == "mlflow" for name in modules)
+    assert bias_report.log_to_mlflow is evaluate.log_to_mlflow, "the shared logger, not a second copy"
