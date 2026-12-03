@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import math
 import sys
@@ -97,6 +98,10 @@ PROVENANCE = (
     "dtype",
     "git_sha",
     "git_dirty",
+    # The rows are a derivative of Quick, Draw! records that carry these, and the sensitivity file
+    # records them too; `run_params` logs the licence.
+    "license",
+    "attribution",
 )
 
 
@@ -579,8 +584,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         # Explicitly gzip, whatever the name: `evaluate --per-drawing` always writes gzip, and
         # pandas would otherwise go by the extension and fail on gzip bytes in a `.csv`.
+        # Read once: the statistics, the hash and (below) the upload are all of these bytes.
+        rows_bytes = args.rows.read_bytes()
         rows = pd.read_csv(
-            args.rows,
+            io.BytesIO(rows_bytes),
             compression="gzip",
             dtype={"country_code": str, "record_id": str},
             keep_default_na=False,
@@ -599,7 +606,8 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as error:
         # What `check_rows` and the tests refuse with: rows or metrics that are not the run they claim.
         raise SystemExit(f"cannot report on {args.rows} with {args.metrics}: {error}") from error
-    written = report_to_json(report, git_state(PACKAGE), hashlib.sha256(args.rows.read_bytes()).hexdigest())
+    rows_sha256 = hashlib.sha256(rows_bytes).hexdigest()
+    written = report_to_json(report, git_state(PACKAGE), rows_sha256)
     flat = None
     if args.mlflow:
         # Before anything is written: a file the shared run could not be tagged from is refused
@@ -620,6 +628,10 @@ def main(argv: list[str] | None = None) -> int:
     if flat is not None:
         # The rows file rides along under `eval/`: it is what the report was computed from, and the
         # only copy of it that outlives this machine's scratch folder.
+        if hashlib.sha256(args.rows.read_bytes()).hexdigest() != rows_sha256:
+            # The upload is by path, minutes later over the tunnel: refuse to log rows that are no
+            # longer the ones the report was computed from.
+            raise SystemExit(f"{args.rows} changed while the report was being written; nothing was logged")
         log_to_mlflow("bias", flat, args.out, args.owner, "s6g-bias", extra_artifacts=(args.rows,))
     return 0
 

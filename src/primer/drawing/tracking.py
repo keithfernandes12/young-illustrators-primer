@@ -1,9 +1,9 @@
 """Log the drawing stage's evaluation files to the shared MLflow server (S6c3, S6f2, S6g2).
 
-`evaluate.py`, `sensitivity.py` and `bias_report.py` call this with ``--mlflow`` after their file is written, so a
-run is a copy of a file that already exists on disk, never the only record of a number. The names follow
-`docs/engineering/model-development.md` (Tracking conventions): experiment ``yip-drawing``, the
-seven comparison tags, params from the settings the file records, ``overall`` and ``baseline``
+`evaluate.py`, `sensitivity.py` and `bias_report.py` call this with ``--mlflow`` after their file is
+written, so a run is a copy of a file that already exists on disk, never the only record of a
+number. The names follow `docs/engineering/model-development.md` (Tracking conventions):
+experiment ``yip-drawing``, the seven comparison tags, params from the settings the file records, ``overall`` and ``baseline``
 metrics, and slices as ``slice/<key>/<value>/<metric>``. MLflow rejects ``=`` in metric names
 everywhere and ``:`` on Windows, which is why a slice is a path rather than ``key=value``.
 
@@ -217,7 +217,9 @@ def bias_result(report: Mapping[str, Any]) -> dict[str, Any]:
     ``log_run(kind="bias", result=bias_result(json.load(bias.json)), ...)`` rebuilds a run from the
     ``eval/`` copy of the file.
     """
-    provenance = dict(report.get("provenance") or {})
+    # A key the report could not fill is dropped, not lifted as ``None``: `run_params` would log the
+    # param "None" (and `",".join` would fail on a missing licence).
+    provenance = {k: v for k, v in (report.get("provenance") or {}).items() if v is not None}
     missing = [key for key in ("data_version", "encoder") if provenance.get(key) in (None, "")]
     if missing:
         raise ValueError(f"the report's provenance lacks {missing}: it is not a bias report from `evaluate`")
