@@ -412,6 +412,47 @@ def _no_params(result: Mapping[str, Any]) -> dict[str, str]:
     return {}
 
 
+def compare_metrics(verdict: Mapping[str, Any]) -> dict[str, float]:
+    """S6i's ``verdict.json``: the two top-5 figures, the gain, the bar's counts and the collapse figures.
+
+    The decisions themselves are booleans and are params (`compare_params`), not measurements.
+    """
+    metrics = _numbers(
+        "",
+        {
+            key: verdict[key]
+            for key in ("baseline_top5", "candidate_top5", "top5_gain", "target")
+            if verdict.get(key) is not None
+        },
+    )
+    _put(metrics, "bias_rejected", float(len(verdict["bias_rejected"])))
+    _put(metrics, "bias_checked", float(len(verdict["bias_checked"])))
+    for variant, figures in (verdict.get("collapse") or {}).items():
+        for name, pair in figures.items():
+            for side in ("baseline", "candidate"):
+                value = pair.get(side)
+                if isinstance(value, int | float) and not isinstance(value, bool):
+                    _put(metrics, f"collapse/{metric_part(variant)}/{metric_part(name)}/{side}", float(value))
+    return metrics
+
+
+def compare_params(verdict: Mapping[str, Any]) -> dict[str, str]:
+    """The decision and what it was taken between: promote, why, and the baseline files' hashes."""
+    params = {
+        "promote": str(bool(verdict["promote"])).lower(),
+        "beats": str(bool(verdict["beats"])).lower(),
+        "bias_passes": str(bool(verdict["bias_passes"])).lower(),
+        "meets_target": "unknown"
+        if verdict.get("meets_target") is None
+        else str(verdict["meets_target"]).lower(),
+        "bias_rejected_countries": ",".join(verdict["bias_rejected"]),
+        "reason": str(verdict["reason"]),
+    }
+    for name, sha in (verdict.get("baseline_files") or {}).items():
+        params[f"baseline.{metric_part(name)}_sha256"] = str(sha)
+    return params
+
+
 #: Each kind of file: how its metrics are named, and the params it records beyond `run_params`.
 BUILDERS: dict[
     str,
@@ -422,6 +463,7 @@ BUILDERS: dict[
     "sensitivity": (sensitivity_metrics, sensitivity_params),
     "train": (train_metrics, train_params),
     "bias": (bias_metrics, bias_params),
+    "compare": (compare_metrics, compare_params),
 }
 
 #: Kinds that also log a per-step series (a metric with a step), and how it is built.
