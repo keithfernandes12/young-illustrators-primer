@@ -30,8 +30,10 @@ Reported beside the verdict, and not part of it:
   for comparing a candidate with this baseline: for a country named below its label mix (in the
   baseline or the candidate), reject a candidate whose difference falls by more than the baseline's
   half-width; for one above, report the move and do not reject on it. A yardstick, not a test (two
-  noisy estimates on the same drawings), so S6d may tighten it. `CARD.md` *Slices* is the single
-  statement of the bar; this and the generated findings repeat it.
+  noisy estimates on the same drawings), so S6d may tighten it. A country the baseline cannot judge
+  is ``unmeasured`` and fails; a baseline that is a candidate's report, or not comparable (other
+  drawings, scoring or test settings), is refused. `CARD.md` *Slices* is the single statement of
+  the bar; this and the generated findings repeat it. A failing bar still exits 0.
 - The unadjusted test (against the other countries' overall rate), so a reader can see how much of
   a raw gap the label mix accounts for.
 
@@ -472,8 +474,12 @@ def findings(report: Mapping[str, Any]) -> list[str]:
     return out
 
 
-def render_markdown(report: Mapping[str, Any]) -> str:
-    """A readable report: provenance, findings, the country tests and the category extremes."""
+def render_markdown(report: Mapping[str, Any], extra_findings: Sequence[str] = ()) -> str:
+    """A readable report: provenance, findings, the country tests and the category extremes.
+
+    ``extra_findings`` follow the report's own: `main` passes the bar's verdict, which the JSON
+    carries, so the Markdown and the console do not omit it.
+    """
     prov = report["provenance"]
     overall = report["overall"]
     country = report["country"]
@@ -498,7 +504,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         "",
         "## Findings",
         "",
-        *[f"- {line}" for line in findings(report)],
+        *[f"- {line}" for line in (*findings(report), *extra_findings)],
         "",
         heading,
         "",
@@ -640,13 +646,24 @@ def check_comparable(baseline: Mapping[str, Any], candidate: Mapping[str, Any]) 
         raise ValueError(
             "these metrics are the base tower's, not a candidate's: there is nothing to hold to the bar"
         )
-    for key in ("data_version", "split", "encoder", "encoder_revision"):
+    # Not a bias report at all: before the keys below, which would otherwise read as "different".
+    country = baseline.get("country")
+    if not isinstance(country, Mapping) or country.get("tests") is None:
+        raise ValueError("--baseline is not a bias report: it has no country tests")
+    for key in ("data_version", "split", "encoder", "encoder_revision", "prompt_template", "dtype"):
         if b.get(key) != c.get(key):
             raise ValueError(
                 f"--baseline has {key} {b.get(key)!r} and the candidate {c.get(key)!r}: not the same drawings"
+                if key in ("data_version", "split")
+                else f"--baseline has {key} {b.get(key)!r} and the candidate {c.get(key)!r}: not scored the same way"
             )
-    if baseline.get("country", {}).get("tests") is None:
-        raise ValueError("--baseline is not a bias report: it has no country tests")
+    # The test's own settings, which decide who is named and so which countries the bar checks.
+    for key in ("alpha", "small_slice"):
+        if baseline.get(key) != candidate.get(key):
+            raise ValueError(
+                f"--baseline has {key} {baseline.get(key)!r} and the candidate {candidate.get(key)!r}: "
+                "not judged by the same rule"
+            )
 
 
 def parser() -> argparse.ArgumentParser:
@@ -655,7 +672,11 @@ def parser() -> argparse.ArgumentParser:
         "--baseline",
         type=Path,
         default=None,
-        help="the base tower's bias.json: hold this candidate's report to CARD.md's bar against it (S6d-2b)",
+        help=(
+            "the base tower's bias.json: hold this candidate's report to CARD.md's bar against it "
+            "(S6d-2b). The verdict is reported (JSON `bar`, findings, Markdown) and a failing bar still "
+            "exits 0: a yardstick for a person, not a test that stops a run"
+        ),
     )
     p.add_argument("--metrics", required=True, type=Path, help="the metrics file evaluate wrote")
     p.add_argument("--rows", required=True, type=Path, help="the rows evaluate --per-drawing wrote")
@@ -713,20 +734,23 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"cannot report on {args.rows} with {args.metrics}: {error}") from error
     rows_sha256 = hashlib.sha256(rows_bytes).hexdigest()
     written = report_to_json(report, git_state(PACKAGE), rows_sha256)
+    bar_findings: list[str] = []
     if args.baseline is not None:
         try:
             baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
             check_comparable(baseline, written)
-        except (OSError, ValueError) as error:
-            raise SystemExit(f"cannot hold this report to {args.baseline}: {error}") from error
-        bar = candidate_bar(baseline, written)
+            bar = candidate_bar(baseline, written)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            # KeyError, TypeError and AttributeError: JSON that parses but is not a bias report.
+            raise SystemExit(f"cannot hold this report to {args.baseline}: {error!r}") from error
         bar["baseline_rows_sha256"] = baseline.get("rows_sha256")
         written["bar"] = bar
         verdict = "passes" if bar["passes"] else f"fails ({', '.join(bar['rejected'])})"
-        written["findings"].append(
+        bar_findings.append(
             f"**Against the baseline, the candidate {verdict} `CARD.md`'s bar** for the "
             f"{len(bar['checked'])} countries named below their label mix in either report."
         )
+        written["findings"].extend(bar_findings)
     flat = None
     if args.mlflow:
         # Before anything is written: a file the shared run could not be tagged from is refused
@@ -736,7 +760,7 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as error:
             raise SystemExit(f"cannot log {args.metrics}: {error}") from error
     write_atomic(args.out, json.dumps(written, indent=2, allow_nan=False) + "\n")
-    text = render_markdown(report)
+    text = render_markdown(report, bar_findings)
     if args.markdown is not None:
         write_atomic(args.markdown, text)
     # The report holds characters (≥) that a Windows console's cp1252 cannot print; both files are

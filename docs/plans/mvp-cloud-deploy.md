@@ -622,7 +622,8 @@ before an agent may run training at all, and no area has them yet.
   (the bias_report docstring and its generated findings repeat it): for a country named below its
   label mix, in the baseline or the candidate, reject the candidate if its difference falls by more
   than the baseline's 95% half-width; for one above, report the move and do not reject on it. A
-  yardstick, not a test: S6d may tighten it. Capping a country's training share is a guard; this
+  country the baseline could not judge is `unmeasured` and fails; a baseline that is a candidate's
+  or not comparable is refused. A yardstick, not a test: S6d may tighten it. Capping a country's training share is a guard; this
   bar is the control.
 - **Depends on** — S6b2, S6c; S6c2 for the second half of its acceptance; S6g for the bias report
   and `--per-drawing`. **Jira** — KAN-38.
@@ -2495,15 +2496,18 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     | Most common answer's share | 0.181 (The Great Wall of China) / 0.443 | **0.311 (yoga)** / 0.244 |
     | Top-1 change rate, as published → greyscale | 0.355 | 0.174 |
 
-    - **Stability rose:** fewer flips between variants, and higher top-5 overlap.
+    - **Stability mostly rose:** fewer top-1 flips between variants, and higher top-5 overlap on
+      two of the three pairs. The third, `binarised`→`cropped_binarised`, fell from 0.684 to 0.670.
     - **Read with the acceptance's rule.** The collapse signature is stability rising *while
       confidence rises and margins widen*. Here margins widened but confidence **fell** (0.926 to
       0.531), so the pattern is not the collapse one.
     - **But concentration rose** on the as-published variant: 31% of these drawings get one label,
-      against 18%, and 100 distinct answers against 159. The corpus is mostly human figures, which
-      the vocabulary cannot name (no `person` class, KAN-111), so "yoga" is the nearest label,
-      where the base said "The Great Wall of China". That is plausible, but concentration is
-      exactly what collapse would look like. It is reported, and not judged here.
+      against 18%, and 100 distinct answers against 159. The median margin is about 5 times the
+      base's. Many of these drawings are plausibly human figures, which the vocabulary cannot name
+      (no `person` class, KAN-111), so "yoga" would be the nearest label, where the base said "The
+      Great Wall of China"; that was not counted. The acceptance's rule only names a signature, so
+      its absence does not clear the candidate, and concentration is exactly what collapse would
+      look like. It is reported, and not judged here.
     - On the binarised variant concentration **fell** (0.443 to 0.244).
   - **The bias report and the bar: MLflow `4eb3c21c77e44413a9ab32e4f803ae79`, held against S6g3's
     baseline (`1a83b23d`). The candidate passes.**
@@ -2519,6 +2523,14 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     - Only **SA** is still named (Holm p 0.0031). The baseline named eight.
     - The above-label-mix gaps shrank too: JP from +11.7 to +1.8, IN from +7.0 to +1.0, KR from
       +5.9 to +0.7, RU from +4.6 to +1.1.
+    - **Read the shrinking gaps with the error rate.** Top-5 went from 0.54 to 0.92, so a gap in
+      points has far less room to be large: near the ceiling the absolute gaps shrink with the miss
+      rate whether or not a country is treated any more fairly. Relative disparity, a country's
+      miss rate over the miss rate its label mix predicts (from `baseline_bias.json` and
+      `cand_bias.json`), **did not improve**, baseline to candidate: US 1.056 to 1.067, GB 1.072
+      to 1.105, RO 1.151 to 1.345, SA 1.142 to 1.544. The bar as written (absolute points) is
+      passed; whether it is the right bar near the ceiling is a question for the owner (S6d may
+      tighten it).
     - The hardest category's top-5 went from 0.00 to 0.12.
   - **What this does not settle.**
     - **Registration:** a person's Vertex run from the container against the frozen version

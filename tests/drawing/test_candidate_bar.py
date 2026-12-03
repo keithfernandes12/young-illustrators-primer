@@ -65,9 +65,16 @@ def test_a_country_that_falls_past_the_half_width_rejects_the_candidate():
 
 
 def test_exactly_at_the_floor_holds():
-    cand = report(row("US", -0.032), row("GB", -0.045), candidate=CAND)
+    # Binary-exact figures (powers of two), so the floor is exactly -0.25 - 0.0625 with no float round trip.
+    base = report(row("US", -0.25, 0.0625))
 
-    assert candidate_bar(BASE, cand)["checked"]["US"]["verdict"] == "held"
+    assert (
+        candidate_bar(base, report(row("US", -0.3125), candidate=CAND))["checked"]["US"]["verdict"] == "held"
+    )
+    assert (
+        candidate_bar(base, report(row("US", -0.3126), candidate=CAND))["checked"]["US"]["verdict"]
+        == "rejected"
+    )
 
 
 def test_a_country_named_above_is_reported_never_rejected():
@@ -96,6 +103,21 @@ def test_a_country_the_baseline_could_not_judge_is_unmeasured_and_fails():
     assert bar["checked"]["NZ"]["verdict"] == "unmeasured" and not bar["passes"]
 
 
+def test_a_country_named_below_in_the_baseline_but_missing_from_the_candidate_is_unmeasured_and_fails():
+    # US was judged and named below in the baseline; the candidate's report has no row for it.
+    cand = report(row("GB", -0.032), candidate=CAND)
+
+    bar = candidate_bar(BASE, cand)
+
+    assert bar["checked"]["US"] == {
+        "verdict": "unmeasured",
+        "baseline": None,
+        "candidate": None,
+        "half_width": None,
+    }
+    assert not bar["passes"] and bar["rejected"] == ["US"]
+
+
 @pytest.mark.parametrize(
     "baseline, candidate, message",
     [
@@ -108,12 +130,48 @@ def test_a_comparison_that_is_not_candidate_against_base_is_refused(baseline, ca
         check_comparable(baseline, candidate)
 
 
-def test_a_comparison_on_other_drawings_is_refused():
+@pytest.mark.parametrize(
+    "key, value",
+    [
+        ("data_version", "v1.2"),
+        ("split", "val"),
+        ("encoder", "another/encoder"),
+        ("encoder_revision", "another-revision"),
+        ("prompt_template", "a drawing of a {label}."),
+        ("dtype", "float32"),
+    ],
+)
+def test_a_comparison_scored_on_other_drawings_or_another_way_is_refused(key, value):
     other = report(candidate=CAND)
-    other["provenance"]["split"] = "val"
+    other["provenance"][key] = value
 
-    with pytest.raises(ValueError, match="split"):
-        check_comparable(BASE, other)
+    with pytest.raises(ValueError, match=key):
+        check_comparable(report(), other)
+
+
+@pytest.mark.parametrize("key, value", [("alpha", 0.01), ("small_slice", 50)])
+def test_a_comparison_judged_by_another_rule_is_refused(key, value):
+    baseline, other = report() | {"alpha": 0.05, "small_slice": 100}, report(candidate=CAND)
+    other |= {"alpha": 0.05, "small_slice": 100, key: value}
+
+    with pytest.raises(ValueError, match=key):
+        check_comparable(baseline, other)
+
+
+def test_a_baseline_without_country_tests_is_refused():
+    for not_a_report in (
+        {"provenance": {}},
+        {"provenance": {}, "country": {}},
+        {"provenance": {}, "country": []},
+    ):
+        with pytest.raises(ValueError, match="no country tests"):
+            check_comparable(not_a_report, report(candidate=CAND))
+
+
+def test_a_comparison_that_matches_in_every_key_is_accepted():
+    settings = {"alpha": 0.05, "small_slice": 100}
+
+    check_comparable(report() | settings, report(candidate=CAND) | settings)
 
 
 def test_the_bar_is_logged_as_params_and_counts():
