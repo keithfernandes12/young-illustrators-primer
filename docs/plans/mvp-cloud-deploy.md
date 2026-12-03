@@ -1201,6 +1201,20 @@ Vertex job (training ADR, clauses 1–2); CI only evaluates and promotes.
   - GPU quota in the region;
   - the drawing area's container: `src/primer/drawing/Dockerfile` is still a stub (`python:3.11-slim`,
     no CUDA, with `primer.drawing.train` as its ENTRYPOINT, so the eval job overrides the command).
+- **Decided (the KAN-38 owner, 2026-12-03).**
+  - **S6j stays blocked** until a person has done the steps in
+    `docs/runbooks/drawing-candidate-ci-setup.md`:
+    - S1's bucket;
+    - Artifact Registry;
+    - the drawing image;
+    - the service accounts;
+    - Workload Identity Federation;
+    - how the job reaches MLflow (a decision);
+    - GPU quota;
+    - the job definition;
+    - the approval environment.
+  - **S6h waits for S1's artifact bucket.** It is not built against MLflow's registry, and the
+    `candidate` / `production` / `rollback` aliases stay reserved for Vertex runs (clause 4).
 - **Registered production.** It still needs a run reproducible on Vertex from that container
   (clause 4). CI's promotion moves the *comparison baseline*, not the production alias, until that
   exists.
