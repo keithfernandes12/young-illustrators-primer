@@ -133,17 +133,34 @@ lost, so an agent could write to Jira or submit a PR review without checking. Sa
   `feat(data): add Amateur Drawings ingestion (KAN-42)`. Types: `feat fix docs refactor test chore
   ci perf`. Scope: the area (`data`, `story`, `serving`, `docs`, `agents`, …). *Enforced* by
   `.githooks/commit-msg` (which runs `commit_msg.py`) and CI.
-- PR title uses the same format (a squash merge makes it the commit on `main`). *Enforced* by CI.
+- PR title uses the same format. *Enforced* by CI. PRs merge with **Create a merge commit**, never
+  squash or rebase: a stacked branch already holds its base's commits, so it needs no rewrite
+  once the base merges.
 - Open PRs as **drafts** from `.github/pull_request_template.md`, with a Jira key in the body, the
   `agent-authored` label if an agent wrote it, and either a reviewer or the `needs-reviewer` label.
   *Enforced* for agents. Use the `create-pr` skill.
 - Mark ready only after `ruff check .`, `mypy src` and `pytest` pass and the diff has been re-read.
 - **Agents never merge, never push to `main`, never force-push, never delete branches, and use `gh`
-  only on this repo.** *Enforced.* A teammate who did not write the PR approves and merges it.
+  only on this repo.** *Enforced.* The person who owns the work merges it once an independent agent
+  review round, run in a separate session, has come back with every finding dispositioned
+  (`review-pr`, then `fix-feedback`). A teammate's approval is welcome but not required
+  (decision of 2026-12-02).
 - Agents may commit and push their own branch, open draft PRs, and comment on PRs and Jira issues.
   They ask first before creating or moving a Jira issue, submitting a PR review, or pushing a tag.
-- Stacked PRs are fine, at most 2 deep. Fixes go on the top branch; never rewrite a branch below one
-  that has been reviewed.
+- **Stacks.** A slice that depends on an unmerged slice is built on that slice's branch, at most 3
+  deep; a fourth waits for the bottom PR to merge. Don't wait for plan-status updates to reach
+  `main`: each slice records its own status row on its own branch. A whole stack is reviewed
+  together, each PR against its own base and the stack against `main`.
+- **Keep drift low by merging forward, never by rebasing a pushed branch.** Merge `main` into the
+  bottom branch only (when the stack starts, before it goes to review, and whenever a PR that
+  touches the stack's files lands), then merge each branch into the one above it. A review fix
+  goes on the branch with the defect and is merged up the same way. When the bottom PR merges,
+  point the next one at `main` (`gh pr edit <n> --base main`) and merge `main` into it once more:
+  the required checks must be up to date with `main`, which now holds the merge commit. Rebasing
+  is only for local commits that have never been pushed. A merge after a review round moves the
+  PR's head, so it needs a short follow-up round (`review-pr` follow-up mode) before the PR is
+  ready to merge again. Do the merges before the first round where you can. The one after a base
+  PR merges cannot be done earlier, so each upper PR in a stack gets one such round then.
 
 ## Tests and CI
 

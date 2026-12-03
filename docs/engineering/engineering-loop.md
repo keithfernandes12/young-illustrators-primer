@@ -92,7 +92,9 @@ under *Depends on*. See `docs/plans/cross-slice-coherence.md`.
 
 ## 7. Finish by what is actually true
 
-A PR is ready for review when: it is based on current `main` and reconciled with it (step 6); CI is
+A PR is ready for review when: it is based on current `main` (for a stacked PR, its bottom branch
+has `main` merged in and each branch above has the one below merged in) and reconciled with it
+(step 6); CI is
 green on its latest commit (if not, use the `fix-ci` skill — never re-run a failed job hoping it
 passes); every review finding has a disposition; the PR body matches the final diff; and the plan's
 status table says what landed.

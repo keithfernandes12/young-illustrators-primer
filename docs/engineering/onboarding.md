@@ -78,7 +78,9 @@ area you are working on — plans are the record of what was built and why, not 
 4. Commit as `type(scope): summary (KAN-<n>)`. The hook refuses anything else and tells you why.
 5. Open a **draft** PR from the template, with the Jira key in the body and either a named reviewer
    or the `needs-reviewer` label.
-6. Someone who did not write it reviews and merges it. You never merge your own PR.
+6. An independent agent review round, run in a separate session, reviews it; you fix or answer
+   every finding, then you merge it with a merge commit once a round has covered the PR's current
+   head. Agents never merge. (`AGENTS.md` -> Git and PRs has the stacking and merge-forward rules.)
 
 The skills in `.claude/skills/` do most of this for you — `engineering-loop` to plan, `create-pr`
 to open the PR, `review-pr` to review your own branch first, `fix-feedback` to work through review

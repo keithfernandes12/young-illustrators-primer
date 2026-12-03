@@ -280,6 +280,6 @@ Being explicit about what isn't done yet:
 - **[Getting started as a new teammate](docs/engineering/onboarding.md)**: set up your clone, then what to read in which order. Working on the code? Read **[AGENTS.md](AGENTS.md)**, the rules everyone and every agent follows.
 - **[Data pipeline reference](src/primer/data/README.md)** · **[Airflow DAGs](dags/README.md)** · **[Tracker dashboard](dashboards/tracker/README.md)**
 
-**Contributing:** branch off `main` as `<type>/KAN-<n>-<slug>`, commit as `type(scope): summary (KAN-<n>)`, and open a draft pull request; at least one teammate reviews each PR before it merges. Never commit data, model weights, credentials, or `.env` files. Record each new dataset's source, license and attribution in `configs/sources.yaml`.
+**Contributing:** branch off `main` as `<type>/KAN-<n>-<slug>`, commit as `type(scope): summary (KAN-<n>)`, and open a draft pull request; an independent review round (an agent in a separate session) must have every finding dispositioned before the owner merges it, and a teammate's approval is welcome but not required. Never commit data, model weights, credentials, or `.env` files. Record each new dataset's source, license and attribution in `configs/sources.yaml`.
 
 **Team:** Rutvij Surti · Kush Patel · Keith Fernandes · Rishi Parekh · Diya Kaswa · Adit Vakil
