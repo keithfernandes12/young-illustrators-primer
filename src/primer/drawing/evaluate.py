@@ -200,7 +200,7 @@ def describe_run(config: Any, device: str, dtype: str, base: PrepareConfig | Non
     person's machine and says nothing about the score.
     """
     return {
-        **_scored_under(config, device, dtype),
+        **scored_under(config, device, dtype),
         "preprocessing": {
             name: {**asdict(prepare), "crops_to_box": crops}
             for name, (prepare, crops) in variant_settings(base).items()
@@ -208,7 +208,7 @@ def describe_run(config: Any, device: str, dtype: str, base: PrepareConfig | Non
     }
 
 
-def _scored_under(config: Any, device: str, dtype: str) -> dict[str, Any]:
+def scored_under(config: Any, device: str, dtype: str) -> dict[str, Any]:
     """The device, dtype, scoring settings and prompts a number was taken under."""
     prompts = config.prompts()
     scoring = {key: value for key, value in asdict(config).items() if key != "config_dir"}
@@ -731,7 +731,7 @@ def _evaluate_accuracy(argv: list[str]) -> int:
         git_sha=git_sha,
         git_dirty=git_dirty,
         seconds=round(time.perf_counter() - start, 1),
-        **_scored_under(config, str(encoder.device), encoder.dtype_name or "unknown"),
+        **scored_under(config, str(encoder.device), encoder.dtype_name or "unknown"),
         preprocessing=asdict(encoder.prepare or default_prepare_config()),
     )
     write_atomic(args.out, json.dumps(result, indent=2) + "\n")

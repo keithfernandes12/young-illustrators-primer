@@ -90,5 +90,8 @@ class FakeMlflow:
     def log_metrics(self, metrics):
         self.calls.append(("metrics", dict(metrics)))
 
+    def log_metric(self, name, value, step=None):
+        self.calls.append(("point", name, value, step))
+
     def log_artifact(self, path, artifact_path=None):
         self.calls.append(("artifact", Path(path).name, artifact_path))
