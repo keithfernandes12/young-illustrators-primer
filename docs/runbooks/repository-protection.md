@@ -185,7 +185,8 @@ nothing stops a merge.
 - **Nobody can merge anything.** With one required approval and `require_last_push_approval`, a
   solo author is stuck by design. Someone else approves, or an admin temporarily disables the
   ruleset as above. Adding a `bypass_actors` entry is the durable fix if the team decides admins
-  should be able to override. Bypass actors are roles, teams or apps, not individual users, and a
+  should be able to override. Bypass actors are roles or apps here (not individual users, and teams
+  are unavailable on a personal account), and a
   bypass skips the ruleset's rules (GitHub does not describe a per-rule bypass), so assume it also
   skips required CI. A bypass has two modes ("Always allow", and "For pull requests only", which
   keeps direct pushes blocked), and who a Write or Admin role covers here is partly unverified
