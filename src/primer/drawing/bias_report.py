@@ -742,7 +742,8 @@ def main(argv: list[str] | None = None) -> int:
             bar = candidate_bar(baseline, written)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             # KeyError, TypeError and AttributeError: JSON that parses but is not a bias report.
-            raise SystemExit(f"cannot hold this report to {args.baseline}: {error!r}") from error
+            detail = error if isinstance(error, (OSError, ValueError)) else f"{type(error).__name__}: {error}"
+            raise SystemExit(f"cannot hold this report to {args.baseline}: {detail}") from error
         bar["baseline_rows_sha256"] = baseline.get("rows_sha256")
         written["bar"] = bar
         verdict = "passes" if bar["passes"] else f"fails ({', '.join(bar['rejected'])})"
