@@ -726,7 +726,8 @@ def _evaluate_accuracy(argv: list[str]) -> int:
         # Compressed by hand with no mtime and no file name in the header, so the same rows give the
         # same bytes and a content hash can say whether two runs match (`to_csv(compression=...)`
         # stamps the time and the `.partial` name into the gzip header).
-        partial.write_bytes(gzip.compress(rows.to_csv(index=False).encode("utf-8"), mtime=0))
+        text = rows.to_csv(index=False, lineterminator="\n")  # LF on every OS, so the hash is portable
+        partial.write_bytes(gzip.compress(text.encode("utf-8"), mtime=0))
         partial.replace(args.per_drawing)
         print(f"wrote {args.per_drawing}: {len(rows)} rows")
     judged = sum(1 for s in result["slices"] if s["judged"])

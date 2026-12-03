@@ -62,7 +62,7 @@ from typing import Any
 import pandas as pd
 from fairlearn.metrics import MetricFrame, count, selection_rate
 
-from primer.drawing.evaluate import TOP_K
+from primer.drawing.evaluate import hits_from_ranks
 from primer.drawing.slices import SMALL_SLICE
 
 #: The two-sided z for a 95% interval.
@@ -135,7 +135,7 @@ def check_rows(rows: pd.DataFrame, metrics: Mapping[str, Any]) -> None:
         raise ValueError("a rank in the rows file is not a number")
     if rows["record_id"].duplicated().any():
         raise ValueError("a drawing appears twice in the rows file")
-    if (rows["hit"] != (rows["rank"] < TOP_K)).any():
+    if (rows["hit"] != pd.Series(hits_from_ranks(rows["rank"].tolist()), index=rows.index)).any():
         raise ValueError("a row's hit disagrees with its rank")
     # The categories key on `label` and the country tests on `label_index`: if the two disagree,
     # the report would describe one set of categories and test another.

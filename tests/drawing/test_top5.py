@@ -766,10 +766,15 @@ def test_per_drawing_rows_are_written_after_out_and_a_failed_write_never_reaches
     out, rows_path = tmp_path / "m.json", tmp_path / "rows.csv.gz"
     model_yaml = ROOT / "src" / "primer" / "drawing" / "configs" / "drawing_baseline.yaml"
 
-    def broken(data, *args, **kwargs):
-        raise OSError("disk full")
+    real_write_bytes = Path.write_bytes
 
-    monkeypatch.setattr(evaluate.gzip, "compress", broken)
+    def dies_half_way(self, data):
+        # The writability probe writes nothing and must work; the rows write dies after half its bytes.
+        real_write_bytes(self, data[: len(data) // 2])
+        if data:
+            raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "write_bytes", dies_half_way)
 
     with pytest.raises(OSError, match="disk full"):
         evaluate.main(
@@ -810,6 +815,7 @@ def test_a_successful_per_drawing_write_leaves_only_the_file_and_names_a_missing
 def test_the_same_rows_are_the_same_bytes_whatever_the_time_and_the_path(monkeypatch, tmp_path):
     # `to_csv(compression="gzip")` put the time and the `.partial` name in the header, so two runs of
     # identical rows hashed differently and no content hash could say they matched.
+    import gzip
     import time
 
     _stub_world(monkeypatch, _test_split_frame(6), winner="The Eiffel Tower")
@@ -833,6 +839,8 @@ def test_the_same_rows_are_the_same_bytes_whatever_the_time_and_the_path(monkeyp
         written.append(rows_path.read_bytes())
 
     assert written[0] == written[1]
+    # LF whatever the OS: `to_csv` would write CRLF on Windows and LF on the Linux Vertex image.
+    assert b"\r" not in gzip.decompress(written[0])
 
 
 # ------------------------------------------------------------------------------------ MLflow (S6c3)
