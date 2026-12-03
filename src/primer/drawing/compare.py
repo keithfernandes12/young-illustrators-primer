@@ -200,6 +200,13 @@ def bar_chart(
                 f'height="{base_y - top_y:.1f}" fill="{colours[j % len(colours)]}">'
                 f"<title>{escape(name)} {escape(category)}: {value:.4f}</title></rect>"
             )
+            # The value on the bar, so the chart can be read without hovering: above a positive
+            # bar, below a negative one.
+            label_y = top_y - 3 if value >= 0 else base_y + 11
+            parts.append(
+                f'<text x="{x0 + j * bar + bar * 0.475:.1f}" y="{label_y:.1f}" text-anchor="middle" '
+                f'font-size="10">{value:.3f}</text>'
+            )
         parts.append(
             f'<text x="{x0 + group * 0.4:.1f}" y="{height - foot + 16}" text-anchor="middle">{escape(category)}</text>'
         )
