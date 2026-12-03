@@ -189,13 +189,14 @@ class FakeModels:
         return [(box[0] + 1, box[1] + 1, 0.9)] * 17
 
 
-def recogniser(config, models=None, store=None):
+def recogniser(config, models=None, store=None, sheet_config=None):
     scores = tuple(1.0 - i / 10 for i in range(len(TEST_LABELS)))
     encoder = RecordingEncoder(scores)
     built = CharacterSheetRecognizer(
         recognizer=DrawingRecognizerModel(config, encoder=encoder),
         models=models or FakeModels(),
         store=store or MemoryArtifactStore(),
+        config=sheet_config,
         decoder=lambda data: np.full((40, 40, 3), 255, dtype=np.uint8),
         encoder=lambda pixels: pixels.tobytes() + str(pixels.shape).encode(),
     )
@@ -343,9 +344,7 @@ def test_characters_come_back_most_confident_first_not_largest_first(config, dra
 
     analysis = built.analyse(drawing)
 
-    assert encoder.boxes == [(0, 0, 20, 40), (24, 20, 16, 20)], (
-        "detected largest first: the person, then the dog"
-    )
+    assert encoder.boxes == [(0, 0, 20, 40), (24, 20, 16, 20)], "detected largest first: the person, then the dog"
     assert [c.body_type for c in analysis.characters] == [BodyType.CREATURE, BodyType.HUMANOID]
     assert analysis.main.body_type is BodyType.CREATURE, "the dog is the confident one, and the subject"
     assert analysis.characters[0].confidence > analysis.characters[1].confidence
@@ -462,9 +461,7 @@ def test_the_cutout_rounds_the_box_outward_and_leaves_the_drawing_untouched():
     crop, _ = cutouts(image, mask, (2.4, 2.6, 5.2, 5.9), min_share=0.0)
 
     assert crop.shape == (4, 4, 3), "floor of the top-left, ceil of the bottom-right: x 2..6, y 2..6"
-    assert np.array_equal(image, before), (
-        "whitening the crop must not whiten the drawing the next character is scored on"
-    )
+    assert np.array_equal(image, before), "whitening the crop must not whiten the drawing the next character is scored on"
     assert (crop[0] == 255).all()
 
 
@@ -513,6 +510,32 @@ def test_a_mask_at_min_mask_share_is_kept():
     assert (crop[~mask] == 255).all() and (crop[mask] == 0).all()
 
 
+def test_the_share_is_of_the_box_not_of_the_drawing():
+    """A small character in a big drawing: 30% of its box is 2% of the drawing, and it is kept."""
+    image = np.zeros((40, 40, 3), dtype=np.uint8)
+    mask = np.zeros((40, 40), dtype=bool)
+    mask[:3, :10] = True  # 30 pixels, all inside the box below
+    assert mask[:10, :10].mean() == 0.3 and mask.mean() < 0.02, "the setup: 30% of the box, 2% of the drawing"
+
+    crop, inside = cutouts(image, mask, (0, 0, 10, 10), min_share=0.15)
+
+    assert np.array_equal(inside, mask[:10, :10]), "judged by its box, 0.3 clears the cutoff"
+    assert (crop[~inside] == 255).all() and (crop[inside] == 0).all()
+
+
+def test_mask_pixels_outside_the_box_do_not_count_toward_its_share():
+    """SAM's mask spans the drawing; only the part inside the character's box is its cut-out."""
+    image = np.zeros((40, 40, 3), dtype=np.uint8)
+    mask = np.zeros((40, 40), dtype=bool)
+    mask[:1, :5] = True  # 5 of the box's 100 pixels: 0.05
+    mask[20:40, 20:40] = True  # 400 pixels elsewhere: the whole mask is a quarter of the drawing
+    assert mask.mean() > 0.25 and mask[:10, :10].mean() == 0.05, "the setup"
+
+    crop, inside = cutouts(image, mask, (0, 0, 10, 10), min_share=0.15)
+
+    assert inside.all() and (crop == 0).all(), "a sliver in its box falls back, whatever lies outside"
+
+
 def test_the_shipped_min_mask_share_is_the_measured_cutoff():
     """0.15 is the measured choice (plan S6e2, 2026-12-03); changing it needs a new measurement."""
     assert CONFIG.min_mask_share == 0.15
@@ -543,6 +566,18 @@ def test_the_recogniser_applies_min_mask_share_from_the_config(config, drawing, 
     expected = np.ones((40, 20), dtype=bool)  # the person's box: 40 rows, 20 columns
     if share >= CONFIG.min_mask_share:
         expected[round(40 * share) :] = False  # kept: SAM's own rows
+    assert store.items[person.mask_ref] == expected.tobytes() + str(expected.shape).encode()
+
+
+def test_a_cutoff_set_in_the_config_is_the_one_applied(config, drawing):
+    """The recogniser passes its own config's value on: 0.5 clears the shipped 0.15, not a 0.6."""
+    store = MemoryArtifactStore()
+    strict = replace(CONFIG, min_mask_share=0.6)
+    built, _ = recogniser(config, models=SliverModels(0.5), store=store, sheet_config=strict)
+
+    (person,) = built.analyse(drawing).characters
+
+    expected = np.ones((40, 20), dtype=bool)  # fell back: the whole box, no cut-out
     assert store.items[person.mask_ref] == expected.tobytes() + str(expected.shape).encode()
 
 
@@ -590,9 +625,7 @@ def test_a_config_file_with_an_unknown_or_missing_key_is_refused(tmp_path):
     extra = tmp_path / "extra.yaml"
     extra.write_text(yaml.safe_dump({**shipped, "surprise": 1}), encoding="utf-8")
     short = tmp_path / "short.yaml"
-    short.write_text(
-        yaml.safe_dump({k: v for k, v in shipped.items() if k != "containment"}), encoding="utf-8"
-    )
+    short.write_text(yaml.safe_dump({k: v for k, v in shipped.items() if k != "containment"}), encoding="utf-8")
 
     with pytest.raises(ValueError, match=r"unknown \['surprise'\]"):
         sheet.SheetConfig.from_yaml(extra)

@@ -2706,12 +2706,12 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   *Recommended:* a list of part words (face, head, hand, shoe, ...) dropped before grouping, never
   scored or posed, and a label-aware fold, measured on the 40 drawings and 20 composites before it
   ships, since both can only lower the sheet counts. *Decides:* the KAN-38 owner.
-- **When is a SAM mask too small to use?** Only an empty mask falls back to the unmasked box now.
-  A mask covering a sliver of its box still whitens the rest, and SAM covers 31% of the box
-  against the annotation's 40%, so a threshold needs the distribution of mask share over the 82
-  sheets, which has not been taken. *Recommended:* measure it, then add `min_mask_share` to
+- **~~When is a SAM mask too small to use?~~** Only an empty mask fell back to the unmasked box.
+  A mask covering a sliver of its box still whitened the rest, and SAM covered 31% of the box
+  against the annotation's 40%, so a threshold needed the distribution of mask share over the 82
+  sheets, which had not been taken. *Recommended:* measure it, then add `min_mask_share` to
   `drawing_sheet.yaml`.
-  **Answered 2026-11-24 by the KAN-38 owner: measure, then set it, as slice S6e2.** It is not
+  **Answered 2026-11-24 by the KAN-38 owner: measure, then set it, as slice S6e2.** It was not
   blocking: nothing reads `mask_ref` yet, and S6e2 must land before the first consumer does.
   **Closed by S6e2 ([#79](https://github.com/keithfernandes12/young-illustrators-primer/pull/79)):**
   measured over the 82 sheets and set to `min_mask_share: 0.15`; see the 2026-12-03 Verified fact
