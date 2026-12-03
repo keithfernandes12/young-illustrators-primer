@@ -877,6 +877,36 @@ def test_a_report_that_does_not_say_what_it_scored_is_refused_not_tagged_none(wo
         bias_result(written)
 
 
+CANDIDATE = {
+    "weights": "vision.safetensors",
+    "weights_sha256": "ab12cd34ef56" + "0" * 52,
+    "steps": 300,
+    "data_version": "v1.1",
+    "git_sha": "abc1234",
+    "git_dirty": False,
+}
+
+
+def test_a_candidates_identity_is_in_the_provenance_and_the_markdown_summary(world):
+    rows, metrics = world
+
+    report = build_report(rows, metrics | {"candidate": CANDIDATE})
+
+    assert report["provenance"]["candidate"] == CANDIDATE
+    assert bias_report.report_to_json(report)["provenance"]["candidate"] == CANDIDATE
+    summary = bias_report.render_markdown(report).splitlines()[2]
+    assert "`ab12cd34ef56`" in summary and "300 steps" in summary and "data `v1.1`" in summary
+
+
+def test_the_base_towers_report_names_no_candidate(world):
+    rows, metrics = world
+
+    report = build_report(rows, metrics)
+
+    assert report["provenance"]["candidate"] is None
+    assert "Candidate weights" not in bias_report.render_markdown(report)
+
+
 def test_the_licence_and_attribution_travel_with_the_report_into_the_run(world):
     # The rows are a derivative of CC-BY Quick, Draw! records; the sensitivity file records the
     # licence and `run_params` logs it, so the bias run must too.
@@ -1094,7 +1124,7 @@ def test_the_report_logs_through_the_shared_rules_and_never_imports_mlflow():
 
 # --------------------------------------------------------------------- --baseline (S6d-2b's bar)
 
-CANDIDATE = {"weights_sha256": "abc"}
+BAR_CANDIDATE = {"weights_sha256": "abc"}
 
 
 def _scored(tmp_path, name, groups, **overrides):
@@ -1126,7 +1156,7 @@ def _baseline(tmp_path):
 
 
 def _candidate_args(tmp_path, groups, baseline):
-    return [*_scored(tmp_path, "cand", groups, candidate=CANDIDATE), "--baseline", str(baseline)]
+    return [*_scored(tmp_path, "cand", groups, candidate=BAR_CANDIDATE), "--baseline", str(baseline)]
 
 
 def test_the_bar_is_in_the_json_the_findings_the_markdown_and_the_console(tmp_path, capsys):
@@ -1139,10 +1169,12 @@ def test_the_bar_is_in_the_json_the_findings_the_markdown_and_the_console(tmp_pa
     base = json.loads(baseline.read_text(encoding="utf-8"))
     assert written["bar"]["passes"] and written["bar"]["checked"]["US"]["verdict"] == "held"
     assert written["bar"]["baseline_rows_sha256"] == base["rows_sha256"] is not None
-    verdict = written["findings"][-1]
-    assert "Against the baseline, the candidate passes" in verdict
+    lines = bias_report.bar_lines(written["bar"])
+    assert written["findings"][-len(lines) :] == lines
+    assert "Against the baseline, the candidate passes" in lines[0]
     for text in ((tmp_path / "cand" / "bias.md").read_text(encoding="utf-8"), capsys.readouterr().out):
-        assert verdict in text, "the verdict the JSON carries is not left out of the Markdown or the console"
+        for line in lines:
+            assert line in text, "the verdict the JSON carries is not left out of the Markdown or the console"
 
 
 def test_a_failing_bar_is_said_everywhere_and_still_exits_zero(tmp_path):
@@ -1153,12 +1185,13 @@ def test_a_failing_bar_is_said_everywhere_and_still_exits_zero(tmp_path):
 
     written = json.loads((tmp_path / "cand" / "bias.json").read_text(encoding="utf-8"))
     assert not written["bar"]["passes"] and written["bar"]["rejected"] == ["US"]
-    assert "the candidate fails (US)" in written["findings"][-1]
+    assert any("the candidate fails (US)" in finding for finding in written["findings"])
+    assert any("**Rejected**" in finding and "US" in finding for finding in written["findings"])
     assert "the candidate fails (US)" in (tmp_path / "cand" / "bias.md").read_text(encoding="utf-8")
 
 
 def test_without_a_baseline_there_is_no_bar_and_no_verdict_line(tmp_path):
-    args = _scored(tmp_path, "cand", BASE_GROUPS, candidate=CANDIDATE)
+    args = _scored(tmp_path, "cand", BASE_GROUPS, candidate=BAR_CANDIDATE)
 
     assert bias_report.main(args) == 0
 

@@ -130,7 +130,7 @@ def test_the_cutout_keeps_the_childs_lines_and_turns_the_rest_to_paper():
     mask = np.zeros((10, 10), dtype=bool)
     mask[3:5, 3:5] = True
 
-    crop, inside = cutouts(image, mask, (2, 2, 6, 6))
+    crop, inside = cutouts(image, mask, (2, 2, 6, 6), min_share=0.0)
 
     assert crop.shape == (4, 4, 3) and inside.shape == (4, 4)
     assert (crop[1:3, 1:3] == 0).all(), "the character's own pixels"
@@ -139,7 +139,9 @@ def test_the_cutout_keeps_the_childs_lines_and_turns_the_rest_to_paper():
 
 def test_a_mask_of_the_wrong_shape_is_refused():
     with pytest.raises(ValueError, match="does not match"):
-        cutouts(np.zeros((10, 10, 3), dtype=np.uint8), np.zeros((5, 5), dtype=bool), (0, 0, 5, 5))
+        cutouts(
+            np.zeros((10, 10, 3), dtype=np.uint8), np.zeros((5, 5), dtype=bool), (0, 0, 5, 5), min_share=0.0
+        )
 
 
 # ---------------------------------------------------------------------------- artifact store
@@ -187,13 +189,14 @@ class FakeModels:
         return [(box[0] + 1, box[1] + 1, 0.9)] * 17
 
 
-def recogniser(config, models=None, store=None):
+def recogniser(config, models=None, store=None, sheet_config=None):
     scores = tuple(1.0 - i / 10 for i in range(len(TEST_LABELS)))
     encoder = RecordingEncoder(scores)
     built = CharacterSheetRecognizer(
         recognizer=DrawingRecognizerModel(config, encoder=encoder),
         models=models or FakeModels(),
         store=store or MemoryArtifactStore(),
+        config=sheet_config,
         decoder=lambda data: np.full((40, 40, 3), 255, dtype=np.uint8),
         encoder=lambda pixels: pixels.tobytes() + str(pixels.shape).encode(),
     )
@@ -409,7 +412,7 @@ def test_keypoints_are_normalised_against_the_rounded_crop_not_the_raw_box():
 def test_a_keypoint_and_the_saved_crop_use_the_same_pixel_bounds():
     box = (3.7, 4.2, 9.1, 8.6)
     image = np.zeros((20, 20, 3), dtype=np.uint8)
-    crop, _ = cutouts(image, np.ones((20, 20), dtype=bool), box)
+    crop, _ = cutouts(image, np.ones((20, 20), dtype=bool), box, min_share=0.0)
     x0, y0, x1, y1 = sheet.crop_bounds(box)
 
     assert crop.shape[:2] == (y1 - y0, x1 - x0)
@@ -455,7 +458,7 @@ def test_the_cutout_rounds_the_box_outward_and_leaves_the_drawing_untouched():
     mask = np.zeros((10, 10), dtype=bool)
     mask[3, 3] = True
 
-    crop, _ = cutouts(image, mask, (2.4, 2.6, 5.2, 5.9))
+    crop, _ = cutouts(image, mask, (2.4, 2.6, 5.2, 5.9), min_share=0.0)
 
     assert crop.shape == (4, 4, 3), "floor of the top-left, ceil of the bottom-right: x 2..6, y 2..6"
     assert np.array_equal(image, before), "whitening the crop must not whiten the drawing the next character is scored on"
@@ -464,16 +467,118 @@ def test_the_cutout_rounds_the_box_outward_and_leaves_the_drawing_untouched():
 
 def test_a_box_outside_the_drawing_cannot_be_cut_out():
     with pytest.raises(ValueError, match="outside the drawing"):
-        cutouts(np.zeros((10, 10, 3), dtype=np.uint8), np.ones((10, 10), dtype=bool), (50, 50, 60, 60))
+        cutouts(
+            np.zeros((10, 10, 3), dtype=np.uint8),
+            np.ones((10, 10), dtype=bool),
+            (50, 50, 60, 60),
+            min_share=0.0,
+        )
 
 
 def test_an_empty_mask_falls_back_to_the_unmasked_box_instead_of_erasing_the_childs_lines():
     image = np.zeros((10, 10, 3), dtype=np.uint8)
 
-    crop, inside = cutouts(image, np.zeros((10, 10), dtype=bool), (2, 2, 6, 6))
+    crop, inside = cutouts(image, np.zeros((10, 10), dtype=bool), (2, 2, 6, 6), min_share=0.0)
 
     assert (crop == 0).all(), "the child's lines are kept"
     assert inside.shape == (4, 4) and inside.all(), "and the mask says no cut-out was made"
+
+
+def mask_of_share(pixels: int, size: int = 10) -> np.ndarray:
+    """A mask with ``pixels`` true pixels in the top rows of a ``size`` x ``size`` box at the origin."""
+    mask = np.zeros((size, size), dtype=bool)
+    mask.flat[:pixels] = True
+    return mask
+
+
+def test_a_mask_below_min_mask_share_falls_back_to_the_unmasked_box():
+    image = np.zeros((10, 10, 3), dtype=np.uint8)
+
+    crop, inside = cutouts(image, mask_of_share(14), (0, 0, 10, 10), min_share=0.15)
+
+    assert (crop == 0).all(), "the sliver's box keeps the child's lines instead of turning to paper"
+    assert inside.all(), "and the mask says no cut-out was made"
+
+
+def test_a_mask_at_min_mask_share_is_kept():
+    image = np.zeros((10, 10, 3), dtype=np.uint8)
+    mask = mask_of_share(15)
+
+    crop, inside = cutouts(image, mask, (0, 0, 10, 10), min_share=0.15)
+
+    assert np.array_equal(inside, mask), "exactly at the cutoff is a cut-out"
+    assert (crop[~mask] == 255).all() and (crop[mask] == 0).all()
+
+
+def test_the_share_is_of_the_box_not_of_the_drawing():
+    """A small character in a big drawing: 30% of its box is 2% of the drawing, and it is kept."""
+    image = np.zeros((40, 40, 3), dtype=np.uint8)
+    mask = np.zeros((40, 40), dtype=bool)
+    mask[:3, :10] = True  # 30 pixels, all inside the box below
+    assert mask[:10, :10].mean() == 0.3 and mask.mean() < 0.02, "the setup: 30% of the box, 2% of the drawing"
+
+    crop, inside = cutouts(image, mask, (0, 0, 10, 10), min_share=0.15)
+
+    assert np.array_equal(inside, mask[:10, :10]), "judged by its box, 0.3 clears the cutoff"
+    assert (crop[~inside] == 255).all() and (crop[inside] == 0).all()
+
+
+def test_mask_pixels_outside_the_box_do_not_count_toward_its_share():
+    """SAM's mask spans the drawing; only the part inside the character's box is its cut-out."""
+    image = np.zeros((40, 40, 3), dtype=np.uint8)
+    mask = np.zeros((40, 40), dtype=bool)
+    mask[:1, :5] = True  # 5 of the box's 100 pixels: 0.05
+    mask[20:40, 20:40] = True  # 400 pixels elsewhere: the whole mask is a quarter of the drawing
+    assert mask.mean() > 0.25 and mask[:10, :10].mean() == 0.05, "the setup"
+
+    crop, inside = cutouts(image, mask, (0, 0, 10, 10), min_share=0.15)
+
+    assert inside.all() and (crop == 0).all(), "a sliver in its box falls back, whatever lies outside"
+
+
+def test_the_shipped_min_mask_share_is_the_measured_cutoff():
+    """0.15 is the measured choice (plan S6e2, 2026-12-03); changing it needs a new measurement."""
+    assert CONFIG.min_mask_share == 0.15
+
+
+class SliverModels(FakeModels):
+    """SAM returns a mask covering ``share`` of the person's box (rows from the top), nothing else."""
+
+    def __init__(self, share):
+        super().__init__([("person", (0, 0, 20, 40))])
+        self.share = share
+
+    def segment(self, image, box):
+        mask = np.zeros(image.shape[:2], dtype=bool)
+        mask[: round(40 * self.share), 0:20] = True
+        return mask
+
+
+@pytest.mark.parametrize("share", [0.1, 0.5])
+def test_the_recogniser_applies_min_mask_share_from_the_config(config, drawing, share):
+    """End to end: the cutoff comes from `drawing_sheet.yaml`, not from a call site."""
+    store = MemoryArtifactStore()
+    built, _ = recogniser(config, models=SliverModels(share), store=store)
+    assert built.config.min_mask_share == CONFIG.min_mask_share
+
+    (person,) = built.analyse(drawing).characters
+
+    expected = np.ones((40, 20), dtype=bool)  # the person's box: 40 rows, 20 columns
+    if share >= CONFIG.min_mask_share:
+        expected[round(40 * share) :] = False  # kept: SAM's own rows
+    assert store.items[person.mask_ref] == expected.tobytes() + str(expected.shape).encode()
+
+
+def test_a_cutoff_set_in_the_config_is_the_one_applied(config, drawing):
+    """The recogniser passes its own config's value on: 0.5 clears the shipped 0.15, not a 0.6."""
+    store = MemoryArtifactStore()
+    strict = replace(CONFIG, min_mask_share=0.6)
+    built, _ = recogniser(config, models=SliverModels(0.5), store=store, sheet_config=strict)
+
+    (person,) = built.analyse(drawing).characters
+
+    expected = np.ones((40, 20), dtype=bool)  # fell back: the whole box, no cut-out
+    assert store.items[person.mask_ref] == expected.tobytes() + str(expected.shape).encode()
 
 
 def test_the_stored_crop_and_mask_are_the_crop_and_the_mask(config, drawing):
@@ -500,7 +605,7 @@ def test_the_stored_crop_and_mask_are_the_crop_and_the_mask(config, drawing):
 # --------------------------------------------------------------------------------- the config
 
 
-@pytest.mark.parametrize("name", ["keypoint_threshold", "containment", "min_area"])
+@pytest.mark.parametrize("name", ["keypoint_threshold", "min_mask_share", "containment", "min_area"])
 @pytest.mark.parametrize("value", [-0.1, 1.5, True, "0.5"])
 def test_a_share_outside_zero_to_one_is_refused(name, value):
     with pytest.raises(ValueError, match="share in 0-1"):
