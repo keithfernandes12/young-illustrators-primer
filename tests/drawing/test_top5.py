@@ -648,6 +648,12 @@ def test_per_drawing_rows_reconcile_with_the_metrics_file(monkeypatch, tmp_path)
     assert code == 0 and len(rows) == 6
     assert set(rows["label"]) == {"The Eiffel Tower", "zigzag"}, "labels in the vocabulary's spelling"
     assert rows.loc[rows["label"] == "The Eiffel Tower", "rank"].eq(0).all()
+    # Each row's index is its label's position in the vocabulary: the country tests key on the
+    # index and the categories on the label, so a consistent swap would otherwise go unseen.
+    from primer.drawing.model import DrawingConfig
+
+    vocabulary = DrawingConfig.from_yaml().labels()
+    assert rows["label_index"].tolist() == [vocabulary.index(label) for label in rows["label"]]
     check_rows(rows, metrics)  # the bias report accepts them as the same run
 
 

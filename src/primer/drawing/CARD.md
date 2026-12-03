@@ -70,8 +70,9 @@ label). Both are reported by `python -m primer.drawing.bias_report` (S6g), from 
 of the S6c run. The rows must reproduce that run's metrics file exactly before anything is computed.
 The run is v1.1 `test`, all 63,310 drawings, on GPU in bf16, under `a child's drawing of a {label}.`,
 with top-5 0.5436. The figures below were scored by `evaluate` at commit `8e7bdb0`; their statistics
-came from a pre-review draft of `bias_report.py` whose commit was not recorded. They have not been
-re-run on the review fixes (they need the 16-minute GPU run; see the plan's Open questions).
+came from a pre-review draft of `bias_report.py` whose commit was not recorded. They were
+reproduced by a later real run (S6g2, #74: MLflow run `f4dd9b8cb7204416aa9d86adecfc84d1`, scored
+again from clean `9f04d06`): the same nine countries, signs and Holm p-values.
 
 **Country: nine disparities named, so the earlier "within noise" is withdrawn.** 54 of 165 countries
 have at least `SMALL_SLICE` (100) drawings and are judged. Each is compared with what its own label
@@ -99,8 +100,10 @@ at a family-wise 5%.
   adjusted for. "Named" is statistical, not practical: at the US's size a gap of two or three
   points is named, so read the difference and its interval, not only the verdict (a minimum
   effect size is KAN-134). And the test's variance is a plug-in that is too small where few
-  drawings of a label exist outside the country: the report flags a country resting on fewer than
-  25 outside drawings per label (`thin_outside`), and a proper correction is KAN-135.
+  drawings of a label exist outside the country: the report flags a country resting on a median of
+  fewer than 10 outside drawings per label (`thin_outside`; measured as miscalibrated at 3 and not
+  at 10), and a proper correction is KAN-135. No judged country on v1.1 `test` is flagged: the
+  smallest median is 101 (the US).
 
 **Category: per-class difficulty, not a fairness gap.** All 345 categories are judged (146–227
 drawings each). Top-5 runs from 0.00 to 0.996.

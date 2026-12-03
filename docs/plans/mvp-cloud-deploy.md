@@ -2,7 +2,7 @@
 title: MVP on Google Cloud — models v0, serving, deploy, gates and monitoring
 type: plan
 created: 2026-11-07
-updated: 2026-11-24
+updated: 2026-12-02
 status: active
 author: rishiparekh
 tags: [mvp, gcp, serving, models, deploy, loops]
@@ -1934,8 +1934,10 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   - **Review round, 2026-11-23:** an independent review of #45 added a 95% interval on each
     difference, a variance floor, and stricter reconciliation. The floor applies only when every
     outside rate is exactly 0 or 1, which the real run is not, so the numbers above do not move by
-    construction. They were **not** re-derived: that needs the 16-minute GPU run, and the rows,
-    metrics and report files from the real run are in no durable store (scratchpad only).
+    construction. They were reproduced later by S6g2's real run on #74 (MLflow run `f4dd9b8c` in
+    `yip-drawing-scratch`, scored again from clean `9f04d06`): the same nine countries, signs and
+    Holm p-values. That run also found that the report's JSON had rounded floats to 10 decimals
+    (the US's p written as 0), fixed here with a test.
 
 - **2026-11-23 — S6f2: the move to `tracking.py` leaves every sensitivity metric as it was.**
   S6f re-run on 2,000 `val` drawings (seed 20261115, RTX 4060 bf16) from commit `2c7a3fc`, without
@@ -1964,12 +1966,18 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 
 ## Open questions
 
-- **What S6g2 does not settle: where the real run's inputs live.** S6g2 logs the report through
-  `tracking.py`, but the rows, metrics and report from the real run behind `CARD.md`'s figures are
-  in no durable store (scratchpad only), and the stricter reconciliation has never read them. *Not
-  yet ticketed.* *Recommended:* S6g2 starts with one re-run that logs the rows and report as
-  artifacts, and `CARD.md` then states the commit its figures came from. *Decides:* the KAN-38
-  owner, who also opens the ticket.
+- **S6g and S6d-1 (#75) both change `evaluate.py`'s write block and spell the hit rule.** S6g adds
+  `write_atomic` (used for `--out`, the rows file and the bias report's outputs) and
+  `hits_from_ranks` (the one definition of a top-five hit, now shared by `sensitivity.hit`). #75
+  adds `write_json_atomic` over the same `--out` block and `train.top_k_hits`, which computes
+  `label in ranking[:k]` itself. They conflict textually in `evaluate.py` and the plan.
+  *Recommended:* whichever lands second adopts the first's helpers (`write_json_atomic` calls
+  `write_atomic`; `top_k_hits` calls `hits_from_ranks`), and takes both sides of the plan hunks.
+  *Decides:* the KAN-38 owner, with S6d-1.
+- **~~What S6g2 does not settle: where the real run's inputs live.~~** **Answered 2026-12-02 by
+  S6g2 (#74):** the rows are logged beside the report as an artifact with their hash, and the
+  stricter reconciliation has read the real 63,310 rows (run `f4dd9b8c`). Two scorings from
+  different commits gave a byte-identical rows file, sha256 `efc93209…`.
 - **Is "named" the right bar, or should it need a minimum effect size?** At the US's size a gap of
   2.5 points is named at p=1.3e-11, while the data stage's rule was a fixed 2-point gap, so this
   rule now follows power at the large end instead of sample size at the small end. TH (+5.0) is
@@ -1978,14 +1986,23 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   interval on the difference (now reported), and decide an effect-size floor with S6d's
   acceptance. *Decides:* the KAN-38 owner. *Tracked:* KAN-134.
 - **Is the label-mix test's variance too small when few outside drawings back each label?** Its
-  estimation term is a plug-in, biased low by (m-1)/m and zero for a label at 0 or 1 outside. A
-  reviewer's null simulation (no true gap) rejected at the nominal 5% with about 26 outside
-  drawings per label for the largest country, and at 18% with about 11. On v1.1 `test` the US has
-  roughly 80-125 per label, so the shipped verdicts are probably near nominal, and TH (Holm
-  p=0.0495) is the most exposed. S6g now reports `outside_per_label_median` and `thin_outside`
-  per country and warns below 25; no number changes. *Recommended:* apply the correction to every
-  label, re-run the null simulation and the real scoring, and re-derive the nine named countries
-  with S6d. *Decides:* the KAN-38 owner. *Tracked:* KAN-135.
+  estimation term is a plug-in, biased low by (m-1)/m and zero for a label at 0 or 1 outside.
+  `tests/drawing/null_calibration.py` (seeded, kept in the repo) simulates a world with no
+  disparity: a country with a median of 3 outside drawings per label falsely rejected at p < 0.05
+  in 19% of 300 worlds, while countries at a median of 10 to 12 (small world, 300 worlds) and 26
+  to 108 (large world, 100 worlds) did so in 2% to 6%, nominal within noise. An earlier note said
+  "18% at about 11"; that was wrong, the 19% country was the one at a median of 3. Where the
+  miscalibration starts between 3 and 10 is not measured. On v1.1 `test` the smallest median is
+  101 (the US), so the shipped verdicts are on the calibrated side, and TH (Holm p=0.0495) is
+  still a knife edge for other reasons (KAN-134). S6g reports `outside_per_label_median` and
+  `thin_outside` per country and warns below 10; no number changes. The `unknown` country is
+  reported but no longer tested or counted among the judged. A second reviewer's
+  simulation (one outside group, uniform label difficulty) found 3.5% to 8.5% for 5 to 100 outside
+  drawings per label and did not probe 3. A median is blind to a country whose few heavy labels
+  are the thin ones (the variance weights labels by their count squared); a weighted figure is
+  part of the proper fix. *Recommended:* apply the correction to every label, re-run the null
+  simulation and the real scoring, and re-derive the nine named countries with S6d. *Decides:* the
+  KAN-38 owner. *Tracked:* KAN-135.
 
 - **What S6c hands to S6d, found in review of #37.** None is a defect in S6c as shipped. S6d is
   KAN-38's, so these are hand-offs to its owner, not a claim that all four are done under that

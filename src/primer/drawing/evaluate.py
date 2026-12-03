@@ -570,6 +570,19 @@ def accuracy_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def write_atomic(path: Path, data: str | bytes) -> None:
+    """Write ``data`` beside ``path`` and rename it into place, so a crash mid-write leaves no
+    truncated file at ``path`` (a stale ``<name>.partial`` may remain). The one helper for the
+    metrics file, the per-drawing rows and the bias report's outputs.
+    """
+    partial = path.with_name(path.name + ".partial")
+    if isinstance(data, str):
+        partial.write_text(data, encoding="utf-8")
+    else:
+        partial.write_bytes(data)
+    partial.replace(path)
+
+
 def _check_per_drawing(parser: argparse.ArgumentParser, path: Path, out: Path) -> None:
     """Refuse a ``--per-drawing`` path that would fail after the run, when its ranks are all there is.
 
@@ -704,10 +717,7 @@ def _evaluate_accuracy(argv: list[str]) -> int:
         **_scored_under(config, str(encoder.device), encoder.dtype_name or "unknown"),
         preprocessing=asdict(encoder.prepare or default_prepare_config()),
     )
-    # Written beside and renamed into place, so a crash mid-write cannot leave truncated JSON at --out.
-    partial = args.out.with_name(args.out.name + ".partial")
-    partial.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    partial.replace(args.out)
+    write_atomic(args.out, json.dumps(result, indent=2) + "\n")
     if args.per_drawing is not None:
         import pandas as pd
 
@@ -721,14 +731,13 @@ def _evaluate_accuracy(argv: list[str]) -> int:
                 "hit": hits,
             }
         )
-        # Beside and renamed into place, like --out: a crash mid-write leaves no truncated gzip.
-        partial = args.per_drawing.with_name(args.per_drawing.name + ".partial")
-        # Compressed by hand with no mtime and no file name in the header, so the same rows give the
-        # same bytes and a content hash can say whether two runs match (`to_csv(compression=...)`
-        # stamps the time and the `.partial` name into the gzip header).
-        text = rows.to_csv(index=False, lineterminator="\n")  # LF on every OS, so the hash is portable
-        partial.write_bytes(gzip.compress(text.encode("utf-8"), mtime=0))
-        partial.replace(args.per_drawing)
+        # Compressed by hand with no mtime and no file name in the header, and LF line endings, so
+        # the same rows give the same bytes whatever the OS, clock or path (`to_csv(compression=...)`
+        # stamps the time and the `.partial` name into the gzip header). The compressed body still
+        # depends on the zlib build, so two files are known equal only when produced by one build,
+        # as in the two real runs the plan records; a hash of the decompressed text would not.
+        text = rows.to_csv(index=False, lineterminator="\n")
+        write_atomic(args.per_drawing, gzip.compress(text.encode("utf-8"), mtime=0))
         print(f"wrote {args.per_drawing}: {len(rows)} rows")
     judged = sum(1 for s in result["slices"] if s["judged"])
     print(
