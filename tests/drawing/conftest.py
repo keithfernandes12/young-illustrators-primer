@@ -11,12 +11,22 @@ tower, so a real PNG would only buy a dependency CI does not install.
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Sequence
 
 import pytest
-from drawing_fakes import TEST_LABELS
+from drawing_fakes import TEST_LABELS, FakeMlflow
 
 from primer.drawing.model import DrawingConfig
+
+
+@pytest.fixture
+def fake_mlflow(monkeypatch):
+    """A recording `mlflow` in `sys.modules`, for every test of what the drawing loggers log."""
+    fake = FakeMlflow()
+    monkeypatch.setitem(sys.modules, "mlflow", fake)
+    monkeypatch.delenv("MLFLOW_EXPERIMENT_NAME", raising=False)
+    return fake
 
 
 @pytest.fixture

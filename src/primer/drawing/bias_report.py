@@ -3,9 +3,9 @@
     python -m primer.drawing.evaluate --model M --version v1.1 --split test --out m.json \\
         --per-drawing rows.csv.gz
     python -m primer.drawing.bias_report --metrics m.json --rows rows.csv.gz \\
-        --out bias.json --markdown bias.md
+        --out bias.json --markdown bias.md [--mlflow --owner NAME]
 
-Step 3 of `docs/engineering/model-development.md` for the drawing stage, less its logging (S6g2):
+Step 3 of `docs/engineering/model-development.md` for the drawing stage, logged with ``--mlflow`` (S6g2):
 per-slice metrics over its two slice keys, ``country_code`` and category (the label), with every
 disparity either named or ruled out by the numbers, and a mitigation proposed or ruled out for
 `CARD.md`.
@@ -52,6 +52,8 @@ own recogniser.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import io
 import json
 import math
 import sys
@@ -62,8 +64,17 @@ from typing import Any
 import pandas as pd
 from fairlearn.metrics import MetricFrame, count, selection_rate
 
-from primer.drawing.evaluate import hits_from_ranks, write_atomic
+from primer._git import git_state
+from primer.drawing.evaluate import (
+    PACKAGE,
+    add_mlflow_arguments,
+    check_mlflow_arguments,
+    hits_from_ranks,
+    log_to_mlflow,
+    write_atomic,
+)
 from primer.drawing.slices import SMALL_SLICE
+from primer.drawing.tracking import bias_result
 
 #: The two-sided z for a 95% interval.
 Z95 = 1.959963984540054
@@ -83,6 +94,21 @@ CATEGORY_LIST = 10
 #: What `slices.slice_values` calls a drawing with no country code.
 UNKNOWN_COUNTRY = "unknown"
 ROW_COLUMNS = ("record_id", "label_index", "label", "country_code", "rank", "hit")
+#: The scoring run's settings the report copies from the metrics file.
+PROVENANCE = (
+    "data_version",
+    "split",
+    "encoder",
+    "encoder_revision",
+    "device",
+    "dtype",
+    "git_sha",
+    "git_dirty",
+    # The rows are a derivative of Quick, Draw! records that carry these, and the sensitivity file
+    # records them too; `run_params` logs the licence.
+    "license",
+    "attribution",
+)
 
 
 # ------------------------------------------------------------------------------------- statistics
@@ -303,10 +329,7 @@ def build_report(rows: pd.DataFrame, metrics: Mapping[str, Any]) -> dict[str, An
     named = tests[tests["named"]]
     raw_named = tests[tests["p_raw_holm"] < ALPHA]
     return {
-        "provenance": {
-            key: metrics.get(key)
-            for key in ("data_version", "split", "encoder", "encoder_revision", "device", "dtype", "git_sha")
-        }
+        "provenance": {key: metrics.get(key) for key in PROVENANCE}
         | {"prompt_template": (metrics.get("scoring") or {}).get("prompt_template")},
         "overall": {
             "drawings": len(rows),
@@ -481,8 +504,18 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def report_to_json(report: Mapping[str, Any]) -> dict[str, Any]:
-    """The report with its tables as records, for the JSON file and later for MLflow."""
+def report_to_json(
+    report: Mapping[str, Any],
+    report_git: tuple[str, bool | None] = ("unknown", None),
+    rows_sha256: str | None = None,
+) -> dict[str, Any]:
+    """The report with its tables as records: the JSON file, and what ``--mlflow`` logs (S6g2).
+
+    ``report_git`` is the commit of the code computing the report, which can differ from the
+    scoring run's ``provenance.git_sha``. ``rows_sha256`` is the hash of the rows file it was
+    computed from: `evaluate --per-drawing` writes byte-identical files for identical rows, so two
+    reports can be told to rest on the same rows without keeping the rows.
+    """
 
     def table(frame: pd.DataFrame, index: str) -> list[dict[str, Any]]:
         # Full precision, and null for NaN. `DataFrame.to_json` rounds every float to 10 decimals,
@@ -496,6 +529,9 @@ def report_to_json(report: Mapping[str, Any]) -> dict[str, Any]:
     country, category = report["country"], report["category"]
     return {
         "provenance": report["provenance"],
+        "report_git_sha": report_git[0],
+        "report_git_dirty": report_git[1],
+        "rows_sha256": rows_sha256,
         "overall": report["overall"],
         "alpha": ALPHA,
         "small_slice": SMALL_SLICE,
@@ -524,6 +560,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--rows", required=True, type=Path, help="the rows evaluate --per-drawing wrote")
     p.add_argument("--out", required=True, type=Path, help="the report as JSON")
     p.add_argument("--markdown", type=Path, default=None, help="also write the report as Markdown")
+    # The shared --mlflow and --owner (S6g2): the same refusals and tags as the other drawing runs.
+    add_mlflow_arguments(p)
     return p
 
 
@@ -539,6 +577,8 @@ def main(argv: list[str] | None = None) -> int:
             cli.error(f"{flag} is a directory: {target}")
     if args.markdown is not None and args.markdown.resolve() == args.out.resolve():
         cli.error("--markdown and --out are the same file; the report would overwrite itself")
+    # Before either input is read: a missing owner or tracking server is refused up front.
+    check_mlflow_arguments(cli, args)
     try:
         metrics = json.loads(args.metrics.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -548,8 +588,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         # Explicitly gzip, whatever the name: `evaluate --per-drawing` always writes gzip, and
         # pandas would otherwise go by the extension and fail on gzip bytes in a `.csv`.
+        # Read once: the statistics, the hash and (below) the upload are all of these bytes.
+        rows_bytes = args.rows.read_bytes()
         rows = pd.read_csv(
-            args.rows,
+            io.BytesIO(rows_bytes),
             compression="gzip",
             dtype={"country_code": str, "record_id": str},
             keep_default_na=False,
@@ -568,7 +610,17 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as error:
         # What `check_rows` and the tests refuse with: rows or metrics that are not the run they claim.
         raise SystemExit(f"cannot report on {args.rows} with {args.metrics}: {error}") from error
-    write_atomic(args.out, json.dumps(report_to_json(report), indent=2, allow_nan=False) + "\n")
+    rows_sha256 = hashlib.sha256(rows_bytes).hexdigest()
+    written = report_to_json(report, git_state(PACKAGE), rows_sha256)
+    flat = None
+    if args.mlflow:
+        # Before anything is written: a file the shared run could not be tagged from is refused
+        # here, not after `--out` exists, and the run is never started with a "None" tag.
+        try:
+            flat = bias_result(written)
+        except ValueError as error:
+            raise SystemExit(f"cannot log {args.metrics}: {error}") from error
+    write_atomic(args.out, json.dumps(written, indent=2, allow_nan=False) + "\n")
     text = render_markdown(report)
     if args.markdown is not None:
         write_atomic(args.markdown, text)
@@ -577,6 +629,14 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     print(text)
+    if flat is not None:
+        # The rows file rides along under `eval/`: it is what the report was computed from, and the
+        # only copy of it that outlives this machine's scratch folder.
+        if hashlib.sha256(args.rows.read_bytes()).hexdigest() != rows_sha256:
+            # The upload is by path, minutes later over the tunnel: refuse to log rows that are no
+            # longer the ones the report was computed from.
+            raise SystemExit(f"{args.rows} changed while the report was being written; nothing was logged")
+        log_to_mlflow("bias", flat, args.out, args.owner, "s6g-bias", extra_artifacts=(args.rows,))
     return 0
 
 

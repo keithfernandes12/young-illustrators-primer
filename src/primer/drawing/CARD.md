@@ -71,15 +71,19 @@ of the S6c run. The rows must reproduce that run's metrics file exactly before a
 The run is v1.1 `test`, all 63,310 drawings, on GPU in bf16, under `a child's drawing of a {label}.`,
 with top-5 0.5436. The figures below were scored by `evaluate` at commit `8e7bdb0`; their statistics
 came from a pre-review draft of `bias_report.py` whose commit was not recorded. They were
-reproduced by a later real run (S6g2, #74: MLflow run `f4dd9b8cb7204416aa9d86adecfc84d1`, scored
-again from clean `9f04d06`): the same nine countries, signs and Holm p-values.
+reproduced by re-scoring from clean `9f04d06` and logging the report (with its rows file and the
+file's hash) as MLflow run `f4dd9b8cb7204416aa9d86adecfc84d1` (`kind=bias`, scratch experiment):
+the same nine countries are named, with the same signs and the Holm p-values below. The run's
+`eval/` holds `bias.json` and `rows.csv.gz`.
 
 **Country: nine disparities named, so the earlier "within noise" is withdrawn.** 54 of 165 countries
 have at least `SMALL_SLICE` (100) drawings and are judged. Each is compared with what its own label
 mix predicts, from each label's accuracy in the *other* countries, and tested with Holm's correction
 at a family-wise 5%.
-- **Below their label mix:** RO −6.9, SA −6.4, GB −3.2 and **US −2.5** (n=28,557).
-- **Above it:** RU +4.6, TH +5.0, KR +5.9, IN +7.0 and **JP +11.7**.
+- **Below their label mix** (Holm p in brackets): RO −6.9 (0.034), SA −6.4 (0.0062), GB −3.2
+  (3.8e-05) and **US −2.5** (1.3e-11, n=28,557).
+- **Above it:** RU +4.6 (0.0035), TH +5.0 (**0.0495**, the nearest the line), KR +5.9 (0.0040), IN
+  +7.0 (0.0092) and **JP +11.7** (1.2e-06). TW (+6.8, p 0.055) just misses.
 - **Controlling for label mix reveals gaps rather than explaining them away.** The raw comparison
   against the other countries' rate names only six of the nine, and misses RO, SA and RU.
 - **Why, is not measured here.** The likeliest cause is drawing style, since how people draw an

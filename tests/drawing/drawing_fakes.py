@@ -10,7 +10,10 @@ several build one per case inside a loop.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
+from pathlib import Path
+from types import SimpleNamespace
 
 from primer.drawing.model import Encoding
 
@@ -46,3 +49,46 @@ class RecordingEncoder:
     def prompts(self) -> tuple[str, ...]:
         """The prompts of the last call."""
         return self.calls[-1][1]
+
+
+#: The characters MLflow accepts in a metric or param name (checked on the 3.x client's validators).
+LEGAL = re.compile(r"^[A-Za-z0-9_\-. /]+$")
+
+
+class FakeMlflow:
+    """Stands in for the `mlflow` module: records each call the drawing loggers make, in order.
+
+    Used through the `fake_mlflow` fixture in `conftest.py`. One fake for every test that checks what
+    `tracking.log_run` logs, so a change to what it calls is made here and not in each test.
+    """
+
+    def __init__(self):
+        self.calls: list[tuple] = []
+
+    def set_experiment(self, name):
+        self.calls.append(("experiment", name))
+
+    def start_run(self, run_name=None, tags=None):
+        self.calls.append(("start", run_name, dict(tags)))
+        calls = self.calls
+
+        class Run:
+            info = SimpleNamespace(run_id="run-1")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                calls.append(("end",))
+                return False
+
+        return Run()
+
+    def log_params(self, params):
+        self.calls.append(("params", dict(params)))
+
+    def log_metrics(self, metrics):
+        self.calls.append(("metrics", dict(metrics)))
+
+    def log_artifact(self, path, artifact_path=None):
+        self.calls.append(("artifact", Path(path).name, artifact_path))
