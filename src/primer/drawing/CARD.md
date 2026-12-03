@@ -73,19 +73,26 @@ with top-5 0.5436. The figures below were scored by `evaluate` at commit `8e7bdb
 came from a pre-review draft of `bias_report.py` whose commit was not recorded. They were
 reproduced by re-scoring from clean `9f04d06` and logging the report (with its rows file and the
 file's hash) as MLflow run `f4dd9b8cb7204416aa9d86adecfc84d1` (`kind=bias`, scratch experiment):
-the same nine countries are named, with the same signs and the Holm p-values below. The run's
-`eval/` holds `bias.json` and `rows.csv.gz`.
+nine countries were named under the uncorrected test. The run's `eval/` holds `bias.json` and
+`rows.csv.gz`. **The figures below are S6g3's (KAN-135):** the same rows' statistics with each
+label's p(1−p) estimated without bias. They were re-derived from a re-score at clean `bb15acc` that
+reproduced top-5 0.5436 exactly, and on which `main`'s uncorrected code gives the nine and the
+Holm p-values recorded before; only the variance changed. Logged as MLflow run
+`1a83b23d1c2c48b78c6791496b784814` (`kind=bias`, scratch experiment, report commit `1642122`).
 
-**Country: nine disparities named, so the earlier "within noise" is withdrawn.** 54 of 165 countries
-have at least `SMALL_SLICE` (100) drawings and are judged. Each is compared with what its own label
-mix predicts, from each label's accuracy in the *other* countries, and tested with Holm's correction
-at a family-wise 5%.
-- **Below their label mix** (Holm p in brackets): RO −6.9 (0.034), SA −6.4 (0.0062), GB −3.2
-  (3.8e-05) and **US −2.5** (1.3e-11, n=28,557).
-- **Above it:** RU +4.6 (0.0035), TH +5.0 (**0.0495**, the nearest the line), KR +5.9 (0.0040), IN
-  +7.0 (0.0092) and **JP +11.7** (1.2e-06). TW (+6.8, p 0.055) just misses.
+**Country: eight disparities named, so the earlier "within noise" is withdrawn.** 54 of 165
+countries have at least `SMALL_SLICE` (100) drawings and are judged. Each is compared with what its
+own label mix predicts, from each label's accuracy in the *other* countries, and tested with Holm's
+correction at a family-wise 5%.
+- **Below their label mix** (Holm p in brackets): RO −6.9 (0.035), SA −6.4 (0.0065), GB −3.2
+  (4.1e-05) and **US −2.5** (1.7e-11, n=28,557).
+- **Above it:** RU +4.6 (0.0037), KR +5.9 (0.0042), IN +7.0 (0.0095) and **JP +11.7** (1.3e-06).
+- **Just missing:** TH +5.0 (0.051) and TW +6.8 (0.057). **TH was named before S6g3** (0.0495 under
+  the uncorrected plug-in, which made its p-value slightly too small); every interval widened by at
+  most 0.5%. TH is above its label mix, so this changes no rejection bar below.
 - **Controlling for label mix reveals gaps rather than explaining them away.** The raw comparison
-  against the other countries' rate names only six of the nine, and misses RO, SA and RU.
+  against the other countries' rate names six (GB, US, TH, KR, IN and JP). It misses RO, SA and RU,
+  and names TH, whose raw gap the label mix partly explains.
 - **Why, is not measured here.** The likeliest cause is drawing style, since how people draw an
   object varies by country. The US and GB being *below* their label mix matters most: they are 52%
   of the split and the bulk of S6d's training data.
@@ -103,11 +110,12 @@ at a family-wise 5%.
   drawer id, so a player who drew many items would make the p-values too small and this cannot be
   adjusted for. "Named" is statistical, not practical: at the US's size a gap of two or three
   points is named, so read the difference and its interval, not only the verdict (a minimum
-  effect size is KAN-134). And the test's variance is a plug-in that is too small where few
-  drawings of a label exist outside the country: the report flags a country resting on a median of
-  fewer than 10 outside drawings per label (`thin_outside`; measured as miscalibrated at 3 and not
-  at 10), and a proper correction is KAN-135. No judged country on v1.1 `test` is flagged: the
-  smallest median is 101 (the US).
+  effect size is KAN-134). And the test is shown calibrated only as far down as it was simulated:
+  with each label's p(1−p) estimated without bias (S6g3), worlds with no disparity were flagged in
+  4.3% to 5.2% of cases down to an effective 2.4 outside drawings per label (the plug-in before it
+  gave 18.5% there). A country below that line is flagged `thin_outside` and warned about, not
+  refused (the KAN-38 owner, 2026-12-02). No judged country on v1.1 `test` is flagged: the smallest
+  effective count is 98 (the US).
 
 **Category: per-class difficulty, not a fairness gap.** All 345 categories are judged (146–227
 drawings each). Top-5 runs from 0.00 to 0.996.
