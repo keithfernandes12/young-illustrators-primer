@@ -1,8 +1,8 @@
 # Agent guidance, guardrails and team process. Changes here change how every agent behaves, so
-# they are reviewed by a collaborator other than the author. The production files listed are the
-# shared git-state helper, src/primer/_git.py, and the convention allowlists beside it,
-# src/primer/_conventions.py. The duplicate scan's baseline, scripts/scan_duplicates.baseline.json,
-# is listed too (see their entries at the end).
+# they get an independent review round (a separate agent session) or a collaborator other than the
+# author. The production files listed are the shared git-state helper, src/primer/_git.py, and the
+# convention allowlists beside it, src/primer/_conventions.py. The duplicate scan's baseline,
+# scripts/scan_duplicates.baseline.json, is listed too (see their entries at the end).
 #
 # Every collaborator is listed deliberately. GitHub never requests review from the author of a
 # pull request, and an author's own approval never satisfies a code-owner requirement, so listing
