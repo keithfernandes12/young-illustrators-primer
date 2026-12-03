@@ -280,7 +280,7 @@ def test_a_thin_country_is_flagged_and_still_judged_and_tested():
 
     assert tests.loc["X", "effective_outside"] == pytest.approx(2.0)
     assert bool(tests.loc["X", "thin_outside"])
-    assert "X" in report["country"]["tests"].index and pd.notna(tests.loc["X", "p_label_mix"])
+    assert pd.notna(tests.loc["X", "p_label_mix"])
     warning = [line for line in bias_report.findings(report) if "outside drawings per label" in line]
     assert len(warning) == 1 and "1 judged countries" in warning[0] and "X" in warning[0]
     assert "still judged and tested" in warning[0]
@@ -288,13 +288,16 @@ def test_a_thin_country_is_flagged_and_still_judged_and_tested():
     assert "thin_outside" in first and "effective_outside" in first
 
 
-def test_exactly_the_line_is_not_thin():
+def test_the_line_is_the_harmonic_mean_and_a_clear_side_is_not_thin():
     # Equal weight on two labels with 2 and 3 outside drawings: the effective count is their
-    # harmonic mean, 2 / (1/2 + 1/3) = 2.4, the line itself.
-    tests = _dominated([100, 100], [2, 3])["country"]["tests"]
+    # harmonic mean, 2 / (1/2 + 1/3) = 2.4, the line itself. The flag is pinned on a clear side
+    # (2 and 4 give 8/3), since a verdict at exactly 2.4 would hang on float rounding.
+    on_the_line = _dominated([100, 100], [2, 3])["country"]["tests"]
+    above = _dominated([100, 100], [2, 4])["country"]["tests"]
 
-    assert tests.loc["X", "effective_outside"] == pytest.approx(bias_report.MIN_EFFECTIVE_OUTSIDE)
-    assert not bool(tests.loc["X", "thin_outside"])
+    assert on_the_line.loc["X", "effective_outside"] == pytest.approx(bias_report.MIN_EFFECTIVE_OUTSIDE)
+    assert above.loc["X", "effective_outside"] == pytest.approx(8 / 3)
+    assert not bool(above.loc["X", "thin_outside"])
 
 
 def test_thin_is_weighted_as_the_variance_weights_labels_not_a_median_over_drawings():
