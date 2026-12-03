@@ -1,0 +1,31 @@
+# How `train.py` fine-tunes the recogniser's vision tower (KAN-38, plan slice S6d-1).
+#
+# Separate from `drawing_baseline.yaml` on purpose: that file is what a score was measured under
+# (encoder, revision, prompt), and nothing here changes how a drawing is scored -- only how the
+# tower that scores it was trained. Every value is logged as an MLflow param, so a run records the
+# search space it came from (`model-development.md`, step 5).
+#
+# The two caps are the training ADR's clause 2 (`docs/adrs/bounded-local-training-for-agents.md`):
+# an agent may train locally only inside both. A config without them is refused before the bucket
+# is read. A member training on their own machine raises them in a copy of this file.
+name: drawing-train
+# The step cap. 300 steps of 32 is about 9,600 augmented drawings, under 2% of `train`: enough to
+# see whether the loss moves, nowhere near enough to read anything about the model.
+max_steps: 300
+# The wall-clock cap, counted from process start so the bucket read counts. At most 30 (clause 2).
+wall_clock_minutes: 30
+batch_size: 32
+# AdamW on the vision tower only. A small rate: the tower is already a good image encoder, and the
+# failure this stage most fears is the one a large rate invites -- collapse onto a few confident
+# labels (see the plan's S6d acceptance).
+learning_rate: 1.0e-5
+weight_decay: 0.01
+# Linear warm-up over this many steps, then linear decay to zero at `max_steps`.
+warmup_steps: 30
+seed: 0
+# The in-loop check: top-5 on a fixed subset of `val`, at the start and the end. It shows the
+# training moved the tower; it is not `drawing_top5_acc` (that is `test`, and S6d-2's).
+val_size: 512
+val_seed: 0
+# Loss is kept every this many steps, in `train.json` and as an MLflow series.
+log_every: 10

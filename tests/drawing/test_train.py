@@ -1,0 +1,420 @@
+"""S6d-1's `train.py`: the caps, the stopping, the record and the logging, with no torch and no weights.
+
+The loop takes its step as a function, so a fake step and a fake clock exercise every way a run can
+stop. `main` is run end to end with a fake trainer and fake splits; the real `SiglipTrainer` is
+proven by the capped GPU run recorded in the plan, not here.
+"""
+
+from __future__ import annotations
+
+import ast
+import inspect
+import io
+import json
+import math
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import yaml
+from PIL import Image
+
+from primer.drawing import data, tracking, train
+from primer.drawing.model import flattened
+from primer.drawing.preprocess import prepare_drawing
+from primer.drawing.render import render_strokes, render_strokes_png
+from primer.drawing.train import (
+    LoopResult,
+    TrainConfig,
+    build_record,
+    check_out,
+    learning_rate_at,
+    loss_fell,
+    run_loop,
+)
+
+SQUARE = [[[10, 200, 200, 10, 10], [10, 10, 200, 200, 10]]]
+
+
+def settings(**overrides):
+    raw = yaml.safe_load(train.TRAIN_CONFIG_PATH.read_text(encoding="utf-8"))
+    raw.update(overrides)
+    return raw
+
+
+def write_settings(tmp_path, **overrides):
+    raw = settings(**overrides)
+    for key, value in list(raw.items()):
+        if value is None:
+            del raw[key]
+    path = tmp_path / "train.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return path
+
+
+class Clock:
+    """A clock that moves ``tick`` seconds each time it is read."""
+
+    def __init__(self, tick: float = 1.0):
+        self.now, self.tick = 0.0, tick
+
+    def __call__(self):
+        self.now += self.tick
+        return self.now
+
+
+# ------------------------------------------------------------------------------------- config
+
+
+def test_the_shipped_config_carries_both_caps_within_the_adr():
+    config = TrainConfig.from_yaml()
+
+    assert config.max_steps >= 1
+    assert 0 < config.wall_clock_minutes <= 30
+
+
+@pytest.mark.parametrize("cap", ["max_steps", "wall_clock_minutes"])
+def test_a_config_without_a_cap_is_refused_naming_the_adr(tmp_path, cap):
+    with pytest.raises(ValueError, match=f"no {cap}.*clause 2"):
+        TrainConfig.from_yaml(write_settings(tmp_path, **{cap: None}))
+
+
+@pytest.mark.parametrize(
+    "override, message",
+    [
+        ({"wall_clock_minutes": 31}, "at most 30"),
+        ({"wall_clock_minutes": 0}, "above 0"),
+        ({"max_steps": 0}, "max_steps"),
+        ({"max_steps": True}, "max_steps"),
+        ({"warmup_steps": 300}, "warmup_steps"),
+        ({"learning_rate": 0}, "learning_rate"),
+    ],
+)
+def test_a_config_that_would_break_the_cap_or_the_schedule_is_refused(override, message):
+    with pytest.raises(ValueError, match=message):
+        TrainConfig(**settings(**override))
+
+
+def test_the_rate_warms_up_then_decays_to_zero_at_the_cap():
+    config = TrainConfig(**settings(max_steps=100, warmup_steps=10, learning_rate=1.0))
+
+    assert learning_rate_at(0, config) == pytest.approx(0.1)
+    assert learning_rate_at(9, config) == pytest.approx(1.0)
+    assert learning_rate_at(55, config) == pytest.approx(0.5)
+    assert learning_rate_at(100, config) == 0.0
+
+
+# --------------------------------------------------------------------------------------- loop
+
+
+def test_the_step_cap_stops_the_run():
+    result = run_loop(lambda i: 1.0 / (i + 1), max_steps=25, deadline=math.inf, log_every=10)
+
+    assert (result.steps, result.stopped_by) == (25, "max_steps")
+    assert [step for step, _ in result.history] == [10, 20, 25], "every log_every steps, and the last"
+
+
+def test_the_wall_clock_stops_the_run_before_another_step_starts():
+    calls = []
+    clock = Clock(tick=1.0)
+
+    result = run_loop(
+        lambda i: calls.append(i) or 1.0, max_steps=1_000, deadline=5.5, log_every=1, clock=clock, started=0.0
+    )
+
+    assert result.stopped_by == "wall_clock"
+    assert result.steps == len(calls) < 1_000, "no step starts after the deadline"
+
+
+def test_a_deadline_already_past_runs_no_step():
+    result = run_loop(
+        lambda i: pytest.fail("stepped"), max_steps=10, deadline=0.0, log_every=1, clock=Clock()
+    )
+
+    assert (result.steps, result.stopped_by, result.history) == (0, "wall_clock", [])
+
+
+def test_ctrl_c_stops_the_run_and_keeps_what_it_has():
+    def step(i):
+        if i == 7:
+            raise KeyboardInterrupt
+        return 2.0
+
+    result = run_loop(step, max_steps=100, deadline=math.inf, log_every=5)
+
+    assert (result.steps, result.stopped_by) == (7, "interrupt")
+    assert result.history == [(5, 2.0), (7, 2.0)]
+
+
+def test_a_loss_that_is_not_finite_stops_the_run():
+    result = run_loop(lambda i: math.nan if i == 3 else 1.0, max_steps=100, deadline=math.inf, log_every=10)
+
+    assert (result.steps, result.stopped_by) == (4, "non_finite_loss")
+
+
+def test_loss_fell_compares_the_first_and_last_logged_losses():
+    falling = [(i, 10.0 - i) for i in range(1, 9)]
+
+    assert loss_fell(falling) is True
+    assert loss_fell(list(reversed(falling))) is False
+    assert loss_fell(falling[:5]) is None, "too short to say"
+
+
+# -------------------------------------------------------------------------------------- --out
+
+
+def test_an_out_inside_the_repository_is_refused_unless_it_is_local_data(tmp_path):
+    with pytest.raises(ValueError, match="inside the repository"):
+        check_out(train.ROOT / "runs" / "s6d1")
+    check_out(train.LOCAL_OUT / "s6d1")
+    check_out(tmp_path / "s6d1")
+
+
+def test_an_out_that_already_holds_weights_is_refused(tmp_path):
+    (tmp_path / train.WEIGHTS).write_bytes(b"x")
+
+    with pytest.raises(ValueError, match="already holds"):
+        check_out(tmp_path)
+
+
+# ------------------------------------------------------------------------------- preprocessing
+
+
+def test_a_training_item_is_the_pixels_scoring_gives_the_same_drawing():
+    """The one preprocessing path (KAN-31). Training prepares a greyscale canvas; scoring decodes a
+    PNG and composites it to RGB first. Without augmentation the two must reach the processor
+    identical, or the tower is trained on pixels it is never scored on."""
+    frame = pd_frame()
+    item, _ = data.build_splits(frame, labels=("cat",), augment=False)["train"][0]
+
+    decoded = flattened(Image.open(io.BytesIO(render_strokes_png(SQUARE))), 255)
+    scored = prepare_drawing(np.asarray(decoded))
+
+    assert np.array_equal(item, scored)
+    assert np.array_equal(item, prepare_drawing(render_strokes(SQUARE)))
+
+
+def pd_frame():
+    import pandas as pd
+
+    count = 40
+    return pd.DataFrame(
+        {
+            "record_id": [f"quickdraw:{i}" for i in range(count)],
+            "source": ["quickdraw"] * count,
+            "source_id": [str(6_000_000_000 + i) for i in range(count)],
+            "label": ["cat"] * count,
+            "strokes": [json.dumps(SQUARE)] * count,
+            "license": ["CC-BY-4.0"] * count,
+            "attribution": ["Google Creative Lab, Quick, Draw! dataset"] * count,
+        }
+    )
+
+
+# ------------------------------------------------------------------------------------ logging
+
+
+def record(**overrides):
+    config = SimpleNamespace(encoder="enc", encoder_revision="rev", prompt_template="a {label}.")
+    loop = LoopResult(steps=20, stopped_by="max_steps", seconds=12.3, history=[(10, 3.0), (20, 2.0)])
+    result = build_record(
+        config=config,
+        train=TrainConfig(**settings()),
+        version="v1.1",
+        loop=loop,
+        val_top5_start=0.5,
+        val_top5_end=0.6,
+        trained_drawings=640,
+        device="cuda",
+        dtype="bfloat16",
+        peak_vram_bytes=4_000_000_000,
+        checkpoint_roundtrip=True,
+        git=("abc1234", False),
+    )
+    result.update(overrides)
+    return result
+
+
+def test_the_record_is_never_gate_eligible_and_says_what_it_proves():
+    result = record()
+
+    assert result["gate_eligible"] is False and result["split"] == "train"
+    assert "wiring, not the model" in result["note"]
+
+
+def test_a_training_run_logs_its_settings_its_curve_and_the_shared_tags(monkeypatch, tmp_path):
+    calls = []
+
+    class Run:
+        info = SimpleNamespace(run_id="run-1")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    fake = SimpleNamespace(
+        set_experiment=lambda name: None,
+        start_run=lambda run_name, tags: calls.append(("tags", tags)) or Run(),
+        log_params=lambda params: calls.append(("params", params)),
+        log_metrics=lambda metrics: calls.append(("metrics", metrics)),
+        log_metric=lambda name, value, step=None: calls.append(("point", name, value, step)),
+        log_artifact=lambda path, artifact_path=None: calls.append(
+            ("artifact", Path(path).name, artifact_path)
+        ),
+    )
+    monkeypatch.setitem(sys.modules, "mlflow", fake)
+    out = tmp_path / "train.json"
+    out.write_text("{}", encoding="utf-8")
+
+    tracking.log_run(kind="train", result=record(), metrics_path=out, owner="m1", run_name="s6d1-train")
+
+    tags = next(c[1] for c in calls if c[0] == "tags")
+    params = next(c[1] for c in calls if c[0] == "params")
+    metrics = next(c[1] for c in calls if c[0] == "metrics")
+    assert tags == tracking.run_tags(record(), owner="m1", kind="train")
+    assert tags["gate_eligible"] == "false" and tags["git_sha"] == "abc1234"
+    assert params["train.max_steps"] == "300" and params["train.wall_clock_minutes"] == "30"
+    assert params["stopped_by"] == "max_steps" and params["split"] == "train"
+    assert metrics["final_loss"] == 2.0 and metrics["val_top5_end"] == 0.6
+    assert [c[1:] for c in calls if c[0] == "point"] == [("loss", 3.0, 10), ("loss", 2.0, 20)]
+    assert ("artifact", "train.json", "eval") in calls
+
+
+def test_the_other_kinds_log_no_series(monkeypatch, tmp_path):
+    assert tracking.SERIES.keys() == {"train"}
+
+
+def test_train_logs_through_the_shared_rules_and_imports_no_heavy_package():
+    tree = ast.parse(inspect.getsource(train))
+    top_level = {
+        alias.name.split(".")[0] for node in tree.body if isinstance(node, ast.Import) for alias in node.names
+    } | {(node.module or "").split(".")[0] for node in tree.body if isinstance(node, ast.ImportFrom)}
+    everywhere = {
+        alias.name.split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    } | {(node.module or "").split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+
+    assert "mlflow" not in everywhere, "logging goes through tracking.log_run"
+    assert not top_level & {"torch", "transformers", "safetensors"}, "CI has no torch; import it lazily"
+    from primer.drawing import evaluate
+
+    assert train.log_to_mlflow is evaluate.log_to_mlflow
+
+
+# ------------------------------------------------------------------------------------------ CLI
+
+
+@pytest.fixture
+def no_bucket(monkeypatch):
+    def boom(*args, **kwargs):
+        raise AssertionError("the bucket must not be read before every refusal has had its chance")
+
+    monkeypatch.setattr(data, "read_dataset", boom)
+    monkeypatch.setattr(train, "SiglipTrainer", boom)
+
+
+@pytest.mark.parametrize(
+    "extra, env, message",
+    [
+        (["--mlflow"], {"MLFLOW_TRACKING_URI": "http://localhost:5000"}, "--owner is required"),
+        (["--mlflow", "--owner", "m1"], {}, "MLFLOW_TRACKING_URI"),
+    ],
+    ids=["no-owner", "no-tracking-server"],
+)
+def test_a_bad_mlflow_request_is_refused_before_the_bucket(
+    no_bucket, monkeypatch, tmp_path, capsys, extra, env, message
+):
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+
+    with pytest.raises(SystemExit):
+        train.main(["--data-version", "v1.1", "--out", str(tmp_path / "o"), *extra])
+    assert message in capsys.readouterr().err
+
+
+def test_a_config_without_a_cap_is_refused_before_the_bucket(no_bucket, tmp_path, capsys):
+    path = write_settings(tmp_path, max_steps=None)
+
+    with pytest.raises(SystemExit):
+        train.main(["--data-version", "v1.1", "--out", str(tmp_path / "o"), "--train-config", str(path)])
+    assert "clause 2" in capsys.readouterr().err
+
+
+def test_an_out_in_the_repository_is_refused_before_the_bucket(no_bucket, capsys):
+    with pytest.raises(SystemExit):
+        train.main(["--data-version", "v1.1", "--out", str(train.ROOT / "runs")])
+    assert "inside the repository" in capsys.readouterr().err
+
+
+class FakeTrainer:
+    def __init__(self, config, settings, device=None):
+        self.device, self.dtype, self.steps = "cuda", "torch.bfloat16", 0
+
+    def top5(self, images, labels):
+        return 0.5 + 0.01 * self.steps
+
+    def step(self, images, labels, learning_rate):
+        assert len(images) == len(labels) == 4 and learning_rate > 0
+        self.steps += 1
+        return 5.0 / self.steps
+
+    def peak_vram_bytes(self):
+        return 123
+
+    def save(self, out):
+        (out / train.WEIGHTS).write_bytes(b"weights")
+        return True
+
+
+def test_main_trains_to_the_cap_writes_its_record_and_logs_it(monkeypatch, tmp_path, capsys):
+    split = SimpleNamespace(__len__=None)
+    items = [(np.zeros((224, 224, 3), np.uint8), i % 3) for i in range(20)]
+
+    class Split:
+        def __len__(self):
+            return len(items)
+
+        def __getitem__(self, i):
+            return items[i]
+
+    monkeypatch.setattr(data, "read_dataset", lambda version, split, seed=0: Split())
+    monkeypatch.setattr(train, "SiglipTrainer", FakeTrainer)
+    monkeypatch.setattr(train, "git_state", lambda package: ("abc1234", False))
+    logged = []
+    monkeypatch.setattr(train, "log_to_mlflow", lambda *args: logged.append(args) or "run-1")
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
+    config = write_settings(tmp_path, max_steps=12, warmup_steps=2, batch_size=4, val_size=6, log_every=5)
+    out = tmp_path / "run"
+
+    code = train.main(
+        [
+            "--data-version",
+            "v1.1",
+            "--out",
+            str(out),
+            "--train-config",
+            str(config),
+            "--mlflow",
+            "--owner",
+            "m1",
+        ]
+    )
+
+    assert code == 0 and split is not None
+    result = json.loads((out / train.RECORD).read_text(encoding="utf-8"))
+    manifest = json.loads((out / train.MANIFEST).read_text(encoding="utf-8"))
+    assert (result["steps"], result["stopped_by"]) == (12, "max_steps")
+    assert [step for step, _ in result["history"]] == [5, 10, 12]
+    assert result["loss_fell"] is None and result["checkpoint_roundtrip"] is True
+    assert (result["val_top5_start"], result["val_top5_end"]) == (0.5, pytest.approx(0.62))
+    assert manifest["weights"] == train.WEIGHTS and manifest["data_version"] == "v1.1"
+    ((kind, logged_record, path, owner, run_name),) = logged
+    assert (kind, owner, run_name, path) == ("train", "m1", "s6d1-train", out / train.RECORD)
+    assert logged_record["dtype"] == "bfloat16"

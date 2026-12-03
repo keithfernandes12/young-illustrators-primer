@@ -1,4 +1,4 @@
-"""Log the drawing stage's evaluation files to the shared MLflow server (S6c3, S6f2).
+"""Log the drawing stage's evaluation and training files to the shared MLflow server (S6c3, S6f2, S6d-1).
 
 `evaluate.py --mlflow` and `sensitivity.py --mlflow` call this after their file is written, so a
 run is a copy of a file that already exists on disk, never the only record of a number. The names follow
@@ -201,6 +201,45 @@ def sensitivity_params(result: Mapping[str, Any]) -> dict[str, str]:
     return params
 
 
+def train_metrics(record: Mapping[str, Any]) -> dict[str, float]:
+    """S6d-1's ``train.json``: the run's size and time, the last loss, the in-loop ``val`` check and
+    peak VRAM. The loss curve itself is a series (`train_series`), not one number per step here."""
+    metrics = _numbers(
+        "",
+        {
+            key: record[key]
+            for key in (
+                "steps",
+                "seconds",
+                "trained_drawings",
+                "val_top5_start",
+                "val_top5_end",
+                "peak_vram_bytes",
+            )
+            if record.get(key) is not None
+        },
+    )
+    if record["history"]:
+        _put(metrics, "final_loss", float(record["history"][-1][1]))
+    return metrics
+
+
+def train_params(record: Mapping[str, Any]) -> dict[str, str]:
+    """The training settings (the search space, `model-development.md` step 5), the prompt and why it stopped."""
+    params = {f"train.{metric_part(k)}": str(v) for k, v in record["train_config"].items()}
+    params |= {"prompt_template": str(record["prompt_template"]), "stopped_by": str(record["stopped_by"])}
+    return params
+
+
+def train_series(record: Mapping[str, Any]) -> dict[str, list[tuple[int, float]]]:
+    """The loss every ``log_every`` steps, as ``loss`` at each step."""
+    return {"loss": [(int(step), float(loss)) for step, loss in record["history"]]}
+
+
+def _no_series(result: Mapping[str, Any]) -> dict[str, list[tuple[int, float]]]:
+    return {}
+
+
 def log_run(
     *,
     kind: str,
@@ -212,7 +251,7 @@ def log_run(
 ) -> str:
     """Log one run copying ``metrics_path`` and return its id.
 
-    ``kind`` is ``accuracy``, ``stability`` or ``sensitivity``. The experiment is
+    ``kind`` is ``accuracy``, ``stability``, ``sensitivity`` or ``train``. The experiment is
     ``MLFLOW_EXPERIMENT_NAME`` if set, else ``yip-drawing``; the server is ``MLFLOW_TRACKING_URI``,
     which for the shared server is the IAP tunnel (`docs/runbooks/mlflow-server.md`).
     """
@@ -230,6 +269,7 @@ def log_run(
             raise ValueError(f"param {key!r} is {params[key]!r} in the file's settings and {value!r} here")
         params[key] = value
     metrics = build_metrics(result)
+    series = SERIES.get(kind, _no_series)(result)
 
     import mlflow
 
@@ -237,6 +277,9 @@ def log_run(
     with mlflow.start_run(run_name=run_name, tags=tags) as run:
         mlflow.log_params(params)
         mlflow.log_metrics(metrics)
+        for name, points in series.items():
+            for step, point in points:
+                mlflow.log_metric(name, point, step=step)
         mlflow.log_artifact(str(metrics_path), artifact_path="eval")
         mlflow.log_artifact(str(card_path))
         return str(run.info.run_id)
@@ -254,4 +297,8 @@ BUILDERS: dict[
     "accuracy": (accuracy_metrics, _no_params),
     "stability": (stability_metrics, _no_params),
     "sensitivity": (sensitivity_metrics, sensitivity_params),
+    "train": (train_metrics, train_params),
 }
+
+#: Kinds that also log a per-step series (a metric with a step), and how it is built.
+SERIES: dict[str, Callable[[Mapping[str, Any]], dict[str, list[tuple[int, float]]]]] = {"train": train_series}

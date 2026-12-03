@@ -589,6 +589,92 @@ before an agent may run training at all, and no area has them yet.
   Stability is not accuracy either way: it can show the model became more brittle, or more rigid,
   never that it became wrong.
 - **Depends on** — S6b2, S6c; S6c2 for the second half of its acceptance. **Jira** — KAN-38.
+- **Split (2026-12-02), as a stack.** Above is the whole of S6d's acceptance. It is built in two
+  PRs: **S6d-1** trains and proves the wiring, and **S6d-2** re-measures the candidate against
+  everything above.
+  - **S6d-1 needs neither S6g (#45) nor S6g2 (#74).**
+  - **S6d-2 needs both:** `bias_report` and `evaluate --per-drawing` to re-run the report on the
+    candidate, and the `bias` kind to log that comparison.
+
+#### S6d-1 · `train.py`: a capped, logged fine-tune of the vision tower
+
+*size: medium · built from `main`*
+
+- **What it builds.**
+  - **The CLI.** `python -m primer.drawing.train --config <DrawingConfig yaml> --train-config
+    <drawing_train.yaml> --data-version v1.1 --out <dir> [--mlflow --owner NAME]`.
+    - `--config` stays the scoring config, as `model.py`'s `config_dir` comment expects.
+    - The training settings live in a new `configs/drawing_train.yaml`: `max_steps`,
+      `wall_clock_minutes` (at most 30, ADR clause 2), batch size, learning rate, weight decay,
+      warm-up, seed, the size and seed of the `val` check subset, and `log_every`.
+  - **The objective is the scoring arithmetic.**
+    - The vision tower trains. The text tower is frozen, and its 345 prompt features are computed
+      once from `--config`'s template.
+    - The logits are `normalised image @ text.T * exp(logit_scale) + logit_bias`, exactly as
+      `SiglipEncoder.encode`. The loss is SigLIP's sigmoid (binary cross-entropy against the
+      one-hot label).
+    - `logit_scale` and `logit_bias` stay frozen, so scoring the candidate needs nothing but the
+      vision weights.
+  - **Data.** `read_dataset(version, "train")`, augmented, sampled with a seeded generator. The
+    in-loop check uses a fixed `val` subset; `test` is never read.
+  - **Precision.** fp32 master weights under bf16 autocast on CUDA. Plain AdamW on bf16 weights
+    loses updates.
+  - **The two caps** (ADR clause 2).
+    - **Steps:** `max_steps` comes from the training config, and a config without it is refused
+      before the bucket is read.
+    - **Time:** the wall clock runs from process start, so the bucket read counts.
+    - **When either cap fires, or on Ctrl-C,** the loop stops, saves, writes the result and
+      records `stopped_by` (`max_steps`, `wall_clock` or `interrupt`).
+  - **Outputs in `--out`.**
+    - The vision tower's weights (`vision.safetensors`).
+    - `train.json`: the provenance, the settings, `stopped_by`, the steps and seconds, the loss
+      history every `log_every` steps, the `val`-subset top-5 at the start and end, and the peak
+      VRAM.
+    - A manifest naming the base encoder and revision, the data version and the commit, so S6d-2
+      can load the candidate without changing `train.py`.
+    - `--out` inside the repository is refused except under the gitignored `.local-data/`, and a
+      folder that already holds weights is refused. The weights are never committed and never
+      logged to MLflow.
+  - **Logging** goes through `tracking.py` as a fifth kind, `train`:
+    - `run_tags` with `gate_eligible=false`, and the commit from `primer._git.git_state`;
+    - the training settings as params (model-development step 5's search space);
+    - the loss as a per-step series;
+    - `train.json` under `eval/`.
+
+    `train.py` does not import `mlflow`.
+- **The one preprocessing path, checked.** A training item goes `render_strokes` → (augment) →
+  `prepare_drawing` on a greyscale canvas. Scoring goes PNG → `flattened` (RGB) → `prepare_drawing`.
+  A test asserts that, with augmentation off, the two give `prepare_drawing` output that is equal
+  bit for bit. Colour versus greyscale is not changed here; it is not this plan's to decide.
+- **Not doing.**
+  - The re-measure: top-5 on `test`, stability, confidence and margin, and the bias report. That
+    is S6d-2.
+  - The country-capped sampler (S6g's mitigation). It is S6d-2's, before its candidate run.
+  - Any cloud job (ADR clause 1).
+  - Registration (clause 4).
+  - Tuning beyond the one wiring run.
+- **Test plan.** Hermetic: the loop takes an injected step function, so CI needs neither torch nor
+  weights.
+  - Each cap stops the run and writes the result, with its `stopped_by`.
+  - A missing cap, owner or tracking URI is refused before the bucket is read.
+  - The tags come from `run_tags`, and `train.py` imports no `mlflow`.
+  - The two-path pixel test.
+  - Mutation checks on the clock, the early refusal and the pixel equality.
+- **Acceptance.** One capped local GPU run that logs one run to `yip-drawing-scratch` and shows:
+  - the loss falling (the mean of the last `k` logged steps below the first `k`);
+  - the `val`-subset top-5 at the start and the end;
+  - the peak VRAM, which `drawing_baseline.yaml` hands to S6d;
+  - the checkpoint reloaded and scoring a few `val` drawings exactly as the in-memory model does.
+
+  verify passes, apart from the known Windows-only illustration tests. **This is wiring, not
+  quality:** the Verified fact says so, and nobody reads a capped laptop number as the model's.
+- **Depends on** — S6b2, S6c, S6c3. **Jira** — KAN-38.
+
+#### S6d-2 · Re-measure the candidate
+
+The acceptance above, from "`drawing_top5_acc` from S6c is compared…" onward, run on an S6d-1
+checkpoint. It adds a loader that scores from that checkpoint, the country-capped sampler, and the
+comparison logged through `tracking.py`. **Depends on** — S6d-1, S6g (#45) and S6g2 (#74).
 
 ### S6e · The rest of the character sheet
 
@@ -861,7 +947,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6c | merged | [#37](https://github.com/keithfernandes12/young-illustrators-primer/pull/37) | baseline `drawing_top5_acc` **0.5436** over all 63,310 rendered test drawings (GPU, bf16) under the prompt `a child's drawing of a {label}.` (switched 2026-11-16; was 0.4956 under the model card's prompt): gate FAIL against 0.85, chance 0.0145. MLflow run `b72bc442`, superseding `c2b68187`, in `yip-drawing`. The gate's number, not the product's. KAN-38 |
 | S6c2 | merged | [#33](https://github.com/keithfernandes12/young-illustrators-primer/pull/33) | 1,000 frozen drawings (unstratified), four variants: under the model card's prompt, top-1 moves 25% / 50% / 41% between adjacent variants and over half the drawings come out `squiggle`; under the shipped prompt (re-measured 2026-11-16) 34% / 66% / 50% and the most common answer is `The Great Wall of China`. Reproduces exactly. KAN-109 |
 | S6c3 | merged | [#44](https://github.com/keithfernandes12/young-illustrators-primer/pull/44) | `evaluate.py --mlflow --owner` for accuracy and stability through `tracking.py`; refuses probes, owner-less runs, a missing `MLFLOW_TRACKING_URI` and colliding names. Round-tripped on the real server. KAN-38 |
-| S6d | not started | | first slice that trains; builds its own `--max-steps` cap. No longer blocked on hardware (CUDA torch, RTX 4060 8 GB, 2026-11-15); S6c merged (#37); must beat 0.5436 under the switched prompt. Reads S6c2's stability figures |
+| S6d-1 | in progress | branch `feat/KAN-38-recogniser-finetune` | `train.py` with config caps (`max_steps`, 30-min clock from process start), SigLIP sigmoid loss on the vision tower, logged as kind `train`; one capped GPU run proves the wiring. KAN-38 |
+| S6d-2 | not started | | re-measure the S6d-1 candidate: top-5 vs 0.5436 on `test`, stability with confidence and margin, the bias report on the candidate, country-capped sampler. Waits on S6d-1, #45 and #74. KAN-38 |
 | S6e | merged | [#35](https://github.com/keithfernandes12/young-illustrators-primer/pull/35) | `sheet.py`: Florence-2 + SAM 2.1 + ViTPose beside SigLIP 2; every field filled on 82/82 real sheets; two figures found as two on 12/20. Unblocks KAN-42 |
 | S6e2 | not started | | measure SAM mask share over the 82 real sheets, then add `min_mask_share` to `drawing_sheet.yaml`. Not blocking: no consumer of `mask_ref` yet; must land before the first one. KAN-38 |
 | S6f | merged | [#39](https://github.com/keithfernandes12/young-illustrators-primer/pull/39) | sensitivity: stroke drop, line width, erasure, prompt template, occlusion; paired bootstrap intervals; runs on `val`. Also carries the prompt switch to `a child's drawing of a {label}.` (S6c 0.5436 on `test`, S6c2 re-measured). Re-run under it: strokes -14.7 / -21.8, 7 px -2.5. KAN-38 |
