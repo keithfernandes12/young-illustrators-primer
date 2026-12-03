@@ -1124,7 +1124,7 @@ def test_the_report_logs_through_the_shared_rules_and_never_imports_mlflow():
 
 # --------------------------------------------------------------------- --baseline (S6d-2b's bar)
 
-CANDIDATE = {"weights_sha256": "abc"}
+BAR_CANDIDATE = {"weights_sha256": "abc"}
 
 
 def _scored(tmp_path, name, groups, **overrides):
@@ -1156,7 +1156,7 @@ def _baseline(tmp_path):
 
 
 def _candidate_args(tmp_path, groups, baseline):
-    return [*_scored(tmp_path, "cand", groups, candidate=CANDIDATE), "--baseline", str(baseline)]
+    return [*_scored(tmp_path, "cand", groups, candidate=BAR_CANDIDATE), "--baseline", str(baseline)]
 
 
 def test_the_bar_is_in_the_json_the_findings_the_markdown_and_the_console(tmp_path, capsys):
@@ -1188,7 +1188,7 @@ def test_a_failing_bar_is_said_everywhere_and_still_exits_zero(tmp_path):
 
 
 def test_without_a_baseline_there_is_no_bar_and_no_verdict_line(tmp_path):
-    args = _scored(tmp_path, "cand", BASE_GROUPS, candidate=CANDIDATE)
+    args = _scored(tmp_path, "cand", BASE_GROUPS, candidate=BAR_CANDIDATE)
 
     assert bias_report.main(args) == 0
 
