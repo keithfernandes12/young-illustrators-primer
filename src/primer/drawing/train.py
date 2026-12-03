@@ -40,10 +40,11 @@ tested without torch. ``torch`` and ``transformers`` are imported only inside `S
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
@@ -53,17 +54,17 @@ import yaml
 
 from primer._git import git_state
 from primer.drawing.evaluate import (
-    TOP_K,
+    PACKAGE,
     _scored_under,
     add_mlflow_arguments,
     check_mlflow_arguments,
+    hits_from_ranks,
     log_to_mlflow,
     scored,
-    write_json_atomic,
+    write_atomic,
 )
 from primer.drawing.model import CONFIG_PATH, DrawingConfig, l2_normalised, pooled
 
-PACKAGE = Path(__file__).resolve().parent
 ROOT = PACKAGE.parents[2]
 TRAIN_CONFIG_PATH = PACKAGE / "configs" / "drawing_train.yaml"
 #: The training ADR's wall-clock ceiling for an agent's local run, in minutes.
@@ -206,17 +207,21 @@ def loss_fell(history: Sequence[tuple[int, float]], k: int = 3) -> bool | None:
     return last < first
 
 
-def top_k_hits(confidences: np.ndarray, labels: Sequence[int], k: int = TOP_K) -> int:
-    """How many rows rank their label within the top ``k``, ties in vocabulary order.
+def top_k_hits(confidences: np.ndarray, labels: Sequence[int]) -> int:
+    """How many rows rank their label within the top five, ties in vocabulary order.
 
-    It *is* `evaluate.scored`'s ranking, so there is one definition of a hit. A row that is not
-    finite is a miss here, where `scored` would raise.
+    The ranking is `evaluate.scored`'s and the hit is `evaluate.hits_from_ranks`'s, so there is one
+    definition of each. A row that is not finite is a miss here, where `scored` would raise.
     """
-    hits = 0
-    for row, label in zip(confidences, labels, strict=True):
-        if np.isfinite(row).all():
-            hits += label in scored(row.tolist()).ranking[:k]
-    return hits
+    ranks = [
+        scored(row.tolist()).ranking.index(label) if np.isfinite(row).all() else sys.maxsize
+        for row, label in zip(confidences, labels, strict=True)
+    ]
+    return sum(hits_from_ranks(ranks))
+
+
+def _write_json(path: Path, value: Mapping[str, Any]) -> None:
+    write_atomic(path, json.dumps(value, indent=2) + "\n")
 
 
 # ---------------------------------------------------------------------------------------- trainer
@@ -496,9 +501,10 @@ def main(argv: list[str] | None = None) -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     roundtrip = trainer.save(args.out)
     if not roundtrip:
+        (args.out / WEIGHTS).unlink(missing_ok=True)  # not a candidate, and --out can be reused
         print(
-            f"{WEIGHTS} did not read back equal to the trained weights: no manifest or record "
-            f"written, nothing logged, and {args.out / WEIGHTS} is not a candidate",
+            f"{WEIGHTS} did not read back equal to the trained weights: it was removed, and no "
+            "manifest or record was written and nothing logged",
             file=sys.stderr,
         )
         return 1
@@ -519,7 +525,7 @@ def main(argv: list[str] | None = None) -> int:
         checkpoint_roundtrip=roundtrip,
         git=git,
     )
-    write_json_atomic(
+    _write_json(
         args.out / MANIFEST,
         {
             "weights": WEIGHTS,
@@ -534,7 +540,7 @@ def main(argv: list[str] | None = None) -> int:
             "git_dirty": git[1],
         },
     )
-    write_json_atomic(args.out / RECORD, record)
+    _write_json(args.out / RECORD, record)
     print(
         f"{loop.steps} steps ({loop.stopped_by}, {loop.seconds:.0f}s): loss {loop.history[0][1] if loop.history else 'n/a'}"
         f" -> {loop.history[-1][1] if loop.history else 'n/a'}; val top-5 {val_top5_start:.4f} -> {val_top5_end:.4f}"

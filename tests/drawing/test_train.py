@@ -643,6 +643,7 @@ def test_a_checkpoint_that_does_not_read_back_equal_is_refused(monkeypatch, tmp_
 
     assert code == 1 and logged == []
     assert not (out / train.MANIFEST).exists() and not (out / train.RECORD).exists()
+    assert not (out / train.WEIGHTS).exists(), "the bad checkpoint is removed, so --out can be reused"
     assert "did not read back equal" in capsys.readouterr().err
 
 

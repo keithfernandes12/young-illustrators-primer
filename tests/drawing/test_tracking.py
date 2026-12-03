@@ -6,17 +6,13 @@ by putting a recording fake in ``sys.modules``, the way `test_sensitivity.py` ch
 
 from __future__ import annotations
 
-import re
 import sys
-from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
+from drawing_fakes import LEGAL
 
 from primer.drawing import tracking
 
-#: The characters MLflow accepts in a metric or param name on every client OS.
-LEGAL = re.compile(r"^[A-Za-z0-9_\-. /]+$")
 CONVENTION_TAGS = {"stage", "owner", "data_version", "git_sha", "base_model", "gate_group", "where"}
 
 
@@ -187,47 +183,6 @@ def test_an_empty_owner_is_refused():
 
 
 # ---------------------------------------------------------------------------------------- log_run
-
-
-class FakeMlflow:
-    def __init__(self):
-        self.calls: list[tuple] = []
-
-    def set_experiment(self, name):
-        self.calls.append(("experiment", name))
-
-    def start_run(self, run_name=None, tags=None):
-        self.calls.append(("start", run_name, dict(tags)))
-        calls = self.calls
-
-        class Run:
-            info = SimpleNamespace(run_id="run-1")
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *exc):
-                calls.append(("end",))
-                return False
-
-        return Run()
-
-    def log_params(self, params):
-        self.calls.append(("params", dict(params)))
-
-    def log_metrics(self, metrics):
-        self.calls.append(("metrics", dict(metrics)))
-
-    def log_artifact(self, path, artifact_path=None):
-        self.calls.append(("artifact", Path(path).name, artifact_path))
-
-
-@pytest.fixture
-def fake_mlflow(monkeypatch):
-    fake = FakeMlflow()
-    monkeypatch.setitem(sys.modules, "mlflow", fake)
-    monkeypatch.delenv("MLFLOW_EXPERIMENT_NAME", raising=False)
-    return fake
 
 
 def test_log_run_copies_the_file_into_one_run(fake_mlflow, tmp_path):
@@ -464,3 +419,63 @@ def test_a_sensitivity_run_logs_through_the_shared_rules(fake_mlflow, tmp_path):
     assert CONVENTION_TAGS <= set(start[2])
     assert params["device"] == "cuda" and params["prompt_0"] == "{label}" and params["split"] == "val"
     assert ("artifact", "sens.json", "eval") in fake_mlflow.calls
+
+
+# ---------------------------------------------------------------------------- extra artifacts (S6g2)
+
+
+def test_extra_artifacts_are_logged_beside_the_metrics_file_under_eval(fake_mlflow, tmp_path):
+    out, extra = tmp_path / "m.json", tmp_path / "rows.csv.gz"
+    out.write_text("{}", encoding="utf-8")
+    extra.write_bytes(b"rows")
+    card = tmp_path / "CARD.md"
+    card.write_text("card", encoding="utf-8")
+
+    tracking.log_run(
+        kind="accuracy",
+        result=accuracy_file(),
+        metrics_path=out,
+        owner="m1",
+        run_name="r",
+        card_path=card,
+        extra_artifacts=(extra,),
+    )
+
+    artifacts = [call[1:] for call in fake_mlflow.calls if call[0] == "artifact"]
+    assert artifacts == [("m.json", "eval"), ("CARD.md", None), ("rows.csv.gz", "eval")]
+
+
+def test_a_missing_extra_artifact_is_refused_before_any_run_starts(fake_mlflow, tmp_path):
+    out = tmp_path / "m.json"
+    out.write_text("{}", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="does not exist"):
+        tracking.log_run(
+            kind="accuracy",
+            result=accuracy_file(),
+            metrics_path=out,
+            owner="m1",
+            run_name="r",
+            extra_artifacts=(tmp_path / "gone.csv.gz",),
+        )
+
+    assert not any(call[0] == "start" for call in fake_mlflow.calls)
+
+
+def test_log_to_mlflow_forwards_the_extra_artifacts_to_log_run(monkeypatch, tmp_path):
+    # `evaluate.log_to_mlflow` is what the CLIs call; the artifacts must survive that hop, or the
+    # rows would silently stop reaching the server while every other test stays green.
+    from primer.drawing import evaluate
+
+    seen = {}
+    monkeypatch.setattr(tracking, "log_run", lambda **kwargs: seen.update(kwargs) or "run-9")
+    extra = tmp_path / "rows.csv.gz"
+
+    run_id = evaluate.log_to_mlflow(
+        "bias", {"k": 1}, tmp_path / "bias.json", "m1", "s6g-bias", extra_artifacts=(extra,)
+    )
+
+    assert run_id == "run-9" and seen["extra_artifacts"] == (extra,)
+    assert seen["kind"] == "bias" and seen["run_name"] == "s6g-bias"
+    evaluate.log_to_mlflow("accuracy", {"k": 1}, tmp_path / "m.json", "m1", "r")
+    assert seen["extra_artifacts"] == (), "the default is none"

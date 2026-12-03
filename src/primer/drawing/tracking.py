@@ -1,9 +1,9 @@
-"""Log the drawing stage's evaluation and training files to the shared MLflow server (S6c3, S6f2, S6d-1).
+"""Log the drawing stage's evaluation and training files to the shared MLflow server (S6c3, S6f2, S6g2, S6d-1).
 
-`evaluate.py --mlflow` and `sensitivity.py --mlflow` call this after their file is written, so a
-run is a copy of a file that already exists on disk, never the only record of a number. The names follow
-`docs/engineering/model-development.md` (Tracking conventions): experiment ``yip-drawing``, the
-seven comparison tags, params from the settings the file records, ``overall`` and ``baseline``
+`evaluate.py`, `sensitivity.py` and `bias_report.py` call this with ``--mlflow`` after their file is
+written, so a run is a copy of a file that already exists on disk, never the only record of a
+number. The names follow `docs/engineering/model-development.md` (Tracking conventions):
+experiment ``yip-drawing``, the seven comparison tags, params from the settings the file records, ``overall`` and ``baseline``
 metrics, and slices as ``slice/<key>/<value>/<metric>``. MLflow rejects ``=`` in metric names
 everywhere and ``:`` on Windows, which is why a slice is a path rather than ``key=value``.
 
@@ -17,8 +17,9 @@ the tests check without the package, and only `log_run` needs a server.
 from __future__ import annotations
 
 import json
+import math
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -240,6 +241,101 @@ def _no_series(result: Mapping[str, Any]) -> dict[str, list[tuple[int, float]]]:
     return {}
 
 
+#: Figures of a judged country's test that the group table already logs under the same name.
+_TESTS_ALREADY_IN_GROUP = frozenset({"drawings"})
+
+
+def bias_result(report: Mapping[str, Any]) -> dict[str, Any]:
+    """S6g's report as `log_run` reads it: the scoring run's settings lifted to the top level.
+
+    `bias_report.report_to_json` keeps them under ``provenance``, and `run_tags` / `run_params` read
+    the top level. The report's own keys never share a name with them. Refused, as the other kinds'
+    files are, when the file does not say which data and encoder it scored: a present-but-``None``
+    key would otherwise become the tag ``"None"`` on the shared server.
+
+    ``log_run(kind="bias", result=bias_result(json.load(bias.json)), ...)`` rebuilds a run from the
+    ``eval/`` copy of the file.
+    """
+    # A key the report could not fill is dropped, not lifted as ``None``: `run_params` would log the
+    # param "None" (and `",".join` would fail on a missing licence).
+    provenance = {k: v for k, v in (report.get("provenance") or {}).items() if v is not None}
+    missing = [key for key in ("data_version", "encoder") if provenance.get(key) in (None, "")]
+    if missing:
+        raise ValueError(f"the report's provenance lacks {missing}: it is not a bias report from `evaluate`")
+    return provenance | dict(report)
+
+
+def bias_metrics(report: Mapping[str, Any]) -> dict[str, float]:
+    """S6g's report, as `bias_report.report_to_json` writes it: the overall rates, the verdict counts,
+    and ``slice/country_code/<code>/<figure>`` and ``slice/label/<label>/<figure>``.
+
+    Built from the JSON, not from the DataFrames behind it, so the run can be rebuilt from its
+    ``eval/`` copy (see `bias_result`). The verdicts are booleans and are not measurements, so they
+    are logged as counts here and as the list of codes in `bias_params`. A judged country's test
+    repeats its ``drawings``; that copy is skipped, not logged twice. The category extremes are
+    omitted when no category was judged (the report writes NaN there).
+    """
+    country, category = report["country"], report["category"]
+    low, high = category["spread"]  # null (or NaN, from an older file) when no category is judged
+    extremes = {
+        name: float(figure)
+        for name, figure in (("category_top5_min", low), ("category_top5_max", high))
+        if figure is not None
+    }
+    parts = [
+        _numbers("", report["overall"]),
+        {
+            "countries_judged": float(country["judged"]),
+            "countries_named": float(len(country["named"])),
+            "countries_raw_named": float(len(country["raw_named"])),
+            "categories_judged": float(category["judged"]),
+            **{name: value for name, value in extremes.items() if not math.isnan(value)},  # an old NaN
+        },
+    ]
+    for key, groups, index in (
+        ("country_code", country["by_group"], "country_code"),
+        ("label", category["by_group"], "label"),
+    ):
+        for group in groups:
+            figures = {k: v for k, v in group.items() if k != index}
+            parts.append(
+                {slice_metric_name(key, group[index], k): v for k, v in _numbers("", figures).items()}
+            )
+    for test in country["tests"]:
+        figures = {k: v for k, v in test.items() if k != "country_code" and k not in _TESTS_ALREADY_IN_GROUP}
+        parts.append(
+            {
+                slice_metric_name("country_code", test["country_code"], k): v
+                for k, v in _numbers("", figures).items()
+            }
+        )
+    return _merge(*parts)
+
+
+def bias_params(report: Mapping[str, Any]) -> dict[str, str]:
+    """What S6g's report records beyond `run_params`: its thresholds, its verdicts and its own commit.
+
+    The tag ``git_sha`` is the scoring run's, so the run sits beside its accuracy run; the commit of
+    the code that computed the statistics is ``report_git_sha``.
+    """
+    country = report["country"]
+    params = {
+        "alpha": str(report["alpha"]),
+        "small_slice": str(report["small_slice"]),
+        "named_countries": ",".join(country["named"]),
+        "raw_named_countries": ",".join(country["raw_named"]),
+        "report_git_sha": str(report.get("report_git_sha") or "unknown"),
+        **({"rows_sha256": str(report["rows_sha256"])} if report.get("rows_sha256") else {}),
+        "report_git_dirty": "unknown"
+        if report.get("report_git_dirty") is None
+        else str(report["report_git_dirty"]).lower(),
+    }
+    template = (report.get("provenance") or {}).get("prompt_template")
+    if template is not None:
+        params["prompt_template"] = str(template)
+    return params
+
+
 def log_run(
     *,
     kind: str,
@@ -248,10 +344,14 @@ def log_run(
     owner: str,
     run_name: str,
     card_path: Path = CARD_PATH,
+    extra_artifacts: Sequence[Path] = (),
 ) -> str:
     """Log one run copying ``metrics_path`` and return its id.
 
-    ``kind`` is ``accuracy``, ``stability``, ``sensitivity`` or ``train``. The experiment is
+    ``extra_artifacts`` are logged beside the metrics file, under ``eval/``: S6g2's rows file, which
+    the report was computed from. Each must exist before the run starts.
+
+    ``kind`` is ``accuracy``, ``stability``, ``sensitivity``, ``bias`` or ``train``. The experiment is
     ``MLFLOW_EXPERIMENT_NAME`` if set, else ``yip-drawing``; the server is ``MLFLOW_TRACKING_URI``,
     which for the shared server is the IAP tunnel (`docs/runbooks/mlflow-server.md`).
     """
@@ -269,6 +369,9 @@ def log_run(
             raise ValueError(f"param {key!r} is {params[key]!r} in the file's settings and {value!r} here")
         params[key] = value
     metrics = build_metrics(result)
+    for artifact in extra_artifacts:
+        if not Path(artifact).is_file():
+            raise ValueError(f"artifact {str(artifact)!r} does not exist; nothing was logged")
     series = SERIES.get(kind, _no_series)(result)
 
     import mlflow
@@ -282,6 +385,8 @@ def log_run(
                 mlflow.log_metric(name, point, step=step)
         mlflow.log_artifact(str(metrics_path), artifact_path="eval")
         mlflow.log_artifact(str(card_path))
+        for artifact in extra_artifacts:
+            mlflow.log_artifact(str(artifact), artifact_path="eval")
         return str(run.info.run_id)
 
 
@@ -298,6 +403,7 @@ BUILDERS: dict[
     "stability": (stability_metrics, _no_params),
     "sensitivity": (sensitivity_metrics, sensitivity_params),
     "train": (train_metrics, train_params),
+    "bias": (bias_metrics, bias_params),
 }
 
 #: Kinds that also log a per-step series (a metric with a step), and how it is built.
