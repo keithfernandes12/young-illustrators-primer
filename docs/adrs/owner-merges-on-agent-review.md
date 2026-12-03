@@ -78,14 +78,19 @@ branch into the one above), never by rebasing a pushed branch.
   had no rulesets and `main` reported `protected: false`. Applied as written, it would stop the
   owner merging under this rule. Before applying it, an admin either drops the approval
   requirement (keeping required CI, which is the option that keeps it) or adds a bypass actor, and
-  updates `docs/engineering/ci.md` to match. A bypass is not the same trade. Bypass actors are
-  roles, teams or apps, not individual users. GitHub describes a bypass as letting the actor bypass
-  "the rules in the ruleset" and does not describe limiting it to one rule, so assume it also skips
-  required CI, the up-to-date check and the protections against force-push and deletion. Five of the
-  six collaborators, including the author, have the Write role and one has Admin, so a bypass for
-  Write covers every collaborator and drops those rules for all of them, while a bypass for Admin
-  lets only the admin merge and does not enable a non-admin owner. That is the admins' decision,
-  not an agent's.
+  updates `docs/engineering/ci.md` to match. A bypass is not the same trade:
+  - Bypass actors are roles, teams or apps, not individual users.
+  - GitHub describes a bypass as letting the actor bypass "the rules in the ruleset" and does not
+    describe limiting it to one rule, so assume it also skips required CI and the up-to-date check.
+  - It has two modes. With "Always allow" the actor is also free of the protections against
+    force-push and deletion. With "For pull requests only" the actor must open a pull request and
+    can merge it past the rules, and direct pushes stay blocked. The second is the narrowest option.
+  - Five of the six collaborators, including the author, have the Write role and one has Admin.
+    GitHub's page does not say whether a role bypass includes higher roles, so the reach is
+    unverified: a Write bypass covers the five Write collaborators, and may or may not cover the
+    admin. An Admin bypass covers only the admin and does not enable a non-admin owner.
+
+  That is the admins' decision, not an agent's.
 - **Until a ruleset is applied, GitHub enforces nothing on `main`,** including passing CI. The
   person merging checks that CI is green on the PR's latest commit.
 - **Supersedes in part** the 2026-10-25 CODEOWNERS decision's premise that a teammate's approval

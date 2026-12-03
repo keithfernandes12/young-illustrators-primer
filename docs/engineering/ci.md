@@ -40,7 +40,7 @@ A rule that matters is enforced in more than one place, because any single layer
 | Agent guard hook (`.claude/hooks/guard_bash.py`) | agents merging, pushing to `main`, writing to the bucket, opening PRs without a Jira key | a person, or a session where the hook fails to start |
 | Git hook (`.githooks/commit-msg`) | bad commit subjects, for everyone | a clone that never ran `git config core.hooksPath .githooks` |
 | CI (`ci.yml`, `pr-rules.yml`) | failing tests, lint, types, bad titles/commits/bodies — whoever pushed | nothing, once required |
-| Branch protection (`protect-main` ruleset) | **not applied** (checked 2026-12-02: no rulesets, `main` unprotected). As written it would require passing CI and another member's approval; see below | everyone, while it is not applied; repository admins only once it is |
+| Branch protection (`protect-main` ruleset) | **not applied** (checked 2026-12-02: no rulesets, `main` unprotected). As written it would require passing CI and another member's approval; see below | everyone, while it is not applied; once applied, nobody unless a bypass actor is added (an admin can still edit or disable it) |
 
 So local hooks give fast feedback; CI is what checks the rule. **Nothing on GitHub enforces it yet:**
 until a ruleset is applied, a PR can merge with red CI, so the person merging checks that CI is green
@@ -50,8 +50,8 @@ gated every merge. Since 2026-12-02 the owner merges on a clean agent review rou
 approval requirement (keeping required CI) or adds a bypass actor (a role, team or app, not an
 individual), then updates this row and the conflict note in
 `docs/runbooks/repository-protection.md`. A bypass skips the ruleset's rules, so assume it also
-skips required CI; on this repository the Write role is every collaborator but the admin, and an
-Admin bypass would not let a non-admin owner merge (ADR, Consequences).
+skips required CI; its two modes and who a Write or Admin role covers on this repository (partly
+unverified) are in the ADR, Consequences.
 
 ## Principles
 

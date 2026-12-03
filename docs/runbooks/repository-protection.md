@@ -187,8 +187,9 @@ nothing stops a merge.
   ruleset as above. Adding a `bypass_actors` entry is the durable fix if the team decides admins
   should be able to override. Bypass actors are roles, teams or apps, not individual users, and a
   bypass skips the ruleset's rules (GitHub does not describe a per-rule bypass), so assume it also
-  skips required CI. On this personal-account repository the Write role is every collaborator but
-  the admin, and an Admin bypass would not let a non-admin owner merge. This also conflicts with
+  skips required CI. A bypass has two modes ("Always allow", and "For pull requests only", which
+  keeps direct pushes blocked), and who a Write or Admin role covers here is partly unverified
+  (ADR, Consequences). This also conflicts with
   `AGENTS.md`, which lets the owner merge on an independent agent review round without a
   teammate's approval (`docs/adrs/owner-merges-on-agent-review.md`): before applying the ruleset,
   the team must drop the approval rules (keeping CI) or add a bypass, knowing what it skips.
