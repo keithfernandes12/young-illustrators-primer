@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 
 import pytest
+from drawing_fakes import safetensors_bytes, write_candidate
 
 from primer.drawing import evaluate
 from primer.drawing.evaluate import ADJACENT, VARIANTS, Scored, pair_stats, scored, variant_stats
@@ -284,6 +285,7 @@ class CliWorld:
 
         self.boxes: list[object] = []
         self.devices: list[object] = []
+        self.candidates: list[object] = []
         ids = evaluate.load_sample()
         self.frame = pd.DataFrame(
             {
@@ -309,10 +311,15 @@ class CliWorld:
                 return b"png"
 
         class FakeEncoder:
-            def __init__(self, config, device=None):
+            def __init__(self, config, device=None, candidate=None):
                 world.devices.append(device)
+                world.candidates.append(candidate)
                 self.device = device or "auto-picked"
                 self.dtype_name = "bfloat16" if device == "cuda" else "float32"
+                # What the real encoder does at construction, so the file records a real identity.
+                self.candidate_identity = (
+                    None if candidate is None else model.read_candidate(candidate, config)
+                )
 
             def encode(self, image, prompts, *, prepare=None, box=None):
                 world.boxes.append(box)
@@ -363,6 +370,48 @@ def test_the_stability_cli_carries_the_box_the_licence_and_the_label_through(mon
     labels = DrawingConfig.from_yaml().labels()
     assert labels[5] != labels[0]
     assert {stats["top1_label"] for stats in result["variants"].values()} == {labels[5]}
+
+
+def test_the_stability_cli_records_the_candidate_it_scored(monkeypatch, tmp_path):
+    import hashlib
+    import json
+
+    from primer.drawing.model import DrawingConfig
+
+    world = CliWorld(monkeypatch)
+    folder = write_candidate(tmp_path / "cand", DrawingConfig.from_yaml())
+
+    code, out = run_cli(tmp_path, "--candidate", str(folder))
+
+    result = json.loads(out.read_text(encoding="utf-8"))
+    assert code == 0 and world.candidates == [folder], "the folder reaches the encoder"
+    assert result["candidate"]["weights_sha256"] == hashlib.sha256(safetensors_bytes()).hexdigest()
+    assert (result["candidate"]["steps"], result["candidate"]["data_version"]) == (300, "v1.1")
+
+
+def test_the_stability_cli_without_a_candidate_writes_none_and_builds_the_encoder_as_before(
+    monkeypatch, tmp_path
+):
+    import json
+
+    world = CliWorld(monkeypatch)
+
+    _, out = run_cli(tmp_path)
+
+    assert "candidate" not in json.loads(out.read_text(encoding="utf-8"))
+    assert world.candidates == [None], "no keyword reached the encoder"
+
+
+def test_a_candidate_for_another_scoring_config_is_refused_before_any_scoring(monkeypatch, tmp_path, capsys):
+    from primer.drawing.model import DrawingConfig
+
+    world = CliWorld(monkeypatch)
+    folder = write_candidate(tmp_path / "cand", DrawingConfig.from_yaml(), encoder_revision="deadbeef")
+
+    with pytest.raises(SystemExit):
+        run_cli(tmp_path, "--candidate", str(folder))
+    assert world.boxes == [] and world.devices == [], "refused with the arguments, not at the first drawing"
+    assert "encoder_revision" in capsys.readouterr().err
 
 
 def test_an_image_outside_the_store_is_refused(monkeypatch, tmp_path):

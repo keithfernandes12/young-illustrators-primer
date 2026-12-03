@@ -95,3 +95,51 @@ class FakeMlflow:
 
     def log_artifact(self, path, artifact_path=None):
         self.calls.append(("artifact", Path(path).name, artifact_path))
+
+
+# ------------------------------------------------------------------------------ a candidate folder
+
+
+def safetensors_bytes(names: Sequence[str] = ("weight",), padding: int = 0) -> bytes:
+    """A valid safetensors file: a header naming one float32 scalar per tensor, then the data.
+
+    ``padding`` appends bytes the header does not mention, to make a file big enough that reading
+    it in chunks is a real act. Enough for the header reader, `read_candidate` and `file_sha256`;
+    not for a real tower, which needs torch.
+    """
+    import json
+    import struct
+
+    header = {
+        name: {"dtype": "F32", "shape": [1], "data_offsets": [4 * i, 4 * i + 4]}
+        for i, name in enumerate(names)
+    }
+    raw = json.dumps(header).encode()
+    return struct.pack("<Q", len(raw)) + raw + b"\0" * (4 * len(names)) + b"\0" * padding
+
+
+def write_candidate(folder: Path, config, weights_bytes: bytes | None = None, **overrides) -> Path:
+    """An S6d-1 checkpoint folder that matches ``config``: a manifest and a weights file."""
+    import json
+
+    from primer.drawing.model import CANDIDATE_MANIFEST, prompts_sha256
+
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "vision.safetensors").write_bytes(
+        safetensors_bytes() if weights_bytes is None else weights_bytes
+    )
+    manifest = {
+        "weights": "vision.safetensors",
+        "module": "vision_model",
+        "encoder": config.encoder,
+        "encoder_revision": config.encoder_revision,
+        "prompt_template": config.prompt_template,
+        "prompts_sha256": prompts_sha256(config.prompts()),
+        "data_version": "v1.1",
+        "steps": 300,
+        "git_sha": "abc1234",
+        "git_dirty": False,
+    }
+    manifest.update(overrides)
+    (folder / CANDIDATE_MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
+    return folder

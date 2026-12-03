@@ -17,6 +17,7 @@ from types import SimpleNamespace
 
 import pandas as pd
 import pytest
+from drawing_fakes import safetensors_bytes, write_candidate
 
 from primer.data.bias import SMALL_SLICE
 from primer.drawing import evaluate, slices
@@ -249,11 +250,14 @@ def _stub_world(monkeypatch, frame: pd.DataFrame, winner: str) -> list[object]:
     devices: list[object] = []
 
     class FakeEncoder:
-        def __init__(self, config, device=None):
+        def __init__(self, config, device=None, candidate=None):
             devices.append(device)
             self.device = device or "auto-picked"
             self.dtype_name = "bfloat16" if device == "cuda" else "float32"
             self.prepare = None
+            self.candidate = candidate
+            # What the real encoder does at construction, so the file records a real identity.
+            self.candidate_identity = None if candidate is None else model.read_candidate(candidate, config)
 
         def encode(self, image, prompts):
             assert image.startswith(b"\x89PNG"), "the encoder gets PNG bytes, as an upload"
@@ -328,6 +332,52 @@ def test_the_cli_scores_the_test_split_end_to_end(monkeypatch, tmp_path):
     # Drawing's own folder, not the working directory: the dirty flag is scoped to it.
     assert asked == [evaluate.PACKAGE]
     assert result["preprocessing"] == asdict(evaluate.default_prepare_config())
+
+
+def test_the_cli_records_the_candidate_it_scored_and_nothing_for_the_base(monkeypatch, tmp_path):
+    import hashlib
+
+    from primer.drawing import model
+
+    _stub_world(monkeypatch, _test_split_frame(6), winner="The Eiffel Tower")
+    model_yaml = ROOT / "src" / "primer" / "drawing" / "configs" / "drawing_baseline.yaml"
+    folder = write_candidate(tmp_path / "cand", model.DrawingConfig.from_yaml())
+    base, scored_candidate = tmp_path / "base.json", tmp_path / "candidate.json"
+    common = ["--model", str(model_yaml), "--version", "v1.1"]
+
+    assert evaluate.main([*common, "--out", str(base)]) == 0
+    assert evaluate.main([*common, "--out", str(scored_candidate), "--candidate", str(folder)]) == 0
+
+    assert "candidate" not in json.loads(base.read_text(encoding="utf-8"))
+    result = json.loads(scored_candidate.read_text(encoding="utf-8"))
+    assert result["candidate"]["weights_sha256"] == hashlib.sha256(safetensors_bytes()).hexdigest()
+    assert (result["candidate"]["steps"], result["candidate"]["git_sha"]) == (300, "abc1234")
+    assert result["overall"]["drawings"] == 6, "the contract's own keys are untouched"
+
+
+def test_a_bad_candidate_is_refused_before_the_bucket_is_read(monkeypatch, tmp_path, capsys):
+    from primer.drawing import model
+
+    devices = _stub_world(monkeypatch, _test_split_frame(6), winner="The Eiffel Tower")
+    model_yaml = ROOT / "src" / "primer" / "drawing" / "configs" / "drawing_baseline.yaml"
+    folder = write_candidate(tmp_path / "cand", model.DrawingConfig.from_yaml(), encoder="x/y")
+
+    with pytest.raises(SystemExit):
+        evaluate.main(
+            [
+                "--model",
+                str(model_yaml),
+                "--version",
+                "v1.1",
+                "--out",
+                str(tmp_path / "m.json"),
+                "--candidate",
+                str(folder),
+            ]
+        )
+
+    assert devices == [] and not (tmp_path / "m.json").exists()
+    assert "encoder" in capsys.readouterr().err
 
 
 def _rows(split: str, label: str, count: int, tag: str) -> pd.DataFrame:

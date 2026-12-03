@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from primer._git import git_state
+from primer.drawing.model import prompts_sha256
 from primer.drawing.preprocess import PrepareConfig, default_prepare_config
 from primer.evaluation import contract
 
@@ -217,7 +218,7 @@ def scored_under(config: Any, device: str, dtype: str) -> dict[str, Any]:
         "dtype": dtype,
         "scoring": scoring,
         "prompt_count": len(prompts),
-        "prompts_sha256": hashlib.sha256("\n".join(prompts).encode()).hexdigest(),
+        "prompts_sha256": prompts_sha256(prompts),
     }
 
 
@@ -348,7 +349,8 @@ def _stability(argv: list[str]) -> int:
     out = Path(args.out)
     if not out.resolve().parent.is_dir():
         parser.error(f"--out's folder does not exist: {out.parent}; the run takes minutes, so say so now")
-    candidate = check_candidate(parser, args.candidate, DrawingConfig.from_yaml())
+    config = DrawingConfig.from_yaml()
+    check_candidate(parser, args.candidate, config)
 
     store = Store()
     frame = catalog.read_dataset("character_drawings", store, ["amateur_drawings"], version=args.version)
@@ -369,7 +371,6 @@ def _stability(argv: list[str]) -> int:
                 raise ValueError(f"{row.Index}: the image bytes do not match the recorded image_sha256")
             yield data, (row.bbox_x, row.bbox_y, row.bbox_width, row.bbox_height)
 
-    config = DrawingConfig.from_yaml()
     # Read before the run, as S6c does: an edit meanwhile should not be recorded as the code.
     git_sha, git_dirty = git_state(PACKAGE)
     start = time.perf_counter()
@@ -394,8 +395,9 @@ def _stability(argv: list[str]) -> int:
             **describe_run(config, str(encoder.device), encoder.dtype_name or "unknown"),
         }
     )
-    if candidate is not None:
-        summary["candidate"] = candidate
+    if args.candidate is not None:
+        # The encoder's, taken after scoring: its weights were hashed again as they loaded.
+        summary["candidate"] = encoder.candidate_identity
     out.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2))
     if args.mlflow:
@@ -709,7 +711,7 @@ def _evaluate_accuracy(argv: list[str]) -> int:
             "prompt; a template without {label} makes every score identical"
         )
     index = label_index(labels)
-    candidate = check_candidate(parser, args.candidate, config)
+    check_candidate(parser, args.candidate, config)
 
     store = Store()
     frame = catalog.read_dataset("drawings", store=store, sources=["quickdraw"], version=args.version)
@@ -771,9 +773,10 @@ def _evaluate_accuracy(argv: list[str]) -> int:
         **scored_under(config, str(encoder.device), encoder.dtype_name or "unknown"),
         preprocessing=asdict(encoder.prepare or default_prepare_config()),
     )
-    if candidate is not None:
+    if args.candidate is not None:
         # Beside, not inside, the contract's keys: the gate reads `overall`; this says whose it is.
-        result["candidate"] = candidate
+        # The encoder's identity, taken after scoring: its weights were hashed again as they loaded.
+        result["candidate"] = encoder.candidate_identity
     write_atomic(args.out, json.dumps(result, indent=2) + "\n")
     if args.per_drawing is not None:
         import pandas as pd

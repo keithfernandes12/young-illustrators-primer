@@ -496,6 +496,13 @@ def main(argv: list[str] | None = None) -> int:
     store = Store()
     splits = read_datasets(args.data_version, {"train": train.seed, "val": train.val_seed}, store=store)
     train_split, val_split = splits["train"], splits["val"]
+    # How many countries the split has is known only once its frame is read, so this is the earliest
+    # a cap below 1/(number of countries) can be refused: before the trainer is built and the GPU is
+    # touched, as a usage error rather than a traceback.
+    try:
+        probabilities, country_shares = country_sampling(train_split.frame, train.max_country_share)
+    except ValueError as error:
+        cli.error(str(error))
     if train.val_size > len(val_split):
         cli.error(f"val_size {train.val_size} is more than the val split holds ({len(val_split)})")
     val_rng = np.random.default_rng(train.val_seed)
@@ -504,7 +511,6 @@ def main(argv: list[str] | None = None) -> int:
     ]
     val_images, val_labels = [image for image, _ in val_items], [label for _, label in val_items]
 
-    probabilities, country_shares = country_sampling(train_split.frame, train.max_country_share)
     trainer = SiglipTrainer(config, train, device=args.device)
     val_top5_start = trainer.top5(val_images, val_labels)
     rng = np.random.default_rng(train.seed)

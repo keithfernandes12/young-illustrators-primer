@@ -32,7 +32,6 @@ places in its top five are occluded: a drop in a confidence that was near zero i
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import statistics
 import sys
@@ -55,6 +54,7 @@ from primer.drawing.evaluate import (
     pair_stats,
     scored,
 )
+from primer.drawing.model import prompts_sha256
 from primer.drawing.preprocess import AugmentConfig, augment_canvas, default_augment_config
 from primer.drawing.render import RenderConfig, default_config, render_strokes
 
@@ -393,7 +393,7 @@ def main(argv: list[str] | None = None) -> int:
             "encoder_revision": config.encoder_revision,
             "device": str(encoder.device),
             "dtype": encoder.dtype_name or "unknown",
-            "prompts_sha256": hashlib.sha256("\n".join(prompts).encode()).hexdigest(),
+            "prompts_sha256": prompts_sha256(prompts),
             "render": asdict(default_config()),
             "license": sorted(set(sample["license"])),
             "attribution": sorted(set(sample["attribution"])),
