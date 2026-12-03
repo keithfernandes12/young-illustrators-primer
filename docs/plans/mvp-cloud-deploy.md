@@ -1040,6 +1040,88 @@ splits (`val`, probes) and for a call at the line (TH, Holm p=0.0495; KAN-134).
 - **Depends on** — S6g (#45) and S6g2 (#74, the base of this branch, which holds the rows).
   **Merges before** S6d-2. **Jira** — KAN-135 (parent KAN-7), under KAN-38's plan.
 
+### S6h–S6j · Compare a candidate against the baseline, in CI, and promote the winner
+
+*Added 2026-12-03 at the KAN-38 owner's request.* These meet the course guidelines' §7 (automated
+validation, bias detection that blocks, registry push, notifications, rollback) and §8.6 (selection
+after the bias check) **without training in CI.** Training stays a capped local run or a person's
+Vertex job (training ADR, clauses 1–2); CI only evaluates and promotes.
+
+**Decisions (the KAN-38 owner, 2026-12-03).**
+- **"Beats the baseline" means a strictly higher `drawing_top5_acc`** on all of v1.1 `test`, *and*
+  passing `CARD.md`'s bias bar (`bias_report --baseline`, S6d-2b). The 0.85 target is reported
+  beside it, not required for promotion.
+- **The collapse check (stability, confidence, margin and concentration on S6c2's 1,000 Amateur
+  Drawings) is reported, not blocking,** for now.
+- **Compute is a Cloud Run job with one L4 GPU,** because it is billed only while it runs. Any idle
+  cost must be estimated first (below).
+
+**Cost, from Google's pricing and GPU pages, read 2026-12-03 (us-central1, list prices).**
+- **Billing.** A job is billed "for the entire lifetime of any instance started, with a minimum of 1
+  minute". There is no instance between executions, so **a defined job costs nothing while idle**.
+- **Configuration.** An L4 needs at least 4 vCPU and 16 GiB. GPU jobs must use non-zonal
+  redundancy.
+- **Rates.** L4 is $0.0001867 per second, CPU $0.000018 per vCPU-second, memory $0.000002 per
+  GiB-second. The free tier is 240,000 vCPU-seconds and 450,000 GiB-seconds a month, across the
+  billing account. There is no GPU free tier.
+- **One comparison is estimated at about 20 minutes:**
+  - scoring all 63,310 `test` drawings took 703 s on the RTX 4060;
+  - plus the candidate's stability run, the bias report, and the start-up and weight load.
+  - **The estimate is about $0.35 at 4 vCPU / 16 GiB, or $0.47 at 8 vCPU / 32 GiB, and $0.22 if
+    the CPU and memory fall inside the free tier.** A 30-minute run at 8 vCPU is about $0.70.
+- **Idle costs, which are not the job.**
+  - The container image in Artifact Registry is about $0.10 per GB-month after the first 0.5 GB. A
+    torch + CUDA image of about 6 GB is **about $0.55 a month**.
+  - The candidate weights in Cloud Storage are 0.37 GB each, a cent or less a month.
+  - **Total idle: under $1 a month.**
+- **Quota.** A project's first L4 deployment in a region is granted 3 GPUs automatically, subject
+  to availability, and us-central1 "might require a quota increase request". Check it before S6j.
+
+#### S6h · `register.py`: put a candidate where CI can reach it
+
+- **What.** Upload an S6d candidate's `vision.safetensors` and `manifest.json` to
+  `gs://$YIP_ARTIFACT_BUCKET/models/drawing/<run>/`. Record the aliases `candidate`, `baseline` and
+  `rollback` against MLflow runs, or in a small alias file in the bucket (see the open question).
+  Promotion moves `baseline` to the winner and the old baseline to `rollback`; rolling back is one
+  alias move.
+- **Blocked by.** S1 (the artifact bucket, the shared project). The registry home: the MLflow server
+  is reachable only through the IAP tunnel, and a CI or cloud job "has no path in" (open
+  decision).
+
+#### S6i · `primer.drawing.compare`: the comparison as one command
+
+- **What.** One command, given a candidate and the current baseline's stored reports, that:
+  - runs `evaluate --candidate` on all of `test` with per-drawing rows, and the candidate's
+    stability run;
+  - runs `bias_report --baseline`;
+  - writes one verdict file: `beats` (strictly higher top-5), `bias_bar` (pass or fail), the
+    collapse figures (reported), and the 0.85 target (reported);
+  - writes the comparison plots the guidelines' §4 asks for (top-5 and per-country differences,
+    as bar charts);
+  - logs everything to MLflow.
+
+  It is locally runnable, and S6j wraps it.
+- **Blocked by.** Nothing: it builds on S6d-2a's `--candidate` and S6d-2b's `--baseline`.
+
+#### S6j · The CI workflow (its own `.github/` PR)
+
+- **What.**
+  - A GitHub Actions workflow, run by hand or when a candidate is registered, that executes S6i as
+    a Cloud Run job (`yip-eval`, the `train-vertex` skill's template, one L4).
+  - It reads the verdict. On a pass it promotes the candidate (S6h), held for the KAN-38 owner's
+    approval through a GitHub environment. On a fail it blocks.
+  - It emails the result either way.
+- **Agents.** An agent never launches the job (ADR clause 1); the workflow runs under the
+  repository's identity.
+- **Blocked by.**
+  - S6h and S6i;
+  - CI's GCP credentials (Workload Identity Federation, set up by an admin);
+  - GPU quota in the region;
+  - the drawing area's container: `drawing/Dockerfile` is still a stub.
+- **Registered production.** It still needs a run reproducible on Vertex from that container
+  (clause 4). CI's promotion moves the *comparison baseline*, not the production alias, until that
+  exists.
+
 ### S7a · Illustration model, pretrained baseline
 
 *size: small*
@@ -1170,7 +1252,10 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6f | merged | [#39](https://github.com/keithfernandes12/young-illustrators-primer/pull/39) | sensitivity: stroke drop, line width, erasure, prompt template, occlusion; paired bootstrap intervals; runs on `val`. Also carries the prompt switch to `a child's drawing of a {label}.` (S6c 0.5436 on `test`, S6c2 re-measured). Re-run under it: strokes -14.7 / -21.8, 7 px -2.5. KAN-38 |
 | S6f2 | merged | [#46](https://github.com/keithfernandes12/young-illustrators-primer/pull/46) | merged 2026-11-23 as `2d3f077`. `sensitivity --mlflow` through `tracking.py` as kind `sensitivity`, with the shared `--owner` and early refusals; metric names unchanged (98 = 98 on a real run, values identical). Round-tripped on the real server (run `8abefd45`; all 96 of `dfaee7e2`'s metrics reproduced exactly). KAN-38 |
 | S6g2 | merged | [#74](https://github.com/keithfernandes12/young-illustrators-primer/pull/74) (`3362438`), stacked on #45 | real round trip done, with the rows: run `f4dd9b8c` in `yip-drawing-scratch`, 3,825 metrics, `eval/rows.csv.gz` byte-identical. log S6g's bias report through `tracking.py` as a fourth kind (`bias`), and give `bias_report` the shared `--mlflow` / `--owner`. Stacked on #45 (S6g); S6f2 merged (#46). KAN-38 |
-| S6g3 | in review | [#77](https://github.com/keithfernandes12/young-illustrators-primer/pull/77), stacked on #76 | m/(m−1) variance, calibrated 4.3–5.2% at every simulated size; TH no longer named (8 of 54). calibrate the label-mix test's variance per label (KAN-135), re-derive the named countries and `CARD.md` from a GPU re-score at `bb15acc` (run `f4dd9b8c`'s rows file differed; see the 2026-12-03 Verified fact); stacked on #76, merges before S6d-2. Below the threshold: warn, not refuse (decided 2026-12-02). KAN-135 |
+| S6g3 | merged | [#77](https://github.com/keithfernandes12/young-illustrators-primer/pull/77), stacked on #76 | m/(m−1) variance, calibrated 4.3–5.2% at every simulated size; TH no longer named (8 of 54). calibrate the label-mix test's variance per label (KAN-135), re-derive the named countries and `CARD.md` from a GPU re-score at `bb15acc` (run `f4dd9b8c`'s rows file differed; see the 2026-12-03 Verified fact); stacked on #76, merges before S6d-2. Below the threshold: warn, not refuse (decided 2026-12-02). KAN-135 |
+| S6h | not started | | `register.py`: candidate weights and manifest to the artifact bucket; `candidate` / `baseline` / `rollback` aliases. Blocked by S1 and the MLflow-reachability decision. KAN-38 |
+| S6i | not started | | `primer.drawing.compare`: test top-5 + stability + bias bar against the baseline, one verdict file, comparison plots, MLflow. Buildable now. KAN-38 |
+| S6j | not started | | CI workflow running S6i as a Cloud Run L4 job (about $0.35–0.47 a run, idle under $1 a month); promotes on a strictly higher top-5 and a passing bias bar, after owner approval. Blocked by S6h, S6i, CI credentials, GPU quota, the drawing container. KAN-38 |
 | S7a | in progress | branch `feat/KAN-42-controlnet-baseline` | pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b | not started | | needs S1, GPU quota in region, a working `consistency()`, and KAN-94 |
 | S8 | not started | | |
