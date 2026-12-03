@@ -2319,27 +2319,14 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 - **~~S6g and S6d-1 (#75) both change `evaluate.py`'s write block and spell the hit rule.~~**
   **Answered 2026-12-03:** #45 and #74 merged first, so #75 merged `main` in (not a rebase, so the
   commits quoted in the Verified facts stay valid), dropped its own `write_json_atomic`, and
-  `train.py` now calls `write_atomic`, `hits_from_ranks` and `evaluate.PACKAGE`. The original
-  entry follows. S6g adds
-  `write_atomic` (used for `--out`, the rows file and the bias report's outputs) and
-  `hits_from_ranks` (the one definition of a top-five hit, now shared by `sensitivity.hit`). #75
-  adds `write_json_atomic` over the same `--out` block and `train.top_k_hits`, which computes
-  `label in ranking[:k]` itself. They conflict textually in `evaluate.py` and the plan.
-  *Recommended:* whichever lands second adopts the first's helpers (`write_json_atomic` calls
-  `write_atomic`; `top_k_hits` calls `hits_from_ranks`), and takes both sides of the plan hunks.
-  *Decides:* the KAN-38 owner, with S6d-1.
+  `train.py` now calls `write_atomic`, `hits_from_ranks` and `evaluate.PACKAGE`: the
+  recommendation, that the second to land adopts the first's helpers, taken.
 - **~~Run the rows artifact through the real server once.~~** **Answered 2026-12-02:** run
   `f4dd9b8c`, above. The rows are now off this machine, in MLflow's scratch experiment `yip-drawing-scratch`
   (not the real `yip-drawing`), and `CARD.md` cites that run.
 - **~~Two branches will both edit `tracking.py`.~~** **Answered 2026-12-03:** #74 merged first;
   #75 merged `main` in and kept both sides (`train` beside `bias`, both docstring lines), with
-  `tests/drawing/test_tracking.py` re-run. It imports `evaluate.PACKAGE` now. The original entry
-  follows. S6d-1 (#75, `feat/KAN-38-recogniser-finetune`)
-  adds a fifth kind, `train`, with a `SERIES` hook in `log_run`; S6g2 adds `bias`. Both change
-  the module docstring, `log_run`'s kind list and the end of `BUILDERS`, and the plan's rows. No
-  helper is duplicated between them. Whichever lands second keeps both and re-runs
-  `tests/drawing/test_tracking.py`. S6d-1 also defines its own `PACKAGE`; it should import
-  `evaluate.PACKAGE`, as S6g2 now does.
+  `tests/drawing/test_tracking.py` re-run. It imports `evaluate.PACKAGE` now.
 - **Is "named" the right bar, or should it need a minimum effect size?** At the US's size a gap of
   2.5 points is named at p=1.3e-11, while the data stage's rule was a fixed 2-point gap, so this
   rule now follows power at the large end instead of sample size at the small end. TH (+5.0) is

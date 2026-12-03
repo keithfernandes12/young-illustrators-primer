@@ -22,10 +22,10 @@ never the model.
 **What is saved.** ``max_steps`` and ``wall_clock`` exit 0. ``interrupt`` saves and logs the weights
 as they stand and exits 1 (a Ctrl-C inside an optimiser step can leave that step half applied). A
 run that completed no step, or stopped on ``non_finite_loss``, writes and logs nothing and exits 1,
-as does a checkpoint that does not read back equal (the weights are saved before the closing ``val``
-check, so a Ctrl-C there cannot lose them):
-`SiglipTrainer.step` takes no optimiser step on a non-finite loss or gradient, but a run that went
-non-finite is a bug or a divergence, and its weights are not a candidate.
+as does a checkpoint that does not read back equal. The weights are saved before the closing ``val``
+check, so a Ctrl-C there still leaves them (but not the manifest). `SiglipTrainer.step` takes no
+optimiser step on a non-finite loss or gradient, but a run that went non-finite is a bug or a
+divergence, and its weights are not a candidate.
 
 **Outputs**, all in ``--out``, which may not be inside the repository except under the gitignored
 ``.local-data/``: the vision weights (``vision.safetensors``), ``manifest.json`` (what S6d-2 needs

@@ -13,9 +13,6 @@ import inspect
 import io
 import json
 import math
-import sys
-from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -312,35 +309,14 @@ def test_the_record_is_never_gate_eligible_and_says_what_it_proves():
     assert "wiring, not the model" in result["note"]
 
 
-def test_a_training_run_logs_its_settings_its_curve_and_the_shared_tags(monkeypatch, tmp_path):
-    calls = []
-
-    class Run:
-        info = SimpleNamespace(run_id="run-1")
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-    fake = SimpleNamespace(
-        set_experiment=lambda name: None,
-        start_run=lambda run_name, tags: calls.append(("tags", tags)) or Run(),
-        log_params=lambda params: calls.append(("params", params)),
-        log_metrics=lambda metrics: calls.append(("metrics", metrics)),
-        log_metric=lambda name, value, step=None: calls.append(("point", name, value, step)),
-        log_artifact=lambda path, artifact_path=None: calls.append(
-            ("artifact", Path(path).name, artifact_path)
-        ),
-    )
-    monkeypatch.setitem(sys.modules, "mlflow", fake)
+def test_a_training_run_logs_its_settings_its_curve_and_the_shared_tags(fake_mlflow, tmp_path):
     out = tmp_path / "train.json"
     out.write_text("{}", encoding="utf-8")
 
     tracking.log_run(kind="train", result=record(), metrics_path=out, owner="m1", run_name="s6d1-train")
 
-    tags = next(c[1] for c in calls if c[0] == "tags")
+    calls = fake_mlflow.calls
+    tags = next(c[2] for c in calls if c[0] == "start")
     params = next(c[1] for c in calls if c[0] == "params")
     metrics = next(c[1] for c in calls if c[0] == "metrics")
     assert tags == tracking.run_tags(record(), owner="m1", kind="train")

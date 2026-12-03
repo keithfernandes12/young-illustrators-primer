@@ -1,7 +1,7 @@
 """Log the drawing stage's evaluation and training files to the shared MLflow server (S6c3, S6f2, S6g2, S6d-1).
 
-`evaluate.py`, `sensitivity.py` and `bias_report.py` call this with ``--mlflow`` after their file is
-written, so a run is a copy of a file that already exists on disk, never the only record of a
+`evaluate.py`, `sensitivity.py`, `bias_report.py` and `train.py` call this with ``--mlflow`` after
+their file is written, so a run is a copy of a file that already exists on disk, never the only record of a
 number. The names follow `docs/engineering/model-development.md` (Tracking conventions):
 experiment ``yip-drawing``, the seven comparison tags, params from the settings the file records, ``overall`` and ``baseline``
 metrics, and slices as ``slice/<key>/<value>/<metric>``. MLflow rejects ``=`` in metric names
@@ -350,6 +350,9 @@ def log_run(
 
     ``extra_artifacts`` are logged beside the metrics file, under ``eval/``: S6g2's rows file, which
     the report was computed from. Each must exist before the run starts.
+
+    ``SERIES[kind]``, when the kind has one, logs per-step points as metrics with a step: only
+    ``train`` has one (its loss curve), and every other kind logs no points.
 
     ``kind`` is ``accuracy``, ``stability``, ``sensitivity``, ``bias`` or ``train``. The experiment is
     ``MLFLOW_EXPERIMENT_NAME`` if set, else ``yip-drawing``; the server is ``MLFLOW_TRACKING_URI``,
