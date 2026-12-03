@@ -947,7 +947,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6c | merged | [#37](https://github.com/keithfernandes12/young-illustrators-primer/pull/37) | baseline `drawing_top5_acc` **0.5436** over all 63,310 rendered test drawings (GPU, bf16) under the prompt `a child's drawing of a {label}.` (switched 2026-11-16; was 0.4956 under the model card's prompt): gate FAIL against 0.85, chance 0.0145. MLflow run `b72bc442`, superseding `c2b68187`, in `yip-drawing`. The gate's number, not the product's. KAN-38 |
 | S6c2 | merged | [#33](https://github.com/keithfernandes12/young-illustrators-primer/pull/33) | 1,000 frozen drawings (unstratified), four variants: under the model card's prompt, top-1 moves 25% / 50% / 41% between adjacent variants and over half the drawings come out `squiggle`; under the shipped prompt (re-measured 2026-11-16) 34% / 66% / 50% and the most common answer is `The Great Wall of China`. Reproduces exactly. KAN-109 |
 | S6c3 | merged | [#44](https://github.com/keithfernandes12/young-illustrators-primer/pull/44) | `evaluate.py --mlflow --owner` for accuracy and stability through `tracking.py`; refuses probes, owner-less runs, a missing `MLFLOW_TRACKING_URI` and colliding names. Round-tripped on the real server. KAN-38 |
-| S6d-1 | in progress | branch `feat/KAN-38-recogniser-finetune` | `train.py` with config caps (`max_steps`, 30-min clock from process start), SigLIP sigmoid loss on the vision tower, logged as kind `train`; one capped GPU run proves the wiring. KAN-38 |
+| S6d-1 | in progress | branch `feat/KAN-38-recogniser-finetune` | capped run `57ea62b5`: 300 steps in 241 s, loss 7.72 → 3.06, val-subset top-5 0.555 → 0.832 (wiring, not quality), 5.27 GB peak VRAM. `train.py` with config caps (`max_steps`, 30-min clock from process start), SigLIP sigmoid loss on the vision tower, logged as kind `train`; one capped GPU run proves the wiring. KAN-38 |
 | S6d-2 | not started | | re-measure the S6d-1 candidate: top-5 vs 0.5436 on `test`, stability with confidence and margin, the bias report on the candidate, country-capped sampler. Waits on S6d-1, #45 and #74. KAN-38 |
 | S6e | merged | [#35](https://github.com/keithfernandes12/young-illustrators-primer/pull/35) | `sheet.py`: Florence-2 + SAM 2.1 + ViTPose beside SigLIP 2; every field filled on 82/82 real sheets; two figures found as two on 12/20. Unblocks KAN-42 |
 | S6e2 | not started | | measure SAM mask share over the 82 real sheets, then add `min_mask_share` to `drawing_sheet.yaml`. Not blocking: no consumer of `mask_ref` yet; must land before the first one. KAN-38 |
@@ -1964,6 +1964,37 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     - **Against `dfaee7e2`:** all 96 of that run's metrics are present with **identical values**,
       so the measurement reproduces exactly, a week apart. The only new names are #39's two
       occlusion figures.
+
+- **2026-12-02 — S6d-1's capped wiring run. This proves the wiring, not the model (training ADR,
+  clause 2).**
+  - **The run.** `python -m primer.drawing.train --data-version v1.1 --mlflow --owner rishiparekh`
+    ran from clean commit `66f8d0e` on the RTX 4060 (8 GB): 300 steps of 32 augmented `train`
+    drawings (9,600, under 2% of `train`) in bf16 autocast over fp32 weights. It stopped on
+    `max_steps` after **241 s**, well inside the 30-minute clock.
+  - **The loss fell.** The first logged value was 7.72 at step 10 and the last was 3.06 at step
+    300; the mean of the last three logged values is below the first three. Single steps are noisy
+    (2.05 at step 280, 3.06 at step 300).
+  - **The in-loop check: top-5 on a fixed 512-drawing `val` subset rose from 0.555 to 0.832.**
+    - **It is not `drawing_top5_acc`.** That is the whole `test` split, and S6d-2's to measure. At
+      n = 512 a proportion near 0.8 carries about ±3.4 points (95%).
+    - **It says nothing yet about the failure this stage fears most.** That is a gain on rendered
+      Quick, Draw! bought with stability, or collapse onto confident labels, and S6d-2 checks it
+      with the stability, confidence and margin figures and the bias report.
+  - **Peak VRAM: 5.27 GB** (`max_memory_allocated`) at batch 32. That is the measurement
+    `drawing_baseline.yaml` handed to S6d, and it leaves about 2.7 GB of the 8 GB card free.
+  - **The checkpoint round-trips.** `vision.safetensors` (372 MB, fp32) read back equal tensor for
+    tensor, and `manifest.json` names the base, the revision, the data version and the commit. The
+    weights stay outside the repository and are not in MLflow.
+  - **MLflow run `57ea62b580104fdbb8570300dd874dba`** (`s6d1-train`, `yip-drawing-scratch`) ended
+    `FINISHED`.
+    - **Tags:** `kind=train`, `gate_eligible=false`, `git_sha=66f8d0e` and `git_dirty=false`, plus
+      the shared tags.
+    - **18 params:** the `train.*` settings, `stopped_by`, `split=train`, the device and the dtype.
+    - **Metrics:** `steps`, `seconds`, `final_loss`, the two `val_top5` figures and peak VRAM, with
+      `loss` as a 30-point series (steps 10 to 300).
+    - **Artifact:** `eval/train.json`.
+  - **The 3-step smoke run before it** also went end to end. Its in-loop check on 32 drawings moved
+    from 0.41 to 0.34, which is noise at that size and with the rate still warming up.
 
 ## Open questions
 
