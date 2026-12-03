@@ -50,15 +50,13 @@ from primer.drawing.evaluate import (
     Scored,
     add_mlflow_arguments,
     check_mlflow_arguments,
+    hits_from_ranks,
     log_to_mlflow,
     pair_stats,
     scored,
 )
 from primer.drawing.preprocess import AugmentConfig, augment_canvas, default_augment_config
 from primer.drawing.render import RenderConfig, default_config, render_strokes
-
-#: The gated metric reads five guesses; the hit rate here is the same quantity.
-TOP_K = 5
 
 #: Stroke counts dropped from the end. Quick, Draw! records strokes in drawing order, so the last
 #: ones are usually detail added to an outline. By count, not by fraction: on a three-stroke
@@ -132,7 +130,8 @@ def erased(canvas: np.ndarray, seed: int, config: AugmentConfig) -> tuple[np.nda
 
 
 def hit(scores: Scored, label: int) -> bool:
-    return label in scores.ranking[:TOP_K]
+    """Whether ``label`` is in the top five: the gated metric's own definition (`hits_from_ranks`)."""
+    return hits_from_ranks([scores.ranking.index(label)])[0]
 
 
 def paired_delta(
