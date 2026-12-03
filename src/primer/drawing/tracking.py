@@ -314,6 +314,9 @@ def bias_metrics(report: Mapping[str, Any]) -> dict[str, float]:
                 for k, v in _numbers("", figures).items()
             }
         )
+    bar = report.get("bar")
+    if bar is not None:
+        parts.append({"bar_rejected": float(len(bar["rejected"])), "bar_checked": float(len(bar["checked"]))})
     return _merge(*parts)
 
 
@@ -338,6 +341,13 @@ def bias_params(report: Mapping[str, Any]) -> dict[str, str]:
     template = (report.get("provenance") or {}).get("prompt_template")
     if template is not None:
         params["prompt_template"] = str(template)
+    bar = report.get("bar")
+    if bar is not None:
+        # S6d-2b: a candidate's report held to CARD.md's bar against the baseline's.
+        params["bar_passes"] = str(bool(bar["passes"])).lower()
+        params["bar_rejected_countries"] = ",".join(bar["rejected"])
+        params["bar_checked_countries"] = ",".join(sorted(bar["checked"]))
+        params["bar_baseline_rows_sha256"] = str(bar.get("baseline_rows_sha256") or "unknown")
     return params
 
 
