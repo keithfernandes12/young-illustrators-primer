@@ -17,6 +17,7 @@ the tests check without the package, and only `log_run` needs a server.
 from __future__ import annotations
 
 import json
+import math
 import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -205,17 +206,37 @@ def sensitivity_params(result: Mapping[str, Any]) -> dict[str, str]:
 _TESTS_ALREADY_IN_GROUP = frozenset({"drawings"})
 
 
+def bias_result(report: Mapping[str, Any]) -> dict[str, Any]:
+    """S6g's report as `log_run` reads it: the scoring run's settings lifted to the top level.
+
+    `bias_report.report_to_json` keeps them under ``provenance``, and `run_tags` / `run_params` read
+    the top level. The report's own keys never share a name with them. Refused, as the other kinds'
+    files are, when the file does not say which data and encoder it scored: a present-but-``None``
+    key would otherwise become the tag ``"None"`` on the shared server.
+
+    ``log_run(kind="bias", result=bias_result(json.load(bias.json)), ...)`` rebuilds a run from the
+    ``eval/`` copy of the file.
+    """
+    provenance = dict(report.get("provenance") or {})
+    missing = [key for key in ("data_version", "encoder") if provenance.get(key) in (None, "")]
+    if missing:
+        raise ValueError(f"the report's provenance lacks {missing}: it is not a bias report from `evaluate`")
+    return provenance | dict(report)
+
+
 def bias_metrics(report: Mapping[str, Any]) -> dict[str, float]:
     """S6g's report, as `bias_report.report_to_json` writes it: the overall rates, the verdict counts,
     and ``slice/country_code/<code>/<figure>`` and ``slice/label/<label>/<figure>``.
 
     Built from the JSON, not from the DataFrames behind it, so the run can be rebuilt from its
-    ``eval/`` copy. The verdicts are booleans and are not measurements, so they are logged as counts
-    here and as the list of codes in `bias_params`. A judged country's test repeats its ``drawings``;
-    that copy is skipped, not logged twice.
+    ``eval/`` copy (see `bias_result`). The verdicts are booleans and are not measurements, so they
+    are logged as counts here and as the list of codes in `bias_params`. A judged country's test
+    repeats its ``drawings``; that copy is skipped, not logged twice. The category extremes are
+    omitted when no category was judged (the report writes NaN there).
     """
     country, category = report["country"], report["category"]
     low, high = category["spread"]
+    extremes = {"category_top5_min": float(low), "category_top5_max": float(high)}
     parts = [
         _numbers("", report["overall"]),
         {
@@ -223,8 +244,7 @@ def bias_metrics(report: Mapping[str, Any]) -> dict[str, float]:
             "countries_named": float(len(country["named"])),
             "countries_raw_named": float(len(country["raw_named"])),
             "categories_judged": float(category["judged"]),
-            "category_top5_min": float(low),
-            "category_top5_max": float(high),
+            **{name: value for name, value in extremes.items() if not math.isnan(value)},
         },
     ]
     for key, groups, index in (

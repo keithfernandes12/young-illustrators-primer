@@ -63,8 +63,15 @@ import pandas as pd
 from fairlearn.metrics import MetricFrame, count, selection_rate
 
 from primer._git import git_state
-from primer.drawing.evaluate import TOP_K, add_mlflow_arguments, check_mlflow_arguments, log_to_mlflow
+from primer.drawing.evaluate import (
+    PACKAGE,
+    TOP_K,
+    add_mlflow_arguments,
+    check_mlflow_arguments,
+    log_to_mlflow,
+)
 from primer.drawing.slices import SMALL_SLICE
+from primer.drawing.tracking import bias_result
 
 #: The two-sided z for a 95% interval.
 Z95 = 1.959963984540054
@@ -84,7 +91,6 @@ PROVENANCE = (
     "git_sha",
     "git_dirty",
 )
-PACKAGE = Path(__file__).resolve().parent
 
 
 # ------------------------------------------------------------------------------------- statistics
@@ -555,6 +561,14 @@ def main(argv: list[str] | None = None) -> int:
         # What `check_rows` and the tests refuse with: rows or metrics that are not the run they claim.
         raise SystemExit(f"cannot report on {args.rows} with {args.metrics}: {error}") from error
     written = report_to_json(report, git_state(PACKAGE))
+    flat = None
+    if args.mlflow:
+        # Before anything is written: a file the shared run could not be tagged from is refused
+        # here, not after `--out` exists, and the run is never started with a "None" tag.
+        try:
+            flat = bias_result(written)
+        except ValueError as error:
+            raise SystemExit(f"cannot log {args.metrics}: {error}") from error
     _write_text(args.out, json.dumps(written, indent=2) + "\n")
     text = render_markdown(report)
     if args.markdown is not None:
@@ -564,10 +578,8 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     print(text)
-    if args.mlflow:
-        # `log_run` reads the scoring run's settings from the top level; the file keeps them under
-        # `provenance`. The report's own keys never share a name with them.
-        log_to_mlflow("bias", written["provenance"] | written, args.out, args.owner, "s6g-bias")
+    if flat is not None:
+        log_to_mlflow("bias", flat, args.out, args.owner, "s6g-bias")
     return 0
 
 

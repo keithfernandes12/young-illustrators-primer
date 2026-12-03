@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import re
 import string
 import sys
@@ -661,6 +662,97 @@ def test_the_verdict_is_logged_as_counts_and_named_codes(world):
     assert params["prompt_template"] == "a child's drawing of a {label}."
 
 
+def test_every_verdict_count_and_param_is_pinned_by_value():
+    # A sub-floor category ("rare") and an unknown dirty state, so a count of all slices, a
+    # swapped min and max, and "none" for "unknown" all read differently from the right answer.
+    from primer.drawing.tracking import bias_metrics, bias_params
+
+    rows = make_rows(
+        [
+            ("X", 0, "easy", 2000, 1800),
+            ("X", 1, "hard", 2000, 200),
+            ("Y", 0, "easy", 2000, 1800),
+            ("Y", 1, "hard", 2000, 200),
+            ("A", 0, "easy", 400, 360),
+            ("B", 0, "easy", 300, 270),
+            ("B", 1, "hard", 300, 0),
+            ("S", 0, "easy", 20, 20),
+            ("S", 5, "rare", 10, 0),
+        ]
+    )
+    written = bias_report.report_to_json(build_report(rows, metrics_for(rows)), ("feed123", None))
+
+    metrics, params = bias_metrics(written), bias_params(written)
+
+    assert metrics["countries_judged"] == 4 and metrics["countries_named"] == 1
+    assert metrics["countries_raw_named"] == 4, "B, A, X and Y: the raw test names more than the verdict"
+    assert metrics["categories_judged"] == 2 and written["category"]["slices"] == 3
+    assert metrics["category_top5_min"] == pytest.approx(400 / 4300)
+    assert metrics["category_top5_max"] == pytest.approx(4250 / 4720)
+    assert params == {
+        "alpha": "0.05",
+        "small_slice": "100",
+        "named_countries": "B",
+        "raw_named_countries": "B,A,X,Y",
+        "report_git_sha": "feed123",
+        "report_git_dirty": "unknown",
+        "prompt_template": "a child's drawing of a {label}.",
+    }
+
+
+def test_no_judged_category_logs_no_extremes_rather_than_nan():
+    from primer.drawing.tracking import bias_metrics
+
+    rows = make_rows(
+        [(country, i, f"L{i}", 1, 0) for country in ("X", "Y") for i in range(150)]
+    )  # two countries of 150, 150 categories of 2
+    written = bias_report.report_to_json(build_report(rows, metrics_for(rows)))
+
+    metrics = bias_metrics(written)
+
+    assert metrics["categories_judged"] == 0 and metrics["countries_judged"] == 2
+    assert "category_top5_min" not in metrics and "category_top5_max" not in metrics
+    assert not any(math.isnan(value) for value in metrics.values()), "no NaN is logged"
+
+
+def test_the_run_can_be_rebuilt_from_the_written_file(world):
+    from primer.drawing.tracking import bias_metrics, bias_params, bias_result, run_tags
+
+    written = _written(world)
+    from_file = json.loads(json.dumps(written))  # what `eval/bias.json` holds
+
+    result = bias_result(from_file)
+
+    assert run_tags(result, owner="m1", kind="bias")["data_version"] == "v1.1"
+    assert run_tags(result, owner="m1", kind="bias")["base_model"] == "enc"
+    assert bias_metrics(from_file) == bias_metrics(written) and bias_params(from_file) == bias_params(written)
+
+
+@pytest.mark.parametrize("missing", ["data_version", "encoder"])
+def test_a_report_that_does_not_say_what_it_scored_is_refused_not_tagged_none(world, missing):
+    from primer.drawing.tracking import bias_result
+
+    rows, metrics = world
+    written = bias_report.report_to_json(build_report(rows, metrics | {missing: None}))
+    with pytest.raises(ValueError, match=missing):
+        bias_result(written)
+
+
+def test_an_unloggable_report_is_refused_before_anything_is_written(tmp_path, monkeypatch):
+    monkeypatch.setattr(bias_report, "log_to_mlflow", lambda *args: pytest.fail("logged"))
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
+    args = _cli_inputs(tmp_path)
+    metrics = json.loads((tmp_path / "m.json").read_text(encoding="utf-8"))
+    metrics.pop("encoder")
+    (tmp_path / "m.json").write_text(json.dumps(metrics), encoding="utf-8")
+
+    with pytest.raises(SystemExit, match="cannot log"):
+        bias_report.main([*args, "--mlflow", "--owner", "m1"])
+
+    assert not (tmp_path / "bias.json").exists(), "nothing is written for a refused request"
+    assert bias_report.main(args) == 0, "the same file is a fine report when nothing is logged"
+
+
 def test_every_real_label_and_country_code_gets_its_own_legal_name():
     from primer.drawing.tracking import slice_metric_name
 
@@ -706,7 +798,7 @@ def test_the_run_is_tagged_with_the_scoring_run_and_carries_its_settings(world, 
     out.write_text("{}", encoding="utf-8")
 
     tracking.log_run(
-        kind="bias", result=written["provenance"] | written, metrics_path=out, owner="m1", run_name="s6g-bias"
+        kind="bias", result=tracking.bias_result(written), metrics_path=out, owner="m1", run_name="s6g-bias"
     )
 
     tags, params = calls["tags"], calls["params"]
@@ -752,14 +844,18 @@ def test_a_bad_mlflow_request_is_refused_before_either_input_is_read(
 
 
 def test_the_cli_logs_the_file_it_wrote_through_the_shared_helper(tmp_path, monkeypatch):
-    logged = []
+    from primer.drawing import evaluate
+
+    logged, asked = [], []
     monkeypatch.setattr(bias_report, "log_to_mlflow", lambda *args: logged.append(args) or "run-1")
-    monkeypatch.setattr(bias_report, "git_state", lambda package: ("feed123", False))
+    monkeypatch.setattr(bias_report, "git_state", lambda package: asked.append(package) or ("feed123", False))
     monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
     args = _cli_inputs(tmp_path)
 
     assert bias_report.main([*args, "--mlflow", "--owner", "m1"]) == 0
 
+    assert asked == [evaluate.PACKAGE], "the dirty check covers the drawing package, as S2's other callers do"
+    assert bias_report.PACKAGE is evaluate.PACKAGE, "one definition of the folder"
     ((kind, result, out, owner, run_name),) = logged
     written = json.loads(out.read_text(encoding="utf-8"))
     assert (kind, owner, run_name) == ("bias", "m1", "s6g-bias")

@@ -799,7 +799,7 @@ slice makes it the fourth `kind`, `bias`, on `tracking.py` and on `evaluate.py`'
     `report_git_sha` / `report_git_dirty` (`primer._git.git_state` on the drawing package, when the
     report runs). Additive: every existing key is unchanged.
   - **`tracking.bias_metrics(report)`** builds the metrics from the JSON `report_to_json` returns,
-    the same object that is written, so a run can be rebuilt from its `eval/` artifact:
+    the same object that is written, so a run can be rebuilt from its `eval/` artifact through `tracking.bias_result`, which also lifts the provenance and refuses a report that does not say what it scored:
     - `drawings`, `top5`, `top1` from `overall`;
     - `countries_judged`, `countries_named`, `countries_raw_named`, `categories_judged`,
       `category_top5_min`, `category_top5_max`;
@@ -974,7 +974,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6e2 | not started | | measure SAM mask share over the 82 real sheets, then add `min_mask_share` to `drawing_sheet.yaml`. Not blocking: no consumer of `mask_ref` yet; must land before the first one. KAN-38 |
 | S6f | merged | [#39](https://github.com/keithfernandes12/young-illustrators-primer/pull/39) | sensitivity: stroke drop, line width, erasure, prompt template, occlusion; paired bootstrap intervals; runs on `val`. Also carries the prompt switch to `a child's drawing of a {label}.` (S6c 0.5436 on `test`, S6c2 re-measured). Re-run under it: strokes -14.7 / -21.8, 7 px -2.5. KAN-38 |
 | S6f2 | merged | [#46](https://github.com/keithfernandes12/young-illustrators-primer/pull/46) | merged 2026-11-23 as `2d3f077`. `sensitivity --mlflow` through `tracking.py` as kind `sensitivity`, with the shared `--owner` and early refusals; metric names unchanged (98 = 98 on a real run, values identical). Round-tripped on the real server (run `8abefd45`; all 96 of `dfaee7e2`'s metrics reproduced exactly). KAN-38 |
-| S6g2 | in review | [#74](https://github.com/keithfernandes12/young-illustrators-primer/pull/74), stacked on #45 | real round trip done: run `310cff6b` in `yip-drawing-scratch`, 3,771 metrics. log S6g's bias report through `tracking.py` as a fourth kind (`bias`), and give `bias_report` the shared `--mlflow` / `--owner`. Waits on #45 (S6g) and S6f2. KAN-38 |
+| S6g2 | in review | [#74](https://github.com/keithfernandes12/young-illustrators-primer/pull/74), stacked on #45 | real round trip done: run `310cff6b` in `yip-drawing-scratch`, 3,771 metrics. log S6g's bias report through `tracking.py` as a fourth kind (`bias`), and give `bias_report` the shared `--mlflow` / `--owner`. Stacked on #45 (S6g); S6f2 merged (#46). KAN-38 |
 | S7a | in progress | branch `feat/KAN-42-controlnet-baseline` | pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b | not started | | needs S1, GPU quota in region, a working `consistency()`, and KAN-94 |
 | S8 | not started | | |
@@ -2042,8 +2042,10 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     `310cff6b5da845aeae15f34017c2678b` (`s6g-bias`) ended `FINISHED`.
     - **Tags:** `kind=bias`, `git_sha=bb15acc` (the scoring run's), `git_dirty=false` and
       `gate_eligible=false`, plus the seven shared tags.
-    - **Params (12):** `split`, `encoder_revision`, `device`, `dtype`, `alpha`, `small_slice`,
-      `named_countries=RO,SA,GB,US,RU,TH,KR,IN,JP` and `report_git_sha=bb15acc`.
+    - **Params (12):** five from `run_params`, which are `encoder`, `encoder_revision`, `split`,
+      `device` and `dtype`; and seven from `bias_params`, which are `alpha`, `small_slice`,
+      `named_countries=RO,SA,GB,US,RU,TH,KR,IN,JP`, `raw_named_countries`, `report_git_sha=bb15acc`,
+      `report_git_dirty` and `prompt_template`.
     - **Metrics: 3,771,** exactly the names and values `bias_metrics` builds from the written
       `bias.json`. The 2.17 server took that many in one `log_metrics` call, so logging every
       category does not need a cut.
@@ -2056,12 +2058,21 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 
 ## Open questions
 
-- **What S6g2 does not settle: where the real run's inputs live.** S6g2 logs the report through
-  `tracking.py`, but the rows, metrics and report from the real run behind `CARD.md`'s figures are
-  in no durable store (scratchpad only), and the stricter reconciliation has never read them. *Not
-  yet ticketed.* *Recommended:* S6g2 starts with one re-run that logs the rows and report as
-  artifacts, and `CARD.md` then states the commit its figures came from. *Decides:* the KAN-38
-  owner, who also opens the ticket.
+- **What S6g2 does not settle: the rows are still in no durable store.** S6g2 re-ran the scoring
+  from clean `bb15acc` and logged the report (`eval/bias.json`, run `310cff6b`), and the same nine
+  countries came out named. The rows file (63,310 rows, `evaluate --per-drawing`) was not logged,
+  so the stricter reconciliation can be re-checked only by another 12-minute GPU run, and no
+  statement here says the figures in `CARD.md` equal that run's to the digit: the repo holds
+  neither file. *Not yet ticketed.* *Recommended:* log the rows file as an artifact too (the
+  rows are byte-reproducible now, so its hash can say whether two runs match), and let `CARD.md`
+  cite `bb15acc` and run `310cff6b` for what was checked. *Decides:* the KAN-38 owner, who also opens
+  the ticket.
+- **Two branches will both edit `tracking.py`.** S6d-1 (`feat/KAN-38-recogniser-finetune`, not yet
+  a PR) adds a fifth kind, `train`, with a `SERIES` hook in `log_run`; S6g2 adds `bias`. Both change
+  the module docstring, `log_run`'s kind list and the end of `BUILDERS`, and the plan's rows. No
+  helper is duplicated between them. Whichever lands second keeps both and re-runs
+  `tests/drawing/test_tracking.py`. S6d-1 also defines its own `PACKAGE`; it should import
+  `evaluate.PACKAGE`, as S6g2 now does.
 - **Is "named" the right bar, or should it need a minimum effect size?** At the US's size a gap of
   2.5 points is named at p=1.3e-11, while the data stage's rule was a fixed 2-point gap, so this
   rule now follows power at the large end instead of sample size at the small end. TH (+5.0) is
