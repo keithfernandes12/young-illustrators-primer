@@ -891,8 +891,11 @@ splits (`val`, probes) and for a call at the line (TH, Holm p=0.0495; KAN-134).
   - The thin-data figure that the warning (or refusal) reads is weighted by k², the weight the
     variance itself gives a label. A median cannot see a country whose few heavy labels are the
     thin ones.
-  - **The KAN-38 owner decides:** whether a country below the threshold is refused or only warned
-    about. Today it is a warning, at a median of 10.
+  - **Decided (2026-12-02, the KAN-38 owner): a country below the threshold is warned about, not
+    refused.** It stays judged and tested, and the report names it as thin. Refusing would drop a
+    country from the verdict exactly where the data is weakest, with no number to read. With the
+    variance corrected, a thin country's interval is wide rather than wrong. The threshold itself
+    (a median of 10 today) moves to the k²-weighted figure and is set from the null simulation.
 - **Proof.**
   - **The null simulation** (`tests/drawing/null_calibration.py`, seeded): the small and large
     scenarios, and a probe between 3 and 10 outside drawings per label, where the onset is not yet
@@ -1036,7 +1039,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6f | merged | [#39](https://github.com/keithfernandes12/young-illustrators-primer/pull/39) | sensitivity: stroke drop, line width, erasure, prompt template, occlusion; paired bootstrap intervals; runs on `val`. Also carries the prompt switch to `a child's drawing of a {label}.` (S6c 0.5436 on `test`, S6c2 re-measured). Re-run under it: strokes -14.7 / -21.8, 7 px -2.5. KAN-38 |
 | S6f2 | merged | [#46](https://github.com/keithfernandes12/young-illustrators-primer/pull/46) | merged 2026-11-23 as `2d3f077`. `sensitivity --mlflow` through `tracking.py` as kind `sensitivity`, with the shared `--owner` and early refusals; metric names unchanged (98 = 98 on a real run, values identical). Round-tripped on the real server (run `8abefd45`; all 96 of `dfaee7e2`'s metrics reproduced exactly). KAN-38 |
 | S6g2 | in review | [#74](https://github.com/keithfernandes12/young-illustrators-primer/pull/74), stacked on #45 | real round trip done, with the rows: run `f4dd9b8c` in `yip-drawing-scratch`, 3,825 metrics, `eval/rows.csv.gz` byte-identical. log S6g's bias report through `tracking.py` as a fourth kind (`bias`), and give `bias_report` the shared `--mlflow` / `--owner`. Stacked on #45 (S6g); S6f2 merged (#46). KAN-38 |
-| S6g3 | not started | | calibrate the label-mix test's variance per label (KAN-135), re-derive the named countries and `CARD.md` from run `f4dd9b8c`'s rows; stacked on #74, merges before S6d-2. Refuse-or-warn below the threshold is the KAN-38 owner's call. KAN-135 |
+| S6g3 | not started | | calibrate the label-mix test's variance per label (KAN-135), re-derive the named countries and `CARD.md` from run `f4dd9b8c`'s rows; stacked on #74, merges before S6d-2. Below the threshold: warn, not refuse (decided 2026-12-02). KAN-135 |
 | S7a | in progress | branch `feat/KAN-42-controlnet-baseline` | pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b | not started | | needs S1, GPU quota in region, a working `consistency()`, and KAN-94 |
 | S8 | not started | | |
