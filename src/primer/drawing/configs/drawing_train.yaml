@@ -7,9 +7,10 @@
 #
 # The two caps are the training ADR's clause 2 (`docs/adrs/bounded-local-training-for-agents.md`):
 # an agent may train locally only inside both. A config without them is refused before the bucket
-# is read. A member training on their own machine raises them in a copy of this file.
+# is read. A member training on their own machine may raise `max_steps` in a copy of this file;
+# the 30-minute ceiling is enforced for every run (`TrainConfig` refuses more).
 name: drawing-train
-# The step cap. 300 steps of 32 is about 9,600 augmented drawings, under 2% of `train`: enough to
+# The step cap. 300 steps of 32 is 9,600 augmented draws (with replacement), under 2% of `train`: enough to
 # see whether the loss moves, nowhere near enough to read anything about the model.
 max_steps: 300
 # The wall-clock cap, counted from process start so the bucket read counts. At most 30 (clause 2).

@@ -90,6 +90,9 @@ def test_a_config_without_a_cap_is_refused_naming_the_adr(tmp_path, cap):
         ({"wall_clock_minutes": 0}, "above 0"),
         ({"max_steps": 0}, "max_steps"),
         ({"max_steps": True}, "max_steps"),
+        ({"wall_clock_minutes": True}, "wall_clock_minutes"),
+        ({"val_seed": -1}, "val_seed"),
+        ({"seed": 1.5}, "seed"),
         ({"warmup_steps": 300}, "warmup_steps"),
         ({"learning_rate": 0}, "learning_rate"),
     ],
@@ -154,6 +157,52 @@ def test_a_loss_that_is_not_finite_stops_the_run():
     result = run_loop(lambda i: math.nan if i == 3 else 1.0, max_steps=100, deadline=math.inf, log_every=10)
 
     assert (result.steps, result.stopped_by) == (4, "non_finite_loss")
+
+
+def test_a_diverged_step_takes_no_optimiser_step():
+    torch = pytest.importorskip("torch")
+
+    class Tiny(train.SiglipTrainer):
+        """The real `step`, on a stand-in tower, so no checkpoint is needed."""
+
+        def __init__(self, logit_fn):
+            self.vision = torch.nn.Linear(4, 3)
+            self.optimizer = torch.optim.AdamW(self.vision.parameters(), lr=0.1)
+            self.device, self._logit_fn = "cpu", logit_fn
+
+        def pixels(self, images):
+            return torch.as_tensor(np.asarray(images, dtype=np.float32))
+
+        def logits(self, pixel_values):
+            return self._logit_fn(self.vision, pixel_values)
+
+    def weights(trainer):
+        return {k: v.clone() for k, v in trainer.vision.state_dict().items()}
+
+    images, labels = [[0.0] * 4, [1.0] * 4], [0, 2]
+
+    nan_loss = Tiny(lambda vision, x: vision(x) * math.nan)
+    before = weights(nan_loss)
+    assert not math.isfinite(nan_loss.step(images, labels, 0.1))
+    assert all(torch.equal(before[k], v) for k, v in weights(nan_loss).items()), "NaN loss moved the tower"
+
+    # A finite loss whose gradient is not: |0| ** 0.5 has an undefined slope at zero.
+    def sqrt_at_zero(vision, x):
+        return (vision.weight.abs() ** 0.5).sum(dim=1).unsqueeze(0).expand(len(x), 3)
+
+    nan_grad = Tiny(sqrt_at_zero)
+    with torch.no_grad():
+        nan_grad.vision.weight.zero_()
+    before = weights(nan_grad)
+    assert not math.isfinite(nan_grad.step(images, labels, 0.1)), "a non-finite gradient is reported"
+    assert all(torch.equal(before[k], v) for k, v in weights(nan_grad).items()), (
+        "NaN gradient moved the tower"
+    )
+
+    finite = Tiny(lambda vision, x: vision(x))
+    before = weights(finite)
+    assert math.isfinite(finite.step(images, labels, 0.1))
+    assert not all(torch.equal(before[k], v) for k, v in weights(finite).items()), "a finite step trains"
 
 
 def test_a_tie_at_the_fifth_place_is_broken_in_vocabulary_order_like_scoring():
@@ -236,7 +285,7 @@ def pd_frame():
 
 
 def record(**overrides):
-    config = SimpleNamespace(encoder="enc", encoder_revision="rev", prompt_template="a {label}.")
+    config = DrawingConfig.from_yaml()
     loop = LoopResult(steps=20, stopped_by="max_steps", seconds=12.3, history=[(10, 3.0), (20, 2.0)])
     result = build_record(
         config=config,
@@ -298,6 +347,9 @@ def test_a_training_run_logs_its_settings_its_curve_and_the_shared_tags(monkeypa
     assert tags["gate_eligible"] == "false" and tags["git_sha"] == "abc1234"
     assert params["train.max_steps"] == "300" and params["train.wall_clock_minutes"] == "30"
     assert params["stopped_by"] == "max_steps" and params["split"] == "train"
+    assert (
+        params["prompt_count"] == "345" and len(params["prompts_sha256"]) == 64 and params["device"] == "cuda"
+    )
     assert metrics["final_loss"] == 2.0 and metrics["val_top5_end"] == 0.6
     assert [c[1:] for c in calls if c[0] == "point"] == [("loss", 3.0, 10), ("loss", 2.0, 20)]
     assert ("artifact", "train.json", "eval") in calls
@@ -445,10 +497,21 @@ def test_main_trains_to_the_cap_writes_its_record_and_logs_it(monkeypatch, tmp_p
     assert [step for step, _ in result["history"]] == [5, 10, 12]
     assert result["loss_fell"] is None and result["checkpoint_roundtrip"] is True
     assert (result["val_top5_start"], result["val_top5_end"]) == (0.5, pytest.approx(0.62))
-    assert manifest["weights"] == train.WEIGHTS and manifest["data_version"] == "v1.1"
-    prompts = DrawingConfig.from_yaml().prompts()
-    assert manifest["prompt_template"] == DrawingConfig.from_yaml().prompt_template
-    assert manifest["prompts_sha256"] == hashlib.sha256("\n".join(prompts).encode("utf-8")).hexdigest()
+    shipped = DrawingConfig.from_yaml()
+    assert manifest == {
+        "weights": train.WEIGHTS,
+        "module": "vision_model",
+        "encoder": shipped.encoder,
+        "encoder_revision": shipped.encoder_revision,
+        "prompt_template": shipped.prompt_template,
+        "prompts_sha256": hashlib.sha256("\n".join(shipped.prompts()).encode()).hexdigest(),
+        "data_version": "v1.1",
+        "steps": 12,
+        "git_sha": "abc1234",
+        "git_dirty": False,
+    }
+    assert result["prompts_sha256"] == manifest["prompts_sha256"] and result["prompt_count"] == 345
+    assert {"device", "dtype", "scoring"} <= result.keys(), "the same provenance as every other file"
     ((kind, logged_record, path, owner, run_name),) = logged
     assert (kind, owner, run_name, path) == ("train", "m1", "s6d1-train", out / train.RECORD)
     assert logged_record["dtype"] == "bfloat16"
@@ -495,3 +558,85 @@ def test_a_run_that_goes_non_finite_writes_nothing_and_logs_nothing(monkeypatch,
     assert code == 1 and logged == []
     assert not out.exists() or not any(out.iterdir()), "no weights, manifest or record for a diverged run"
     assert "non_finite_loss" in capsys.readouterr().err
+
+
+def _main_with(monkeypatch, tmp_path, trainer, **overrides):
+    items = [(np.zeros((224, 224, 3), np.uint8), i % 3) for i in range(20)]
+
+    class Split:
+        def __len__(self):
+            return len(items)
+
+        def __getitem__(self, i):
+            return items[i]
+
+    monkeypatch.setattr(data, "read_dataset", lambda version, split, seed=0: Split())
+    monkeypatch.setattr(train, "SiglipTrainer", trainer)
+    monkeypatch.setattr(train, "git_state", lambda package: ("abc1234", False))
+    logged = []
+    monkeypatch.setattr(train, "log_to_mlflow", lambda *args: logged.append(args) or "run-1")
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
+    settings_path = write_settings(
+        tmp_path,
+        **{"max_steps": 12, "warmup_steps": 2, "batch_size": 4, "val_size": 6, "log_every": 5, **overrides},
+    )
+    out = tmp_path / "run"
+    code = train.main(
+        [
+            "--data-version",
+            "v1.1",
+            "--out",
+            str(out),
+            "--train-config",
+            str(settings_path),
+            "--mlflow",
+            "--owner",
+            "m1",
+        ]
+    )
+    return code, out, logged
+
+
+def test_the_wall_clock_stops_main_cleanly_and_saves(monkeypatch, tmp_path):
+    import time
+
+    class Slow(FakeTrainer):
+        def step(self, images, labels, learning_rate):
+            time.sleep(0.03)
+            return super().step(images, labels, learning_rate)
+
+    code, out, logged = _main_with(
+        monkeypatch, tmp_path, Slow, max_steps=1000, warmup_steps=2, wall_clock_minutes=0.002
+    )
+
+    result = json.loads((out / train.RECORD).read_text(encoding="utf-8"))
+    assert code == 0 and result["stopped_by"] == "wall_clock" and 0 < result["steps"] < 1000
+    assert (out / train.WEIGHTS).exists() and len(logged) == 1
+
+
+def test_an_interrupt_is_saved_and_logged_but_exits_non_zero(monkeypatch, tmp_path):
+    class Interrupted(FakeTrainer):
+        def step(self, images, labels, learning_rate):
+            if self.steps == 3:
+                raise KeyboardInterrupt
+            return super().step(images, labels, learning_rate)
+
+    code, out, logged = _main_with(monkeypatch, tmp_path, Interrupted)
+
+    result = json.loads((out / train.RECORD).read_text(encoding="utf-8"))
+    assert code == 1 and (result["steps"], result["stopped_by"]) == (3, "interrupt")
+    assert (out / train.WEIGHTS).exists() and (out / train.MANIFEST).exists() and len(logged) == 1
+
+
+def test_a_run_that_completed_no_step_writes_and_logs_nothing(monkeypatch, tmp_path, capsys):
+    code, out, logged = _main_with(monkeypatch, tmp_path, FakeTrainer, wall_clock_minutes=1e-9)
+
+    assert code == 1 and logged == []
+    assert not out.exists() or not any(out.iterdir())
+    assert "after 0 steps" in capsys.readouterr().err
+
+
+def test_a_val_size_beyond_the_split_is_refused_with_a_message(monkeypatch, tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        _main_with(monkeypatch, tmp_path, FakeTrainer, val_size=500)
+    assert "val_size 500" in capsys.readouterr().err

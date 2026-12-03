@@ -19,10 +19,11 @@ after it, so a run can overrun it by their length. When either cap fires, or on 
 stops, saves what it has and says which stopped it (``stopped_by``). A capped run proves the wiring,
 never the model.
 
-**What is saved.** ``max_steps`` and ``wall_clock`` exit 0; ``interrupt`` saves and logs the last
-completed step's weights and exits 1. A ``non_finite_loss`` run writes and logs nothing and exits 1:
-`SiglipTrainer.step` takes no optimiser step on such a loss, but a loss that went non-finite is a
-bug or a divergence, and weights from a run that did so are not a candidate.
+**What is saved.** ``max_steps`` and ``wall_clock`` exit 0. ``interrupt`` saves and logs the weights
+as they stand and exits 1 (a Ctrl-C inside an optimiser step can leave that step half applied). A
+run that completed no step, or stopped on ``non_finite_loss``, writes and logs nothing and exits 1:
+`SiglipTrainer.step` takes no optimiser step on a non-finite loss or gradient, but a run that went
+non-finite is a bug or a divergence, and its weights are not a candidate.
 
 **Outputs**, all in ``--out``, which may not be inside the repository except under the gitignored
 ``.local-data/``: the vision weights (``vision.safetensors``), ``manifest.json`` (what S6d-2 needs
@@ -37,12 +38,10 @@ tested without torch. ``torch`` and ``transformers`` are imported only inside `S
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
 import math
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
@@ -53,9 +52,12 @@ import yaml
 from primer._git import git_state
 from primer.drawing.evaluate import (
     TOP_K,
+    _scored_under,
     add_mlflow_arguments,
     check_mlflow_arguments,
     log_to_mlflow,
+    scored,
+    write_json_atomic,
 )
 from primer.drawing.model import CONFIG_PATH, DrawingConfig, l2_normalised, pooled
 
@@ -96,7 +98,11 @@ class TrainConfig:
             value = getattr(self, field)
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{field} must be a whole number of at least 1, not {value!r}")
-        if not 0 < self.wall_clock_minutes <= WALL_CLOCK_CEILING:
+        for field in ("seed", "val_seed"):
+            value = getattr(self, field)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{field} must be a whole number of at least 0, not {value!r}")
+        if isinstance(self.wall_clock_minutes, bool) or not 0 < self.wall_clock_minutes <= WALL_CLOCK_CEILING:
             raise ValueError(
                 f"wall_clock_minutes must be above 0 and at most {WALL_CLOCK_CEILING} "
                 f"(docs/adrs/bounded-local-training-for-agents.md, clause 2), not {self.wall_clock_minutes!r}"
@@ -197,18 +203,15 @@ def loss_fell(history: Sequence[tuple[int, float]], k: int = 3) -> bool | None:
 
 
 def top_k_hits(confidences: np.ndarray, labels: Sequence[int], k: int = TOP_K) -> int:
-    """How many rows rank their label within the top ``k``, by `evaluate.scored`'s rule.
+    """How many rows rank their label within the top ``k``, ties in vocabulary order.
 
-    Higher confidence first, ties in vocabulary order: the label's rank is the number of labels above
-    it plus the number tied with it at a lower index. A row that is not finite is a miss.
+    It *is* `evaluate.scored`'s ranking, so there is one definition of a hit. A row that is not
+    finite is a miss here, where `scored` would raise.
     """
     hits = 0
     for row, label in zip(confidences, labels, strict=True):
-        if not np.isfinite(row).all():
-            continue
-        own = row[label]
-        rank = int((row > own).sum()) + int((row[:label] == own).sum())
-        hits += rank < k
+        if np.isfinite(row).all():
+            hits += label in scored(row.tolist()).ranking[:k]
     return hits
 
 
@@ -299,6 +302,12 @@ class SiglipTrainer:
             return value
         self.optimizer.zero_grad(set_to_none=True)
         loss.backward()
+        # An infinite max norm only measures: nothing is clipped.
+        grad_norm = float(torch.nn.utils.clip_grad_norm_(self.vision.parameters(), math.inf))
+        if not math.isfinite(grad_norm):
+            # A finite loss can still carry a non-finite gradient, and AdamW would write it into the tower.
+            self.optimizer.zero_grad(set_to_none=True)
+            return math.nan
         self.optimizer.step()
         return value
 
@@ -404,8 +413,9 @@ def build_record(
         "encoder": config.encoder,
         "encoder_revision": config.encoder_revision,
         "prompt_template": config.prompt_template,
-        "device": device,
-        "dtype": dtype,
+        # device, dtype, scoring, prompt_count and prompts_sha256, as every other drawing file records
+        # them, so `tracking.run_params` logs the same params and the runs compare.
+        **_scored_under(config, device, dtype),
         "git_sha": git[0],
         "git_dirty": git[1],
         "gate_eligible": False,
@@ -413,6 +423,7 @@ def build_record(
         "steps": loop.steps,
         "stopped_by": loop.stopped_by,
         "seconds": round(loop.seconds, 1),
+        # Draws, not distinct drawings: batches are sampled with replacement.
         "trained_drawings": trained_drawings,
         "history": [[step, loss] for step, loss in loop.history],
         "loss_fell": loss_fell(loop.history),
@@ -422,12 +433,6 @@ def build_record(
         "checkpoint_roundtrip": checkpoint_roundtrip,
         "note": "a capped local run proves the wiring, not the model (training ADR, clause 2)",
     }
-
-
-def _write_json(path: Path, value: Mapping[str, Any]) -> None:
-    partial = path.with_name(path.name + ".partial")
-    partial.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
-    partial.replace(path)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -449,6 +454,8 @@ def main(argv: list[str] | None = None) -> int:
 
     train_split = read_dataset(args.data_version, "train", seed=train.seed)
     val_split = read_dataset(args.data_version, "val", seed=train.val_seed)
+    if train.val_size > len(val_split):
+        cli.error(f"val_size {train.val_size} is more than the val split holds ({len(val_split)})")
     val_rng = np.random.default_rng(train.val_seed)
     val_items = [
         val_split[int(i)] for i in val_rng.choice(len(val_split), size=train.val_size, replace=False)
@@ -470,7 +477,7 @@ def main(argv: list[str] | None = None) -> int:
     loop = run_loop(
         step, max_steps=train.max_steps, deadline=deadline, log_every=train.log_every, started=started
     )
-    if loop.stopped_by not in SAVED_STOPS:
+    if loop.stopped_by not in SAVED_STOPS or loop.steps == 0:
         print(
             f"stopped by {loop.stopped_by} after {loop.steps} steps: no weights, manifest or record "
             "written, nothing logged",
@@ -496,7 +503,7 @@ def main(argv: list[str] | None = None) -> int:
         checkpoint_roundtrip=roundtrip,
         git=git,
     )
-    _write_json(
+    write_json_atomic(
         args.out / MANIFEST,
         {
             "weights": WEIGHTS,
@@ -504,14 +511,14 @@ def main(argv: list[str] | None = None) -> int:
             "encoder": config.encoder,
             "encoder_revision": config.encoder_revision,
             "prompt_template": config.prompt_template,
-            "prompts_sha256": hashlib.sha256("\n".join(config.prompts()).encode("utf-8")).hexdigest(),
+            "prompts_sha256": record["prompts_sha256"],
             "data_version": args.data_version,
             "steps": loop.steps,
             "git_sha": git[0],
             "git_dirty": git[1],
         },
     )
-    _write_json(args.out / RECORD, record)
+    write_json_atomic(args.out / RECORD, record)
     print(
         f"{loop.steps} steps ({loop.stopped_by}, {loop.seconds:.0f}s): loss {loop.history[0][1] if loop.history else 'n/a'}"
         f" -> {loop.history[-1][1] if loop.history else 'n/a'}; val top-5 {val_top5_start:.4f} -> {val_top5_end:.4f}"

@@ -628,9 +628,11 @@ before an agent may run training at all, and no area has them yet.
     - **When either cap fires, or on Ctrl-C,** the loop stops, saves, writes the result and
       records `stopped_by` (`max_steps`, `wall_clock` or `interrupt`). `max_steps` and `wall_clock`
       exit 0; `interrupt` exits 1.
-    - **A non-finite loss** (`stopped_by: non_finite_loss`) takes no optimiser step, writes no
-      weights, manifest or record, logs nothing and exits 1: weights from a diverged run are not a
-      candidate.
+    - **A non-finite loss or gradient** (`stopped_by: non_finite_loss`) takes no optimiser step,
+      writes no weights, manifest or record, logs nothing and exits 1: weights from a diverged run
+      are not a candidate. So is a run that completed no step (a long bucket read ate the clock).
+    - **`interrupt`** saves and logs the weights as they stand and exits 1; a Ctrl-C inside an
+      optimiser step can leave that step half applied.
   - **Outputs in `--out`.**
     - The vision tower's weights (`vision.safetensors`).
     - `train.json`: the provenance, the settings, `stopped_by`, the steps and seconds, the loss
@@ -663,7 +665,10 @@ before an agent may run training at all, and no area has them yet.
 - **Test plan.** Hermetic: the loop takes an injected step function, so CI needs neither torch nor
   weights.
   - Each cap stops the run and writes the result, with its `stopped_by`.
-  - A run that goes non-finite writes and logs nothing and exits 1.
+  - A run that goes non-finite, or completes no step, writes and logs nothing and exits 1; a
+    wall-clock stop saves and exits 0; an interrupt saves, logs and exits 1.
+  - A torch-gated test runs the real `step` on a stand-in tower: a non-finite loss or gradient
+    leaves the weights unchanged, and a finite step moves them.
   - The in-loop top-5 ranks as `evaluate.scored` does, ties in vocabulary order.
   - A missing cap, owner or tracking URI, or a `--config` whose labels are not the dataset's, is
     refused before the bucket is read.
@@ -680,9 +685,10 @@ before an agent may run training at all, and no area has them yet.
   verify passes, apart from the known Windows-only illustration tests. **This is wiring, not
   quality:** the Verified fact says so, and nobody reads a capped laptop number as the model's.
 - **Depends on** — S6b2, S6c, S6c3. **Jira** — KAN-38.
-- **Overlap with the open siblings.** `train._write_json`, `bias_report._write_text` (#45, #74)
-  and the inline write in `evaluate.py` are one idiom (write `.partial`, then `replace`). No shared
-  helper exists on `main`, so whichever of these lands last consolidates them.
+- **Overlap with the open siblings.** This PR adds `evaluate.write_json_atomic` (write `.partial`,
+  then `replace`) and uses it for `evaluate.py`'s own output and `train.py`'s. #45 and #74 add
+  `bias_report._write_text`, the same idiom, and should adopt it when the second of them rebases.
+  `illustration/consistency/experiment.py` has one more copy, outside this stage.
 
 #### S6d-2 · Re-measure the candidate
 

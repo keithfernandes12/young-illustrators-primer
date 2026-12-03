@@ -220,6 +220,14 @@ def _scored_under(config: Any, device: str, dtype: str) -> dict[str, Any]:
     }
 
 
+def write_json_atomic(path: Path, value: Mapping[str, Any]) -> None:
+    """Write ``value`` as JSON beside ``path`` and rename it into place, so a crash mid-write cannot
+    leave truncated JSON at ``path``."""
+    partial = path.with_name(path.name + ".partial")
+    partial.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+    partial.replace(path)
+
+
 def add_mlflow_arguments(parser: argparse.ArgumentParser) -> None:
     """``--mlflow`` and ``--owner``, the same on every drawing evaluation (S6c3)."""
     parser.add_argument(
@@ -637,10 +645,7 @@ def _evaluate_accuracy(argv: list[str]) -> int:
         **_scored_under(config, str(encoder.device), encoder.dtype_name or "unknown"),
         preprocessing=asdict(encoder.prepare or default_prepare_config()),
     )
-    # Written beside and renamed into place, so a crash mid-write cannot leave truncated JSON at --out.
-    partial = args.out.with_name(args.out.name + ".partial")
-    partial.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    partial.replace(args.out)
+    write_json_atomic(args.out, result)
     judged = sum(1 for s in result["slices"] if s["judged"])
     print(
         f"wrote {args.out}: drawing_top5_acc={result['overall']['drawing_top5_acc']:.4f} over {len(hits)} drawings "
