@@ -159,8 +159,9 @@ lost, so an agent could write to Jira or submit a PR review without checking. Sa
   point the next one at `main` (`gh pr edit <n> --base main`) and merge `main` into it once more:
   the required checks must be up to date with `main`, which now holds the merge commit. Rebasing
   is only for local commits that have never been pushed. A merge after a review round moves the
-  PR's head, so it needs a short follow-up round on what the merge brought in (`pr-status`); do
-  the merges before the first round where you can.
+  PR's head, so it needs a short follow-up round (`review-pr` follow-up mode) before the PR is
+  ready to merge again. Do the merges before the first round where you can. The one after a base
+  PR merges cannot be done earlier, so each upper PR in a stack gets one such round then.
 
 ## Tests and CI
 
