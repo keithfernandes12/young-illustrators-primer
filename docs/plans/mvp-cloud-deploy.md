@@ -2079,7 +2079,16 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   named at Holm p=0.0495 and TW (+6.8) misses at 0.055. Drawings are treated as independent, and
   Quick, Draw! has no drawer id to cluster on. *Recommended:* keep the test, read it with the
   interval on the difference (now reported), and decide an effect-size floor with S6d's
-  acceptance. *Decides:* the KAN-38 owner.
+  acceptance. *Decides:* the KAN-38 owner. *Tracked:* KAN-134.
+- **Is the label-mix test's variance too small when few outside drawings back each label?** Its
+  estimation term is a plug-in, biased low by (m-1)/m and zero for a label at 0 or 1 outside. A
+  reviewer's null simulation (no true gap) rejected at the nominal 5% with about 26 outside
+  drawings per label for the largest country, and at 18% with about 11. On v1.1 `test` the US has
+  roughly 80-125 per label, so the shipped verdicts are probably near nominal, and TH (Holm
+  p=0.0495) is the most exposed. S6g now reports `outside_per_label_median` and `thin_outside`
+  per country and warns below 25; no number changes. *Recommended:* apply the correction to every
+  label, re-run the null simulation and the real scoring, and re-derive the nine named countries
+  with S6d. *Decides:* the KAN-38 owner. *Tracked:* KAN-135.
 
 - **What S6c hands to S6d, found in review of #37.** None is a defect in S6c as shipped. S6d is
   KAN-38's, so these are hand-offs to its owner, not a claim that all four are done under that
