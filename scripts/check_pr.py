@@ -3,7 +3,7 @@
 
 Reads PR_TITLE, PR_BODY, BASE_SHA and HEAD_SHA from the environment. Uses the same subject rule as
 the local commit-msg hook (.githooks/commit_msg.py), so the two cannot disagree. The title is checked
-too, because a squash merge turns the PR title into the commit on main.
+too, because the merge commit on main carries it and it is what the PR list shows.
 """
 
 from __future__ import annotations

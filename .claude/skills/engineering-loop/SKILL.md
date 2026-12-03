@@ -49,7 +49,9 @@ behaviour would be reasonable. Do not pick the smallest interpretation silently.
 
 ## 4. Build one slice
 
-- Branch `<type>/KAN-<n>-<slug>` from `main` (or from the slice it depends on, at most 2 deep).
+- Branch `<type>/KAN-<n>-<slug>` from `main`, or from the branch of the unmerged slice it depends
+  on, at most 3 deep (`AGENTS.md` -> Stacks). Keep a stack current by merging forward, never by
+  rebasing a pushed branch.
 - Find existing tests first. For a risky refactor, write a test that pins current behaviour before
   changing it.
 - Structure changes (moves, renames) in their own commits before behaviour changes.

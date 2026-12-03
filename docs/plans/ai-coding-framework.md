@@ -6,7 +6,7 @@ status: active
 author: rishiparekh
 jira: [KAN-19]
 tags: [agents, process, ci, docs]
-related: [documentation, engineering-loop, review-checklist]
+related: [documentation, engineering-loop, review-checklist, owner-merges-on-agent-review]
 ---
 
 # AI coding framework — agent guidance, guardrails and docs

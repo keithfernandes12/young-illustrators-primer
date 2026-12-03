@@ -65,9 +65,11 @@ must follow the commit format (CI checks it).
 
 ## 5. Verify and report
 
-`gh pr view --json url,isDraft,baseRefName,labels,body` — confirm draft, base `main`, labels, and
-the body. Report the URL and what the reviewer should look at. Post a short comment on the Jira
-issue linking the PR.
+`gh pr view --json url,isDraft,baseRefName,labels,body` — confirm draft, base (`main`, or for a
+stacked PR the branch of the slice it depends on, passed with `--base`), labels, and the body. A
+stacked PR's body starts with a **Stack** line: the PRs below and above it, and the merge order.
+Report the URL and what the reviewer should look at. Post a short comment on the Jira issue
+linking the PR.
 
 ## Never
 

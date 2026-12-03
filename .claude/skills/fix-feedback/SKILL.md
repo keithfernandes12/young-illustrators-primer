@@ -52,6 +52,8 @@ Reply in each thread (or to each top-level comment) with exactly one:
 
 Check claims like "this PR doesn't touch X" against the diff before writing them. Update the plan
 comment with commit and proof per row. Resolve a thread only after its fix is pushed and verified.
+In a stack, make each fix on the branch that has the defect, then merge that branch into each one
+above it and push them, so no PR reviews code its base no longer has. Never rebase to do this.
 
 ## 6. Report
 

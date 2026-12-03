@@ -171,7 +171,7 @@ young_illustrators_primer/
 └── README.md
 ```
 
-**README:** in the repository root. It currently covers the project overview, links to the scoping docs, the folder layout, contribution rules (branch + pull request with teammate review; never commit data, weights, or credentials), and the team. Installation and usage instructions (environment setup, credentials, DVC remote, running pipelines, training, and serving) are added as each component lands, along with dataset attributions.
+**README:** in the repository root. It currently covers the project overview, links to the scoping docs, the folder layout, contribution rules (branch + pull request, merged by its owner after an independent review round; never commit data, weights, or credentials), and the team. Installation and usage instructions (environment setup, credentials, DVC remote, running pipelines, training, and serving) are added as each component lands, along with dataset attributions.
 
 ---
 

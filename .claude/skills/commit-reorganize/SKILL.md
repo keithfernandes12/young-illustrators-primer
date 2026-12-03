@@ -38,4 +38,5 @@ Changes history only; the final code must be byte-for-byte the same.
 ## Never
 
 Edit code while reorganizing; mix structure and behaviour in one commit; leave out real work; commit
-scratch files; rewrite a branch that a stacked branch above it has been reviewed on.
+scratch files; rewrite a branch that has a stacked branch above it, or one that has been through a
+review round (merge forward instead: `AGENTS.md` -> Stacks).
