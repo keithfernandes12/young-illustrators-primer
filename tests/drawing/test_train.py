@@ -13,6 +13,7 @@ import inspect
 import io
 import json
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -297,6 +298,7 @@ def record(**overrides):
         peak_vram_bytes=4_000_000_000,
         checkpoint_roundtrip=True,
         git=("abc1234", False),
+        data_uri="gs://bucket",
     )
     result.update(overrides)
     return result
@@ -362,7 +364,7 @@ def no_bucket(monkeypatch):
     def boom(*args, **kwargs):
         raise AssertionError("the bucket must not be read before every refusal has had its chance")
 
-    monkeypatch.setattr(data, "read_dataset", boom)
+    monkeypatch.setattr(data, "read_datasets", boom)
     monkeypatch.setattr(train, "SiglipTrainer", boom)
 
 
@@ -433,38 +435,8 @@ class FakeTrainer:
         return True
 
 
-def test_main_trains_to_the_cap_writes_its_record_and_logs_it(monkeypatch, tmp_path, capsys):
-    items = [(np.zeros((224, 224, 3), np.uint8), i % 3) for i in range(20)]
-
-    class Split:
-        def __len__(self):
-            return len(items)
-
-        def __getitem__(self, i):
-            return items[i]
-
-    monkeypatch.setattr(data, "read_dataset", lambda version, split, seed=0: Split())
-    monkeypatch.setattr(train, "SiglipTrainer", FakeTrainer)
-    monkeypatch.setattr(train, "git_state", lambda package: ("abc1234", False))
-    logged = []
-    monkeypatch.setattr(train, "log_to_mlflow", lambda *args: logged.append(args) or "run-1")
-    monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
-    config = write_settings(tmp_path, max_steps=12, warmup_steps=2, batch_size=4, val_size=6, log_every=5)
-    out = tmp_path / "run"
-
-    code = train.main(
-        [
-            "--data-version",
-            "v1.1",
-            "--out",
-            str(out),
-            "--train-config",
-            str(config),
-            "--mlflow",
-            "--owner",
-            "m1",
-        ]
-    )
+def test_main_trains_to_the_cap_writes_its_record_and_logs_it(monkeypatch, tmp_path):
+    code, out, logged = _main_with(monkeypatch, tmp_path, FakeTrainer)
 
     assert code == 0
     result = json.loads((out / train.RECORD).read_text(encoding="utf-8"))
@@ -488,48 +460,20 @@ def test_main_trains_to_the_cap_writes_its_record_and_logs_it(monkeypatch, tmp_p
     }
     assert result["prompts_sha256"] == manifest["prompts_sha256"] and result["prompt_count"] == 345
     assert {"device", "dtype", "scoring"} <= result.keys(), "the same provenance as every other file"
+    assert set(result["preprocessing"]) == {"prepare", "augment", "render"}
+    assert result["data_uri"] == "memory://test"
     ((kind, logged_record, path, owner, run_name),) = logged
     assert (kind, owner, run_name, path) == ("train", "m1", "s6d1-train", out / train.RECORD)
     assert logged_record["dtype"] == "bfloat16"
 
 
 def test_a_run_that_goes_non_finite_writes_nothing_and_logs_nothing(monkeypatch, tmp_path, capsys):
-    items = [(np.zeros((224, 224, 3), np.uint8), i % 3) for i in range(20)]
-
-    class Split:
-        def __len__(self):
-            return len(items)
-
-        def __getitem__(self, i):
-            return items[i]
-
     class DivergingTrainer(FakeTrainer):
         def step(self, images, labels, learning_rate):
             self.steps += 1
             return math.nan if self.steps == 3 else 1.0
 
-    monkeypatch.setattr(data, "read_dataset", lambda version, split, seed=0: Split())
-    monkeypatch.setattr(train, "SiglipTrainer", DivergingTrainer)
-    monkeypatch.setattr(train, "git_state", lambda package: ("abc1234", False))
-    logged = []
-    monkeypatch.setattr(train, "log_to_mlflow", lambda *args: logged.append(args) or "run-1")
-    monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
-    config = write_settings(tmp_path, max_steps=12, warmup_steps=2, batch_size=4, val_size=6, log_every=5)
-    out = tmp_path / "run"
-
-    code = train.main(
-        [
-            "--data-version",
-            "v1.1",
-            "--out",
-            str(out),
-            "--train-config",
-            str(config),
-            "--mlflow",
-            "--owner",
-            "m1",
-        ]
-    )
+    code, out, logged = _main_with(monkeypatch, tmp_path, DivergingTrainer)
 
     assert code == 1 and logged == []
     assert not out.exists() or not any(out.iterdir()), "no weights, manifest or record for a diverged run"
@@ -546,7 +490,8 @@ def _main_with(monkeypatch, tmp_path, trainer, **overrides):
         def __getitem__(self, i):
             return items[i]
 
-    monkeypatch.setattr(data, "read_dataset", lambda version, split, seed=0: Split())
+    monkeypatch.setattr(data, "read_datasets", lambda version, seeds, **kwargs: {s: Split() for s in seeds})
+    monkeypatch.setattr(train, "Store", lambda: SimpleNamespace(uri="memory://test"))
     monkeypatch.setattr(train, "SiglipTrainer", trainer)
     monkeypatch.setattr(train, "git_state", lambda package: ("abc1234", False))
     logged = []

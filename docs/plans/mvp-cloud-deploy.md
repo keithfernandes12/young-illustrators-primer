@@ -673,9 +673,10 @@ before an agent may run training at all, and no area has them yet.
       optimiser step can leave that step half applied.
   - **Outputs in `--out`.**
     - The vision tower's weights (`vision.safetensors`).
-    - `train.json`: the provenance, the settings, `stopped_by`, the steps and seconds, the loss
-      history every `log_every` steps, the `val`-subset top-5 at the start and end, and the peak
-      VRAM.
+    - `train.json`: the provenance (the same device, dtype, scoring settings, prompt count and
+      hash every other drawing file records), the training settings, the render, augmentation and
+      preparation settings, the data URI, `stopped_by`, the steps and seconds, the loss history
+      every `log_every` steps, the `val`-subset top-5 at the start and end, and the peak VRAM.
     - A manifest naming the base encoder and revision, the prompt template and a hash of the 345
       prompts, the data version and the commit, so S6d-2 can load the candidate, and score it
       under the prompts it was trained against, without changing `train.py`.
@@ -703,6 +704,7 @@ before an agent may run training at all, and no area has them yet.
 - **Test plan.** Hermetic: the loop takes an injected step function, so CI needs neither torch nor
   weights.
   - Each cap stops the run and writes the result, with its `stopped_by`.
+  - `data.read_datasets` reads the catalog once for both splits (a test counts the reads).
   - A run that goes non-finite, or completes no step, writes and logs nothing and exits 1, as does
     a checkpoint that does not read back equal; a wall-clock stop saves and exits 0; an interrupt
     saves, logs and exits 1. The weights are saved before the closing `val` check. The clock is
@@ -725,11 +727,17 @@ before an agent may run training at all, and no area has them yet.
   verify passes, apart from the known Windows-only illustration tests. **This is wiring, not
   quality:** the Verified fact says so, and nobody reads a capped laptop number as the model's.
 - **Depends on** — S6b2, S6c, S6c3. **Jira** — KAN-38.
-- **Shared helpers.** #45 merged `evaluate.write_atomic` and `hits_from_ranks`, and `train.py`
-  uses both (the manifest and record through `write_atomic`, the in-loop top-5 through
-  `hits_from_ranks`) and `evaluate.PACKAGE`, so it adds no helper of its own and does not touch
-  `evaluate.py`. `illustration/consistency/experiment.py` has one more copy of the write idiom,
-  outside this stage.
+- **Shared helpers.** `train.py` adds no helper that `main` already has. It uses #45's
+  `evaluate.write_atomic` (the manifest and record), `hits_from_ranks` and `scored` (the in-loop
+  top-5), `PACKAGE`, and `scored_under` (the provenance; the only change to `evaluate.py` is
+  dropping that name's underscore, since a second module now imports it), and
+  `primer.data.config.REPO_ROOT`. `illustration/consistency/experiment.py` has one more copy of
+  the write idiom, outside this stage.
+- **One definition of the scoring arithmetic.** `model.text_features` and `model.scaled_logits`
+  are what `SiglipEncoder` scores with and what `train.SiglipTrainer` trains against, so a
+  candidate is scored by the arithmetic it was trained on. A torch-gated test in
+  `test_siglip_encoder.py` checks the trainer's logits against `encode`'s confidences on the stub
+  tower.
 
 #### S6d-2 · Re-measure the candidate
 
@@ -742,8 +750,6 @@ comparison logged through `tracking.py`. **Depends on** — S6d-1, S6g (#45), S6
   on both devices. S6d-1's `val` top-5 (0.555 → 0.832 at `66f8d0e`, 0.555 → 0.828 at `87b900c`) was measured in the
   training loop, on fp32 weights under bf16 autocast; scoring runs pure bf16 weights, so it is the
   same arithmetic but not the same numerics, and that figure is not a scoring result.
-- **One catalog read.** `train.main` calls `read_dataset` twice (`train`, then `val`), which reads
-  the catalog's whole frame twice inside the 30-minute clock. A shared frame would halve it.
 
 ### S6e · The rest of the character sheet
 

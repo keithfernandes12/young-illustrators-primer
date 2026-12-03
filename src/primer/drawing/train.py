@@ -53,19 +53,23 @@ import numpy as np
 import yaml
 
 from primer._git import git_state
+from primer.data.config import REPO_ROOT
+from primer.data.storage import Store
 from primer.drawing.evaluate import (
     PACKAGE,
-    _scored_under,
     add_mlflow_arguments,
     check_mlflow_arguments,
     hits_from_ranks,
     log_to_mlflow,
     scored,
+    scored_under,
     write_atomic,
 )
-from primer.drawing.model import CONFIG_PATH, DrawingConfig, l2_normalised, pooled
+from primer.drawing.model import CONFIG_PATH, DrawingConfig, pooled, scaled_logits, text_features
+from primer.drawing.preprocess import default_augment_config, default_prepare_config
+from primer.drawing.render import default_config as default_render_config
 
-ROOT = PACKAGE.parents[2]
+ROOT = REPO_ROOT
 TRAIN_CONFIG_PATH = PACKAGE / "configs" / "drawing_train.yaml"
 #: The training ADR's wall-clock ceiling for an agent's local run, in minutes.
 WALL_CLOCK_CEILING = 30
@@ -267,18 +271,7 @@ class SiglipTrainer:
             torch.cuda.reset_peak_memory_stats()
 
     def _text_features(self, prompts: Sequence[str]) -> Any:
-        import torch
-
-        inputs = self.processor(
-            text=list(prompts),
-            padding=self.config.text_padding,
-            max_length=self.config.text_max_length,
-            truncation=True,
-            return_tensors="pt",
-        ).to(self.device)
-        with torch.no_grad():
-            raw = pooled(self.model.get_text_features(**inputs)).float()
-        return l2_normalised(raw, torch.finfo(raw.dtype).tiny)
+        return text_features(self.model, self.processor, self.config, prompts, self.device)
 
     def pixels(self, images: Sequence[Any]) -> Any:
         """The processor's tensor for prepared drawings, as `SiglipEncoder.encode` builds it."""
@@ -290,8 +283,7 @@ class SiglipTrainer:
 
         with torch.autocast(device_type=self.device, dtype=self.dtype, enabled=self.device == "cuda"):
             raw = pooled(self.model.get_image_features(pixel_values=pixel_values))
-        image = l2_normalised(raw.float(), torch.finfo(torch.float32).tiny)
-        return image @ self.text.T * self.model.logit_scale.exp() + self.model.logit_bias
+        return scaled_logits(raw.float(), self.text, self.model)[1]
 
     def step(self, images: Sequence[Any], labels: Sequence[int], learning_rate: float) -> float:
         import torch
@@ -412,6 +404,7 @@ def build_record(
     peak_vram_bytes: int | None,
     checkpoint_roundtrip: bool,
     git: tuple[str, bool | None],
+    data_uri: str,
 ) -> dict[str, Any]:
     """``train.json``: everything the run did, in the shape `tracking.log_run` reads."""
     return {
@@ -424,7 +417,15 @@ def build_record(
         "prompt_template": config.prompt_template,
         # device, dtype, scoring, prompt_count and prompts_sha256, as every other drawing file records
         # them, so `tracking.run_params` logs the same params and the runs compare.
-        **_scored_under(config, device, dtype),
+        **scored_under(config, device, dtype),
+        # What the drawings were rendered, augmented and prepared with, and where they were read from:
+        # each changes the weights, and `tracking.run_params` logs them as ``preprocessing.<name>``.
+        "preprocessing": {
+            "prepare": asdict(default_prepare_config()),
+            "augment": asdict(default_augment_config()),
+            "render": asdict(default_render_config()),
+        },
+        "data_uri": data_uri,
         "git_sha": git[0],
         "git_dirty": git[1],
         "gate_eligible": False,
@@ -459,10 +460,12 @@ def main(argv: list[str] | None = None) -> int:
         cli.error(str(error))
     deadline = started + train.wall_clock_minutes * 60
 
-    from primer.drawing.data import read_dataset
+    from primer.drawing.data import read_datasets
 
-    train_split = read_dataset(args.data_version, "train", seed=train.seed)
-    val_split = read_dataset(args.data_version, "val", seed=train.val_seed)
+    # One catalog read for both splits: the frame is the whole frozen version, inside the clock.
+    store = Store()
+    splits = read_datasets(args.data_version, {"train": train.seed, "val": train.val_seed}, store=store)
+    train_split, val_split = splits["train"], splits["val"]
     if train.val_size > len(val_split):
         cli.error(f"val_size {train.val_size} is more than the val split holds ({len(val_split)})")
     val_rng = np.random.default_rng(train.val_seed)
@@ -524,6 +527,7 @@ def main(argv: list[str] | None = None) -> int:
         peak_vram_bytes=trainer.peak_vram_bytes(),
         checkpoint_roundtrip=roundtrip,
         git=git,
+        data_uri=store.uri,
     )
     _write_json(
         args.out / MANIFEST,

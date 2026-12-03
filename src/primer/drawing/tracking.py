@@ -228,7 +228,11 @@ def train_metrics(record: Mapping[str, Any]) -> dict[str, float]:
 def train_params(record: Mapping[str, Any]) -> dict[str, str]:
     """The training settings (the search space, `model-development.md` step 5), the prompt and why it stopped."""
     params = {f"train.{metric_part(k)}": str(v) for k, v in record["train_config"].items()}
-    params |= {"prompt_template": str(record["prompt_template"]), "stopped_by": str(record["stopped_by"])}
+    params |= {
+        "prompt_template": str(record["prompt_template"]),
+        "stopped_by": str(record["stopped_by"]),
+        "data_uri": str(record["data_uri"]),
+    }
     return params
 
 

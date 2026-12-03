@@ -381,14 +381,44 @@ def read_dataset(
     ``augment`` defaults to on for ``train`` and off elsewhere; asking for it on ``val`` or
     ``test`` raises.
     """
-    if not version:
-        raise ValueError("a frozen data version is required; unfrozen data is never read")
+    _require_version(version)
     wanted = split == "train" if augment is None else augment
     _check_augment(split, wanted)
     _seed_value("seed", seed)  # refused now, not after the bucket read
+    frame, labels = _frozen_frame(version, store)
+    return RenderedSplit(split_frames(frame)[split], split, labels, augment=wanted, seed=seed)
+
+
+def read_datasets(
+    version: str, seeds: Mapping[str, int], *, store: Store | None = None
+) -> dict[str, RenderedSplit]:
+    """Several splits of ``version`` from one catalog read, each with its own seed.
+
+    `read_dataset` once per split reads the whole frozen frame once per split; this reads it once.
+    Augmentation follows the same default: on for ``train``, off elsewhere.
+    """
+    _require_version(version)
+    for split, seed in seeds.items():
+        _check_augment(split, split == "train")
+        _seed_value("seed", seed)  # refused now, not after the bucket read
+    frame, labels = _frozen_frame(version, store)
+    parts = split_frames(frame)
+    return {
+        split: RenderedSplit(parts[split], split, labels, augment=split == "train", seed=seed)
+        for split, seed in seeds.items()
+    }
+
+
+def _require_version(version: str) -> None:
+    if not version:
+        raise ValueError("a frozen data version is required; unfrozen data is never read")
+
+
+def _frozen_frame(version: str, store: Store | None) -> tuple[pd.DataFrame, tuple[str, ...]]:
+    """The whole frozen Quick, Draw! frame of ``version`` and the vocabulary it was checked against."""
     frame = catalog.read_dataset("drawings", store=store, sources=["quickdraw"], version=version)
     if frame.empty:
         raise ValueError(f"version {version!r} holds no Quick, Draw! drawings")
     labels = DrawingConfig.from_yaml().labels()
     check_frame(frame, labels)
-    return RenderedSplit(split_frames(frame)[split], split, labels, augment=wanted, seed=seed)
+    return frame, labels

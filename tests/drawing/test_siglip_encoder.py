@@ -688,3 +688,22 @@ def test_concurrent_first_calls_build_one_encoder(config, monkeypatch):
 
     assert len(built) == 1, "one encoder, so one checkpoint"
     assert len({id(value) for value in seen}) == 1, "and every caller got that one"
+
+
+def test_the_trainer_scores_exactly_as_the_encoder_does(png):
+    """One definition of the arithmetic: `train.SiglipTrainer.logits` is `SiglipEncoder.encode`'s."""
+    from primer.drawing.model import DrawingConfig
+    from primer.drawing.train import SiglipTrainer
+
+    config = DrawingConfig.from_yaml()
+    prompts = ["a", "b", "c", "d"]
+    encoder = stubbed(config, torch.float32)
+    expected = encoder.encode(png, prompts).confidences
+
+    trainer = object.__new__(SiglipTrainer)  # no checkpoint: the stub tower stands in for it
+    trainer.config, trainer.device, trainer.dtype = config, "cpu", torch.float32
+    trainer.model, trainer.processor = encoder._model, encoder._processor
+    trainer.text = trainer._text_features(prompts)
+    confidences = torch.sigmoid(trainer.logits(torch.zeros(1, 3, 8, 8)))[0].tolist()
+
+    assert confidences == pytest.approx(list(expected), abs=1e-6)

@@ -98,6 +98,43 @@ def l2_normalised(features: Any, floor: float) -> Any:
     return features / features.norm(p=2, dim=-1, keepdim=True).clamp_min(floor)
 
 
+def text_features(model: Any, processor: Any, config: Any, prompts: Sequence[str], device: Any) -> Any:
+    """The unit-length text features for ``prompts``: what `SiglipEncoder` scores against.
+
+    One definition for scoring and training (`train.SiglipTrainer`), so the two cannot drift: the
+    processor settings come from ``config``, the features are pooled and L2-normalised, and the
+    result carries no gradient.
+    """
+    import torch
+
+    # `input_ids` are integers, so only the device matters here, not the dtype.
+    inputs = processor(
+        text=list(prompts),
+        padding=config.text_padding,
+        max_length=config.text_max_length,
+        truncation=True,
+        return_tensors="pt",
+    ).to(device)
+    with torch.no_grad():
+        raw = pooled(model.get_text_features(**inputs))
+        return l2_normalised(raw, torch.finfo(raw.dtype).tiny)
+
+
+def scaled_logits(raw_image: Any, text: Any, model: Any) -> tuple[Any, Any]:
+    """The unit-length image features, and their logits against ``text``.
+
+    The same arithmetic `Siglip2Model.forward` does for ``logits_per_image``: unit vectors, dot
+    product, then the learned scale and bias. Done here rather than by calling ``forward`` so the
+    text prompts are encoded once, not once per drawing. `SiglipEncoder.encode` and
+    `train.SiglipTrainer.logits` both call it, so a trained candidate is scored by the arithmetic
+    it was trained against.
+    """
+    import torch
+
+    normalised = l2_normalised(raw_image, torch.finfo(raw_image.dtype).tiny)
+    return normalised, normalised @ text.T * model.logit_scale.exp() + model.logit_bias
+
+
 def flattened(drawing: Any, background: int) -> Any:
     """``drawing`` composited onto an opaque ``background``-grey canvas, in RGB.
 
@@ -330,23 +367,11 @@ class SiglipEncoder:
 
     def _encode_prompts(self, prompts: Sequence[str]) -> Any:
         """The text features for `prompts`, computed once and reused while they stay the same."""
-        import torch
-
         wanted = tuple(prompts)
         cached = self._text_cache
         if cached is not None and cached[0] == wanted:
             return cached[1]
-        # `input_ids` are integers, so only the device matters here, not the dtype.
-        inputs = self._processor(
-            text=list(wanted),
-            padding=self.config.text_padding,
-            max_length=self.config.text_max_length,
-            truncation=True,
-            return_tensors="pt",
-        ).to(self.device)
-        with torch.no_grad():
-            raw = pooled(self._model.get_text_features(**inputs))
-            features = l2_normalised(raw, torch.finfo(raw.dtype).tiny)
+        features = text_features(self._model, self._processor, self.config, wanted, self.device)
         self._text_cache = (wanted, features)
         return features
 
@@ -373,7 +398,7 @@ class SiglipEncoder:
         self.load()
         if prepare is not None:
             self._check_resolution(self._processor, prepare)
-        text_features = self._encode_prompts(prompts)
+        text = self._encode_prompts(prompts)
         # RGB: the tower expects three channels, and a child's drawing arrives as anything from a
         # 1-bit PNG to an RGBA screenshot. Composited rather than converted -- see `flattened`,
         # where dropping alpha is the difference between a drawing and a black square.
@@ -391,13 +416,9 @@ class SiglipEncoder:
         inputs = self._processor(images=pixels, return_tensors="pt").to(self.device, self._dtype)
         with torch.no_grad():
             raw = pooled(self._model.get_image_features(**inputs))
-            normalised = l2_normalised(raw, torch.finfo(raw.dtype).tiny)
-            # The same arithmetic `Siglip2Model.forward` does for `logits_per_image`: unit vectors,
-            # dot product, then the learned scale and bias. Done here rather than by calling
-            # `forward` so the 345 text prompts are encoded once instead of once per drawing.
-            logits = (
-                normalised @ text_features.T * self._model.logit_scale.exp() + self._model.logit_bias
-            )
+            # Unit vectors, dot product, learned scale and bias: `scaled_logits`, which training
+            # calls too. The 345 text prompts are encoded once, not once per drawing.
+            normalised, logits = scaled_logits(raw, text, self._model)
             confidences = torch.sigmoid(logits)[0]
         # `tolist()` once per vector, not `float()` once per element. Each `float()` on a CUDA
         # tensor is a device-to-host copy that synchronises the stream, so the old form made
