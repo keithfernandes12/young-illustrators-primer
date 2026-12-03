@@ -789,7 +789,7 @@ comparison logged through `tracking.py`. **Depends on** — S6d-1, S6g (#45), S6
 
   Mutation checks on the manifest check and the cap.
 - **Acceptance.** The hermetic tests, plus one short GPU check:
-  - a 3-step S6d-1 run saved to disk, then scored through `SiglipEncoder(candidate=…)`;
+  - a short (20-step) S6d-1 run saved to disk, then scored through `SiglipEncoder(candidate=…)`;
   - the loaded vision tensors equal the file's exactly;
   - the candidate's top-5 on a few `val` drawings matches the trainer's in-memory ranking within
     bf16, and differs from the base checkpoint's.
@@ -1225,7 +1225,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6c3 | merged | [#44](https://github.com/keithfernandes12/young-illustrators-primer/pull/44) | `evaluate.py --mlflow --owner` for accuracy and stability through `tracking.py`; refuses probes, owner-less runs, a missing `MLFLOW_TRACKING_URI` and colliding names. Round-tripped on the real server. KAN-38 |
 | S6g | merged | [#45](https://github.com/keithfernandes12/young-illustrators-primer/pull/45) (`a7293b1`) | bias report: 9 of 54 judged countries differ from their label mix (Holm, 5%): US −2.5, GB −3.2, JP +11.7 …; categories 0.00–0.996. Mitigation proposed for S6d. KAN-38 |
 | S6d-1 | in review | [#75](https://github.com/keithfernandes12/young-illustrators-primer/pull/75) | logged run `c4f1581b` at head `42ca87c`: 300 steps in 331 s, loss 7.72 → 3.06, val-subset top-5 0.555 → 0.832, 5.27 GB peak VRAM (wiring, not quality); the earlier logged run `57ea62b5` (at `66f8d0e`) agrees. `train.py` with config caps (`max_steps`, 30-min clock from process start), SigLIP sigmoid loss on the vision tower, scored by the arithmetic `SiglipEncoder` uses, logged as kind `train`. KAN-38 |
-| S6d-2a | in review | [#78](https://github.com/keithfernandes12/young-illustrators-primer/pull/78) | GPU check: candidate loads exactly, top-1 = training path on 64/64, cap held the US at 0.25. `SiglipEncoder(candidate=…)` and `evaluate --candidate`, with the candidate's identity in every result; `max_country_share` in `drawing_train.yaml` (off by default) sampling through `capped_weights`. KAN-38 |
+| S6d-2a | in review | [#78](https://github.com/keithfernandes12/young-illustrators-primer/pull/78) | GPU check (on `1a67a91`): candidate loads exactly, top-1 = training path on 64/64, cap set the US's expected share to 0.25. `SiglipEncoder(candidate=…)` and `evaluate --candidate`, with the candidate's identity in every result; `max_country_share` in `drawing_train.yaml` (off by default) sampling through `capped_weights`. KAN-38 |
 | S6d-2b | in review | [#80](https://github.com/keithfernandes12/young-illustrators-primer/pull/80), stacked on #78 | capped candidate (0.25, 2,000 steps): **`drawing_top5_acc` 0.9249** on `test` (base 0.5436, target 0.85); bias bar passes (only SA still named); stability mostly up (one pair's top-5 overlap down), confidence down, concentration up on children's drawings (31% "yoga"). Agent run, not a registration. KAN-38 |
 | S6e | merged | [#35](https://github.com/keithfernandes12/young-illustrators-primer/pull/35) | `sheet.py`: Florence-2 + SAM 2.1 + ViTPose beside SigLIP 2; every field filled on 82/82 real sheets; two figures found as two on 12/20. Unblocks KAN-42 |
 | S6e2 | not started | | measure SAM mask share over the 82 real sheets, then add `min_mask_share` to `drawing_sheet.yaml`. Not blocking: no consumer of `mask_ref` yet; must land before the first one. KAN-38 |
@@ -2455,8 +2455,10 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 - **2026-12-03 — S6d-2a's GPU check (scoring a candidate; the country cap). Wiring, not quality.**
   - **A capped candidate.** `train.py` ran 20 steps of 32 from clean `1a67a91` with
     `max_country_share: 0.25`.
-    - **The cap held:** the US supplied 0.25 of the drawings trained on, down from about 45% of
-      `train`; then GB 0.098, CA 0.050 and DE 0.045.
+    - **The cap held, in expectation:** the US's share of the sampling weights was 0.25, down from
+      about 45% of `train`; then GB 0.098, CA 0.050 and DE 0.045. These are `country_shares` from the
+      weights, not counts of the drawings actually drawn, which move by about ±1.7 points over 640
+      draws.
     - **The checkpoint round-tripped,** and `manifest.json` carries the prompts' hash.
   - **Loaded through `SiglipEncoder(candidate=…)`:**
     - **Exact:** every vision tensor equals the file's, cast to bf16.
@@ -2467,6 +2469,11 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     - **A different model from the base:** a different top-1 on 52% of the drawings.
     - **Not a quality reading:** the hit rates (0.531 for the candidate against 0.578 for the base,
       on 64 drawings after 20 steps) carry about ±12 points.
+  - **Which code this was.** The check ran on `1a67a91`. The review round then changed how the weights
+    load (`3d13181`: read once, hashed, and built from those same bytes). An independent reviewer ran
+    that path on the real SigLIP tower on CPU and CUDA: the fp32 and bf16 vision tensors equal the
+    file's, and the whole encoder ran on CUDA. That was not a trained candidate; the trained one
+    is S6d-2b's.
 
 - **2026-12-03 — S6d-2b: the first fine-tuned candidate, re-measured.** This is an agent's capped
   local run (ADR clause 2); it can motivate a registration, never be one (clause 4).

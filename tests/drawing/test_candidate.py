@@ -299,3 +299,140 @@ def test_the_weights_load_whole_or_not_at_all(tmp_path, config):
     stale = dict(identity, weights_sha256="0" * 64)  # the names match, but not the bytes that were checked
     with pytest.raises(ValueError, match="changed after it was checked"):
         load_candidate_weights(Model(), folder, torch.float32, stale)
+
+
+# ------------------------------------------- the load wiring, with torch and transformers faked
+#
+# CI has no torch, so the test above is skipped there. These fake the three modules the load path
+# imports, which is enough to prove what the real tower cannot prove cheaply: that the candidate's
+# weights are loaded at all, from the bytes that were hashed, whole, under `strict=True`.
+
+
+class FakeTensor:
+    def to(self, dtype):
+        return ("cast", dtype)
+
+
+class FakeTower:
+    """A model with a `vision_model` whose `load_state_dict` records how it was called."""
+
+    def __init__(self, names=("weight",)):
+        self.loaded: list[tuple[dict, bool]] = []
+        tower = self
+
+        class Vision:
+            def state_dict(self):
+                return {name: FakeTensor() for name in names}
+
+            def load_state_dict(self, state, strict):
+                tower.loaded.append((state, strict))
+
+        self.vision_model = Vision()
+
+    def to(self, device):
+        return self
+
+    def eval(self):
+        return self
+
+
+@pytest.fixture
+def fake_safetensors(monkeypatch):
+    """A `safetensors.torch` whose `load` records the bytes it was given."""
+    import sys
+    import types
+
+    given: list[bytes] = []
+    module = types.ModuleType("safetensors.torch")
+
+    def load(data):
+        given.append(data)
+        return {name: FakeTensor() for name in ("weight",)}
+
+    module.load = load
+    monkeypatch.setitem(sys.modules, "safetensors.torch", module)
+    return given
+
+
+def test_the_bytes_that_were_hashed_are_the_bytes_loaded_whole_and_strictly(
+    tmp_path, config, fake_safetensors
+):
+    from primer.drawing.model import load_candidate_weights
+
+    folder = candidate(tmp_path, config)
+    tower = FakeTower()
+
+    load_candidate_weights(tower, folder, "bf16", read_candidate(folder, config))
+
+    assert fake_safetensors == [safetensors_bytes()], "the bytes `verified_bytes` hashed"
+    assert tower.loaded == [({"weight": ("cast", "bf16")}, True)], "cast to the tower's dtype, strict=True"
+
+
+def test_a_tensor_name_mismatch_is_refused_before_any_tensor_is_read(tmp_path, config, fake_safetensors):
+    from primer.drawing.model import load_candidate_weights
+
+    folder = candidate(tmp_path, config)
+    tower = FakeTower(names=("weight", "bias"))  # the tower has a tensor the file lacks
+
+    with pytest.raises(ValueError, match="does not match the vision tower: missing"):
+        load_candidate_weights(tower, folder, "bf16", read_candidate(folder, config))
+
+    assert fake_safetensors == [] and tower.loaded == [], "nothing was built, nothing half-loaded"
+
+
+def test_weights_that_no_longer_match_the_recorded_hash_are_not_loaded(tmp_path, config, fake_safetensors):
+    from primer.drawing.model import load_candidate_weights
+
+    folder = candidate(tmp_path, config)
+    identity = read_candidate(folder, config)
+    tower = FakeTower()
+    (folder / identity["weights"]).write_bytes(safetensors_bytes(("weight",), padding=8))  # replaced
+
+    with pytest.raises(ValueError, match="changed after it was checked"):
+        load_candidate_weights(tower, folder, "bf16", identity)
+
+    assert fake_safetensors == [] and tower.loaded == []
+
+
+def _faked_transformers(monkeypatch, tower):
+    """`torch` and `transformers` stand-ins good enough for `SiglipEncoder.load` to run."""
+    import sys
+    import types
+
+    from primer.drawing.preprocess import default_prepare_config
+
+    size = default_prepare_config().size
+    torch = types.ModuleType("torch")
+    torch.cuda = types.SimpleNamespace(is_available=lambda: False)
+    torch.bfloat16, torch.float32 = "bf16", "fp32"
+    processor = types.SimpleNamespace(
+        image_processor=types.SimpleNamespace(size={"height": size, "width": size})
+    )
+    transformers = types.ModuleType("transformers")
+    transformers.AutoProcessor = types.SimpleNamespace(from_pretrained=lambda *a, **k: processor)
+    transformers.AutoModel = types.SimpleNamespace(from_pretrained=lambda *a, **k: tower)
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setitem(sys.modules, "transformers", transformers)
+
+
+def test_the_encoder_loads_the_candidates_weights_into_the_tower_it_builds(
+    tmp_path, config, fake_safetensors, monkeypatch
+):
+    tower = FakeTower()
+    _faked_transformers(monkeypatch, tower)
+    encoder = SiglipEncoder(config, device="cpu", candidate=candidate(tmp_path, config))
+
+    encoder.load()
+
+    assert tower.loaded == [({"weight": ("cast", "fp32")}, True)]
+    assert fake_safetensors == [safetensors_bytes()]
+    assert encoder.candidate_identity["weights_sha256"] == hashlib.sha256(safetensors_bytes()).hexdigest()
+
+
+def test_the_base_encoder_loads_no_candidate_weights(config, fake_safetensors, monkeypatch):
+    tower = FakeTower()
+    _faked_transformers(monkeypatch, tower)
+
+    SiglipEncoder(config, device="cpu").load()
+
+    assert tower.loaded == [] and fake_safetensors == []
