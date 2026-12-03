@@ -69,6 +69,12 @@ from primer.drawing.slices import SMALL_SLICE
 Z95 = 1.959963984540054
 #: Family-wise error rate for naming a country, after Holm.
 ALPHA = 0.05
+#: Below this many outside drawings per label (the median over a country's own drawings) the
+#: expectation's estimation term, a plug-in, is too small and a country's p-value can be too small.
+#: A review's null simulation (labels equally hard in every country) rejected at the nominal 5% with
+#: about 26 outside drawings per label for the largest country and at 18% with about 11. The line is
+#: a warning, not a tested bound: no number in the report changes because of it.
+MIN_OUTSIDE_PER_LABEL = 25
 #: How many of the hardest and easiest categories the report lists.
 CATEGORY_LIST = 10
 ROW_COLUMNS = ("record_id", "label_index", "label", "country_code", "rank", "hit")
@@ -220,6 +226,9 @@ def country_tests(rows: pd.DataFrame, judged: Sequence[str]) -> pd.DataFrame:
             )
         observed = float(usable["hit"].mean())
         expected = float(usable["p"].mean())
+        # How much the expectation rests on: each compared drawing's label, counted in the other
+        # countries. The estimation term below is a plug-in, and it is too small when this is small.
+        outside_median = float(own.join(per_label["count"].rename("m"), on="label_index")["m"].median())
         # Two sources of variance. The country's own hits vary around their expectations. And the
         # expectation is itself estimated, from the other countries' drawings of each label: label
         # l, drawn k times here and estimated from m drawings elsewhere, adds k² p(1-p)/m. Leaving
@@ -252,6 +261,7 @@ def country_tests(rows: pd.DataFrame, judged: Sequence[str]) -> pd.DataFrame:
                 "drawings": len(own),
                 "compared": n,
                 "no_outside_label": len(own) - n,
+                "outside_per_label_median": outside_median,
                 "observed": observed,
                 "expected_from_label_mix": expected,
                 "difference": observed - expected,
@@ -267,6 +277,7 @@ def country_tests(rows: pd.DataFrame, judged: Sequence[str]) -> pd.DataFrame:
     frame["p_label_mix_holm"] = pd.Series(holm(frame["p_label_mix"].to_dict()))
     frame["p_raw_holm"] = pd.Series(holm(frame["p_raw"].to_dict()))
     frame["named"] = frame["p_label_mix_holm"] < ALPHA
+    frame["thin_outside"] = frame["outside_per_label_median"] < MIN_OUTSIDE_PER_LABEL
     return frame.sort_values("difference")
 
 
@@ -366,6 +377,15 @@ def findings(report: Mapping[str, Any]) -> list[str]:
             f"{int((tests['no_outside_label'] > 0).sum())} countries: they carry a label no other country "
             "drew, so there is no outside accuracy to compare with. Each country's top-5 above counts them; "
             "its difference does not."
+        )
+    thin = [str(code) for code in tests.index[tests["thin_outside"]]]
+    if thin:
+        out.append(
+            f"**{len(thin)} judged countries rest on fewer than {MIN_OUTSIDE_PER_LABEL} outside drawings per "
+            f"label** (median over their own drawings): {', '.join(thin[:10])}"
+            f"{', ...' if len(thin) > 10 else ''}. The expectation's estimation error is a plug-in and is too "
+            "small there, so their p-values can be too small; read them as indicative, and prefer the interval "
+            "on the difference. Nothing in the table changes because of this."
         )
     if "unknown" in tests.index:
         out.append(

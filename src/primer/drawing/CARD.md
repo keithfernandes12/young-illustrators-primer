@@ -94,10 +94,13 @@ at a family-wise 5%.
     countries); for one above its label mix, report the move and do not reject on it. A
     yardstick, not a test: the candidate's and baseline's differences are two noisy estimates on
     the same drawings, so S6d may tighten it.
-- **Read with two limits.** Drawings are treated as independent, and Quick, Draw! rows carry no
+- **Read with three limits.** Drawings are treated as independent, and Quick, Draw! rows carry no
   drawer id, so a player who drew many items would make the p-values too small and this cannot be
   adjusted for. "Named" is statistical, not practical: at the US's size a gap of two or three
-  points is named, so read the difference and its interval, not only the verdict.
+  points is named, so read the difference and its interval, not only the verdict (a minimum
+  effect size is KAN-134). And the test's variance is a plug-in that is too small where few
+  drawings of a label exist outside the country: the report flags a country resting on fewer than
+  25 outside drawings per label (`thin_outside`), and a proper correction is KAN-135.
 
 **Category: per-class difficulty, not a fairness gap.** All 345 categories are judged (146–227
 drawings each). Top-5 runs from 0.00 to 0.996.

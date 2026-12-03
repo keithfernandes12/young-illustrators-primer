@@ -251,6 +251,34 @@ def test_the_raw_test_is_hand_checkable_and_holm_adjusted():
     assert tests.loc["X", "raw_difference"] == pytest.approx(0.1)
 
 
+def test_a_country_that_dominates_its_labels_is_flagged_as_resting_on_few_outside_drawings():
+    # X draws each of 8 labels 625 times and Y only 13, so X's expectation for every label is
+    # estimated from 13 outside drawings, where the plug-in variance is too small. Y's is from 625.
+    groups = []
+    for i in range(8):
+        groups += [("X", i, f"L{i}", 625, 300), ("Y", i, f"L{i}", 13, 6)]
+    rows = make_rows(groups)
+    report = build_report(rows, metrics_for(rows))
+    tests = report["country"]["tests"]
+
+    assert tests.loc["X", "outside_per_label_median"] == 13
+    assert tests.loc["Y", "outside_per_label_median"] == 625
+    assert bool(tests.loc["X", "thin_outside"]) and not bool(tests.loc["Y", "thin_outside"])
+    warning = [line for line in bias_report.findings(report) if "outside drawings per label" in line]
+    assert len(warning) == 1 and "1 judged countries" in warning[0] and "X" in warning[0]
+    assert "thin_outside" in bias_report.report_to_json(report)["country"]["tests"][0]
+
+
+def test_well_supported_countries_raise_no_outside_count_warning(world):
+    rows, metrics = world
+    report = build_report(rows, metrics)
+    tests = report["country"]["tests"]
+
+    assert tests.loc["A", "outside_per_label_median"] == 2000 + 2000 + 300 + 20  # easy, elsewhere
+    assert not tests["thin_outside"].any()
+    assert not any("outside drawings per label" in line for line in bias_report.findings(report))
+
+
 def test_the_json_verdict_is_the_named_list_not_the_raw_one(world):
     # The durable, machine-readable verdict (and what S6g2 logs as `named_countries`).
     rows, metrics = world
