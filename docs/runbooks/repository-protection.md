@@ -143,7 +143,7 @@ hand kept `main` green. With `true`, the second PR must take `main` first and pa
 branch up to date by merging `main` into it (the PR page's **Update branch** button does this);
 the team does not rebase.
 
-`.github/rulesets/protect-main.json` carries this rule too, so the file and the live ruleset agree.
+`.github/rulesets/protect-main.json` carries this rule too, so the file and a ruleset applied from it agree.
 Step 2 on a fresh repository creates all four rules at once; this step is for an existing ruleset
 created before the rule was added.
 
@@ -185,9 +185,15 @@ nothing stops a merge.
 - **Nobody can merge anything.** With one required approval and `require_last_push_approval`, a
   solo author is stuck by design. Someone else approves, or an admin temporarily disables the
   ruleset as above. Adding a `bypass_actors` entry is the durable fix if the team decides admins
-  should be able to override. This also conflicts with `AGENTS.md`, which lets the owner merge on
-  an independent agent review round without a teammate's approval (decision of 2026-12-02): before
-  applying the ruleset, the team must drop the approval rules or add that bypass.
+  should be able to override. Bypass actors are roles or apps here (not individual users, and teams
+  are unavailable on a personal account), and a
+  bypass skips the ruleset's rules (GitHub does not describe a per-rule bypass), so assume it also
+  skips required CI. A bypass has two modes ("Always allow", and "For pull requests only", which
+  keeps direct pushes blocked), and who a Write or Admin role covers here is partly unverified
+  (ADR, Consequences). This also conflicts with
+  `AGENTS.md`, which lets the owner merge on an independent agent review round without a
+  teammate's approval (`docs/adrs/owner-merges-on-agent-review.md`): before applying the ruleset,
+  the team must drop the approval rules (keeping CI) or add a bypass, knowing what it skips.
 
 - **Undo entirely.** `gh api -X DELETE repos/keithfernandes12/young-illustrators-primer/rulesets/<ID>`
   removes the ruleset. Nothing else in this runbook changes repository content, so there is no
@@ -196,8 +202,9 @@ nothing stops a merge.
 
 ## What is verified and what is not
 
-- Step 2 uses `.github/rulesets/protect-main.json`, which ships in the repository. As of
-  2026-10-25 it has **not yet been applied** — no ruleset exists on the repository.
+- Step 2 uses `.github/rulesets/protect-main.json`, which ships in the repository. Checked on
+  2026-10-25 and again on 2026-12-02, it is **not applied**: the repository has no rulesets
+  (including inherited ones) and `main` reports `protected: false`.
 - The step 3 payload is **not** in the repository and has not been run. It was written from the
   acceptance criteria of slice S3 in `docs/plans/ai-coding-framework.md`. Treat the first run as
   the test, and correct this runbook if GitHub rejects it.
