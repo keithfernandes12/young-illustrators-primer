@@ -1,0 +1,24 @@
+# The S6d-2b candidate run (KAN-38, plan slice S6d-2b): `train.py --train-config` this file.
+#
+# `drawing_train.yaml` documents every setting; this copies it with the four that differ. Two
+# were the KAN-38 owner's call, on 2026-12-03:
+# - `max_country_share: 0.25`, S6g's mitigation (`CARD.md` Slices). The US is about 45% of `train`;
+#   capped, it supplies a quarter of the drawings trained on.
+# - `max_steps: 2000`: 64,000 augmented draws (with replacement), about 13% of `train`. At about
+#   0.6 s a step on the RTX 4060 that is about 20 minutes, inside the training ADR's 30-minute clock
+#   (clause 2), which still stops the run if it is slower.
+# Two follow from those: the warm-up is scaled to 5% of the steps, and the loss is kept every 50.
+#
+# Still an agent's capped local run: it can motivate a registration, never be one (clause 4).
+name: drawing-train-candidate
+max_steps: 2000
+wall_clock_minutes: 30
+batch_size: 32
+learning_rate: 1.0e-5
+weight_decay: 0.01
+warmup_steps: 100
+seed: 0
+val_size: 512
+val_seed: 0
+log_every: 50
+max_country_share: 0.25
