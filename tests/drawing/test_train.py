@@ -8,6 +8,7 @@ proven by the capped GPU run recorded in the plan, not here.
 from __future__ import annotations
 
 import ast
+import hashlib
 import inspect
 import io
 import json
@@ -22,7 +23,7 @@ import yaml
 from PIL import Image
 
 from primer.drawing import data, tracking, train
-from primer.drawing.model import flattened
+from primer.drawing.model import DrawingConfig, flattened
 from primer.drawing.preprocess import prepare_drawing
 from primer.drawing.render import render_strokes, render_strokes_png
 from primer.drawing.train import (
@@ -33,6 +34,7 @@ from primer.drawing.train import (
     learning_rate_at,
     loss_fell,
     run_loop,
+    top_k_hits,
 )
 
 SQUARE = [[[10, 200, 200, 10, 10], [10, 10, 200, 200, 10]]]
@@ -152,6 +154,23 @@ def test_a_loss_that_is_not_finite_stops_the_run():
     result = run_loop(lambda i: math.nan if i == 3 else 1.0, max_steps=100, deadline=math.inf, log_every=10)
 
     assert (result.steps, result.stopped_by) == (4, "non_finite_loss")
+
+
+def test_a_tie_at_the_fifth_place_is_broken_in_vocabulary_order_like_scoring():
+    from primer.drawing.evaluate import TOP_K, scored
+
+    ties = np.ones((2, 8))  # a saturated sigmoid: every label ties
+    assert top_k_hits(ties, [TOP_K - 1, TOP_K]) == 1, "label 4 is fifth, label 5 is sixth"
+
+    rng = np.random.default_rng(0)
+    rows = rng.integers(0, 4, size=(300, 12)) / 3  # coarse values, so ties are everywhere
+    labels = rng.integers(0, 12, size=300).tolist()
+    expected = sum(label in scored(list(row)).ranking[:TOP_K] for row, label in zip(rows, labels))
+    assert top_k_hits(rows, labels) == expected
+
+
+def test_a_row_that_is_not_finite_is_a_miss():
+    assert top_k_hits(np.array([[np.nan, 0.1, 0.2]]), [0]) == 0
 
 
 def test_loss_fell_compares_the_first_and_last_logged_losses():
@@ -284,7 +303,7 @@ def test_a_training_run_logs_its_settings_its_curve_and_the_shared_tags(monkeypa
     assert ("artifact", "train.json", "eval") in calls
 
 
-def test_the_other_kinds_log_no_series(monkeypatch, tmp_path):
+def test_only_the_train_kind_has_a_series():
     assert tracking.SERIES.keys() == {"train"}
 
 
@@ -347,6 +366,19 @@ def test_a_config_without_a_cap_is_refused_before_the_bucket(no_bucket, tmp_path
     assert "clause 2" in capsys.readouterr().err
 
 
+def test_a_config_with_other_labels_is_refused_before_the_bucket(no_bucket, tmp_path, capsys):
+    raw = yaml.safe_load(train.CONFIG_PATH.read_text(encoding="utf-8"))
+    labels_file = tmp_path / "labels.txt"
+    labels_file.write_text("cat\ndog\n", encoding="utf-8")
+    raw["labels_file"] = str(labels_file)
+    other = tmp_path / "other.yaml"
+    other.write_text(yaml.safe_dump(raw), encoding="utf-8")
+
+    with pytest.raises(SystemExit):
+        train.main(["--data-version", "v1.1", "--out", str(tmp_path / "o"), "--config", str(other)])
+    assert "labels differ" in capsys.readouterr().err
+
+
 def test_an_out_in_the_repository_is_refused_before_the_bucket(no_bucket, capsys):
     with pytest.raises(SystemExit):
         train.main(["--data-version", "v1.1", "--out", str(train.ROOT / "runs")])
@@ -374,7 +406,6 @@ class FakeTrainer:
 
 
 def test_main_trains_to_the_cap_writes_its_record_and_logs_it(monkeypatch, tmp_path, capsys):
-    split = SimpleNamespace(__len__=None)
     items = [(np.zeros((224, 224, 3), np.uint8), i % 3) for i in range(20)]
 
     class Split:
@@ -407,7 +438,7 @@ def test_main_trains_to_the_cap_writes_its_record_and_logs_it(monkeypatch, tmp_p
         ]
     )
 
-    assert code == 0 and split is not None
+    assert code == 0
     result = json.loads((out / train.RECORD).read_text(encoding="utf-8"))
     manifest = json.loads((out / train.MANIFEST).read_text(encoding="utf-8"))
     assert (result["steps"], result["stopped_by"]) == (12, "max_steps")
@@ -415,6 +446,52 @@ def test_main_trains_to_the_cap_writes_its_record_and_logs_it(monkeypatch, tmp_p
     assert result["loss_fell"] is None and result["checkpoint_roundtrip"] is True
     assert (result["val_top5_start"], result["val_top5_end"]) == (0.5, pytest.approx(0.62))
     assert manifest["weights"] == train.WEIGHTS and manifest["data_version"] == "v1.1"
+    prompts = DrawingConfig.from_yaml().prompts()
+    assert manifest["prompt_template"] == DrawingConfig.from_yaml().prompt_template
+    assert manifest["prompts_sha256"] == hashlib.sha256("\n".join(prompts).encode("utf-8")).hexdigest()
     ((kind, logged_record, path, owner, run_name),) = logged
     assert (kind, owner, run_name, path) == ("train", "m1", "s6d1-train", out / train.RECORD)
     assert logged_record["dtype"] == "bfloat16"
+
+
+def test_a_run_that_goes_non_finite_writes_nothing_and_logs_nothing(monkeypatch, tmp_path, capsys):
+    items = [(np.zeros((224, 224, 3), np.uint8), i % 3) for i in range(20)]
+
+    class Split:
+        def __len__(self):
+            return len(items)
+
+        def __getitem__(self, i):
+            return items[i]
+
+    class DivergingTrainer(FakeTrainer):
+        def step(self, images, labels, learning_rate):
+            self.steps += 1
+            return math.nan if self.steps == 3 else 1.0
+
+    monkeypatch.setattr(data, "read_dataset", lambda version, split, seed=0: Split())
+    monkeypatch.setattr(train, "SiglipTrainer", DivergingTrainer)
+    monkeypatch.setattr(train, "git_state", lambda package: ("abc1234", False))
+    logged = []
+    monkeypatch.setattr(train, "log_to_mlflow", lambda *args: logged.append(args) or "run-1")
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
+    config = write_settings(tmp_path, max_steps=12, warmup_steps=2, batch_size=4, val_size=6, log_every=5)
+    out = tmp_path / "run"
+
+    code = train.main(
+        [
+            "--data-version",
+            "v1.1",
+            "--out",
+            str(out),
+            "--train-config",
+            str(config),
+            "--mlflow",
+            "--owner",
+            "m1",
+        ]
+    )
+
+    assert code == 1 and logged == []
+    assert not out.exists() or not any(out.iterdir()), "no weights, manifest or record for a diverged run"
+    assert "non_finite_loss" in capsys.readouterr().err

@@ -14,8 +14,15 @@ candidate is scored by swapping in its vision weights and nothing else.
 **Two caps, both required** (`docs/adrs/bounded-local-training-for-agents.md`, clause 2):
 ``max_steps`` from ``--train-config`` and a wall clock of at most 30 minutes counted from process
 start, so the bucket read counts against it. A config missing either is refused before the bucket
-is read. When either fires, or on Ctrl-C, the run stops, saves what it has and says which stopped
-it (``stopped_by``). A capped run proves the wiring, never the model.
+is read. The wall clock gates the start of each step: the closing ``val`` check and the save run
+after it, so a run can overrun it by their length. When either cap fires, or on Ctrl-C, the run
+stops, saves what it has and says which stopped it (``stopped_by``). A capped run proves the wiring,
+never the model.
+
+**What is saved.** ``max_steps`` and ``wall_clock`` exit 0; ``interrupt`` saves and logs the last
+completed step's weights and exits 1. A ``non_finite_loss`` run writes and logs nothing and exits 1:
+`SiglipTrainer.step` takes no optimiser step on such a loss, but a loss that went non-finite is a
+bug or a divergence, and weights from a run that did so are not a candidate.
 
 **Outputs**, all in ``--out``, which may not be inside the repository except under the gitignored
 ``.local-data/``: the vision weights (``vision.safetensors``), ``manifest.json`` (what S6d-2 needs
@@ -30,6 +37,7 @@ tested without torch. ``torch`` and ``transformers`` are imported only inside `S
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import sys
@@ -43,7 +51,12 @@ import numpy as np
 import yaml
 
 from primer._git import git_state
-from primer.drawing.evaluate import add_mlflow_arguments, check_mlflow_arguments, log_to_mlflow
+from primer.drawing.evaluate import (
+    TOP_K,
+    add_mlflow_arguments,
+    check_mlflow_arguments,
+    log_to_mlflow,
+)
 from primer.drawing.model import CONFIG_PATH, DrawingConfig, l2_normalised, pooled
 
 PACKAGE = Path(__file__).resolve().parent
@@ -56,6 +69,10 @@ LOCAL_OUT = ROOT / ".local-data"
 WEIGHTS = "vision.safetensors"
 MANIFEST = "manifest.json"
 RECORD = "train.json"
+#: The ways a run can stop that still leave weights worth saving. A non-finite loss is not one.
+SAVED_STOPS = ("max_steps", "wall_clock", "interrupt")
+#: The ways a run can stop that are the run doing what it was asked: exit 0.
+CLEAN_STOPS = ("max_steps", "wall_clock")
 
 
 @dataclass(frozen=True)
@@ -141,8 +158,9 @@ def run_loop(
 
     ``step`` returns the batch's loss. The deadline is checked before each step, so a step is never
     started after it; a step already running finishes (one step is seconds, not minutes). A loss
-    that is not finite stops the run rather than being trained on: it is a bug or a divergence, and
-    the steps after it would be noise.
+    that is not finite stops the run: it is a bug or a divergence, and the steps after it would be
+    noise. The loop only records it: keeping it out of the weights is ``step``'s job
+    (`SiglipTrainer.step` takes no optimiser step on it), and `main` writes nothing for such a run.
     """
     started = clock() if started is None else started
     history: list[tuple[int, float]] = []
@@ -176,6 +194,22 @@ def loss_fell(history: Sequence[tuple[int, float]], k: int = 3) -> bool | None:
     first = sum(loss for _, loss in history[:k]) / k
     last = sum(loss for _, loss in history[-k:]) / k
     return last < first
+
+
+def top_k_hits(confidences: np.ndarray, labels: Sequence[int], k: int = TOP_K) -> int:
+    """How many rows rank their label within the top ``k``, by `evaluate.scored`'s rule.
+
+    Higher confidence first, ties in vocabulary order: the label's rank is the number of labels above
+    it plus the number tied with it at a lower index. A row that is not finite is a miss.
+    """
+    hits = 0
+    for row, label in zip(confidences, labels, strict=True):
+        if not np.isfinite(row).all():
+            continue
+        own = row[label]
+        rank = int((row > own).sum()) + int((row[:label] == own).sum())
+        hits += rank < k
+    return hits
 
 
 # ---------------------------------------------------------------------------------------- trainer
@@ -259,10 +293,14 @@ class SiglipTrainer:
         loss = torch.nn.functional.binary_cross_entropy_with_logits(logits, targets, reduction="sum") / len(
             labels
         )
+        value = float(loss.detach())
+        if not math.isfinite(value):
+            # Backward on a NaN loss writes NaN into every gradient, and AdamW writes it into the tower.
+            return value
         self.optimizer.zero_grad(set_to_none=True)
         loss.backward()
         self.optimizer.step()
-        return float(loss.detach())
+        return value
 
     def top5(self, images: Sequence[Any], labels: Sequence[int], batch: int = 64) -> float:
         import torch
@@ -272,9 +310,9 @@ class SiglipTrainer:
         with torch.no_grad():
             for start in range(0, len(images), batch):
                 logits = self.logits(self.pixels(images[start : start + batch]))
-                top = logits.topk(5, dim=1).indices.cpu()
-                wanted = torch.as_tensor(list(labels[start : start + batch])).unsqueeze(1)
-                hits += int((top == wanted).any(dim=1).sum())
+                # Confidences, as `evaluate` ranks them: sigmoid saturates, so ties are real.
+                confidences = torch.sigmoid(logits).cpu().numpy()
+                hits += top_k_hits(confidences, labels[start : start + batch])
         return hits / len(images)
 
     def peak_vram_bytes(self) -> int | None:
@@ -312,6 +350,20 @@ def check_out(out: Path) -> None:
     if resolved.is_dir() and (resolved / WEIGHTS).exists():
         raise ValueError(
             f"--out {out} already holds {WEIGHTS}; use a new folder rather than overwrite a candidate"
+        )
+
+
+def check_labels(config: DrawingConfig) -> None:
+    """Refuse a ``--config`` whose labels are not the dataset's.
+
+    `data.read_dataset` indexes labels by the default config's vocabulary, while the prompts, logits
+    and targets here come from ``--config``: with different labels the targets would be wrong with
+    no error.
+    """
+    if config.labels() != DrawingConfig.from_yaml().labels():
+        raise ValueError(
+            "--config's labels differ from the default config's, which index the dataset; "
+            "train against the dataset's own vocabulary"
         )
 
 
@@ -388,6 +440,7 @@ def main(argv: list[str] | None = None) -> int:
         train = TrainConfig.from_yaml(args.train_config)
         check_out(args.out)
         config = DrawingConfig.from_yaml(args.config)
+        check_labels(config)
     except (OSError, ValueError, KeyError, TypeError) as error:
         cli.error(str(error))
     deadline = started + train.wall_clock_minutes * 60
@@ -417,6 +470,13 @@ def main(argv: list[str] | None = None) -> int:
     loop = run_loop(
         step, max_steps=train.max_steps, deadline=deadline, log_every=train.log_every, started=started
     )
+    if loop.stopped_by not in SAVED_STOPS:
+        print(
+            f"stopped by {loop.stopped_by} after {loop.steps} steps: no weights, manifest or record "
+            "written, nothing logged",
+            file=sys.stderr,
+        )
+        return 1
     val_top5_end = trainer.top5(val_images, val_labels)
     args.out.mkdir(parents=True, exist_ok=True)
     roundtrip = trainer.save(args.out)
@@ -443,6 +503,8 @@ def main(argv: list[str] | None = None) -> int:
             "module": "vision_model",
             "encoder": config.encoder,
             "encoder_revision": config.encoder_revision,
+            "prompt_template": config.prompt_template,
+            "prompts_sha256": hashlib.sha256("\n".join(config.prompts()).encode("utf-8")).hexdigest(),
             "data_version": args.data_version,
             "steps": loop.steps,
             "git_sha": git[0],
@@ -457,7 +519,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.mlflow:
         log_to_mlflow("train", record, args.out / RECORD, args.owner, "s6d1-train")
-    return 0 if loop.stopped_by in ("max_steps", "wall_clock") else 1
+    return 0 if loop.stopped_by in CLEAN_STOPS else 1
 
 
 if __name__ == "__main__":

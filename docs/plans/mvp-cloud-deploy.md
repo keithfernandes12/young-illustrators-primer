@@ -622,16 +622,23 @@ before an agent may run training at all, and no area has them yet.
   - **The two caps** (ADR clause 2).
     - **Steps:** `max_steps` comes from the training config, and a config without it is refused
       before the bucket is read.
-    - **Time:** the wall clock runs from process start, so the bucket read counts.
+    - **Time:** the wall clock runs from process start, so the bucket read counts. It gates the
+      start of each step: the closing `val` check and the save run after it, so a run can overrun
+      it by their length.
     - **When either cap fires, or on Ctrl-C,** the loop stops, saves, writes the result and
-      records `stopped_by` (`max_steps`, `wall_clock` or `interrupt`).
+      records `stopped_by` (`max_steps`, `wall_clock` or `interrupt`). `max_steps` and `wall_clock`
+      exit 0; `interrupt` exits 1.
+    - **A non-finite loss** (`stopped_by: non_finite_loss`) takes no optimiser step, writes no
+      weights, manifest or record, logs nothing and exits 1: weights from a diverged run are not a
+      candidate.
   - **Outputs in `--out`.**
     - The vision tower's weights (`vision.safetensors`).
     - `train.json`: the provenance, the settings, `stopped_by`, the steps and seconds, the loss
       history every `log_every` steps, the `val`-subset top-5 at the start and end, and the peak
       VRAM.
-    - A manifest naming the base encoder and revision, the data version and the commit, so S6d-2
-      can load the candidate without changing `train.py`.
+    - A manifest naming the base encoder and revision, the prompt template and a hash of the 345
+      prompts, the data version and the commit, so S6d-2 can load the candidate, and score it
+      under the prompts it was trained against, without changing `train.py`.
     - `--out` inside the repository is refused except under the gitignored `.local-data/`, and a
       folder that already holds weights is refused. The weights are never committed and never
       logged to MLflow.
@@ -656,7 +663,10 @@ before an agent may run training at all, and no area has them yet.
 - **Test plan.** Hermetic: the loop takes an injected step function, so CI needs neither torch nor
   weights.
   - Each cap stops the run and writes the result, with its `stopped_by`.
-  - A missing cap, owner or tracking URI is refused before the bucket is read.
+  - A run that goes non-finite writes and logs nothing and exits 1.
+  - The in-loop top-5 ranks as `evaluate.scored` does, ties in vocabulary order.
+  - A missing cap, owner or tracking URI, or a `--config` whose labels are not the dataset's, is
+    refused before the bucket is read.
   - The tags come from `run_tags`, and `train.py` imports no `mlflow`.
   - The two-path pixel test.
   - Mutation checks on the clock, the early refusal and the pixel equality.
@@ -664,17 +674,28 @@ before an agent may run training at all, and no area has them yet.
   - the loss falling (the mean of the last `k` logged steps below the first `k`);
   - the `val`-subset top-5 at the start and the end;
   - the peak VRAM, which `drawing_baseline.yaml` hands to S6d;
-  - the checkpoint reloaded and scoring a few `val` drawings exactly as the in-memory model does.
+  - the checkpoint reloaded with every tensor equal to the in-memory model's (`save` checks this;
+    scoring from the checkpoint is S6d-2's).
 
   verify passes, apart from the known Windows-only illustration tests. **This is wiring, not
   quality:** the Verified fact says so, and nobody reads a capped laptop number as the model's.
 - **Depends on** — S6b2, S6c, S6c3. **Jira** — KAN-38.
+- **Overlap with the open siblings.** `train._write_json`, `bias_report._write_text` (#45, #74)
+  and the inline write in `evaluate.py` are one idiom (write `.partial`, then `replace`). No shared
+  helper exists on `main`, so whichever of these lands last consolidates them.
 
 #### S6d-2 · Re-measure the candidate
 
 The acceptance above, from "`drawing_top5_acc` from S6c is compared…" onward, run on an S6d-1
 checkpoint. It adds a loader that scores from that checkpoint, the country-capped sampler, and the
 comparison logged through `tracking.py`. **Depends on** — S6d-1, S6g (#45) and S6g2 (#74).
+
+- **Scoring the candidate.** Score it through `SiglipEncoder` with the vision weights swapped in,
+  on both devices. S6d-1's `val` top-5 (0.555 → 0.832 in the wiring run) was measured in the
+  training loop, on fp32 weights under bf16 autocast; scoring runs pure bf16 weights, so it is the
+  same arithmetic but not the same numerics, and that figure is not a scoring result.
+- **One catalog read.** `train.main` calls `read_dataset` twice (`train`, then `val`), which reads
+  the catalog's whole frame twice inside the 30-minute clock. A shared frame would halve it.
 
 ### S6e · The rest of the character sheet
 
