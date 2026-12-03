@@ -71,6 +71,7 @@ from primer.drawing.evaluate import (
     check_mlflow_arguments,
     hits_from_ranks,
     log_to_mlflow,
+    write_atomic,
 )
 from primer.drawing.slices import SMALL_SLICE
 from primer.drawing.tracking import bias_result
@@ -80,13 +81,18 @@ Z95 = 1.959963984540054
 #: Family-wise error rate for naming a country, after Holm.
 ALPHA = 0.05
 #: Below this many outside drawings per label (the median over a country's own drawings) the
-#: expectation's estimation term, a plug-in, is too small and a country's p-value can be too small.
-#: A review's null simulation (labels equally hard in every country) rejected at the nominal 5% with
-#: about 26 outside drawings per label for the largest country and at 18% with about 11. The line is
-#: a warning, not a tested bound: no number in the report changes because of it.
-MIN_OUTSIDE_PER_LABEL = 25
+#: expectation's estimation term, a plug-in, can be too small and a country's p-value too small.
+#: `tests/drawing/null_calibration.py` simulates a world with no disparity (seed 2, 345 labels): a
+#: country with a median of 3 outside drawings per label falsely rejected at p < 0.05 in 19% of 300
+#: worlds, and countries with a median of 10 to 12 (and 26 to 108) did so in 4% to 6%, which is
+#: nominal within noise. So the miscalibration is measured at 3 and not at 10; where it starts
+#: between them is not measured. 10 is the lowest value seen to be fine. The line is a warning, not
+#: a tested bound: no number in the report changes because of it.
+MIN_OUTSIDE_PER_LABEL = 10
 #: How many of the hardest and easiest categories the report lists.
 CATEGORY_LIST = 10
+#: What `slices.slice_values` calls a drawing with no country code.
+UNKNOWN_COUNTRY = "unknown"
 ROW_COLUMNS = ("record_id", "label_index", "label", "country_code", "rank", "hit")
 #: The scoring run's settings the report copies from the metrics file.
 PROVENANCE = (
@@ -313,6 +319,9 @@ def build_report(rows: pd.DataFrame, metrics: Mapping[str, Any]) -> dict[str, An
     """Everything the report says, derived from the rows after they reconcile with ``metrics``."""
     check_rows(rows, metrics)
     countries = rates_by(rows, "country_code")
+    # `unknown` is every drawing with no country code: reported, but a mix of countries is not a
+    # country, so it is neither tested nor counted among the judged.
+    countries.loc[countries.index == UNKNOWN_COUNTRY, "judged"] = False
     judged = [str(c) for c in countries.index[countries["judged"]]]
     tests = country_tests(rows, judged)
     categories = rates_by(rows, "label")
@@ -409,10 +418,12 @@ def findings(report: Mapping[str, Any]) -> list[str]:
             "small there, so their p-values can be too small; read them as indicative, and prefer the interval "
             "on the difference. Nothing in the table changes because of this."
         )
-    if "unknown" in tests.index:
+    unknown = country["by_group"]
+    if UNKNOWN_COUNTRY in unknown.index:
         out.append(
-            "**`unknown` is judged, but it is not a country**: it is every drawing with no country code, "
-            "so it mixes countries and its difference says nothing about any one of them."
+            f"**`{UNKNOWN_COUNTRY}` is reported but not judged**: its {int(unknown.loc[UNKNOWN_COUNTRY, 'drawings']):,} "
+            "drawings have no country code, so it mixes countries and a difference for it would say nothing "
+            "about any one of them. It is left out of the tests and of the Holm family."
         )
     low, high = report["category"]["spread"]
     hardest = report["category"]["hardest"]
@@ -554,13 +565,6 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
-def _write_text(path: Path, text: str) -> None:
-    """Beside and renamed into place, like `evaluate`'s outputs: no truncated file at ``path``."""
-    partial = path.with_name(path.name + ".partial")
-    partial.write_text(text, encoding="utf-8")
-    partial.replace(path)
-
-
 def main(argv: list[str] | None = None) -> int:
     cli = parser()
     args = cli.parse_args(argv)
@@ -616,10 +620,10 @@ def main(argv: list[str] | None = None) -> int:
             flat = bias_result(written)
         except ValueError as error:
             raise SystemExit(f"cannot log {args.metrics}: {error}") from error
-    _write_text(args.out, json.dumps(written, indent=2, allow_nan=False) + "\n")
+    write_atomic(args.out, json.dumps(written, indent=2, allow_nan=False) + "\n")
     text = render_markdown(report)
     if args.markdown is not None:
-        _write_text(args.markdown, text)
+        write_atomic(args.markdown, text)
     # The report holds characters (≥) that a Windows console's cp1252 cannot print; both files are
     # already written, so a console that cannot show it must not turn a good run into exit 1.
     if hasattr(sys.stdout, "reconfigure"):

@@ -80,8 +80,10 @@ the same nine countries are named, with the same signs and the Holm p-values bel
 have at least `SMALL_SLICE` (100) drawings and are judged. Each is compared with what its own label
 mix predicts, from each label's accuracy in the *other* countries, and tested with Holm's correction
 at a family-wise 5%.
-- **Below their label mix:** RO −6.9, SA −6.4, GB −3.2 and **US −2.5** (n=28,557).
-- **Above it:** RU +4.6, TH +5.0, KR +5.9, IN +7.0 and **JP +11.7**.
+- **Below their label mix** (Holm p in brackets): RO −6.9 (0.034), SA −6.4 (0.0062), GB −3.2
+  (3.8e-05) and **US −2.5** (1.3e-11, n=28,557).
+- **Above it:** RU +4.6 (0.0035), TH +5.0 (**0.0495**, the nearest the line), KR +5.9 (0.0040), IN
+  +7.0 (0.0092) and **JP +11.7** (1.2e-06). TW (+6.8, p 0.055) just misses.
 - **Controlling for label mix reveals gaps rather than explaining them away.** The raw comparison
   against the other countries' rate names only six of the nine, and misses RO, SA and RU.
 - **Why, is not measured here.** The likeliest cause is drawing style, since how people draw an
@@ -102,8 +104,10 @@ at a family-wise 5%.
   adjusted for. "Named" is statistical, not practical: at the US's size a gap of two or three
   points is named, so read the difference and its interval, not only the verdict (a minimum
   effect size is KAN-134). And the test's variance is a plug-in that is too small where few
-  drawings of a label exist outside the country: the report flags a country resting on fewer than
-  25 outside drawings per label (`thin_outside`), and a proper correction is KAN-135.
+  drawings of a label exist outside the country: the report flags a country resting on a median of
+  fewer than 10 outside drawings per label (`thin_outside`; measured as miscalibrated at 3 and not
+  at 10), and a proper correction is KAN-135. No judged country on v1.1 `test` is flagged: the
+  smallest median is 101 (the US).
 
 **Category: per-class difficulty, not a fairness gap.** All 345 categories are judged (146–227
 drawings each). Top-5 runs from 0.00 to 0.996.

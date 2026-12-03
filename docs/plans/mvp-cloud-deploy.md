@@ -2,7 +2,7 @@
 title: MVP on Google Cloud — models v0, serving, deploy, gates and monitoring
 type: plan
 created: 2026-11-07
-updated: 2026-11-24
+updated: 2026-12-02
 status: active
 author: rishiparekh
 tags: [mvp, gcp, serving, models, deploy, loops]
@@ -823,8 +823,11 @@ slice makes it the fourth `kind`, `bias`, on `tracking.py` and on `evaluate.py`'
     country: 3,771 becomes 3,825 on the v1.1 report. Each extra artifact must exist before the
     run starts.
   - **`bias_report.main`** takes `--mlflow` / `--owner` through `add_mlflow_arguments`, refuses a
-    bad request with `check_mlflow_arguments` before reading either input, writes the files, then
-    logs with `evaluate.log_to_mlflow("bias", …, run_name="s6g-bias")`. It does not import `mlflow`.
+    bad request with `check_mlflow_arguments` before reading either input, builds the report, and
+    (with `--mlflow`) refuses with `bias_result` a report that does not say what it scored, all
+    before anything is written. It then writes the files and logs with
+    `evaluate.log_to_mlflow("bias", …, run_name="s6g-bias", extra_artifacts=(rows,))`, after
+    checking the rows file is still the one it hashed. It does not import `mlflow`.
 - **Not doing** — any change to what S6g computes or how it names a disparity; logging the Markdown
   (the JSON is the record); a new slice key in `evaluate`.
 - **Test plan** — S6c3's pattern: hermetic, a fake `mlflow`, each test failing when its behaviour is
@@ -836,21 +839,31 @@ slice makes it the fourth `kind`, `bias`, on `tracking.py` and on `evaluate.py`'
   - The tags carry the scoring run's `git_sha` and `git_dirty`; the params are non-empty and carry
     `split`, `encoder_revision`, `device`, `dtype` and the report's commit.
   - `--mlflow` without `--owner`, or without `MLFLOW_TRACKING_URI`, exits before either input is read.
-  - The CLI logs the file it wrote, `kind="bias"`, through the shared helper; `bias_report` does not
-    import `mlflow`.
+  - The CLI logs the file it wrote, `kind="bias"`, through the shared helper, with the rows as an
+    extra artifact; `bias_report` does not import `mlflow` (and importing it loads neither `mlflow`
+    nor `torch`).
+  - The rows: `extra_artifacts` are logged under `eval/` and refused before the run starts if one is
+    missing; `evaluate.log_to_mlflow` forwards them; the report JSON and a param carry `rows_sha256`,
+    and rows that change between hashing and uploading are not logged.
+  - A report without `data_version` or `encoder` (or with an empty one) is refused before anything
+    is written, and a setting the report could not fill is left out, not logged as `None`;
+    `license` and `attribution` travel in the provenance.
+  - The run can be rebuilt from `eval/bias.json` through `tracking.bias_result`.
 - **Proof table**
 
   | File | Covered by |
   |---|---|
-  | `src/primer/drawing/tracking.py` | `tests/drawing/test_bias_report.py` (bias builder over a built report, params, names, `kind`; it needs the report's fixtures) and `tests/drawing/test_tracking.py` (unchanged kinds) |
-  | `src/primer/drawing/bias_report.py` | `tests/drawing/test_bias_report.py` (provenance, CLI refusals, routing to `log_to_mlflow`, no `mlflow` import) |
+  | `src/primer/drawing/tracking.py` | `tests/drawing/test_bias_report.py` (bias builder over a built report, params, names, `kind`, `bias_result`; it needs the report's fixtures) and `tests/drawing/test_tracking.py` (the extra artifacts, on the shared fake in `drawing_fakes.py`; the other kinds unchanged kinds) |
+  | `src/primer/drawing/bias_report.py` | `tests/drawing/test_bias_report.py` (provenance, CLI refusals, routing to `log_to_mlflow`, the rows hash and artifact, no `mlflow` import) |
+  | `src/primer/drawing/evaluate.py` (`log_to_mlflow`'s `extra_artifacts`) | `tests/drawing/test_tracking.py` (the forwarding to `log_run`, and its default) |
   | `docs/plans/mvp-cloud-deploy.md` | `scripts/check_docs.py` |
 
 - **Acceptance** — `python -m primer.drawing.bias_report … --mlflow --owner <name>` on a real S6c
   scoring run's metrics and rows logs to a scratch experiment (`MLFLOW_EXPERIMENT_NAME`) with the
-  pinned metric count, the shared tags and params, and the JSON as `eval/`. That needs a GPU
-  `evaluate --per-drawing` run and the IAP tunnel, because S6g's own inputs were not kept. verify
-  passes, apart from the known Windows-only illustration tests.
+  pinned metric count, the shared tags and params, and the JSON and the rows file as `eval/`.
+  That needs a GPU `evaluate --per-drawing` run and the IAP tunnel. Done twice (the Verified facts):
+  the first run was the report alone, the second added the rows. verify passes, apart from the
+  known Windows-only illustration tests.
 - **Depends on** — S6g (#45, unmerged: this branch is stacked on it) and S6f2 (#46, merged).
   **Jira** — KAN-38.
 
@@ -2012,8 +2025,10 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   - **Review round, 2026-11-23:** an independent review of #45 added a 95% interval on each
     difference, a variance floor, and stricter reconciliation. The floor applies only when every
     outside rate is exactly 0 or 1, which the real run is not, so the numbers above do not move by
-    construction. They were **not** re-derived: that needs the 16-minute GPU run, and the rows,
-    metrics and report files from the real run are in no durable store (scratchpad only).
+    construction. They were reproduced later by S6g2's real run on #74 (MLflow run `f4dd9b8c` in
+    `yip-drawing-scratch`, scored again from clean `9f04d06`): the same nine countries, signs and
+    Holm p-values. That run also found that the report's JSON had rounded floats to 10 decimals
+    (the US's p written as 0), fixed here with a test.
 
 - **2026-11-23 — S6f2: the move to `tracking.py` leaves every sensitivity metric as it was.**
   S6f re-run on 2,000 `val` drawings (seed 20261115, RTX 4060 bf16) from commit `2c7a3fc`, without
@@ -2084,13 +2099,28 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     Holm p of RO 0.0335, SA 0.00622, GB 3.78e-05, US 1.3e-11, RU 0.00351, TH 0.0495, KR 0.00398,
     IN 0.00915 and JP 1.17e-06; TW misses at 0.0552. Category top-5 runs 0.00 to 0.996 over all 345.
     No country is `thin_outside`: the smallest median is 101 outside drawings per label (the US).
-  - **Not covered:** the `rows.csv.gz` hash of an earlier run, since none was kept, so "the same
-    rows by hash" is shown here for one run only.
+  - **Two real scorings, one hash.** A second `evaluate --per-drawing` run on the whole `test`
+    split, from clean `e491914` and about 33 minutes later (1,109 s, the GPU shared with
+    reviewers), wrote a rows file **byte-identical** to the first run's (`cmp`): sha256
+    `efc932092395fad03ada0f227130bcba3eafeedab9a1d2ce6c764c0254394337`, 878,824 bytes, the same
+    `overall` (0.5435950086874112 over 63,310) and the same per-slice metrics. `evaluate.py` is
+    unchanged between the two commits. This is one machine and one zlib build: the gzip body can
+    differ on another build, which a hash of the decompressed text would not.
+  - **Not covered:** a rows hash from another machine or zlib build.
 
 ## Open questions
 
+- **S6g and S6d-1 (#75) both change `evaluate.py`'s write block and spell the hit rule.** S6g adds
+  `write_atomic` (used for `--out`, the rows file and the bias report's outputs) and
+  `hits_from_ranks` (the one definition of a top-five hit, now shared by `sensitivity.hit`). #75
+  adds `write_json_atomic` over the same `--out` block and `train.top_k_hits`, which computes
+  `label in ranking[:k]` itself. They conflict textually in `evaluate.py` and the plan.
+  *Recommended:* whichever lands second adopts the first's helpers (`write_json_atomic` calls
+  `write_atomic`; `top_k_hits` calls `hits_from_ranks`), and takes both sides of the plan hunks.
+  *Decides:* the KAN-38 owner, with S6d-1.
 - **~~Run the rows artifact through the real server once.~~** **Answered 2026-12-02:** run
-  `f4dd9b8c`, above. The rows are now durable in MLflow, and `CARD.md` can cite that run.
+  `f4dd9b8c`, above. The rows are now off this machine, in MLflow's scratch experiment `yip-drawing-scratch`
+  (not the real `yip-drawing`), and `CARD.md` cites that run.
 - **Two branches will both edit `tracking.py`.** S6d-1 (#75, `feat/KAN-38-recogniser-finetune`)
   adds a fifth kind, `train`, with a `SERIES` hook in `log_run`; S6g2 adds `bias`. Both change
   the module docstring, `log_run`'s kind list and the end of `BUILDERS`, and the plan's rows. No
@@ -2105,14 +2135,23 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   interval on the difference (now reported), and decide an effect-size floor with S6d's
   acceptance. *Decides:* the KAN-38 owner. *Tracked:* KAN-134.
 - **Is the label-mix test's variance too small when few outside drawings back each label?** Its
-  estimation term is a plug-in, biased low by (m-1)/m and zero for a label at 0 or 1 outside. A
-  reviewer's null simulation (no true gap) rejected at the nominal 5% with about 26 outside
-  drawings per label for the largest country, and at 18% with about 11. On v1.1 `test` the US has
-  roughly 80-125 per label, so the shipped verdicts are probably near nominal, and TH (Holm
-  p=0.0495) is the most exposed. S6g now reports `outside_per_label_median` and `thin_outside`
-  per country and warns below 25; no number changes. *Recommended:* apply the correction to every
-  label, re-run the null simulation and the real scoring, and re-derive the nine named countries
-  with S6d. *Decides:* the KAN-38 owner. *Tracked:* KAN-135.
+  estimation term is a plug-in, biased low by (m-1)/m and zero for a label at 0 or 1 outside.
+  `tests/drawing/null_calibration.py` (seeded, kept in the repo) simulates a world with no
+  disparity: a country with a median of 3 outside drawings per label falsely rejected at p < 0.05
+  in 19% of 300 worlds, while countries at a median of 10 to 12 (small world, 300 worlds) and 26
+  to 108 (large world, 100 worlds) did so in 2% to 6%, nominal within noise. An earlier note said
+  "18% at about 11"; that was wrong, the 19% country was the one at a median of 3. Where the
+  miscalibration starts between 3 and 10 is not measured. On v1.1 `test` the smallest median is
+  101 (the US), so the shipped verdicts are on the calibrated side, and TH (Holm p=0.0495) is
+  still a knife edge for other reasons (KAN-134). S6g reports `outside_per_label_median` and
+  `thin_outside` per country and warns below 10; no number changes. The `unknown` country is
+  reported but no longer tested or counted among the judged. A second reviewer's
+  simulation (one outside group, uniform label difficulty) found 3.5% to 8.5% for 5 to 100 outside
+  drawings per label and did not probe 3. A median is blind to a country whose few heavy labels
+  are the thin ones (the variance weights labels by their count squared); a weighted figure is
+  part of the proper fix. *Recommended:* apply the correction to every label, re-run the null
+  simulation and the real scoring, and re-derive the nine named countries with S6d. *Decides:* the
+  KAN-38 owner. *Tracked:* KAN-135.
 
 - **What S6c hands to S6d, found in review of #37.** None is a defect in S6c as shipped. S6d is
   KAN-38's, so these are hand-offs to its owner, not a claim that all four are done under that

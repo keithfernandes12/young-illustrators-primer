@@ -156,6 +156,13 @@ def test_a_country_of_the_wrong_size_is_refused_even_when_every_rate_agrees(worl
         check_rows(rows, metrics)
 
 
+def test_a_hit_at_rank_five_is_refused_because_the_top_five_ends_at_rank_four(world):
+    rows, metrics = world
+    rows.loc[0, "rank"] = 5  # position six: not in the top five, but the row still says hit
+    with pytest.raises(ValueError, match="disagrees"):
+        check_rows(rows, metrics)
+
+
 def test_a_drawing_listed_twice_is_refused(world):
     rows, metrics = world
     rows.loc[1, "record_id"] = rows.loc[0, "record_id"]
@@ -255,22 +262,52 @@ def test_the_raw_test_is_hand_checkable_and_holm_adjusted():
     assert tests.loc["X", "raw_difference"] == pytest.approx(0.1)
 
 
-def test_a_country_that_dominates_its_labels_is_flagged_as_resting_on_few_outside_drawings():
-    # X draws each of 8 labels 625 times and Y only 13, so X's expectation for every label is
-    # estimated from 13 outside drawings, where the plug-in variance is too small. Y's is from 625.
+def _dominated(x_counts, y_counts):
+    """X draws label i ``x_counts[i]`` times and Y ``y_counts[i]`` times, half of each hitting."""
     groups = []
-    for i in range(8):
-        groups += [("X", i, f"L{i}", 625, 300), ("Y", i, f"L{i}", 13, 6)]
+    for i, (kx, ky) in enumerate(zip(x_counts, y_counts, strict=True)):
+        groups += [("X", i, f"L{i}", kx, kx // 2), ("Y", i, f"L{i}", ky, ky // 2)]
     rows = make_rows(groups)
-    report = build_report(rows, metrics_for(rows))
+    return build_report(rows, metrics_for(rows))
+
+
+def test_a_country_that_dominates_its_labels_is_flagged_as_resting_on_few_outside_drawings():
+    # Y draws each label one fewer time than the line, so X's expectation for every label rests on
+    # that many outside drawings; Y's rests on X's 100 per label.
+    m = bias_report.MIN_OUTSIDE_PER_LABEL
+    labels = 12  # Y needs 100 drawings to be judged: 12 labels of m-1
+    report = _dominated([100] * labels, [m - 1] * labels)
     tests = report["country"]["tests"]
 
-    assert tests.loc["X", "outside_per_label_median"] == 13
-    assert tests.loc["Y", "outside_per_label_median"] == 625
+    assert tests.loc["X", "outside_per_label_median"] == m - 1
+    assert tests.loc["Y", "outside_per_label_median"] == 100
     assert bool(tests.loc["X", "thin_outside"]) and not bool(tests.loc["Y", "thin_outside"])
     warning = [line for line in bias_report.findings(report) if "outside drawings per label" in line]
     assert len(warning) == 1 and "1 judged countries" in warning[0] and "X" in warning[0]
     assert "thin_outside" in bias_report.report_to_json(report)["country"]["tests"][0]
+
+
+def test_exactly_the_line_is_not_thin():
+    m = bias_report.MIN_OUTSIDE_PER_LABEL
+    report = _dominated([100] * 10, [m] * 10)  # Y: 10 labels of m is 100 drawings
+
+    tests = report["country"]["tests"]
+    assert tests.loc["X", "outside_per_label_median"] == m and not bool(tests.loc["X", "thin_outside"])
+
+
+def test_thin_is_the_median_over_the_countrys_drawings_not_the_mean_or_the_minimum():
+    # Label 0 has 3 outside drawings and label 1 has 300. When most of X's drawings are on label 0
+    # the median is 3 (thin) though the mean is far above the line; when most are on label 1 the
+    # median is 300 (not thin) though the minimum is 3.
+    mostly_thin = _dominated([600, 400], [3, 300])["country"]["tests"]
+    mostly_fine = _dominated([300, 700], [3, 300])["country"]["tests"]
+
+    assert mostly_thin.loc["X", "outside_per_label_median"] == 3 and bool(
+        mostly_thin.loc["X", "thin_outside"]
+    )
+    assert mostly_fine.loc["X", "outside_per_label_median"] == 300 and not bool(
+        mostly_fine.loc["X", "thin_outside"]
+    )
 
 
 def test_well_supported_countries_raise_no_outside_count_warning(world):
@@ -374,12 +411,17 @@ def test_the_markdown_table_is_sorted_and_its_columns_are_the_right_ones(world):
     assert b[4].startswith(f"{tests.loc['B', 'difference']:+.3f}")
 
 
-def test_an_unknown_country_bucket_is_flagged_not_read_as_a_country():
+def test_the_unknown_country_bucket_is_reported_but_not_judged_or_tested():
     rows = make_rows([("X", 0, "easy", 120, 60), ("unknown", 0, "easy", 150, 75), ("Y", 0, "easy", 150, 75)])
     report = build_report(rows, metrics_for(rows))
-    assert any(
-        "`unknown` is judged, but it is not a country" in line for line in bias_report.findings(report)
-    )
+    country = report["country"]
+
+    assert "unknown" in country["by_group"].index and not bool(country["by_group"].loc["unknown", "judged"])
+    assert "unknown" not in country["tests"].index and "unknown" not in country["named"]
+    assert country["judged"] == 2, "X and Y; unknown is not a country"
+    assert any("reported but not judged" in line and "150" in line for line in bias_report.findings(report))
+    # Holm runs over two countries, not three.
+    assert len(country["tests"]) == 2
 
 
 @pytest.mark.parametrize(
