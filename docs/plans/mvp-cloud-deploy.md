@@ -2235,10 +2235,11 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     - **At `42ca87c`** (clean tree, **logged**, run below): 300 steps, `max_steps`, **331 s**, loss
       7.72 at step 10 → 3.06 at step 300 (`loss_fell: true`), top-5 0.5547 → **0.8320**, peak VRAM
       **5.27 GB**, round trip true.
-    - **The 0.832 / 0.828 gap is run-to-run noise, not the tie rule.** `66f8d0e` (the old
-      `torch.topk`) and `42ca87c` (the new rule) agree on 0.832, and `87b900c` (the same new rule)
-      is two of 512 drawings lower. A GPU run with identical seeds is not bit-reproducible, so
-      read these as 0.83 ± two drawings.
+    - **The 0.832 / 0.828 gap is most likely run-to-run noise, not the tie rule.** `66f8d0e` (the
+      old `torch.topk`) and `42ca87c` (the new rule and the shared helpers) agree on 0.832, and
+      `87b900c` (the new rule) is two of 512 drawings lower. No two runs of identical code were
+      compared, so an effect of the tie rule of up to two drawings is not excluded: read these as
+      0.83 ± two drawings.
     - **The times, 241 s, 375 s and 331 s, are not explained.** The laptop GPU also held 1.4 GB
       for other work.
   - **The loss fell** (at `66f8d0e`). The first logged value was 7.72 at step 10 and the last was 3.06 at step
@@ -2271,7 +2272,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
       shared provenance (`encoder`, `encoder_revision`, `prompt_template`, `prompt_count`,
       `prompts_sha256`, `scoring.*`), `preprocessing.prepare`, `.augment` and `.render`, and
       `data_uri`.
-    - **8 metrics and a 30-point `loss` series** (steps 10 to 300). The `eval/` artifact listing
+    - **7 scalar metrics** (`steps`, `seconds`, `trained_drawings`, the two `val_top5` figures,
+      peak VRAM and `final_loss`) **and a 30-point `loss` series** (steps 10 to 300; 8 metric keys). The `eval/` artifact listing
       was not read back (the server answered the listing with a 404); the call that logs it did not
       raise.
   - **The 3-step smoke run before it** also went end to end. Its in-loop check on 32 drawings moved

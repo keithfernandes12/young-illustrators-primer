@@ -707,3 +707,11 @@ def test_the_trainer_scores_exactly_as_the_encoder_does(png):
     confidences = torch.sigmoid(trainer.logits(torch.zeros(1, 3, 8, 8)))[0].tolist()
 
     assert confidences == pytest.approx(list(expected), abs=1e-6)
+    assert not trainer.text.requires_grad, "the prompt features are computed once and frozen"
+
+    # Training needs the gradient to reach the image tower through the shared arithmetic, which
+    # `encode` runs under `no_grad`: a detached tensor here would make every step a no-op.
+    features = torch.tensor([[0.0, 2.0, 0.0, -2.0]], requires_grad=True)
+    trainer.model.get_image_features = lambda **inputs: Pooling(features)
+    trainer.logits(torch.zeros(1, 3, 8, 8)).sum().backward()
+    assert features.grad is not None and features.grad.abs().sum() > 0

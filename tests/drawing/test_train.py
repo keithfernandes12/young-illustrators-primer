@@ -490,8 +490,14 @@ def _main_with(monkeypatch, tmp_path, trainer, **overrides):
         def __getitem__(self, i):
             return items[i]
 
-    monkeypatch.setattr(data, "read_datasets", lambda version, seeds, **kwargs: {s: Split() for s in seeds})
-    monkeypatch.setattr(train, "Store", lambda: SimpleNamespace(uri="memory://test"))
+    the_store = SimpleNamespace(uri="memory://test")
+
+    def read_datasets(version, seeds, *, store=None):
+        assert store is the_store, "the data is read from the store whose uri the record names"
+        return {name: Split() for name in seeds}
+
+    monkeypatch.setattr(data, "read_datasets", read_datasets)
+    monkeypatch.setattr(train, "Store", lambda: the_store)
     monkeypatch.setattr(train, "SiglipTrainer", trainer)
     monkeypatch.setattr(train, "git_state", lambda package: ("abc1234", False))
     logged = []
