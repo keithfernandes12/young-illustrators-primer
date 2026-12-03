@@ -2720,9 +2720,11 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   it is a choice and not an oversight.* Two runs of the same weights tie and do not promote, but a
   gain of 0.0001 on 63,310 drawings (about six drawings) does. (KAN-38)
 - **Is Quick, Draw! `test` the right place to select on?** *Open.* "Beats" is decided on it alone,
-  and the 0.9249 top-5 measured 0.5679 on real children's drawings (KAN-111's evidence, above).
-  S6i's verdict file should carry a children's-drawing figure, reported only, once KAN-111's set
-  exists. Tracked on KAN-111.
+  and the #80 candidate's 0.9249 top-5 scored 0.5679 on the kiddraw children's drawings (the `test`
+  split by session, 7,100 drawings), measured 2026-12-03 in the `yip-drawing` MLflow experiment,
+  runs tagged `kind=r3-kiddraw-zeroshot`; that is not yet written up in this repo. S6i's verdict
+  file should carry a children's-drawing figure, reported only, once KAN-111's set exists. **Not yet
+  raised in Jira**: to be raised on KAN-111.
 - **~~S6g and S6d-1 (#75) both change `evaluate.py`'s write block and spell the hit rule.~~**
   **Answered 2026-12-03:** #45 and #74 merged first, so #75 merged `main` in (not a rebase, so the
   commits quoted in the Verified facts stay valid), dropped its own `write_json_atomic`, and
