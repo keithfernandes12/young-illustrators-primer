@@ -374,6 +374,12 @@ def findings(report: Mapping[str, Any]) -> list[str]:
         )
     low, high = report["category"]["spread"]
     hardest = report["category"]["hardest"]
+    if math.isnan(low):
+        out.append(
+            f"**No category is judged**: none has {SMALL_SLICE} drawings, so there is no per-class accuracy "
+            "to report on this split."
+        )
+        return out
     out.append(
         f"**Category accuracy spans {low:.2f} to {high:.2f}** across {report['category']['judged']} judged "
         f"categories. That is per-class difficulty, not a fairness gap, but it is where the model fails: the "
@@ -468,7 +474,8 @@ def report_to_json(report: Mapping[str, Any]) -> dict[str, Any]:
         "category": {
             "slices": category["slices"],
             "judged": category["judged"],
-            "spread": list(category["spread"]),
+            # null, not NaN, when no category is judged: the file is strict JSON, which has no NaN.
+            "spread": [None if math.isnan(figure) else figure for figure in category["spread"]],
             "by_group": table(category["by_group"], "label"),
         },
         "findings": findings(report),
@@ -532,7 +539,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as error:
         # What `check_rows` and the tests refuse with: rows or metrics that are not the run they claim.
         raise SystemExit(f"cannot report on {args.rows} with {args.metrics}: {error}") from error
-    _write_text(args.out, json.dumps(report_to_json(report), indent=2) + "\n")
+    _write_text(args.out, json.dumps(report_to_json(report), indent=2, allow_nan=False) + "\n")
     text = render_markdown(report)
     if args.markdown is not None:
         _write_text(args.markdown, text)

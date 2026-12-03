@@ -375,6 +375,37 @@ def test_the_cli_refuses_a_directory_or_a_shared_path_for_its_outputs(tmp_path):
         bias_report.main([*args, "--markdown", args[-1]])  # --markdown is --out
 
 
+def test_no_judged_category_is_strict_json_and_says_so(tmp_path):
+    # Two countries of 150, 150 categories of 2: the countries are judged, no category is.
+    rows = make_rows([(country, i, f"L{i}", 1, 0) for country in ("X", "Y") for i in range(150)])
+    report = build_report(rows, metrics_for(rows))
+
+    assert report["category"]["judged"] == 0
+    assert any("No category is judged" in line for line in bias_report.findings(report))
+    assert bias_report.report_to_json(report)["category"]["spread"] == [None, None]
+
+    rows_path = tmp_path / "rows.csv.gz"
+    rows.to_csv(rows_path, index=False, compression="gzip")
+    (tmp_path / "m.json").write_text(json.dumps(metrics_for(rows)), encoding="utf-8")
+    code = bias_report.main(
+        [
+            "--metrics",
+            str(tmp_path / "m.json"),
+            "--rows",
+            str(rows_path),
+            "--out",
+            str(tmp_path / "bias.json"),
+        ]
+    )
+
+    def refuse(constant):
+        raise AssertionError(f"{constant} is not JSON")
+
+    text = (tmp_path / "bias.json").read_text(encoding="utf-8")
+    assert code == 0 and "NaN" not in text
+    json.loads(text, parse_constant=refuse)  # strict: NaN and Infinity raise
+
+
 def test_categories_are_ranked_hardest_first(world):
     rows, metrics = world
 
