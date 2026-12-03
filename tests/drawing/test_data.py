@@ -15,7 +15,14 @@ import pytest
 
 from primer.data.storage import Store
 from primer.drawing import data, preprocess, render
-from primer.drawing.data import RenderedSplit, SplitConfig, build_splits, read_dataset, split_of
+from primer.drawing.data import (
+    RenderedSplit,
+    SplitConfig,
+    build_splits,
+    read_dataset,
+    read_datasets,
+    split_of,
+)
 from primer.drawing.preprocess import prepare_drawing
 from primer.drawing.render import render_strokes
 
@@ -415,6 +422,37 @@ def test_read_dataset_reads_one_split_of_a_frozen_version(store):
 
     assert train.augment and not test.augment
     assert len(train) + len(test) + len(read_dataset("vt", "val", store=store)) == 90
+
+
+def test_read_datasets_reads_the_catalog_once_for_all_its_splits(store, monkeypatch):
+    from primer.data import catalog
+
+    reads = []
+    real = catalog.read_dataset
+    monkeypatch.setattr(catalog, "read_dataset", lambda *a, **k: reads.append(1) or real(*a, **k))
+
+    splits = read_datasets("vt", {"train": 3, "val": 4, "test": 0}, store=store)
+
+    assert len(reads) == 1
+    assert splits["train"].augment and not splits["val"].augment and not splits["test"].augment
+    assert (splits["train"].seed, splits["val"].seed) == (3, 4)
+    assert sum(len(part) for part in splits.values()) == 90
+    assert [len(read_dataset("vt", name, store=store)) for name in splits] == [
+        len(p) for p in splits.values()
+    ]
+
+
+def test_read_datasets_refuses_before_the_read(store, monkeypatch):
+    from primer.data import catalog
+
+    monkeypatch.setattr(catalog, "read_dataset", lambda *a, **k: pytest.fail("read before refusing"))
+
+    with pytest.raises(ValueError, match="frozen data version is required"):
+        read_datasets("", {"train": 0}, store=store)
+    with pytest.raises(ValueError, match="split must be one of"):
+        read_datasets("vt", {"dev": 0}, store=store)
+    with pytest.raises(ValueError, match="seed"):
+        read_datasets("vt", {"train": -1}, store=store)
 
 
 def test_unfrozen_data_is_never_read(store):
