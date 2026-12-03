@@ -33,6 +33,7 @@ the same tail. The gated metric reads top-5 membership, so the overlap is in the
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import itertools
 import json
@@ -722,7 +723,10 @@ def _evaluate_accuracy(argv: list[str]) -> int:
         )
         # Beside and renamed into place, like --out: a crash mid-write leaves no truncated gzip.
         partial = args.per_drawing.with_name(args.per_drawing.name + ".partial")
-        rows.to_csv(partial, index=False, compression="gzip")
+        # Compressed by hand with no mtime and no file name in the header, so the same rows give the
+        # same bytes and a content hash can say whether two runs match (`to_csv(compression=...)`
+        # stamps the time and the `.partial` name into the gzip header).
+        partial.write_bytes(gzip.compress(rows.to_csv(index=False).encode("utf-8"), mtime=0))
         partial.replace(args.per_drawing)
         print(f"wrote {args.per_drawing}: {len(rows)} rows")
     judged = sum(1 for s in result["slices"] if s["judged"])

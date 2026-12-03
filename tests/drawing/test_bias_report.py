@@ -141,6 +141,17 @@ def test_a_row_whose_hit_disagrees_with_its_rank_is_refused(world):
         check_rows(rows, metrics)
 
 
+def test_a_country_of_the_wrong_size_is_refused_even_when_every_rate_agrees(world):
+    # X and Y both score 0.5, so the totals, the overall accuracy, the per-country accuracies and the
+    # country set all agree. Only each country's own drawing count says these are not the rows.
+    rows = make_rows([("X", 0, "easy", 120, 60), ("Y", 0, "easy", 80, 40)])
+    metrics = metrics_for(rows)
+    for entry in metrics["slices"]:
+        entry["n"] = 100
+    with pytest.raises(ValueError, match="does not match"):
+        check_rows(rows, metrics)
+
+
 def test_a_drawing_listed_twice_is_refused(world):
     rows, metrics = world
     rows.loc[1, "record_id"] = rows.loc[0, "record_id"]
@@ -238,6 +249,24 @@ def test_the_raw_test_is_hand_checkable_and_holm_adjusted():
     tests = build_report(rows, metrics_for(rows))["country"]["tests"]
     assert tests.loc["X", "p_raw"] == pytest.approx(0.0736, abs=5e-4)
     assert tests.loc["X", "raw_difference"] == pytest.approx(0.1)
+
+
+def test_the_json_verdict_is_the_named_list_not_the_raw_one(world):
+    # The durable, machine-readable verdict (and what S6g2 logs as `named_countries`).
+    rows, metrics = world
+    report = build_report(rows, metrics)
+
+    written = bias_report.report_to_json(report)["country"]
+
+    assert written["named"] == ["B"] and "A" in written["raw_named"]
+    assert written["named"] != written["raw_named"]
+
+
+def test_the_family_wise_line_is_five_percent(world):
+    # ALPHA is the line the reviewer is asked to judge; it must not move without a test noticing.
+    assert bias_report.ALPHA == 0.05
+    rows, metrics = world
+    assert "family-wise 5%" in bias_report.findings(build_report(rows, metrics))[0]
 
 
 def test_raw_named_follows_the_holm_adjusted_raw_p(world, monkeypatch):

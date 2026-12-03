@@ -766,11 +766,10 @@ def test_per_drawing_rows_are_written_after_out_and_a_failed_write_never_reaches
     out, rows_path = tmp_path / "m.json", tmp_path / "rows.csv.gz"
     model_yaml = ROOT / "src" / "primer" / "drawing" / "configs" / "drawing_baseline.yaml"
 
-    def broken(self, path, *args, **kwargs):
-        Path(path).write_bytes(b"trunc")  # a write that dies half way
+    def broken(data, *args, **kwargs):
         raise OSError("disk full")
 
-    monkeypatch.setattr(pd.DataFrame, "to_csv", broken)
+    monkeypatch.setattr(evaluate.gzip, "compress", broken)
 
     with pytest.raises(OSError, match="disk full"):
         evaluate.main(
@@ -806,6 +805,34 @@ def test_a_successful_per_drawing_write_leaves_only_the_file_and_names_a_missing
     rows = pd.read_csv(rows_path, dtype={"country_code": str, "record_id": str}, keep_default_na=False)
     assert "unknown" in set(rows["country_code"])
     assert not list(tmp_path.glob("*.partial"))
+
+
+def test_the_same_rows_are_the_same_bytes_whatever_the_time_and_the_path(monkeypatch, tmp_path):
+    # `to_csv(compression="gzip")` put the time and the `.partial` name in the header, so two runs of
+    # identical rows hashed differently and no content hash could say they matched.
+    import time
+
+    _stub_world(monkeypatch, _test_split_frame(6), winner="The Eiffel Tower")
+    model_yaml = ROOT / "src" / "primer" / "drawing" / "configs" / "drawing_baseline.yaml"
+    written = []
+    for name, clock in (("a", 1_000_000_000.0), ("b", 1_700_000_000.0)):
+        monkeypatch.setattr(time, "time", lambda clock=clock: clock)
+        rows_path = tmp_path / f"{name}.csv.gz"
+        evaluate.main(
+            [
+                "--model",
+                str(model_yaml),
+                "--version",
+                "v1.1",
+                "--out",
+                str(tmp_path / f"{name}.json"),
+                "--per-drawing",
+                str(rows_path),
+            ]
+        )
+        written.append(rows_path.read_bytes())
+
+    assert written[0] == written[1]
 
 
 # ------------------------------------------------------------------------------------ MLflow (S6c3)

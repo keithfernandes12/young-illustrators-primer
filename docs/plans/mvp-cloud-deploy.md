@@ -1908,7 +1908,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   clean commit `8e7bdb0`, with `--model` pointed at #39's config so that the prompt is the one
   being shipped (`a child's drawing of a {label}.`). Top-5 **0.5435950086874112**, the same float
   as MLflow `b72bc442`. `bias_report` accepted the rows only after reconciling them with the
-  metrics file.
+  metrics file. `8e7bdb0` is the *scoring* commit: `bias_report.py` did not exist there, and the
+  statistics came from a pre-review draft of it whose commit was not recorded.
   - **Named, with Holm-corrected p:**
 
     | Below their label mix | Above it |
