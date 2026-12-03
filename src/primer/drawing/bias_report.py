@@ -502,7 +502,13 @@ def report_to_json(
     """
 
     def table(frame: pd.DataFrame, index: str) -> list[dict[str, Any]]:
-        return json.loads(frame.rename_axis(index).reset_index().to_json(orient="records"))
+        # Full precision, and null for NaN. `DataFrame.to_json` rounds every float to 10 decimals,
+        # which wrote the US's Holm p of 1.3e-11 as 0 and cut every rate to 10 digits.
+        records = frame.rename_axis(index).reset_index().to_dict(orient="records")
+        return [
+            {k: None if isinstance(v, float) and math.isnan(v) else v for k, v in record.items()}
+            for record in records
+        ]
 
     country, category = report["country"], report["category"]
     return {
