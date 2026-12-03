@@ -29,8 +29,11 @@ has every finding dispositioned and CI is green; a teammate's approval is not re
 (a teammate approved), `blocked` (CI red, conflicts, or base PR not merged), `merged`, `closed`.
 
 Precedence when several apply: `blocked`, then `follow-up-needed`, then `ready-to-merge`, then
-`approved`. `ready-to-merge` needs the latest review round to cover the PR's current head, so a
-newer commit makes it `follow-up-needed` until the round is repeated.
+`approved`. `ready-to-merge` needs the latest review round to cover the PR's current head, so any
+newer commit, including a merge of `main` or of the base branch that `AGENTS.md` -> Stacks
+requires, makes it `follow-up-needed` until the round is repeated. A round for a merge-only head
+is short: `review-pr` follow-up mode reads only what the merge brought in. Merge before the first
+round where you can, so this happens rarely.
 
 Judge approval from the latest review by each reviewer, not from an empty `reviewDecision`. A check
 that could not be read is unknown, not passing.

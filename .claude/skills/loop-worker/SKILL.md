@@ -34,8 +34,9 @@ for the loop to read.
    because nobody is there to answer.
 4. **Build** the slice with `engineering-loop` steps 2 to 5, on a branch named
    `<type>/KAN-<n>-<slug>` from current `main`, or from the dependency's branch when stacking
-   (step 2). Narrowest test first, then `python .claude/skills/verify/scripts/verify.py --quick`
-   while iterating.
+   (step 2); if a local branch with that name already exists from an earlier `LOOP_WAIT` in step 5,
+   continue on it instead of creating another. Narrowest test first, then
+   `python .claude/skills/verify/scripts/verify.py --quick` while iterating.
 5. **Reconcile** with `main` and update the record (`engineering-loop` step 6, up to opening the
    PR): fetch, read what landed since the branch point (the two commands in `engineering-loop`
    step 6, not `git merge-base HEAD origin/main`, which misses everything before the last merge of
@@ -43,11 +44,15 @@ for the loop to read.
    `tests/test_conventions.py`. If a merge of `main` is needed, do it now, before the proof below,
    so the proof describes the tree you push. When stacked, merge forward as `AGENTS.md` -> Stacks
    says (`main` into the bottom branch when it requires, then each branch into the one above it),
-   never rebase. Push a merge only to the branch of an `agent-authored` PR that has no
-   `review-pr-manifest` comment for its current head (`gh pr view <n> --comments`), because a push
-   moves the head a review round is anchored to. If a branch fails that test, keep what you built
-   locally, push nothing, and print `LOOP_WAIT <slice> needs-merge-forward-on-#<pr>`. Then append
-   dated Decisions and Verified facts to the plan and fix any document the change made untrue.
+   never rebase. A push to an existing PR's branch is allowed only if that PR is `agent-authored`
+   and has no `review-pr-manifest` in its comments or reviews for its current head
+   (`gh pr view <n> --json comments,reviews`), because a push moves the head a review round is
+   anchored to. Test every branch in the chain before pushing any of them. If one fails, push
+   nothing, so no stack is left half merged: commit your work on the local slice branch, leave the
+   plan's Status row `not started`, skip steps 6 and 7, and end with
+   `LOOP_WAIT <slice> needs-merge-forward-on-#<pr>` (step 4 picks the branch up again next time).
+   Otherwise append dated Decisions and Verified facts to the plan and fix any document the change
+   made untrue.
 6. **Prove.** Full `python .claude/skills/verify/scripts/verify.py` must print `VERIFY_RESULT: PASS`.
    Model slices also need `golden-gate` for their group; slices touching child data, logs,
    prompts or storage need `privacy-guard`. At most 3 fix attempts on the same failure; then
