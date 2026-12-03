@@ -1214,7 +1214,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6c3 | merged | [#44](https://github.com/keithfernandes12/young-illustrators-primer/pull/44) | `evaluate.py --mlflow --owner` for accuracy and stability through `tracking.py`; refuses probes, owner-less runs, a missing `MLFLOW_TRACKING_URI` and colliding names. Round-tripped on the real server. KAN-38 |
 | S6g | merged | [#45](https://github.com/keithfernandes12/young-illustrators-primer/pull/45) (`a7293b1`) | bias report: 9 of 54 judged countries differ from their label mix (Holm, 5%): US −2.5, GB −3.2, JP +11.7 …; categories 0.00–0.996. Mitigation proposed for S6d. KAN-38 |
 | S6d-1 | in review | [#75](https://github.com/keithfernandes12/young-illustrators-primer/pull/75) | logged run `c4f1581b` at head `42ca87c`: 300 steps in 331 s, loss 7.72 → 3.06, val-subset top-5 0.555 → 0.832, 5.27 GB peak VRAM (wiring, not quality); the earlier logged run `57ea62b5` (at `66f8d0e`) agrees. `train.py` with config caps (`max_steps`, 30-min clock from process start), SigLIP sigmoid loss on the vision tower, scored by the arithmetic `SiglipEncoder` uses, logged as kind `train`. KAN-38 |
-| S6d-2a | in progress | branch `feat/KAN-38-candidate-loader` | `SiglipEncoder(candidate=…)` and `evaluate --candidate`, with the candidate's identity in every result; `max_country_share` in `drawing_train.yaml` (off by default) sampling through `capped_weights`. KAN-38 |
+| S6d-2a | in progress | branch `feat/KAN-38-candidate-loader` | GPU check: candidate loads exactly, top-1 = training path on 64/64, cap held the US at 0.25. `SiglipEncoder(candidate=…)` and `evaluate --candidate`, with the candidate's identity in every result; `max_country_share` in `drawing_train.yaml` (off by default) sampling through `capped_weights`. KAN-38 |
 | S6d-2b | not started | | train the capped candidate and re-measure: top-5 vs 0.5436 on `test`, stability with confidence and margin, the bias report against `CARD.md`'s bar. Cap value and `max_steps` are the KAN-38 owner's call. Stacked on S6d-2a. KAN-38 |
 | S6e | merged | [#35](https://github.com/keithfernandes12/young-illustrators-primer/pull/35) | `sheet.py`: Florence-2 + SAM 2.1 + ViTPose beside SigLIP 2; every field filled on 82/82 real sheets; two figures found as two on 12/20. Unblocks KAN-42 |
 | S6e2 | not started | | measure SAM mask share over the 82 real sheets, then add `min_mask_share` to `drawing_sheet.yaml`. Not blocking: no consumer of `mask_ref` yet; must land before the first one. KAN-38 |
@@ -2440,6 +2440,22 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
       Params: `report_git_sha=1642122` (this slice's commit, clean) and
       `named_countries=RO,SA,GB,US,RU,KR,IN,JP`. 3,879 metrics, including `countries_named` = 8
       and each judged country's `effective_outside`. `eval/` holds `bias.json` and the rows file.
+
+- **2026-12-03 — S6d-2a's GPU check (scoring a candidate; the country cap). Wiring, not quality.**
+  - **A capped candidate.** `train.py` ran 20 steps of 32 from clean `1a67a91` with
+    `max_country_share: 0.25`.
+    - **The cap held:** the US supplied 0.25 of the drawings trained on, down from about 45% of
+      `train`; then GB 0.098, CA 0.050 and DE 0.045.
+    - **The checkpoint round-tripped,** and `manifest.json` carries the prompts' hash.
+  - **Loaded through `SiglipEncoder(candidate=…)`:**
+    - **Exact:** every vision tensor equals the file's, cast to bf16.
+    - **The same model as the training path:** on 64 fixed `val` drawings, the candidate's top-1
+      matches the trainer's logits on all 64, and the top-5 sets overlap 97.5%. The difference is
+      bf16 scoring against the trainer's fp32 weights under autocast, swapping places near the
+      tail. Both give the same top-5 hit rate.
+    - **A different model from the base:** a different top-1 on 52% of the drawings.
+    - **Not a quality reading:** the hit rates (0.531 for the candidate against 0.578 for the base,
+      on 64 drawings after 20 steps) carry about ±12 points.
 
 ## Open questions
 
