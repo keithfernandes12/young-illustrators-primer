@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 
 from primer.drawing import tracking
-from primer.drawing.bias_report import candidate_bar, check_comparable
+from primer.drawing.bias_report import bar_lines, candidate_bar, check_comparable
 
 
 def row(code, difference, half=0.02, named=True):
@@ -193,3 +193,39 @@ def test_the_bar_is_logged_as_params_and_counts():
     assert (metrics["bar_rejected"], metrics["bar_checked"]) == (1.0, 2.0)
     del written["bar"]
     assert not any(key.startswith("bar") for key in tracking.bias_params(written))
+
+
+def test_the_verdict_lines_say_who_was_rejected_who_is_unmeasured_and_who_moved_above():
+    cand = report(row("US", -0.033), row("NZ", -0.05), row("JP", 0.05), candidate=CAND)
+
+    lines = bar_lines(candidate_bar(BASE, cand))
+
+    assert "fails (GB, NZ, US)" in lines[0] and "3 countries" in lines[0]
+    text = "\n".join(lines)
+    assert "**Rejected**" in text and "US (-0.025 to -0.033, below the floor of -0.032)" in text
+    assert "**Unmeasured, and failing:** GB, NZ" in text, (
+        "GB is missing from the candidate, NZ from the baseline"
+    )
+    assert "**Named above their label mix, reported and not rejected on:** JP (+0.117 to +0.050)" in text
+
+
+def test_a_passing_bar_with_nothing_above_or_unmeasured_is_one_line():
+    cand = report(row("US", -0.030), row("GB", -0.040), row("JP", 0.117), candidate=CAND)
+    bar = candidate_bar(BASE, cand)
+
+    lines = bar_lines(bar)
+
+    assert bar["passes"]
+    assert "passes" in lines[0] and "2 countries" in lines[0]
+    assert not any(word in "\n".join(lines[1:]) for word in ("Rejected", "Unmeasured"))
+    assert "JP (+0.117 to +0.117)" in lines[1]
+
+
+def test_a_baseline_that_names_no_country_below_is_not_a_vacuous_pass():
+    quiet = report(row("US", 0.0, 0.03, False), row("GB", 0.01, 0.03, False))
+    cand = report(row("US", 0.0, 0.03, False), row("GB", 0.0, 0.03, False), candidate=CAND)
+
+    lines = bar_lines(candidate_bar(quiet, cand))
+
+    assert len(lines) == 1
+    assert "with nothing to hold it to" in lines[0] and "0 countries" not in lines[0]

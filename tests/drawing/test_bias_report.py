@@ -1169,10 +1169,12 @@ def test_the_bar_is_in_the_json_the_findings_the_markdown_and_the_console(tmp_pa
     base = json.loads(baseline.read_text(encoding="utf-8"))
     assert written["bar"]["passes"] and written["bar"]["checked"]["US"]["verdict"] == "held"
     assert written["bar"]["baseline_rows_sha256"] == base["rows_sha256"] is not None
-    verdict = written["findings"][-1]
-    assert "Against the baseline, the candidate passes" in verdict
+    lines = bias_report.bar_lines(written["bar"])
+    assert written["findings"][-len(lines) :] == lines
+    assert "Against the baseline, the candidate passes" in lines[0]
     for text in ((tmp_path / "cand" / "bias.md").read_text(encoding="utf-8"), capsys.readouterr().out):
-        assert verdict in text, "the verdict the JSON carries is not left out of the Markdown or the console"
+        for line in lines:
+            assert line in text, "the verdict the JSON carries is not left out of the Markdown or the console"
 
 
 def test_a_failing_bar_is_said_everywhere_and_still_exits_zero(tmp_path):
@@ -1183,7 +1185,8 @@ def test_a_failing_bar_is_said_everywhere_and_still_exits_zero(tmp_path):
 
     written = json.loads((tmp_path / "cand" / "bias.json").read_text(encoding="utf-8"))
     assert not written["bar"]["passes"] and written["bar"]["rejected"] == ["US"]
-    assert "the candidate fails (US)" in written["findings"][-1]
+    assert any("the candidate fails (US)" in finding for finding in written["findings"])
+    assert any("**Rejected**" in finding and "US" in finding for finding in written["findings"])
     assert "the candidate fails (US)" in (tmp_path / "cand" / "bias.md").read_text(encoding="utf-8")
 
 

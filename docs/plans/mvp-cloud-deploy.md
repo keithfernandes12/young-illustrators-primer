@@ -622,9 +622,10 @@ before an agent may run training at all, and no area has them yet.
   (the bias_report docstring and its generated findings repeat it): for a country named below its
   label mix, in the baseline or the candidate, reject the candidate if its difference falls by more
   than the baseline's 95% half-width; for one above, report the move and do not reject on it. A
-  country the baseline could not judge is `unmeasured` and fails; a baseline that is a candidate's
-  or not comparable is refused. A yardstick, not a test: S6d may tighten it. Capping a country's training share is a guard; this
-  bar is the control.
+  country named below its label mix in one report and missing from the other's tests (the baseline
+  could not judge it, or the candidate has no row) is `unmeasured` and fails; a baseline that is a
+  candidate's or not comparable is refused. A yardstick, not a test: S6d may tighten it. Capping a
+  country's training share is a guard; this bar is the control.
 - **Depends on** — S6b2, S6c; S6c2 for the second half of its acceptance; S6g for the bias report
   and `--per-drawing`. **Jira** — KAN-38.
 - **Split (2026-12-02), as a stack.** Above is the whole of S6d's acceptance. It is built in two
@@ -1225,7 +1226,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6g | merged | [#45](https://github.com/keithfernandes12/young-illustrators-primer/pull/45) (`a7293b1`) | bias report: 9 of 54 judged countries differ from their label mix (Holm, 5%): US −2.5, GB −3.2, JP +11.7 …; categories 0.00–0.996. Mitigation proposed for S6d. KAN-38 |
 | S6d-1 | in review | [#75](https://github.com/keithfernandes12/young-illustrators-primer/pull/75) | logged run `c4f1581b` at head `42ca87c`: 300 steps in 331 s, loss 7.72 → 3.06, val-subset top-5 0.555 → 0.832, 5.27 GB peak VRAM (wiring, not quality); the earlier logged run `57ea62b5` (at `66f8d0e`) agrees. `train.py` with config caps (`max_steps`, 30-min clock from process start), SigLIP sigmoid loss on the vision tower, scored by the arithmetic `SiglipEncoder` uses, logged as kind `train`. KAN-38 |
 | S6d-2a | in review | [#78](https://github.com/keithfernandes12/young-illustrators-primer/pull/78) | GPU check: candidate loads exactly, top-1 = training path on 64/64, cap held the US at 0.25. `SiglipEncoder(candidate=…)` and `evaluate --candidate`, with the candidate's identity in every result; `max_country_share` in `drawing_train.yaml` (off by default) sampling through `capped_weights`. KAN-38 |
-| S6d-2b | in review | [#80](https://github.com/keithfernandes12/young-illustrators-primer/pull/80), stacked on #78 | capped candidate (0.25, 2,000 steps): **`drawing_top5_acc` 0.9249** on `test` (base 0.5436, target 0.85); bias bar passes (only SA still named); stability up, confidence down, concentration up on children's drawings (31% "yoga"). Agent run, not a registration. KAN-38 |
+| S6d-2b | in review | [#80](https://github.com/keithfernandes12/young-illustrators-primer/pull/80), stacked on #78 | capped candidate (0.25, 2,000 steps): **`drawing_top5_acc` 0.9249** on `test` (base 0.5436, target 0.85); bias bar passes (only SA still named); stability mostly up (one pair's top-5 overlap down), confidence down, concentration up on children's drawings (31% "yoga"). Agent run, not a registration. KAN-38 |
 | S6e | merged | [#35](https://github.com/keithfernandes12/young-illustrators-primer/pull/35) | `sheet.py`: Florence-2 + SAM 2.1 + ViTPose beside SigLIP 2; every field filled on 82/82 real sheets; two figures found as two on 12/20. Unblocks KAN-42 |
 | S6e2 | not started | | measure SAM mask share over the 82 real sheets, then add `min_mask_share` to `drawing_sheet.yaml`. Not blocking: no consumer of `mask_ref` yet; must land before the first one. KAN-38 |
 | S6f | merged | [#39](https://github.com/keithfernandes12/young-illustrators-primer/pull/39) | sensitivity: stroke drop, line width, erasure, prompt template, occlusion; paired bootstrap intervals; runs on `val`. Also carries the prompt switch to `a child's drawing of a {label}.` (S6c 0.5436 on `test`, S6c2 re-measured). Re-run under it: strokes -14.7 / -21.8, 7 px -2.5. KAN-38 |
@@ -2532,6 +2533,12 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
       passed; whether it is the right bar near the ceiling is a question for the owner (S6d may
       tighten it).
     - The hardest category's top-5 went from 0.00 to 0.12.
+    - **Per category, as `CARD.md` asks** (all 345 judged categories, from `baseline_bias.json`
+      and `cand_bias.json`): the gain is not only in categories already above the median. Of the
+      172 categories below the baseline median (0.545), 171 improved, by +0.59 on average, against
+      +0.18 for the 173 at or above it. **But 11 categories got worse**, the most being `squiggle`
+      (0.94 to 0.75), then `stitches` (0.96 to 0.92) and `hexagon` (0.95 to 0.92); the one
+      below-median category that did not improve is `The Great Wall of China` (0.156 to 0.123).
   - **What this does not settle.**
     - **Registration:** a person's Vertex run from the container against the frozen version
       (clause 4).

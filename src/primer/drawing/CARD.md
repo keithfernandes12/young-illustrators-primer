@@ -105,8 +105,9 @@ correction at a family-wise 5%.
     `difference_low` to `difference_high` in the report, not adjusted for the number of
     countries); for one above its label mix, report the move and do not reject on it. A
     yardstick, not a test: the candidate's and baseline's differences are two noisy estimates on
-    the same drawings, so S6d may tighten it. A country named below in the candidate that the
-    baseline could not judge has no half-width to be held to: it is `unmeasured` and fails. A
+    the same drawings, so S6d may tighten it. A country named below its label mix in one report
+    and missing from the other's tests has no half-width to be held to (the baseline could not
+    judge it, or the candidate has no row): it is `unmeasured` and fails. A
     baseline that is itself a candidate's, or was scored on other drawings or with other settings,
     is refused.
 - **Read with three limits.** Drawings are treated as independent, and Quick, Draw! rows carry no
