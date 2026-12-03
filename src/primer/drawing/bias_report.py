@@ -30,8 +30,10 @@ Reported beside the verdict, and not part of it:
   for comparing a candidate with this baseline: for a country named below its label mix (in the
   baseline or the candidate), reject a candidate whose difference falls by more than the baseline's
   half-width; for one above, report the move and do not reject on it. A yardstick, not a test (two
-  noisy estimates on the same drawings), so S6d may tighten it. `CARD.md` *Slices* is the single
-  statement of the bar; this and the generated findings repeat it.
+  noisy estimates on the same drawings), so S6d may tighten it. A country named below its label mix
+  in one report and missing from the other's tests is ``unmeasured`` and fails; a baseline that is a candidate's report, or not comparable (other
+  drawings, scoring or test settings), is refused. `CARD.md` *Slices* is the single statement of
+  the bar; this and the generated findings repeat it. A failing bar still exits 0.
 - The unadjusted test (against the other countries' overall rate), so a reader can see how much of
   a raw gap the label mix accounts for.
 
@@ -472,8 +474,12 @@ def findings(report: Mapping[str, Any]) -> list[str]:
     return out
 
 
-def render_markdown(report: Mapping[str, Any]) -> str:
-    """A readable report: provenance, findings, the country tests and the category extremes."""
+def render_markdown(report: Mapping[str, Any], extra_findings: Sequence[str] = ()) -> str:
+    """A readable report: provenance, findings, the country tests and the category extremes.
+
+    ``extra_findings`` follow the report's own: `main` passes the bar's verdict, which the JSON
+    carries, so the Markdown and the console do not omit it.
+    """
     prov = report["provenance"]
     overall = report["overall"]
     country = report["country"]
@@ -505,7 +511,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         "",
         "## Findings",
         "",
-        *[f"- {line}" for line in findings(report)],
+        *[f"- {line}" for line in (*findings(report), *extra_findings)],
         "",
         heading,
         "",
@@ -590,8 +596,142 @@ def report_to_json(
     }
 
 
+def candidate_bar(baseline: Mapping[str, Any], candidate: Mapping[str, Any]) -> dict[str, Any]:
+    """`CARD.md` *Slices*' bar for a candidate, from two reports as `report_to_json` writes them.
+
+    For a country named below its label mix in the baseline or the candidate, reject the candidate
+    if its difference falls by more than the baseline's 95% half-width. For one named above, report
+    the move and do not reject on it. A yardstick, not a test: the two differences are noisy
+    estimates on the same drawings (S6d-2b).
+
+    A country named below in the candidate but not judged in the baseline has no baseline interval
+    to hold it to: it is listed as ``unmeasured`` and fails the bar, since a candidate must not
+    pass by opening a gap where the baseline could not see one.
+    """
+
+    def tests(report: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
+        return {str(t["country_code"]): t for t in report["country"]["tests"]}
+
+    base, cand = tests(baseline), tests(candidate)
+
+    def named(table: Mapping[str, Mapping[str, Any]], below: bool) -> set[str]:
+        return {c for c, t in table.items() if t["named"] and (t["difference"] < 0) == below}
+
+    below = sorted(named(base, True) | named(cand, True))
+    above = sorted((named(base, False) | named(cand, False)) - set(below))
+    checked: dict[str, dict[str, Any]] = {}
+    for code in below:
+        if code not in base or code not in cand:
+            checked[code] = {"verdict": "unmeasured", "baseline": None, "candidate": None, "half_width": None}
+            continue
+        half = float(base[code]["difference_high"]) - float(base[code]["difference"])
+        floor = float(base[code]["difference"]) - half
+        moved = float(cand[code]["difference"])
+        checked[code] = {
+            "verdict": "rejected" if moved < floor else "held",
+            "baseline": float(base[code]["difference"]),
+            "candidate": moved,
+            "half_width": half,
+        }
+    moves = {
+        code: {
+            "baseline": base[code]["difference"] if code in base else None,
+            "candidate": cand[code]["difference"] if code in cand else None,
+        }
+        for code in above
+    }
+    rejected = [code for code, check in checked.items() if check["verdict"] != "held"]
+    return {"passes": not rejected, "rejected": rejected, "checked": checked, "above_moves": moves}
+
+
+def bar_lines(bar: Mapping[str, Any]) -> list[str]:
+    """The bar's verdict as findings a reader can act on: the verdict, who failed and how, who moved."""
+    checked, above = bar["checked"], bar["above_moves"]
+    if not checked:
+        lines = [
+            (
+                "**Against the baseline, the candidate passes `CARD.md`'s bar, with nothing to hold it to:** "
+                "no country is named below its label mix in either report."
+            )
+        ]
+    else:
+        verdict = "passes" if bar["passes"] else f"fails ({', '.join(bar['rejected'])})"
+        lines = [
+            (
+                f"**Against the baseline, the candidate {verdict} `CARD.md`'s bar** for the "
+                f"{len(checked)} countries named below their label mix in either report."
+            )
+        ]
+
+    def shown(figure: float | None) -> str:
+        return "not judged" if figure is None else f"{figure:+.3f}"
+
+    def move(before: float | None, after: float | None) -> str:
+        return f"{shown(before)} to {shown(after)}"
+
+    rejected = [
+        f"{code} ({move(c['baseline'], c['candidate'])}, below the floor of {c['baseline'] - c['half_width']:+.3f})"
+        for code, c in checked.items()
+        if c["verdict"] == "rejected"
+    ]
+    if rejected:
+        lines.append(f"**Rejected**, fell past the baseline's 95% half-width: {', '.join(rejected)}.")
+    unmeasured = [code for code, c in checked.items() if c["verdict"] == "unmeasured"]
+    if unmeasured:
+        lines.append(
+            f"**Unmeasured, and failing:** {', '.join(unmeasured)} is named below its label mix in one report "
+            "and has no test in the other, so there is no baseline interval to hold it to."
+        )
+    if above:
+        lines.append(
+            "**Named above their label mix, reported and not rejected on:** "
+            + ", ".join(f"{code} ({move(m['baseline'], m['candidate'])})" for code, m in above.items())
+            + "."
+        )
+    return lines
+
+
+def check_comparable(baseline: Mapping[str, Any], candidate: Mapping[str, Any]) -> None:
+    """Refuse a comparison that is not a candidate against the base tower on the same drawings."""
+    b, c = baseline.get("provenance") or {}, candidate.get("provenance") or {}
+    if b.get("candidate"):
+        raise ValueError("--baseline is itself a candidate's report; the bar is held against the base tower")
+    if not c.get("candidate"):
+        raise ValueError(
+            "these metrics are the base tower's, not a candidate's: there is nothing to hold to the bar"
+        )
+    # Not a bias report at all: before the keys below, which would otherwise read as "different".
+    country = baseline.get("country")
+    if not isinstance(country, Mapping) or country.get("tests") is None:
+        raise ValueError("--baseline is not a bias report: it has no country tests")
+    for key in ("data_version", "split", "encoder", "encoder_revision", "prompt_template", "dtype"):
+        if b.get(key) != c.get(key):
+            raise ValueError(
+                f"--baseline has {key} {b.get(key)!r} and the candidate {c.get(key)!r}: not the same drawings"
+                if key in ("data_version", "split")
+                else f"--baseline has {key} {b.get(key)!r} and the candidate {c.get(key)!r}: not scored the same way"
+            )
+    # The test's own settings, which decide who is named and so which countries the bar checks.
+    for key in ("alpha", "small_slice"):
+        if baseline.get(key) != candidate.get(key):
+            raise ValueError(
+                f"--baseline has {key} {baseline.get(key)!r} and the candidate {candidate.get(key)!r}: "
+                "not judged by the same rule"
+            )
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="bias_report", description="the drawing recogniser's bias report (S6g)")
+    p.add_argument(
+        "--baseline",
+        type=Path,
+        default=None,
+        help=(
+            "the base tower's bias.json: hold this candidate's report to CARD.md's bar against it "
+            "(S6d-2b). The verdict is reported (JSON `bar`, findings, Markdown) and a failing bar still "
+            "exits 0: a yardstick for a person, not a test that stops a run"
+        ),
+    )
     p.add_argument("--metrics", required=True, type=Path, help="the metrics file evaluate wrote")
     p.add_argument("--rows", required=True, type=Path, help="the rows evaluate --per-drawing wrote")
     p.add_argument("--out", required=True, type=Path, help="the report as JSON")
@@ -648,6 +788,20 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"cannot report on {args.rows} with {args.metrics}: {error}") from error
     rows_sha256 = hashlib.sha256(rows_bytes).hexdigest()
     written = report_to_json(report, git_state(PACKAGE), rows_sha256)
+    bar_findings: list[str] = []
+    if args.baseline is not None:
+        try:
+            baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
+            check_comparable(baseline, written)
+            bar = candidate_bar(baseline, written)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            # KeyError, TypeError and AttributeError: JSON that parses but is not a bias report.
+            detail = error if isinstance(error, (OSError, ValueError)) else f"{type(error).__name__}: {error}"
+            raise SystemExit(f"cannot hold this report to {args.baseline}: {detail}") from error
+        bar["baseline_rows_sha256"] = baseline.get("rows_sha256")
+        written["bar"] = bar
+        bar_findings = bar_lines(bar)
+        written["findings"].extend(bar_findings)
     flat = None
     if args.mlflow:
         # Before anything is written: a file the shared run could not be tagged from is refused
@@ -657,7 +811,7 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as error:
             raise SystemExit(f"cannot log {args.metrics}: {error}") from error
     write_atomic(args.out, json.dumps(written, indent=2, allow_nan=False) + "\n")
-    text = render_markdown(report)
+    text = render_markdown(report, bar_findings)
     if args.markdown is not None:
         write_atomic(args.markdown, text)
     # The report holds characters (≥) that a Windows console's cp1252 cannot print; both files are

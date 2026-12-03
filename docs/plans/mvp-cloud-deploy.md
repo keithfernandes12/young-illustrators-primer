@@ -622,8 +622,10 @@ before an agent may run training at all, and no area has them yet.
   (the bias_report docstring and its generated findings repeat it): for a country named below its
   label mix, in the baseline or the candidate, reject the candidate if its difference falls by more
   than the baseline's 95% half-width; for one above, report the move and do not reject on it. A
-  yardstick, not a test: S6d may tighten it. Capping a country's training share is a guard; this
-  bar is the control.
+  country named below its label mix in one report and missing from the other's tests (the baseline
+  could not judge it, or the candidate has no row) is `unmeasured` and fails; a baseline that is a
+  candidate's or not comparable is refused. A yardstick, not a test: S6d may tighten it. Capping a
+  country's training share is a guard; this bar is the control.
 - **Depends on** — S6b2, S6c; S6c2 for the second half of its acceptance; S6g for the bias report
   and `--per-drawing`. **Jira** — KAN-38.
 - **Split (2026-12-02), as a stack.** Above is the whole of S6d's acceptance. It is built in two
@@ -798,8 +800,17 @@ comparison logged through `tracking.py`. **Depends on** — S6d-1, S6g (#45), S6
 ##### S6d-2b · Train the candidate and re-measure it
 
 *Stacked on S6d-2a.* S6d-2's acceptance above, on a candidate trained with the country cap
-inside the ADR's 30-minute clock. The cap's value and `max_steps` are the KAN-38 owner's call
-before the run.
+inside the ADR's 30-minute clock. **The KAN-38 owner chose (2026-12-03):** a cap of 0.25 and
+2,000 steps, in `configs/drawing_train_candidate.yaml`, committed before the run.
+- **What it adds.** `bias_report --baseline <base bias.json>` applies `CARD.md`'s bar.
+  - **Rejected:** a country named below its label mix in either report whose difference falls
+    by more than the baseline's 95% half-width.
+  - **Reported, never rejected on:** a country named above.
+  - **Unmeasured, and fails:** a gap the baseline could not judge.
+  - **Refused:** anything but a candidate against the base tower on the same drawings.
+  - **Logged:** the verdict goes into the report and into MLflow (`bar_*`).
+- **Results:** the Verified fact of 2026-12-03 below. This is an agent's capped local run, so
+  it can motivate a registration and never be one (ADR clause 4).
 
 ### S6e · The rest of the character sheet
 
@@ -1219,7 +1230,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6g | merged | [#45](https://github.com/keithfernandes12/young-illustrators-primer/pull/45) (`a7293b1`) | bias report: 9 of 54 judged countries differ from their label mix (Holm, 5%): US −2.5, GB −3.2, JP +11.7 …; categories 0.00–0.996. Mitigation proposed for S6d. KAN-38 |
 | S6d-1 | in review | [#75](https://github.com/keithfernandes12/young-illustrators-primer/pull/75) | logged run `c4f1581b` at head `42ca87c`: 300 steps in 331 s, loss 7.72 → 3.06, val-subset top-5 0.555 → 0.832, 5.27 GB peak VRAM (wiring, not quality); the earlier logged run `57ea62b5` (at `66f8d0e`) agrees. `train.py` with config caps (`max_steps`, 30-min clock from process start), SigLIP sigmoid loss on the vision tower, scored by the arithmetic `SiglipEncoder` uses, logged as kind `train`. KAN-38 |
 | S6d-2a | in review | [#78](https://github.com/keithfernandes12/young-illustrators-primer/pull/78) | GPU check (on `1a67a91`): candidate loads exactly, top-1 = training path on 64/64, cap set the US's expected share to 0.25. `SiglipEncoder(candidate=…)` and `evaluate --candidate`, with the candidate's identity in every result; `max_country_share` in `drawing_train.yaml` (off by default) sampling through `capped_weights`. KAN-38 |
-| S6d-2b | not started | | train the capped candidate and re-measure: top-5 vs 0.5436 on `test`, stability with confidence and margin, the bias report against `CARD.md`'s bar. Cap value and `max_steps` are the KAN-38 owner's call. Stacked on S6d-2a. KAN-38 |
+| S6d-2b | in review | [#80](https://github.com/keithfernandes12/young-illustrators-primer/pull/80), stacked on #78 | capped candidate (0.25, 2,000 steps): **`drawing_top5_acc` 0.9249** on `test` (base 0.5436, target 0.85); bias bar passes (only SA still named); stability mostly up (one pair's top-5 overlap down), confidence down, concentration up on children's drawings (31% "yoga"). Agent run, not a registration. KAN-38 |
 | S6e | merged | [#35](https://github.com/keithfernandes12/young-illustrators-primer/pull/35) | `sheet.py`: Florence-2 + SAM 2.1 + ViTPose beside SigLIP 2; every field filled on 82/82 real sheets; two figures found as two on 12/20. Unblocks KAN-42 |
 | S6e2 | in review | [#79](https://github.com/keithfernandes12/young-illustrators-primer/pull/79) | `min_mask_share: 0.15` in `drawing_sheet.yaml`, from SAM mask share over the 82 real sheets (median 0.379, no natural break); all 11 below it miss the annotated figure, so 11 sheets now keep their unmasked box. Must land before the first consumer of `mask_ref`. KAN-38 |
 | S6f | merged | [#39](https://github.com/keithfernandes12/young-illustrators-primer/pull/39) | sensitivity: stroke drop, line width, erasure, prompt template, occlusion; paired bootstrap intervals; runs on `val`. Also carries the prompt switch to `a child's drawing of a {label}.` (S6c 0.5436 on `test`, S6c2 re-measured). Re-run under it: strokes -14.7 / -21.8, 7 px -2.5. KAN-38 |
@@ -2510,6 +2521,84 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     that path on the real SigLIP tower on CPU and CUDA: the fp32 and bf16 vision tensors equal the
     file's, and the whole encoder ran on CUDA. That was not a trained candidate; the trained one
     is S6d-2b's.
+
+- **2026-12-03 — S6d-2b: the first fine-tuned candidate, re-measured.** This is an agent's capped
+  local run (ADR clause 2); it can motivate a registration, never be one (clause 4).
+  - **Training: MLflow `c6e0226e035d47bebba65022c12aed2e`.**
+    - `drawing_train_candidate.yaml`: 2,000 steps of 32, with `max_country_share` 0.25.
+    - Run from clean `b96c069` in 1,249 s, inside the 30-minute clock; stopped by `max_steps`.
+    - **The cap held:** the US supplied 0.25 of the drawings trained on (about 45% of `train`), then
+      GB 0.098.
+    - The loss fell from 4.16 (step 50) to 1.30 (step 2,000). The in-loop `val` sample (512) went
+      from 0.555 to 0.926.
+    - Peak VRAM was 5.27 GB. The weights are in the main checkout's gitignored
+      `.local-data/s6d2b-candidate/`.
+  - **The gated number: `drawing_top5_acc` = 0.9249 over all 63,310 `test` drawings,** against the
+    baseline's 0.5436 and the 0.85 target. Top-1 went from 0.338 to 0.723. MLflow
+    `bfc1d76de48144a48d144e6b6accf077`, scored through `SiglipEncoder(candidate=…)` (S6d-2a); the
+    file records the candidate's weights sha256.
+    - **This is rendered Quick, Draw!,** the gate's data, not children's uploads. It is the number
+      the gate reads, not evidence the product recognises children's drawings.
+  - **The collapse check: stability on S6c2's 1,000 Amateur Drawings,** candidate (MLflow
+    `6bbe8fa3`) against the base re-run with the same code (`b215c5e0`). The figures read "as
+    published / binarised".
+
+    | | Base | Candidate |
+    |---|---|---|
+    | Top-1 confidence, median | 0.926 / 0.223 | **0.531** / 0.212 |
+    | Margin, median | 0.035 / 0.031 | **0.174** / 0.092 |
+    | Distinct top-1 labels | 159 / 139 | **100** / 118 |
+    | Most common answer's share | 0.181 (The Great Wall of China) / 0.443 | **0.311 (yoga)** / 0.244 |
+    | Top-1 change rate, as published → greyscale | 0.355 | 0.174 |
+
+    - **Stability mostly rose:** fewer top-1 flips between variants, and higher top-5 overlap on
+      two of the three pairs. The third, `binarised`→`cropped_binarised`, fell from 0.684 to 0.670.
+    - **Read with the acceptance's rule.** The collapse signature is stability rising *while
+      confidence rises and margins widen*. Here margins widened but confidence **fell** (0.926 to
+      0.531), so the pattern is not the collapse one.
+    - **But concentration rose** on the as-published variant: 31% of these drawings get one label,
+      against 18%, and 100 distinct answers against 159. The median margin is about 5 times the
+      base's. Many of these drawings are plausibly human figures, which the vocabulary cannot name
+      (no `person` class, KAN-111), so "yoga" would be the nearest label, where the base said "The
+      Great Wall of China"; that was not counted. The acceptance's rule only names a signature, so
+      its absence does not clear the candidate, and concentration is exactly what collapse would
+      look like. It is reported, and not judged here.
+    - On the binarised variant concentration **fell** (0.443 to 0.244).
+  - **The bias report and the bar: MLflow `4eb3c21c77e44413a9ab32e4f803ae79`, held against S6g3's
+    baseline (`1a83b23d`). The candidate passes.**
+    - Every country named below its label mix moved toward zero, all held:
+
+      | Country | Base | Candidate | Baseline half-width |
+      |---|---|---|---|
+      | US | −2.5 | −0.5 | 0.67 |
+      | GB | −3.2 | −0.8 | 1.29 |
+      | RO | −6.9 | −2.4 | 4.0 |
+      | SA | −6.4 | −4.0 | 3.3 |
+
+    - Only **SA** is still named (Holm p 0.0031). The baseline named eight.
+    - The above-label-mix gaps shrank too: JP from +11.7 to +1.8, IN from +7.0 to +1.0, KR from
+      +5.9 to +0.7, RU from +4.6 to +1.1.
+    - **Read the shrinking gaps with the error rate.** Top-5 went from 0.54 to 0.92, so a gap in
+      points has far less room to be large: near the ceiling the absolute gaps shrink with the miss
+      rate whether or not a country is treated any more fairly. Relative disparity, a country's
+      miss rate over the miss rate its label mix predicts (from `baseline_bias.json` and
+      `cand_bias.json`), **did not improve**, baseline to candidate: US 1.056 to 1.067, GB 1.072
+      to 1.105, RO 1.151 to 1.345, SA 1.142 to 1.544. The bar as written (absolute points) is
+      passed; whether it is the right bar near the ceiling is a question for the owner (S6d may
+      tighten it).
+    - The hardest category's top-5 went from 0.00 to 0.12.
+    - **Per category, as `CARD.md` asks** (all 345 judged categories, from `baseline_bias.json`
+      and `cand_bias.json`): the gain is not only in categories already above the median. Of the
+      172 categories below the baseline median (0.545), 171 improved, by +0.59 on average, against
+      +0.18 for the 173 at or above it. **But 11 categories got worse**, the most being `squiggle`
+      (0.94 to 0.75), then `stitches` (0.96 to 0.92) and `hexagon` (0.95 to 0.92); the one
+      below-median category that did not improve is `The Great Wall of China` (0.156 to 0.123).
+  - **What this does not settle.**
+    - **Registration:** a person's Vertex run from the container against the frozen version
+      (clause 4).
+    - **Whether 0.92 on rendered strokes transfers to children's uploads,** which have no labels
+      to measure it on.
+    - **Whether the rise in concentration is the vocabulary or the model.**
 
 ## Open questions
 
