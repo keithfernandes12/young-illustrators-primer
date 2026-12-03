@@ -1998,6 +1998,13 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     ran from clean commit `66f8d0e` on the RTX 4060 (8 GB): 300 steps of 32 augmented `train`
     drawings (9,600, under 2% of `train`) in bf16 autocast over fp32 weights. It stopped on
     `max_steps` after **241 s**, well inside the 30-minute clock.
+  - **Re-run after review, at `87b900c`** (clean tree, no `--mlflow`, so nothing new is logged and
+    the run above stays the logged one). Review changed both torch paths after `66f8d0e`: the
+    non-finite guard in `step` and the in-loop top-5, which now ranks as `evaluate.scored` does.
+    Same command, same seeds: 300 steps, `max_steps`, **375 s**, loss 7.72 at step 10 → 3.07 at
+    step 300 (`loss_fell: true`), `val`-subset top-5 **0.5547 → 0.8281**, peak VRAM **5.27 GB**,
+    checkpoint round trip true. So the headline survives the new tie rule (0.832 → 0.828, two of
+    512 drawings); quote this pair, not the older one.
   - **The loss fell.** The first logged value was 7.72 at step 10 and the last was 3.06 at step
     300; the mean of the last three logged values is below the first three. Single steps are noisy
     (2.05 at step 280, 3.06 at step 300).
