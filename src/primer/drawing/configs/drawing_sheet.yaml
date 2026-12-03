@@ -19,6 +19,13 @@ detect_task: <OD>
 sam: facebook/sam2.1-hiera-small
 sam_revision: ee5bba1d82bb8749febdf90f45e84b687142ba03
 sam_license: apache-2.0
+# A mask covering less than this share of its box is not used: the crop falls back to the
+# unmasked box, as for an empty mask, instead of whitening most of the child's lines. Chosen from
+# 82 real sheets (plan S6e2, Verified facts, 2026-12-03): shares ran 0.064-0.945, median 0.379,
+# with no natural break; all 11 masks under 0.15 missed the annotated figure (IoU < 0.5, the
+# annotation covering more of the box in each), while 4 of the 8 between 0.15 and 0.20 matched it.
+# So 0.15 drops no mask that matched; it cannot catch the 23 bad masks above it.
+min_mask_share: 0.15
 
 # ViTPose base: 17 COCO joints for humanoid characters, in `interface.KEYPOINT_NAMES` order.
 vitpose: usyd-community/vitpose-base-simple

@@ -75,6 +75,7 @@ class SheetConfig:
     vitpose_revision: str
     vitpose_license: str
     keypoint_threshold: float
+    min_mask_share: float
     containment: float
     min_area: float
     max_characters: int
@@ -84,7 +85,7 @@ class SheetConfig:
     def __post_init__(self) -> None:
         for name in ("humanoid_words", "creature_words"):
             object.__setattr__(self, name, tuple(str(word).casefold() for word in getattr(self, name)))
-        for name in ("keypoint_threshold", "containment", "min_area"):
+        for name in ("keypoint_threshold", "min_mask_share", "containment", "min_area"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
                 raise ValueError(f"{name} must be a share in 0-1, not {value!r}")
@@ -189,7 +190,9 @@ def characters_in(
     ]
     # `_area(b) > 0` as well as the share: a box wholly outside the drawing clips to a reversed
     # rectangle of zero area, which `min_area = 0` would otherwise keep and crash on later.
-    big = [(label, b) for label, b in clipped if _area(b) > 0 and _area(b) >= config.min_area * width * height]
+    big = [
+        (label, b) for label, b in clipped if _area(b) > 0 and _area(b) >= config.min_area * width * height
+    ]
     kept: list[tuple[str | None, Box]] = []
     for label, box in sorted(big, key=lambda item: _area(item[1]), reverse=True):
         if all(_inside(box, outer) < config.containment for _, outer in kept):
@@ -250,7 +253,7 @@ def keypoints_in(
     return tuple(joint(name, x, y, score) for name, (x, y, score) in zip(KEYPOINT_NAMES, points, strict=True))
 
 
-def cutouts(image: RGB, mask: Mask, box: Box) -> tuple[RGB, Mask]:
+def cutouts(image: RGB, mask: Mask, box: Box, *, min_share: float) -> tuple[RGB, Mask]:
     """The character's pixels and mask within its box: paper outside the mask, as array slices.
 
     Not a preprocessing step for the recogniser -- the recogniser scores the box through
@@ -258,9 +261,11 @@ def cutouts(image: RGB, mask: Mask, box: Box) -> tuple[RGB, Mask]:
     confirmation screen. Outside the mask is set to white paper, not transparency, so the crop
     reads the same everywhere it is shown.
 
-    A mask with no pixels in it -- SAM found nothing in the box -- is not a cut-out: whitening
-    everything outside it would erase the child's lines. The unmasked box is returned instead, with
-    a mask that covers the whole box (the honest "no cut-out was made").
+    A mask covering less than ``min_share`` of the box (``min_mask_share`` in the config), or with
+    no pixels at all, is not a cut-out: whitening everything outside a sliver would erase most of
+    the child's lines. On 82 real sheets every mask under 0.15 of its box missed the annotated
+    figure (IoU < 0.5; plan, Verified facts, 2026-12-03). The unmasked box is returned instead,
+    with a mask that covers the whole box (the honest "no cut-out was made").
     """
     if mask.shape != image.shape[:2]:
         raise ValueError(f"mask {mask.shape} does not match the drawing {image.shape[:2]}")
@@ -268,7 +273,8 @@ def cutouts(image: RGB, mask: Mask, box: Box) -> tuple[RGB, Mask]:
     region, inside = image[y0:y1, x0:x1].copy(), mask[y0:y1, x0:x1]
     if region.size == 0:
         raise ValueError(f"box {box} is outside the drawing")
-    if not inside.any():
+    # `not inside.any()` as well as the share, so an empty mask falls back even at `min_share = 0`.
+    if not inside.any() or inside.mean() < min_share:
         return region, np.ones_like(inside)
     region[~inside] = 255
     return region, inside
@@ -348,13 +354,17 @@ class CharacterSheetRecognizer:
 
     def _sheet(self, index: int, image: bytes, pixels: RGB, label: str | None, box: Box) -> Character:
         x0, y0, x1, y1 = box
-        ranked = _step("score", lambda: self.recognizer.character(image, box=(x0, y0, x1 - x0, y1 - y0)), index)
+        ranked = _step(
+            "score", lambda: self.recognizer.character(image, box=(x0, y0, x1 - x0, y1 - y0)), index
+        )
         body_type = body_type_of(label, self.config)
         mask = _step("segment", lambda: self.models.segment(pixels, box), index)
-        crop, inside = cutouts(pixels, mask, box)
+        crop, inside = cutouts(pixels, mask, box, min_share=self.config.min_mask_share)
         keypoints = (
             keypoints_in(
-                _step("pose", lambda: self.models.pose(pixels, box), index), box, self.config.keypoint_threshold
+                _step("pose", lambda: self.models.pose(pixels, box), index),
+                box,
+                self.config.keypoint_threshold,
             )
             if body_type is BodyType.HUMANOID
             else ()
