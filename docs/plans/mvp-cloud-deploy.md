@@ -2106,6 +2106,12 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     `overall` (0.5435950086874112 over 63,310) and the same per-slice metrics. `evaluate.py` is
     unchanged between the two commits. This is one machine and one zlib build: the gzip body can
     differ on another build, which a hash of the decompressed text would not.
+  - **The final head, on the second scoring's files.** Run
+    `950a05fffea947f1b8f39996159b0f96` (clean `d5cce02`, scratch experiment) logged the second
+    scoring's metrics and rows. Read back: 3,825 metrics **identical in names and values** to
+    run `f4dd9b8c`'s, which came from the first scoring; `eval/rows.csv.gz` byte-identical to the
+    file; the three hashes equal; and one new param, `license=CC-BY-4.0` (the provenance now
+    carries it). Tags and params differ from `f4dd9b8c` only in the commits.
   - **Not covered:** a rows hash from another machine or zlib build.
 
 ## Open questions
