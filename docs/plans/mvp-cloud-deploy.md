@@ -696,7 +696,8 @@ before an agent may run training at all, and no area has them yet.
 
 The acceptance above, from "`drawing_top5_acc` from S6c is compared…" onward, run on an S6d-1
 checkpoint. It adds a loader that scores from that checkpoint, the country-capped sampler, and the
-comparison logged through `tracking.py`. **Depends on** — S6d-1, S6g (#45) and S6g2 (#74).
+comparison logged through `tracking.py`. **Depends on** — S6d-1, S6g (#45), S6g2 (#74) and S6g3
+(KAN-135, which recalibrates the bias test the candidate is held to).
 
 - **Scoring the candidate.** Score it through `SiglipEncoder` with the vision weights swapped in,
   on both devices. S6d-1's `val` top-5 (0.555 → 0.832 at `66f8d0e`, 0.555 → 0.828 at `87b900c`) was measured in the
@@ -977,7 +978,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6c2 | merged | [#33](https://github.com/keithfernandes12/young-illustrators-primer/pull/33) | 1,000 frozen drawings (unstratified), four variants: under the model card's prompt, top-1 moves 25% / 50% / 41% between adjacent variants and over half the drawings come out `squiggle`; under the shipped prompt (re-measured 2026-11-16) 34% / 66% / 50% and the most common answer is `The Great Wall of China`. Reproduces exactly. KAN-109 |
 | S6c3 | merged | [#44](https://github.com/keithfernandes12/young-illustrators-primer/pull/44) | `evaluate.py --mlflow --owner` for accuracy and stability through `tracking.py`; refuses probes, owner-less runs, a missing `MLFLOW_TRACKING_URI` and colliding names. Round-tripped on the real server. KAN-38 |
 | S6d-1 | in review | [#75](https://github.com/keithfernandes12/young-illustrators-primer/pull/75) | logged run `57ea62b5` (at `66f8d0e`): 300 steps in 241 s, loss 7.72 → 3.06, val-subset top-5 0.555 → 0.832; re-run after review at `87b900c` (not logged): 375 s, 7.72 → 3.07, 0.555 → 0.828; 5.27 GB peak VRAM in both (wiring, not quality). `train.py` with config caps (`max_steps`, 30-min clock from process start), SigLIP sigmoid loss on the vision tower, logged as kind `train`; one capped GPU run proves the wiring. KAN-38 |
-| S6d-2 | not started | | re-measure the S6d-1 candidate: top-5 vs 0.5436 on `test`, stability with confidence and margin, the bias report on the candidate, country-capped sampler. Waits on S6d-1, #45 and #74. KAN-38 |
+| S6d-2 | not started | | re-measure the S6d-1 candidate: top-5 vs 0.5436 on `test`, stability with confidence and margin, the bias report on the candidate, country-capped sampler. Waits on S6d-1, #45, #74 and S6g3 (KAN-135). KAN-38 |
 | S6e | merged | [#35](https://github.com/keithfernandes12/young-illustrators-primer/pull/35) | `sheet.py`: Florence-2 + SAM 2.1 + ViTPose beside SigLIP 2; every field filled on 82/82 real sheets; two figures found as two on 12/20. Unblocks KAN-42 |
 | S6e2 | not started | | measure SAM mask share over the 82 real sheets, then add `min_mask_share` to `drawing_sheet.yaml`. Not blocking: no consumer of `mask_ref` yet; must land before the first one. KAN-38 |
 | S6f | merged | [#39](https://github.com/keithfernandes12/young-illustrators-primer/pull/39) | sensitivity: stroke drop, line width, erasure, prompt template, occlusion; paired bootstrap intervals; runs on `val`. Also carries the prompt switch to `a child's drawing of a {label}.` (S6c 0.5436 on `test`, S6c2 re-measured). Re-run under it: strokes -14.7 / -21.8, 7 px -2.5. KAN-38 |
