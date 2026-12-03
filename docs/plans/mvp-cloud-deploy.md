@@ -974,7 +974,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6e2 | not started | | measure SAM mask share over the 82 real sheets, then add `min_mask_share` to `drawing_sheet.yaml`. Not blocking: no consumer of `mask_ref` yet; must land before the first one. KAN-38 |
 | S6f | merged | [#39](https://github.com/keithfernandes12/young-illustrators-primer/pull/39) | sensitivity: stroke drop, line width, erasure, prompt template, occlusion; paired bootstrap intervals; runs on `val`. Also carries the prompt switch to `a child's drawing of a {label}.` (S6c 0.5436 on `test`, S6c2 re-measured). Re-run under it: strokes -14.7 / -21.8, 7 px -2.5. KAN-38 |
 | S6f2 | merged | [#46](https://github.com/keithfernandes12/young-illustrators-primer/pull/46) | merged 2026-11-23 as `2d3f077`. `sensitivity --mlflow` through `tracking.py` as kind `sensitivity`, with the shared `--owner` and early refusals; metric names unchanged (98 = 98 on a real run, values identical). Round-tripped on the real server (run `8abefd45`; all 96 of `dfaee7e2`'s metrics reproduced exactly). KAN-38 |
-| S6g2 | in review | [#74](https://github.com/keithfernandes12/young-illustrators-primer/pull/74), stacked on #45 | log S6g's bias report through `tracking.py` as a fourth kind (`bias`), and give `bias_report` the shared `--mlflow` / `--owner`. Waits on #45 (S6g) and S6f2. KAN-38 |
+| S6g2 | in review | [#74](https://github.com/keithfernandes12/young-illustrators-primer/pull/74), stacked on #45 | real round trip done: run `310cff6b` in `yip-drawing-scratch`, 3,771 metrics. log S6g's bias report through `tracking.py` as a fourth kind (`bias`), and give `bias_report` the shared `--mlflow` / `--owner`. Waits on #45 (S6g) and S6f2. KAN-38 |
 | S7a | in progress | branch `feat/KAN-42-controlnet-baseline` | pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b | not started | | needs S1, GPU quota in region, a working `consistency()`, and KAN-94 |
 | S8 | not started | | |
@@ -2030,6 +2030,28 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     - **Against `dfaee7e2`:** all 96 of that run's metrics are present with **identical values**,
       so the measurement reproduces exactly, a week apart. The only new names are #39's two
       occlusion figures.
+
+- **2026-12-02 — S6g2 (#74): the bias report's real-server round trip (the slice's acceptance).**
+  - **Inputs re-made**, because S6g's were not kept. `evaluate --per-drawing` scored the whole
+    `test` split of v1.1 on the GPU (bf16, 703 s) from clean commit `bb15acc`.
+    `drawing_top5_acc` came out at **0.5436 over 63,310 drawings**, S6c's figure exactly, and 63,310
+    rows were written.
+  - **The CLI logged the run.** It ran with `--mlflow --owner rishiparekh` into the scratch
+    experiment `yip-drawing-scratch`, so `yip-drawing` holds no duplicate. Run
+    `310cff6b5da845aeae15f34017c2678b` (`s6g-bias`) ended `FINISHED`.
+    - **Tags:** `kind=bias`, `git_sha=bb15acc` (the scoring run's), `git_dirty=false` and
+      `gate_eligible=false`, plus the seven shared tags.
+    - **Params (12):** `split`, `encoder_revision`, `device`, `dtype`, `alpha`, `small_slice`,
+      `named_countries=RO,SA,GB,US,RU,TH,KR,IN,JP` and `report_git_sha=bb15acc`.
+    - **Metrics: 3,771,** exactly the names and values `bias_metrics` builds from the written
+      `bias.json`. The 2.17 server took that many in one `log_metrics` call, so logging every
+      category does not need a cut.
+    - **Artifacts:** `CARD.md` and `eval/bias.json`.
+  - **The findings are S6g's.** Nine of 54 judged countries are named, the same nine with the same
+    signs, and category top-5 ranges from 0.00 to 1.00.
+  - **A note for checking runs.** The 3.x client's `list_artifacts` fails against this 2.17 server:
+    it calls `logged-models/search`, which returns 404. Read artifacts through
+    `/api/2.0/mlflow/artifacts/list` instead.
 
 ## Open questions
 
