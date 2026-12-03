@@ -77,7 +77,8 @@ nine countries were named under the uncorrected test. The run's `eval/` holds `b
 `rows.csv.gz`. **The figures below are S6g3's (KAN-135):** the same rows' statistics with each
 label's p(1−p) estimated without bias. They were re-derived from a re-score at clean `bb15acc` that
 reproduced top-5 0.5436 exactly, and on which `main`'s uncorrected code gives the nine and the
-Holm p-values recorded before; only the variance changed.
+Holm p-values recorded before; only the variance changed. Logged as MLflow run
+`1a83b23d1c2c48b78c6791496b784814` (`kind=bias`, scratch experiment, report commit `1642122`).
 
 **Country: eight disparities named, so the earlier "within noise" is withdrawn.** 54 of 165
 countries have at least `SMALL_SLICE` (100) drawings and are judged. Each is compared with what its

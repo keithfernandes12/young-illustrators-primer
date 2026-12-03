@@ -2189,7 +2189,11 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     - **No judged country is thin:** the smallest effective count is 98 (the US).
     - **TH is named *above* its label mix,** so S6d-2's rejection bar is unchanged. That bar
       covers countries below their label mix: RO, SA, GB and US, all still named.
-    - **Not yet logged to MLflow.** It needs the tunnel; the run id is added here once it is.
+    - **Logged as MLflow run `1a83b23d1c2c48b78c6791496b784814`** (`s6g-bias`,
+      `yip-drawing-scratch`, `FINISHED`). Tags: `kind=bias`, `git_sha=bb15acc` (the scoring run's).
+      Params: `report_git_sha=1642122` (this slice's commit, clean) and
+      `named_countries=RO,SA,GB,US,RU,KR,IN,JP`. 3,879 metrics, including `countries_named` = 8
+      and each judged country's `effective_outside`. `eval/` holds `bias.json` and the rows file.
 
 ## Open questions
 
