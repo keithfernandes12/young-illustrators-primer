@@ -160,7 +160,8 @@ def check_gh(args: list[str], cwd: str) -> str | None:
         return "GitHub Issues are not used here; Jira project KAN is the tracker. Ask the person before creating a Jira issue."
     if top == "pr" and sub == "merge":
         return ("Agents never merge pull requests. Leave the PR with the `needs-reviewer` label; "
-                "a teammate reviews it and merges. See " + GIT_RULES + ".")
+                "the person who owns the work merges it once an independent review round has every "
+                "finding dispositioned. See " + GIT_RULES + ".")
     if top == "pr" and sub == "create":
         return check_pr_create(args, cwd)
     return None
@@ -188,7 +189,7 @@ def check_pr_create(args: list[str], cwd: str) -> str | None:
     if "agent-authored" not in labels:
         return "PRs opened by an agent carry --label agent-authored.\n" + usage
     if "needs-reviewer" not in labels and not flag_values(args, {"--reviewer", "-r"}):
-        return "Assign a reviewer (--reviewer) or add --label needs-reviewer so a teammate can claim it.\n" + usage
+        return "Assign a reviewer (--reviewer) or add --label needs-reviewer so a review round can claim it.\n" + usage
     return None
 
 
