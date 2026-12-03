@@ -5,7 +5,6 @@ compare the value of --project rather than searching the command text. The colli
 are the reason the hook was rewritten: the earlier guard refused 6 of 6 everyday commands.
 """
 
-import importlib.util
 import json
 import subprocess
 import sys
@@ -15,10 +14,12 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HOOK = REPO_ROOT / ".claude" / "hooks" / "guard_cloud.py"
-spec = importlib.util.spec_from_file_location("guard_cloud", HOOK)
-assert spec and spec.loader
-guard_cloud = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(guard_cloud)
+
+
+@pytest.fixture(scope="session")
+def guard_cloud(load_script):
+    return load_script(HOOK.relative_to(REPO_ROOT).as_posix(), "guard_cloud")
+
 
 PROJECT = "young-illustrators-primer"
 ENV = {"YIP_PROJECT": PROJECT}
@@ -40,7 +41,7 @@ SPLIT_ENV = {"YIP_COMPUTE_PROJECT": COMPUTE, "YIP_SHARED_PROJECT": PROJECT}
         "ruff check young-illustrators-primer/src",
     ],
 )
-def test_repo_name_is_not_a_cloud_command(command):
+def test_repo_name_is_not_a_cloud_command(guard_cloud, command):
     assert guard_cloud.check(command, ENV) is None
 
 
@@ -57,7 +58,7 @@ def test_repo_name_is_not_a_cloud_command(command):
         "terraform -chdir=infra validate",
     ],
 )
-def test_allowed_on_our_project(command):
+def test_allowed_on_our_project(guard_cloud, command):
     assert guard_cloud.check(command, ENV) is None
 
 
@@ -70,7 +71,7 @@ def test_allowed_on_our_project(command):
         "CLOUDSDK_CORE_PROJECT=another-team-prod gcloud run services list",
     ],
 )
-def test_refuses_a_project_that_is_not_ours(command):
+def test_refuses_a_project_that_is_not_ours(guard_cloud, command):
     reason = guard_cloud.check(command, ENV)
     assert reason and "not one of ours" in reason
 
@@ -90,29 +91,29 @@ def test_refuses_a_project_that_is_not_ours(command):
         "terraform -chdir=infra plan -var-file=envs/prod.tfvars",
     ],
 )
-def test_refuses_risky_operations_even_on_our_project(command):
+def test_refuses_risky_operations_even_on_our_project(guard_cloud, command):
     assert guard_cloud.check(command, ENV)
 
 
-def test_deploy_env_prod_is_refused_in_both_shells():
+def test_deploy_env_prod_is_refused_in_both_shells(guard_cloud):
     """The deploy scripts read YIP_DEPLOY_ENV, and either shell can set it."""
     assert guard_cloud.check("YIP_DEPLOY_ENV=prod gcloud run deploy x --no-traffic", ENV)
     assert guard_cloud.check('$env:YIP_DEPLOY_ENV = "prod"; gcloud run services list', ENV)
     assert guard_cloud.check('$env:YIP_DEPLOY_ENV = "staging"; gcloud run services list', ENV) is None
 
 
-def test_fails_closed_when_no_project_is_configured():
+def test_fails_closed_when_no_project_is_configured(guard_cloud):
     """An unset project used to mean "allow everything"; it now means "cannot be checked"."""
     reason = guard_cloud.check("gcloud builds submit --tag img .", {})
     assert reason and "no Google Cloud project is configured" in reason
 
 
-def test_reads_are_still_allowed_without_a_project():
+def test_reads_are_still_allowed_without_a_project(guard_cloud):
     assert guard_cloud.check("gcloud run services list", {}) is None
     assert guard_cloud.check("gcloud --version", {}) is None
 
 
-def test_staging_variable_is_still_honoured():
+def test_staging_variable_is_still_honoured(guard_cloud):
     """The kit's deploy scripts set YIP_STAGING_PROJECT; it keeps working as the project id."""
     env = {"YIP_STAGING_PROJECT": PROJECT}
     assert guard_cloud.check(f"gcloud run services list --project {PROJECT}", env) is None
@@ -134,7 +135,7 @@ def test_staging_variable_is_still_honoured():
         f"gcloud ai custom-jobs stream-logs 42 --project={COMPUTE} --region us-central1",
     ],
 )
-def test_both_of_our_projects_are_allowed(command):
+def test_both_of_our_projects_are_allowed(guard_cloud, command):
     assert guard_cloud.check(command, SPLIT_ENV) is None
 
 
@@ -146,7 +147,7 @@ def test_both_of_our_projects_are_allowed(command):
         "gcloud config set project someone-elses-project",
     ],
 )
-def test_a_third_project_is_still_refused(command):
+def test_a_third_project_is_still_refused(guard_cloud, command):
     reason = guard_cloud.check(command, SPLIT_ENV)
     assert reason and "not one of ours" in reason
 
@@ -161,23 +162,23 @@ def test_a_third_project_is_still_refused(command):
         "gcloud iam service-accounts keys create k.json --project {p} --iam-account a@b",
     ],
 )
-def test_risky_verbs_are_refused_in_both_projects(template, project):
+def test_risky_verbs_are_refused_in_both_projects(guard_cloud, template, project):
     """Splitting the projects must not open a door in either of them."""
     assert guard_cloud.check(template.format(p=project), SPLIT_ENV)
 
 
-def test_repo_name_collision_does_not_return_with_two_projects():
+def test_repo_name_collision_does_not_return_with_two_projects(guard_cloud):
     """The shared project id is still the repository name; that must stay harmless."""
     assert guard_cloud.check("cd /c/dev/young-illustrators-primer && pytest -q", SPLIT_ENV) is None
     assert guard_cloud.check("cat young-illustrators-primer/AGENTS.md", SPLIT_ENV) is None
 
 
-def test_neither_configured_and_not_read_only_is_refused():
+def test_neither_configured_and_not_read_only_is_refused(guard_cloud):
     reason = guard_cloud.check("gcloud builds submit --tag img .", {})
     assert reason and "no Google Cloud project is configured" in reason
 
 
-def test_compute_project_alone_is_enough():
+def test_compute_project_alone_is_enough(guard_cloud):
     """A member who has only been given their own project is still guarded, not locked out."""
     env = {"YIP_COMPUTE_PROJECT": COMPUTE}
     assert guard_cloud.check(f"gcloud ai custom-jobs list --project {COMPUTE}", env) is None
@@ -202,11 +203,11 @@ def test_compute_project_alone_is_enough():
         'gcloud run services list --project "$env:YIP_SHARED_PROJECT"',
     ],
 )
-def test_project_written_as_a_variable_is_resolved(command):
+def test_project_written_as_a_variable_is_resolved(guard_cloud, command):
     assert guard_cloud.check(command, SPLIT_ENV) is None, command
 
 
-def test_an_unset_project_variable_fails_closed():
+def test_an_unset_project_variable_fails_closed(guard_cloud):
     """A reference we cannot resolve is not evidence that the target is ours."""
     reason = guard_cloud.check("gcloud builds submit --project $YIP_NOT_SET --tag img .", SPLIT_ENV)
     assert reason and "not set" in reason
@@ -220,12 +221,12 @@ def test_an_unset_project_variable_fails_closed():
         f"gcloud run services update-traffic yip-api --project {PROJECT} --to-latest",
     ],
 )
-def test_any_traffic_change_is_refused_not_only_full_promotion(command):
+def test_any_traffic_change_is_refused_not_only_full_promotion(guard_cloud, command):
     """10% of live requests is still live requests; the boundary is traffic, not percentage."""
     assert guard_cloud.check(command, SPLIT_ENV)
 
 
-def test_replacing_a_whole_iam_policy_is_refused():
+def test_replacing_a_whole_iam_policy_is_refused(guard_cloud):
     """set-iam-policy replaces everything, which the binding-only pattern never matched."""
     assert guard_cloud.check(f"gcloud projects set-iam-policy {PROJECT} policy.json", SPLIT_ENV)
 
@@ -238,24 +239,24 @@ def test_replacing_a_whole_iam_policy_is_refused():
         "./.claude/skills/deploy-cloud-run/scripts/promote.sh yip-api",
     ],
 )
-def test_deployment_helpers_are_refused_by_name(command):
+def test_deployment_helpers_are_refused_by_name(guard_cloud, command):
     """A hook never sees the gcloud call inside a script, so the script must be refused itself."""
     assert guard_cloud.check(command, SPLIT_ENV), command
 
 
-def test_a_nested_shell_does_not_launder_the_command():
+def test_a_nested_shell_does_not_launder_the_command(guard_cloud):
     inner = f"gcloud run services update-traffic yip-api --project {PROJECT} --to-latest"
     assert guard_cloud.check(f"bash -c '{inner}'", SPLIT_ENV)
     assert guard_cloud.check(f'sh -c "{inner}"', SPLIT_ENV)
 
 
-def test_canary_deploy_is_still_allowed():
+def test_canary_deploy_is_still_allowed(guard_cloud):
     """The fix must not take away what the loops legitimately do."""
     command = f"gcloud run deploy yip-api --project {PROJECT} --no-traffic --tag canary --image x"
     assert guard_cloud.check(command, SPLIT_ENV) is None
 
 
-def test_inherited_core_project_is_the_effective_target():
+def test_inherited_core_project_is_the_effective_target(guard_cloud):
     """Configuring an allowed YIP_* project does not configure gcloud's actual target."""
     env = {**SPLIT_ENV, "CLOUDSDK_CORE_PROJECT": "another-team-prod"}
     reason = guard_cloud.check("gcloud builds submit --tag img .", env)
@@ -265,12 +266,12 @@ def test_inherited_core_project_is_the_effective_target():
     assert guard_cloud.check("gcloud builds submit --tag img .", ours) is None
 
 
-def test_a_mutation_must_name_its_target():
+def test_a_mutation_must_name_its_target(guard_cloud):
     reason = guard_cloud.check("gcloud builds submit --tag img .", SPLIT_ENV)
     assert reason and "cannot be established" in reason
 
 
-def test_a_flag_value_cannot_disguise_a_mutation_as_a_read():
+def test_a_flag_value_cannot_disguise_a_mutation_as_a_read(guard_cloud):
     """`--display-name list` once made a job creation look read-only and skip the fail-closed check.
 
     Creating a job in our own compute project is allowed, so the bypass only mattered where
@@ -284,14 +285,14 @@ def test_a_flag_value_cannot_disguise_a_mutation_as_a_read():
     assert guard_cloud.check(f"{command} --project {PROJECT}", SPLIT_ENV) is None
 
 
-def test_every_segment_of_a_compound_command_is_checked():
+def test_every_segment_of_a_compound_command_is_checked(guard_cloud):
     safe = f"gcloud run services list --project {PROJECT}"
     risky = f"gcloud run services delete yip-api --project {PROJECT}"
     assert guard_cloud.check(f"{safe} && {risky}", SPLIT_ENV)
     assert guard_cloud.check(f"{safe} ; {safe}", SPLIT_ENV) is None
 
 
-def test_an_env_assignment_in_an_earlier_segment_still_counts():
+def test_an_env_assignment_in_an_earlier_segment_still_counts(guard_cloud):
     """`CLOUDSDK_CORE_PROJECT=x; gcloud ...` targets x, even though the segments are separate."""
     assert guard_cloud.check(
         f"CLOUDSDK_CORE_PROJECT=another-team-prod; gcloud run services list --project {PROJECT}",
@@ -311,20 +312,20 @@ def test_an_env_assignment_in_an_earlier_segment_still_counts():
         "eval '{inner}'",
     ],
 )
-def test_a_clustered_shell_flag_does_not_launder_the_command(wrapper):
+def test_a_clustered_shell_flag_does_not_launder_the_command(guard_cloud, wrapper):
     """Matching an exact `-c` missed `-lc` and `-ec`; short options cluster."""
     inner = f"gcloud run services update-traffic yip-api --to-latest --project {PROJECT}"
     assert guard_cloud.check(wrapper.format(inner=inner), SPLIT_ENV), wrapper
 
 
 @pytest.mark.parametrize("verb", ["replace", "update"])
-def test_rewriting_a_live_service_is_refused(verb):
+def test_rewriting_a_live_service_is_refused(guard_cloud, verb):
     """Neither says "traffic", but a service YAML sets spec.traffic and update revisions latest."""
     command = f"gcloud run services {verb} svc.yaml --project {PROJECT}"
     assert guard_cloud.check(command, SPLIT_ENV)
 
 
-def test_no_traffic_must_be_a_flag_not_a_substring():
+def test_no_traffic_must_be_a_flag_not_a_substring(guard_cloud):
     """`--labels=n=--no-traffic` matched the old text lookahead and passed as a canary."""
     sneaky = f"gcloud run deploy yip-api --image img --project {PROJECT} --labels=n=--no-traffic"
     assert guard_cloud.check(sneaky, SPLIT_ENV)
@@ -341,13 +342,13 @@ def test_no_traffic_must_be_a_flag_not_a_substring():
         "gcloud run jobs create yip-eval --project member-dev --region us-central1 --image x",
     ],
 )
-def test_agents_never_launch_training(command):
+def test_agents_never_launch_training(guard_cloud, command):
     """docs/adrs/where-model-training-happens.md. An ask rule is not enough in an unattended loop."""
     reason = guard_cloud.check(command, SPLIT_ENV)
     assert reason and "never train" in reason, command
 
 
-def test_reading_a_job_is_still_allowed():
+def test_reading_a_job_is_still_allowed(guard_cloud):
     """Monitoring somebody else's run is the agent's half of the handover."""
     for command in (
         f"gcloud ai custom-jobs list --project {COMPUTE} --region us-central1",
@@ -371,7 +372,7 @@ def test_reading_a_job_is_still_allowed():
         "batch jobs submit j",
     ],
 )
-def test_a_release_track_does_not_defeat_the_token_rules(track, rest):
+def test_a_release_track_does_not_defeat_the_token_rules(guard_cloud, track, rest):
     """`gcloud beta run deploy` is the same operation, but it shifted every prefix by one.
 
     The regex rules survived because they search the whole segment; all four token-prefix rules
@@ -381,7 +382,7 @@ def test_a_release_track_does_not_defeat_the_token_rules(track, rest):
     assert guard_cloud.check(command, SPLIT_ENV), command
 
 
-def test_a_boolean_flag_does_not_swallow_the_next_flag():
+def test_a_boolean_flag_does_not_swallow_the_next_flag(guard_cloud):
     """Making flag values unable to vote made every valueless flag eat the flag after it.
 
     The command below is the GPU example from deploy_canary.sh's own header, and the guard was
@@ -400,18 +401,18 @@ def test_a_boolean_flag_does_not_swallow_the_next_flag():
 
 
 @pytest.mark.parametrize("command", ["terraform -chdir=infra apply", "terraform -chdir=infra init"])
-def test_terraform_is_not_asked_for_a_flag_it_does_not_have(command):
+def test_terraform_is_not_asked_for_a_flag_it_does_not_have(guard_cloud, command):
     """terraform has no --project, so demanding one made infra work impossible to run."""
     assert guard_cloud.check(command, SPLIT_ENV) is None, command
 
 
-def test_bigquery_deletes_are_refused():
+def test_bigquery_deletes_are_refused(guard_cloud):
     """bq has its own delete verbs and none of the words the resource pattern looks for."""
     env = {**SPLIT_ENV, "CLOUDSDK_CORE_PROJECT": PROJECT}
     assert guard_cloud.check(f"bq rm -r -f {PROJECT}:primer_metrics", env)
 
 
-def test_inline_interpreter_code_naming_a_cloud_tool_is_refused():
+def test_inline_interpreter_code_naming_a_cloud_tool_is_refused(guard_cloud):
     """An interpreter can reach the cloud without the guard ever seeing a command.
 
     Partial by construction: the payload is code, not a command line. It stops the obvious shape.
@@ -430,7 +431,7 @@ def test_inline_interpreter_code_naming_a_cloud_tool_is_refused():
         "python -m primer.evaluation.golden --split golden --fake-models --out m.json",
     ],
 )
-def test_ordinary_python_is_not_blocked(command):
+def test_ordinary_python_is_not_blocked(guard_cloud, command):
     """The repo runs Python constantly; the interpreter rule must not get in the way."""
     assert guard_cloud.check(command, SPLIT_ENV) is None, command
 
@@ -452,7 +453,7 @@ _REPLACE = f"gcloud run services replace s.yaml --project {PROJECT}"
         f'RESULT="$( {_TRAFFIC} )"',
     ],
 )
-def test_a_subshell_or_substitution_does_not_launder_the_command(command):
+def test_a_subshell_or_substitution_does_not_launder_the_command(guard_cloud, command):
     """The shell runs these; the splitter did not look inside any of them.
 
     Command substitution happens inside double quotes too, so only single quotes stop the scan.
@@ -471,18 +472,18 @@ def test_a_subshell_or_substitution_does_not_launder_the_command(command):
         f"echo '$({_TRAFFIC})'",  # single quotes: the shell never runs it
     ],
 )
-def test_ordinary_substitutions_are_not_blocked(command):
+def test_ordinary_substitutions_are_not_blocked(guard_cloud, command):
     """Substitution is everywhere in normal shell use; only the cloud commands inside matter."""
     assert guard_cloud.check(command, SPLIT_ENV) is None, command
 
 
-def test_cancelling_a_job_is_refused_for_its_own_reason():
+def test_cancelling_a_job_is_refused_for_its_own_reason(guard_cloud):
     """Not "agents never train" -- cancelling may stop someone else's run."""
     reason = guard_cloud.check(f"gcloud ai custom-jobs cancel 42 --project {COMPUTE}", SPLIT_ENV)
     assert reason and "someone else" in reason
 
 
-def test_override_allows_everything():
+def test_override_allows_everything(guard_cloud):
     env = {**ENV, "YIP_ALLOW_PROD": "1"}
     assert guard_cloud.check(f"gcloud run services delete yip-api --project {PROJECT}", env) is None
 

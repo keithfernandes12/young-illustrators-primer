@@ -22,12 +22,14 @@ the person's go-ahead.
 
 ## 2. Gather the evidence (commands, not memory)
 
-- **Known exceptions:** the allowlists in `tests/test_conventions.py` (`START_RUN_ALLOWED`,
+- **Known exceptions:** the allowlists in `src/primer/_conventions.py` (`START_RUN_ALLOWED`,
   `TAGS_UNCHECKED`, `GIT_ALLOWED`, `OWNER_ALLOWED`). An item listed there is *known*, with a reason
   and a key; report it only if its reason or key no longer holds.
 - **Unowned questions:** `python scripts/audit_open_questions.py --json`.
-- **Duplicates:** `python scripts/scan_duplicates.py` (cross-slice-coherence S5; exit 1 means
-  findings that no S1 allowlist lists, which are most of what this review is for).
+- **Duplicates:** `python scripts/scan_duplicates.py --all` (cross-slice-coherence S5 and S9). Use
+  `--all`: by default the scan prints only findings missing from its committed baseline
+  (`scripts/scan_duplicates.baseline.json`), and this review is about the accepted ones too. Each
+  is marked `[known]` (an S1 allowlist) or `[baseline]` (accepted, with the Jira key in the file).
 - **The joins:** each `src/primer/<area>/interface.py` and `src/primer/serving/book.py`, which
   composes them; `src/primer/evaluation/fakes.py` and `golden.py`, which run the gate on their own
   fakes.

@@ -298,3 +298,20 @@ def test_cli_refuses_to_pretend_it_ran_real_models(tmp_path):
     assert result.returncode != 0
     assert "--fake-models is required" in result.stderr
     assert not out.exists()
+
+
+def test_the_metrics_file_records_the_commit_and_whether_the_tree_was_dirty(monkeypatch, tmp_path):
+    """cross-slice-coherence S2: golden reads git state through the shared helper, at the repo root."""
+    from primer.evaluation import golden
+
+    seen = []
+    # Not run from the repository root, so `Path.cwd()` cannot pass for it.
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(golden, "git_state", lambda package: seen.append(package) or ("abc1234", True))
+    out = tmp_path / "metrics.json"
+
+    assert golden.main(["--split", "golden", "--fake-models", "--out", str(out)]) == 0
+
+    metrics = json.loads(out.read_text(encoding="utf-8"))
+    assert (metrics["git_sha"], metrics["git_dirty"]) == ("abc1234", True)
+    assert seen == [REPO_ROOT], "a gate result depends on the whole tree, so the root is checked"

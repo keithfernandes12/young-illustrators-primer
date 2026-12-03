@@ -8,27 +8,26 @@ required gate. That is exactly the kind of fix that regresses back to a false PA
 
 from __future__ import annotations
 
-import importlib.util
 from pathlib import Path
 
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / ".claude" / "skills" / "verify" / "scripts" / "verify.py"
-spec = importlib.util.spec_from_file_location("verify", SCRIPT)
-assert spec and spec.loader
-verify = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(verify)
 
 
-def test_root_resolves_to_the_repository():
+@pytest.fixture(scope="session")
+def verify(load_script):
+    return load_script(".claude/skills/verify/scripts/verify.py", "verify")
+
+
+def test_root_resolves_to_the_repository(verify):
     """ROOT is four parents up; a moved script would silently check the wrong tree."""
     assert verify.ROOT == REPO_ROOT
     assert (verify.ROOT / "pyproject.toml").exists()
     assert verify.PRIVACY.exists(), "the privacy gate verify runs must exist"
 
 
-def test_quick_selection_maps_source_changes_to_test_areas(monkeypatch):
+def test_quick_selection_maps_source_changes_to_test_areas(verify, monkeypatch):
     """`--quick` picks tests near the diff. Mapping src/primer/<area>/ to tests/<area>/ is the rule."""
     diff = "src/primer/data/profiling.py\ntests/agent_hooks/test_guard_cloud.py\nREADME.md\n"
 
@@ -44,7 +43,7 @@ def test_quick_selection_maps_source_changes_to_test_areas(monkeypatch):
     assert all("README" not in s for s in selected)
 
 
-def test_quick_selection_ignores_tests_that_no_longer_exist(monkeypatch):
+def test_quick_selection_ignores_tests_that_no_longer_exist(verify, monkeypatch):
     """A deleted test file in the diff must not be handed to pytest as an argument."""
 
     class Result:
@@ -54,7 +53,7 @@ def test_quick_selection_ignores_tests_that_no_longer_exist(monkeypatch):
     assert verify.changed_tests() == []
 
 
-def test_a_missing_executable_is_a_failed_prerequisite_not_a_skip(monkeypatch, capsys):
+def test_a_missing_executable_is_a_failed_prerequisite_not_a_skip(verify, monkeypatch, capsys):
     """Terraform files present but no terraform binary must fail, not quietly drop the gate.
 
     Before this, verify reported PASS without having run a required check.
@@ -73,7 +72,7 @@ def test_a_missing_executable_is_a_failed_prerequisite_not_a_skip(monkeypatch, c
     assert "terraform" in output
 
 
-def test_every_check_runs_even_after_one_fails(monkeypatch, capsys):
+def test_every_check_runs_even_after_one_fails(verify, monkeypatch, capsys):
     """verify reports every gate rather than stopping at the first failure."""
     attempted: list[str] = []
 
@@ -94,7 +93,7 @@ def test_every_check_runs_even_after_one_fails(monkeypatch, capsys):
     assert "VERIFY_RESULT: FAIL (1 failing: ruff)" in output
 
 
-def test_quick_says_it_ran_a_subset(monkeypatch, capsys):
+def test_quick_says_it_ran_a_subset(verify, monkeypatch, capsys):
     """A --quick PASS must not read as a full PASS."""
     monkeypatch.setattr(verify, "run", lambda name, cmd, cwd=None: True)
     monkeypatch.setattr(verify, "changed_tests", list)
@@ -108,7 +107,7 @@ def test_quick_says_it_ran_a_subset(monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("flag", ["--no-privacy"])
-def test_privacy_can_be_turned_off_explicitly(monkeypatch, flag):
+def test_privacy_can_be_turned_off_explicitly(verify, monkeypatch, flag):
     """The gate is skippable only by saying so on the command line, never silently."""
     names: list[str] = []
     monkeypatch.setattr(verify, "run", lambda name, cmd, cwd=None: names.append(name) or True)
@@ -120,7 +119,7 @@ def test_privacy_can_be_turned_off_explicitly(monkeypatch, flag):
     assert "privacy" not in names
 
 
-def test_an_advisory_finding_warns_but_never_fails_verify(monkeypatch, capsys):
+def test_an_advisory_finding_warns_but_never_fails_verify(verify, monkeypatch, capsys):
     """cross-slice-coherence S5: the duplicate scan is heuristic, so it must not block a slice."""
 
     class Found:
@@ -140,6 +139,6 @@ def test_an_advisory_finding_warns_but_never_fails_verify(monkeypatch, capsys):
     assert "VERIFY_RESULT: PASS" in output
 
 
-def test_the_duplicate_scan_is_registered_as_an_advisory():
+def test_the_duplicate_scan_is_registered_as_an_advisory(verify):
     assert ("duplicates", verify.ROOT / "scripts" / "scan_duplicates.py") in verify.ADVISORIES
     assert (verify.ROOT / "scripts" / "scan_duplicates.py").exists()

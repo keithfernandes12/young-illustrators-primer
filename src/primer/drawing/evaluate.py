@@ -46,8 +46,13 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 
+from primer._git import git_state
 from primer.drawing.preprocess import PrepareConfig, default_prepare_config
 from primer.evaluation import contract
+
+#: This package's folder: the commit and the dirty check are read here, not from the caller's
+#: working directory (`primer._git.git_state`).
+PACKAGE = Path(__file__).resolve().parent
 
 #: The gated keys this stage owns, from the shared contract.
 OWNED_METRICS = tuple(k for k, owner in contract.METRIC_OWNERS.items() if owner == "drawing")
@@ -315,7 +320,7 @@ def _stability(argv: list[str]) -> int:
 
     config = DrawingConfig.from_yaml()
     # Read before the run, as S6c does: an edit meanwhile should not be recorded as the code.
-    git_sha, git_dirty = _git_state()
+    git_sha, git_dirty = git_state(PACKAGE)
     start = time.perf_counter()
     encoder = SiglipEncoder(config, device=args.device)
     summary = measure_stability(drawings(), encoder, config.prompts())
@@ -490,32 +495,6 @@ def metrics_file(
         "baseline": chance_baseline(vocabulary_size),
         "slices": accuracy_by_slice(hits, groups),
     }
-
-
-def _git_state() -> tuple[str, bool | None]:
-    """This package's commit and whether its tree has uncommitted changes (None: unknown).
-
-    Run from the package's own folder, not the caller's working directory, so a run started from
-    another repository does not record that repository's commit.
-    """
-    import subprocess
-
-    here = Path(__file__).resolve().parent
-
-    def git(*args: str) -> str | None:
-        try:
-            result = subprocess.run(
-                ["git", *args], capture_output=True, text=True, check=False, timeout=10, cwd=here
-            )
-        except (OSError, subprocess.SubprocessError):
-            return None
-        return result.stdout.strip() if result.returncode == 0 else None
-
-    sha = git("rev-parse", "--short", "HEAD")
-    # Scoped to this package (cwd): the run's own output files elsewhere in the repo must not read
-    # as an uncommitted change to the code.
-    status = git("status", "--porcelain", "--", ".")
-    return sha or "unknown", (None if status is None else bool(status))
 
 
 def _set_previous_output_aside(parser: argparse.ArgumentParser, out: Path) -> None:
@@ -696,7 +675,7 @@ def _evaluate_accuracy(argv: list[str]) -> int:
             )
 
     # Read before the run: it takes minutes, and an edit meanwhile should not be recorded as the code.
-    git_sha, git_dirty = _git_state()
+    git_sha, git_dirty = git_state(PACKAGE)
     start = time.perf_counter()
     encoder = SiglipEncoder(config, device=args.device)
     ranks = true_label_ranks(drawings(), encoder, prompts, progress)

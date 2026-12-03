@@ -44,9 +44,10 @@ from typing import Any
 
 import numpy as np
 
+from primer._git import git_state
 from primer.drawing.evaluate import (
+    PACKAGE,
     Scored,
-    _git_state,
     add_mlflow_arguments,
     check_mlflow_arguments,
     log_to_mlflow,
@@ -369,7 +370,7 @@ def main(argv: list[str] | None = None) -> int:
         if t != config.prompt_template
     }
     prompts = config.prompts()
-    git_sha, git_dirty = _git_state()
+    git_sha, git_dirty = git_state(PACKAGE)
     start = time.perf_counter()
     result = measure(
         drawings,

@@ -291,8 +291,23 @@ def _test_split_frame(rows: int) -> pd.DataFrame:
     )
 
 
+def test_package_is_the_folder_drawing_lives_in():
+    # The call-site tests assert that git_state gets `evaluate.PACKAGE`; this pins what that is, so
+    # `PACKAGE = Path(".")` (the working directory again) cannot pass them. Computed independently
+    # from the module files, not from PACKAGE itself.
+    from primer.drawing import sensitivity
+
+    folder = Path(evaluate.__file__).resolve().parent
+    assert evaluate.PACKAGE == folder and evaluate.PACKAGE.is_absolute()
+    assert Path(sensitivity.__file__).resolve().parent == evaluate.PACKAGE, "one folder, defined once"
+    assert folder.name == "drawing" and (folder / "evaluate.py").is_file()
+
+
 def test_the_cli_scores_the_test_split_end_to_end(monkeypatch, tmp_path):
     devices = _stub_world(monkeypatch, _test_split_frame(6), winner="The Eiffel Tower")
+    asked: list[object] = []
+    real_git_state = evaluate.git_state
+    monkeypatch.setattr(evaluate, "git_state", lambda package: asked.append(package) or real_git_state(package))
     out = tmp_path / "m.json"
     model_yaml = ROOT / "src" / "primer" / "drawing" / "configs" / "drawing_baseline.yaml"
 
@@ -310,6 +325,8 @@ def test_the_cli_scores_the_test_split_end_to_end(monkeypatch, tmp_path):
     assert result["license"] == ["CC-BY-4.0"] and result["attribution"] == ["Quick, Draw!"]
     assert result["gate_eligible"] is True and result["data_uri"] == "gs://bucket"
     assert isinstance(result["git_dirty"], bool) and result["git_sha"] != "unknown"
+    # Drawing's own folder, not the working directory: the dirty flag is scoped to it.
+    assert asked == [evaluate.PACKAGE]
     assert result["preprocessing"] == asdict(evaluate.default_prepare_config())
 
 
@@ -467,40 +484,6 @@ def test_a_successful_run_leaves_the_result_and_no_partial_file(monkeypatch, tmp
 
     assert json.loads(out.read_text(encoding="utf-8"))["stage"] == "drawing"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["m.json"]
-
-
-@pytest.mark.parametrize(
-    ("porcelain", "dirty"),
-    [(" M src/x.py\n", True), ("", False), (None, None)],
-    ids=["dirty", "clean", "git-fails"],
-)
-def test_git_dirty_follows_git_status(monkeypatch, porcelain, dirty):
-    calls: list[tuple[list[str], object]] = []
-
-    def fake_run(command, **kwargs):
-        calls.append((command, kwargs.get("cwd")))
-        if command[1] == "rev-parse":
-            return SimpleNamespace(returncode=0, stdout="abc1234\n")
-        if porcelain is None:
-            raise OSError("git is not installed")
-        return SimpleNamespace(returncode=0, stdout=porcelain)
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-
-    assert evaluate._git_state() == ("abc1234", dirty)
-    assert {cwd for _, cwd in calls} == {Path(evaluate.__file__).resolve().parent}
-
-
-def test_the_recorded_commit_is_the_packages_not_the_callers(monkeypatch, tmp_path):
-    expected = subprocess.run(
-        ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True, cwd=ROOT
-    ).stdout.strip()
-    monkeypatch.chdir(tmp_path)
-
-    sha, dirty = evaluate._git_state()
-
-    assert sha == expected
-    assert isinstance(dirty, bool)
 
 
 def test_an_out_folder_that_does_not_exist_is_refused_up_front(tmp_path):
