@@ -2,7 +2,7 @@
 title: MVP on Google Cloud — models v0, serving, deploy, gates and monitoring
 type: plan
 created: 2026-11-07
-updated: 2026-12-02
+updated: 2026-12-03
 status: active
 author: rishiparekh
 tags: [mvp, gcp, serving, models, deploy, loops]
@@ -802,6 +802,9 @@ sheets, and a cutoff cannot be chosen without it.
   the below-cutoff case keep its sliver.
 - **Depends on** — S6e (merged). **Jira** — KAN-38. Decided 2026-11-24 by the KAN-38 owner: measure,
   then set it, as a future slice.
+- **Result (2026-12-03)** — `min_mask_share: 0.15`. The 82 shares have a median of 0.379 and no
+  natural break. All 11 below 0.15 miss the annotated figure, and none that matches it is lost; 11
+  sheets now keep their unmasked box. Verified facts, 2026-12-03, has the table.
 
 ### S6f · Sensitivity analysis of the recogniser
 
@@ -1166,7 +1169,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6d-1 | in review | [#75](https://github.com/keithfernandes12/young-illustrators-primer/pull/75) | logged run `c4f1581b` at head `42ca87c`: 300 steps in 331 s, loss 7.72 → 3.06, val-subset top-5 0.555 → 0.832, 5.27 GB peak VRAM (wiring, not quality); the earlier logged run `57ea62b5` (at `66f8d0e`) agrees. `train.py` with config caps (`max_steps`, 30-min clock from process start), SigLIP sigmoid loss on the vision tower, scored by the arithmetic `SiglipEncoder` uses, logged as kind `train`. KAN-38 |
 | S6d-2 | not started | | re-measure the S6d-1 candidate: top-5 vs 0.5436 on `test`, stability with confidence and margin, the bias report on the candidate, country-capped sampler. Waits on S6d-1, #45, #74 and S6g3 (KAN-135). KAN-38 |
 | S6e | merged | [#35](https://github.com/keithfernandes12/young-illustrators-primer/pull/35) | `sheet.py`: Florence-2 + SAM 2.1 + ViTPose beside SigLIP 2; every field filled on 82/82 real sheets; two figures found as two on 12/20. Unblocks KAN-42 |
-| S6e2 | not started | | measure SAM mask share over the 82 real sheets, then add `min_mask_share` to `drawing_sheet.yaml`. Not blocking: no consumer of `mask_ref` yet; must land before the first one. KAN-38 |
+| S6e2 | in review | [#79](https://github.com/keithfernandes12/young-illustrators-primer/pull/79) | `min_mask_share: 0.15` in `drawing_sheet.yaml`, from SAM mask share over the 82 real sheets (median 0.379, no natural break); all 11 below it miss the annotated figure, so 11 sheets now keep their unmasked box. Must land before the first consumer of `mask_ref`. KAN-38 |
 | S6f | merged | [#39](https://github.com/keithfernandes12/young-illustrators-primer/pull/39) | sensitivity: stroke drop, line width, erasure, prompt template, occlusion; paired bootstrap intervals; runs on `val`. Also carries the prompt switch to `a child's drawing of a {label}.` (S6c 0.5436 on `test`, S6c2 re-measured). Re-run under it: strokes -14.7 / -21.8, 7 px -2.5. KAN-38 |
 | S6f2 | merged | [#46](https://github.com/keithfernandes12/young-illustrators-primer/pull/46) | merged 2026-11-23 as `2d3f077`. `sensitivity --mlflow` through `tracking.py` as kind `sensitivity`, with the shared `--owner` and early refusals; metric names unchanged (98 = 98 on a real run, values identical). Round-tripped on the real server (run `8abefd45`; all 96 of `dfaee7e2`'s metrics reproduced exactly). KAN-38 |
 | S6g2 | merged | [#74](https://github.com/keithfernandes12/young-illustrators-primer/pull/74) (`3362438`), stacked on #45 | real round trip done, with the rows: run `f4dd9b8c` in `yip-drawing-scratch`, 3,825 metrics, `eval/rows.csv.gz` byte-identical. log S6g's bias report through `tracking.py` as a fourth kind (`bias`), and give `bias_report` the shared `--mlflow` / `--owner`. Stacked on #45 (S6g); S6f2 merged (#46). KAN-38 |
@@ -2389,6 +2392,47 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
       Params: `report_git_sha=1642122` (this slice's commit, clean) and
       `named_countries=RO,SA,GB,US,RU,KR,IN,JP`. 3,879 metrics, including `countries_named` = 8
       and each judged country's `effective_outside`. `eval/` holds `bias.json` and the rows file.
+- **2026-12-03 — S6e2 (KAN-38): SAM's mask share of its box, over S6e's 82 real sheets.**
+  - **What was measured.** Share is mask pixels over box pixels within `crop_bounds(box)`, which
+    is the region `cutouts` sees. It is not S6e's "31% of the box against the annotation's 40%",
+    which compared against the annotated box.
+  - **How.** At clean `caaa6bb` (`main`), on the GPU: Florence-2 in bf16, SAM in fp32, 1.27 GiB
+    peak VRAM, 49 s. The run uses the shipped `detect` → `characters_in` → `segment` path; caption,
+    scoring and pose don't change boxes or masks.
+    - **Drawings:** the first 40 ids of `stability_sample.txt` from v1.1, sha256-checked.
+    - **Composites:** consecutive pairs (1+2, 3+4, …) side by side, bottom-padded with white, in
+      memory only. S6e did not record its pairing. This one reproduces S6e's sheet counts exactly:
+      one sheet on 37/40 singles (45 sheets), and 6/12/1/1 composites with 1/2/3/4 sheets (37).
+    - **Repeats:** three runs gave identical numbers.
+    - Not in MLflow; the script was a scratch file, not committed.
+  - **Distribution, n = 82.** No mask is empty.
+
+    | Percentile | 0 | 1 | 5 | 10 | 25 | 50 | 75 | 90 | 100 |
+    |---|---|---|---|---|---|---|---|---|---|
+    | Share | 0.064 | 0.066 | 0.090 | 0.123 | 0.250 | 0.379 | 0.464 | 0.694 | 0.945 |
+
+    The median is 0.359 on singles and 0.397 on composites. The low tail is smooth, with no
+    natural break: 0.064, 0.067, 0.068, 0.086, 0.089, 0.097, 0.101, 0.116, 0.122, 0.134, 0.136,
+    then 0.153, 0.154.
+  - **Against the annotated segmentation, inside the same box.** IoU < 0.5 counts as a bad mask.
+
+    | Cutoff | 0.05 | 0.10 | 0.15 | 0.20 | 0.25 | 0.30 |
+    |---|---|---|---|---|---|---|
+    | Sheets below it | 0 | 6 | **11** | 19 | 21 | 24 |
+    | …of them bad | 0 | 6 | **11** | 15 | 17 | 18 |
+    | Bad masks kept above it | 34 | 28 | **23** | 19 | 17 | 16 |
+
+    - Every one of the 11 masks under 0.15 is bad, with IoU 0.12–0.42. In each, the annotation
+      covers more of the box than SAM's mask does (0.11–0.75 against 0.06–0.14), so these are SAM
+      under-covering a figure, not thin stick figures.
+    - The next two masks, at 0.153 and 0.154, match (IoU 0.70 and 0.67). Between 0.15 and 0.20, 4
+      of the 8 masks match.
+    - Across all 82, SAM share and annotation share are uncorrelated (r = −0.06). Share alone
+      therefore cannot catch the 23 bad masks above 0.15.
+  - **Chosen: `min_mask_share: 0.15`.** It is the largest cutoff on this grid that loses no mask
+    that matched the annotation. Any value in (0.136, 0.153] behaves the same on these sheets.
+    **11 of the 82 sheets change behaviour:** each now keeps its unmasked box. It is not tuned
+    beyond this sample of 40 drawings.
 
 ## Open questions
 
