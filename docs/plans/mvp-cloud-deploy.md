@@ -888,7 +888,7 @@ splits (`val`, probes) and for a call at the line (TH, Holm p=0.0495; KAN-134).
   - Every label's outside-rate variance is corrected, not only the all-degenerate case: the
     m/(m−1) correction, or half-hit shrinkage, applied per label rather than as a cliff. Which one
     is chosen by the null simulation.
-  - The thin-data figure that the warning (or refusal) reads is weighted by k², the weight the
+  - The thin-data figure that the warning reads is weighted by k², the weight the
     variance itself gives a label. A median cannot see a country whose few heavy labels are the
     thin ones.
   - **Decided (2026-12-02, the KAN-38 owner): a country below the threshold is warned about, not
