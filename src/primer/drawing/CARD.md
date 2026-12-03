@@ -70,11 +70,11 @@ label). Both are reported by `python -m primer.drawing.bias_report` (S6g), from 
 of the S6c run. The rows must reproduce that run's metrics file exactly before anything is computed.
 The run is v1.1 `test`, all 63,310 drawings, on GPU in bf16, under `a child's drawing of a {label}.`,
 with top-5 0.5436. The figures below were scored by `evaluate` at commit `8e7bdb0`; their statistics
-came from a pre-review draft of `bias_report.py` whose commit was not recorded. The slice was then
-re-scored from clean `bb15acc` and its report logged as MLflow run `310cff6b` (`kind=bias`); the
-same nine countries were named, with the same signs. Nothing in the repo holds the rows or the
-report, so these figures are the first run's, not that run's to the digit (see the plan's Open
-questions).
+came from a pre-review draft of `bias_report.py` whose commit was not recorded. They were
+reproduced by re-scoring from clean `9f04d06` and logging the report (with its rows file and the
+file's hash) as MLflow run `f4dd9b8cb7204416aa9d86adecfc84d1` (`kind=bias`, scratch experiment):
+the same nine countries are named, with the same signs and the Holm p-values below. The run's
+`eval/` holds `bias.json` and `rows.csv.gz`.
 
 **Country: nine disparities named, so the earlier "within noise" is withdrawn.** 54 of 165 countries
 have at least `SMALL_SLICE` (100) drawings and are judged. Each is compared with what its own label

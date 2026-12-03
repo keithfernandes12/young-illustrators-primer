@@ -982,7 +982,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6e2 | not started | | measure SAM mask share over the 82 real sheets, then add `min_mask_share` to `drawing_sheet.yaml`. Not blocking: no consumer of `mask_ref` yet; must land before the first one. KAN-38 |
 | S6f | merged | [#39](https://github.com/keithfernandes12/young-illustrators-primer/pull/39) | sensitivity: stroke drop, line width, erasure, prompt template, occlusion; paired bootstrap intervals; runs on `val`. Also carries the prompt switch to `a child's drawing of a {label}.` (S6c 0.5436 on `test`, S6c2 re-measured). Re-run under it: strokes -14.7 / -21.8, 7 px -2.5. KAN-38 |
 | S6f2 | merged | [#46](https://github.com/keithfernandes12/young-illustrators-primer/pull/46) | merged 2026-11-23 as `2d3f077`. `sensitivity --mlflow` through `tracking.py` as kind `sensitivity`, with the shared `--owner` and early refusals; metric names unchanged (98 = 98 on a real run, values identical). Round-tripped on the real server (run `8abefd45`; all 96 of `dfaee7e2`'s metrics reproduced exactly). KAN-38 |
-| S6g2 | in review | [#74](https://github.com/keithfernandes12/young-illustrators-primer/pull/74), stacked on #45 | real round trip done: run `310cff6b` in `yip-drawing-scratch`, 3,771 metrics. log S6g's bias report through `tracking.py` as a fourth kind (`bias`), and give `bias_report` the shared `--mlflow` / `--owner`. Stacked on #45 (S6g); S6f2 merged (#46). KAN-38 |
+| S6g2 | in review | [#74](https://github.com/keithfernandes12/young-illustrators-primer/pull/74), stacked on #45 | real round trip done, with the rows: run `f4dd9b8c` in `yip-drawing-scratch`, 3,825 metrics, `eval/rows.csv.gz` byte-identical. log S6g's bias report through `tracking.py` as a fourth kind (`bias`), and give `bias_report` the shared `--mlflow` / `--owner`. Stacked on #45 (S6g); S6f2 merged (#46). KAN-38 |
 | S7a | in progress | branch `feat/KAN-42-controlnet-baseline` | pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b | not started | | needs S1, GPU quota in region, a working `consistency()`, and KAN-94 |
 | S8 | not started | | |
@@ -2064,18 +2064,33 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     it calls `logged-models/search`, which returns 404. Read artifacts through
     `/api/2.0/mlflow/artifacts/list` instead.
 
+- **2026-12-02 — S6g2 (#74): the rows artifact and the hash, through the real server.**
+  - **Scored again** from clean `9f04d06` (RTX 4060, bf16, 833 s): `drawing_top5_acc` **0.5435950086874112
+    over 63,310 drawings**, S6c's float exactly. 63,310 rows, 878,824 bytes, sha256 `efc93209…`.
+  - **Found and fixed on the way (#45).** The first run (`b10a9842c0c24b87bfe820b764b63b3b`) showed
+    the US's Holm p as `0` in `bias.json`, where `CARD.md` says 1.3e-11: `DataFrame.to_json` rounds
+    every float to 10 decimals. The tables now come from `to_dict` at full precision, and the
+    first run is superseded (it stays in the scratch experiment).
+  - **Run `f4dd9b8cb7204416aa9d86adecfc84d1`** (`s6g-bias`, scratch experiment, from clean `f1f1bde`)
+    ended `FINISHED`. Read back through the REST API, not the 3.x client:
+    - **Metrics: 3,825,** equal in names and values to `bias_metrics(bias.json)`; the 54 more than
+      before are `outside_per_label_median`, one per judged country.
+    - **Artifacts:** `CARD.md`, `eval/bias.json` (equal to the file written) and `eval/rows.csv.gz`,
+      byte-identical to the file on disk.
+    - **Hash:** the file's sha256, the JSON's `rows_sha256` and the param `rows_sha256` all equal.
+    - **Tags:** `kind=bias`, `git_sha=9f04d06` (the scoring run's), `git_dirty=false`,
+      `gate_eligible=false`; params include `named_countries=RO,SA,GB,US,RU,TH,KR,IN,JP`.
+  - **`CARD.md`'s figures reproduce.** Nine of 54 named, the same nine with the same signs, and
+    Holm p of RO 0.0335, SA 0.00622, GB 3.78e-05, US 1.3e-11, RU 0.00351, TH 0.0495, KR 0.00398,
+    IN 0.00915 and JP 1.17e-06; TW misses at 0.0552. Category top-5 runs 0.00 to 0.996 over all 345.
+    No country is `thin_outside`: the smallest median is 101 outside drawings per label (the US).
+  - **Not covered:** the `rows.csv.gz` hash of an earlier run, since none was kept, so "the same
+    rows by hash" is shown here for one run only.
+
 ## Open questions
 
-- **Run the rows artifact through the real server once.** S6g2 re-ran the scoring from clean
-  `bb15acc` and logged the report (`eval/bias.json`, run `310cff6b`), and the same nine countries
-  came out named. The rows file (63,310 rows) was not logged then, so no statement here says the
-  figures in `CARD.md` equal that run's to the digit: the repo holds neither file. The code now
-  logs the rows beside the report and records their hash (`rows_sha256`), with hermetic tests; the
-  real round trip for that has **not** been run (it needs the IAP tunnel and about 12 minutes on
-  the GPU), and it would also log the new `outside_per_label_median` figure. *Recommended:* one
-  run into `yip-drawing-scratch` before S6g2 merges, checking that `eval/` holds the rows file and
-  that the hash matches; then `CARD.md` can cite that run for its figures. *Decides:* the KAN-38
-  owner. Not a ticket: it is S6g2's own acceptance.
+- **~~Run the rows artifact through the real server once.~~** **Answered 2026-12-02:** run
+  `f4dd9b8c`, above. The rows are now durable in MLflow, and `CARD.md` can cite that run.
 - **Two branches will both edit `tracking.py`.** S6d-1 (#75, `feat/KAN-38-recogniser-finetune`)
   adds a fifth kind, `train`, with a `SERIES` hook in `log_run`; S6g2 adds `bias`. Both change
   the module docstring, `log_run`'s kind list and the end of `BUILDERS`, and the plan's rows. No
