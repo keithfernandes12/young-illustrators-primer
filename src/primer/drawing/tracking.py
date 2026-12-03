@@ -235,8 +235,12 @@ def bias_metrics(report: Mapping[str, Any]) -> dict[str, float]:
     omitted when no category was judged (the report writes NaN there).
     """
     country, category = report["country"], report["category"]
-    low, high = category["spread"]
-    extremes = {"category_top5_min": float(low), "category_top5_max": float(high)}
+    low, high = category["spread"]  # null (or NaN, from an older file) when no category is judged
+    extremes = {
+        name: float(figure)
+        for name, figure in (("category_top5_min", low), ("category_top5_max", high))
+        if figure is not None
+    }
     parts = [
         _numbers("", report["overall"]),
         {
@@ -244,7 +248,7 @@ def bias_metrics(report: Mapping[str, Any]) -> dict[str, float]:
             "countries_named": float(len(country["named"])),
             "countries_raw_named": float(len(country["raw_named"])),
             "categories_judged": float(category["judged"]),
-            **{name: value for name, value in extremes.items() if not math.isnan(value)},
+            **{name: value for name, value in extremes.items() if not math.isnan(value)},  # an old NaN
         },
     ]
     for key, groups, index in (

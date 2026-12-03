@@ -2067,8 +2067,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   rows are byte-reproducible now, so its hash can say whether two runs match), and let `CARD.md`
   cite `bb15acc` and run `310cff6b` for what was checked. *Decides:* the KAN-38 owner, who also opens
   the ticket.
-- **Two branches will both edit `tracking.py`.** S6d-1 (`feat/KAN-38-recogniser-finetune`, not yet
-  a PR) adds a fifth kind, `train`, with a `SERIES` hook in `log_run`; S6g2 adds `bias`. Both change
+- **Two branches will both edit `tracking.py`.** S6d-1 (#75, `feat/KAN-38-recogniser-finetune`)
+  adds a fifth kind, `train`, with a `SERIES` hook in `log_run`; S6g2 adds `bias`. Both change
   the module docstring, `log_run`'s kind list and the end of `BUILDERS`, and the plan's rows. No
   helper is duplicated between them. Whichever lands second keeps both and re-runs
   `tests/drawing/test_tracking.py`. S6d-1 also defines its own `PACKAGE`; it should import
