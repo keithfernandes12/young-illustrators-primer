@@ -107,6 +107,9 @@ PROVENANCE = (
     # records them too; `run_params` logs the licence.
     "license",
     "attribution",
+    # Whose weights were scored (S6d-2a): absent for the base tower, so a candidate's report is
+    # never read as the baseline's.
+    "candidate",
 )
 
 

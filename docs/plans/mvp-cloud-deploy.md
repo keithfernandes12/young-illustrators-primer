@@ -750,6 +750,56 @@ comparison logged through `tracking.py`. **Depends on** — S6d-1, S6g (#45), S6
   on both devices. S6d-1's `val` top-5 (0.555 → 0.832 at `66f8d0e` and `42ca87c`, 0.828 at `87b900c`) was measured in the
   training loop, on fp32 weights under bf16 autocast; scoring runs pure bf16 weights, so it is the
   same arithmetic but not the same numerics, and that figure is not a scoring result.
+- **Split (2026-12-03), as a stack.** S6d-2a builds what scores a candidate and what trains one
+  under the country cap; S6d-2b (on 2a) trains the candidate and re-measures it. The code is then
+  reviewed before the numbers that depend on it.
+
+##### S6d-2a · Score a candidate; cap a country's share of training
+
+*size: small · built from `main`*
+
+- **Scoring a candidate.** `SiglipEncoder(config, candidate=<dir>)` loads the base checkpoint, then
+  S6d-1's `vision.safetensors` into `vision_model` with `strict=True`, cast to the scoring dtype.
+  - It refuses a candidate whose `manifest.json` names another encoder or revision than the config,
+    and one whose weights don't match the manifest's tensor names.
+  - The candidate's identity is the weights file's sha256 plus the manifest's steps, data version
+    and commit. It travels into every result: `evaluate`'s accuracy and stability files, and from
+    there the bias report's provenance and the MLflow params. A candidate number can then never be
+    read as the baseline's.
+  - `evaluate --candidate <dir>` exposes it on both the accuracy and the stability paths. Without
+    `--candidate`, every result is unchanged.
+- **Capping a country's share of training** (S6g's mitigation, in `CARD.md`). `drawing_train.yaml`
+  gains `max_country_share`. It defaults to `null` (off), so S6d-1's runs are unchanged.
+  - When set, `train.py` samples `train` with `primer.data.bias.capped_weights` over
+    `country_code`, so no country holds more than that share of the drawings trained on.
+  - The effective shares (top 10) go into `train.json`, and the cap is logged as a param.
+  - `RenderedSplit` gains a read-only `frame`, so the sampler reads countries through
+    `slices.slice_values` and not a private attribute.
+- **Not doing.** Choosing the cap's value or the candidate's `max_steps`, which belong to S6d-2b
+  with the KAN-38 owner. Any re-measure. `--candidate` on `sensitivity`.
+- **Test plan.** Hermetic, with a fake loader:
+  - a mismatched manifest is refused before any weights are read;
+  - the identity reaches the accuracy file, the stability file and the bias provenance;
+  - without `--candidate`, nothing changes;
+  - the cap's sampling probabilities match `capped_weights`, and no country exceeds the cap in
+    expectation;
+  - with the cap off, sampling is uniform, as before.
+
+  Mutation checks on the manifest check and the cap.
+- **Acceptance.** The hermetic tests, plus one short GPU check:
+  - a 3-step S6d-1 run saved to disk, then scored through `SiglipEncoder(candidate=…)`;
+  - the loaded vision tensors equal the file's exactly;
+  - the candidate's top-5 on a few `val` drawings matches the trainer's in-memory ranking within
+    bf16, and differs from the base checkpoint's.
+
+  verify passes, apart from the known Windows-only illustration tests.
+- **Depends on** — S6d-1 (#75). **Jira** — KAN-38.
+
+##### S6d-2b · Train the candidate and re-measure it
+
+*Stacked on S6d-2a.* S6d-2's acceptance above, on a candidate trained with the country cap
+inside the ADR's 30-minute clock. The cap's value and `max_steps` are the KAN-38 owner's call
+before the run.
 
 ### S6e · The rest of the character sheet
 
@@ -1164,7 +1214,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6c3 | merged | [#44](https://github.com/keithfernandes12/young-illustrators-primer/pull/44) | `evaluate.py --mlflow --owner` for accuracy and stability through `tracking.py`; refuses probes, owner-less runs, a missing `MLFLOW_TRACKING_URI` and colliding names. Round-tripped on the real server. KAN-38 |
 | S6g | merged | [#45](https://github.com/keithfernandes12/young-illustrators-primer/pull/45) (`a7293b1`) | bias report: 9 of 54 judged countries differ from their label mix (Holm, 5%): US −2.5, GB −3.2, JP +11.7 …; categories 0.00–0.996. Mitigation proposed for S6d. KAN-38 |
 | S6d-1 | in review | [#75](https://github.com/keithfernandes12/young-illustrators-primer/pull/75) | logged run `c4f1581b` at head `42ca87c`: 300 steps in 331 s, loss 7.72 → 3.06, val-subset top-5 0.555 → 0.832, 5.27 GB peak VRAM (wiring, not quality); the earlier logged run `57ea62b5` (at `66f8d0e`) agrees. `train.py` with config caps (`max_steps`, 30-min clock from process start), SigLIP sigmoid loss on the vision tower, scored by the arithmetic `SiglipEncoder` uses, logged as kind `train`. KAN-38 |
-| S6d-2 | not started | | re-measure the S6d-1 candidate: top-5 vs 0.5436 on `test`, stability with confidence and margin, the bias report on the candidate, country-capped sampler. Waits on S6d-1, #45, #74 and S6g3 (KAN-135). KAN-38 |
+| S6d-2a | in progress | branch `feat/KAN-38-candidate-loader` | `SiglipEncoder(candidate=…)` and `evaluate --candidate`, with the candidate's identity in every result; `max_country_share` in `drawing_train.yaml` (off by default) sampling through `capped_weights`. KAN-38 |
+| S6d-2b | not started | | train the capped candidate and re-measure: top-5 vs 0.5436 on `test`, stability with confidence and margin, the bias report against `CARD.md`'s bar. Cap value and `max_steps` are the KAN-38 owner's call. Stacked on S6d-2a. KAN-38 |
 | S6e | merged | [#35](https://github.com/keithfernandes12/young-illustrators-primer/pull/35) | `sheet.py`: Florence-2 + SAM 2.1 + ViTPose beside SigLIP 2; every field filled on 82/82 real sheets; two figures found as two on 12/20. Unblocks KAN-42 |
 | S6e2 | not started | | measure SAM mask share over the 82 real sheets, then add `min_mask_share` to `drawing_sheet.yaml`. Not blocking: no consumer of `mask_ref` yet; must land before the first one. KAN-38 |
 | S6f | merged | [#39](https://github.com/keithfernandes12/young-illustrators-primer/pull/39) | sensitivity: stroke drop, line width, erasure, prompt template, occlusion; paired bootstrap intervals; runs on `val`. Also carries the prompt switch to `a child's drawing of a {label}.` (S6c 0.5436 on `test`, S6c2 re-measured). Re-run under it: strokes -14.7 / -21.8, 7 px -2.5. KAN-38 |

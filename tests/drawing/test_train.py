@@ -16,6 +16,7 @@ import math
 from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
 import pytest
 import yaml
 from PIL import Image
@@ -484,6 +485,9 @@ def _main_with(monkeypatch, tmp_path, trainer, **overrides):
     items = [(np.zeros((224, 224, 3), np.uint8), i % 3) for i in range(20)]
 
     class Split:
+        # Half the drawings from one country: the cap, when a test sets it, has something to do.
+        frame = pd.DataFrame({"country_code": ["US"] * 10 + ["GB", "DE", "FR", "JP", "BR"] * 2})
+
         def __len__(self):
             return len(items)
 

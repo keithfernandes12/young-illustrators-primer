@@ -62,7 +62,6 @@ CONFIDENCE_DECIMALS = 4
 EMBEDDING_DECIMALS = 6
 
 
-
 def pooled(output: Any) -> Any:
     """The feature vectors out of ``get_text_features`` / ``get_image_features``.
 
@@ -196,13 +195,9 @@ class DrawingConfig:
         # `bool` is rejected explicitly: YAML reads `true` as 1, which would composite onto
         # near-black and look like a contrast problem rather than a config one.
         if isinstance(self.alpha_background, bool) or not isinstance(self.alpha_background, int):
-            raise TypeError(
-                f"alpha_background must be a whole number 0-255, not {self.alpha_background!r}"
-            )
+            raise TypeError(f"alpha_background must be a whole number 0-255, not {self.alpha_background!r}")
         if not 0 <= self.alpha_background <= 255:
-            raise ValueError(
-                f"alpha_background must be a grey level 0-255, not {self.alpha_background}"
-            )
+            raise ValueError(f"alpha_background must be a grey level 0-255, not {self.alpha_background}")
 
     @classmethod
     def from_yaml(cls, path: Path = CONFIG_PATH) -> DrawingConfig:
@@ -249,6 +244,74 @@ class Encoder(Protocol):
     def encode(self, image: bytes, prompts: Sequence[str], *, box: object = None) -> Encoding: ...
 
 
+#: What `train.py` (S6d-1) writes beside a candidate's weights.
+CANDIDATE_MANIFEST = "manifest.json"
+
+
+def read_candidate(folder: Path, config: DrawingConfig) -> dict[str, Any]:
+    """Check an S6d-1 checkpoint folder against ``config`` and return what identifies it.
+
+    No torch: this runs before the bucket or the weights are touched. A candidate trained on another
+    encoder, revision or prompt set is refused. Its vision weights were trained against those
+    prompts, so scoring it against others would measure a model nobody trained. The identity is the
+    weights file's sha256 plus the manifest's steps, data version and commit; it goes into every
+    result, so a candidate's number is never read as the baseline's.
+    """
+    import hashlib
+    import json
+
+    path = folder / CANDIDATE_MANIFEST
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ValueError(f"{folder} is not a candidate: {path.name} cannot be read ({error})") from error
+    prompts_sha256 = hashlib.sha256("\n".join(config.prompts()).encode()).hexdigest()
+    expected = {
+        "module": "vision_model",
+        "encoder": config.encoder,
+        "encoder_revision": config.encoder_revision,
+        "prompts_sha256": prompts_sha256,
+    }
+    for key, value in expected.items():
+        if manifest.get(key) != value:
+            raise ValueError(
+                f"candidate {folder} has {key} {manifest.get(key)!r}, but the scoring config needs {value!r}"
+            )
+    weights = folder / str(manifest.get("weights", ""))
+    if not weights.is_file():
+        raise ValueError(f"candidate {folder} names weights {manifest.get('weights')!r}, which are not there")
+    return {
+        "weights": weights.name,
+        "weights_sha256": hashlib.sha256(weights.read_bytes()).hexdigest(),
+        "steps": manifest.get("steps"),
+        "data_version": manifest.get("data_version"),
+        "git_sha": manifest.get("git_sha"),
+        "git_dirty": manifest.get("git_dirty"),
+    }
+
+
+def load_candidate_weights(model: Any, folder: Path, dtype: Any) -> None:
+    """Replace ``model.vision_model``'s weights with the candidate's, every tensor or none.
+
+    ``strict=True`` and an explicit key check: a checkpoint missing a tensor would otherwise leave
+    the base checkpoint's value in place, a model that is half one and half the other.
+    """
+    import json
+
+    from safetensors.torch import load_file
+
+    manifest = json.loads((folder / CANDIDATE_MANIFEST).read_text(encoding="utf-8"))
+    state = load_file(str(folder / manifest["weights"]))
+    vision = model.vision_model
+    own = vision.state_dict()
+    if state.keys() != own.keys():
+        missing, extra = sorted(own.keys() - state.keys()), sorted(state.keys() - own.keys())
+        raise ValueError(
+            f"candidate {folder} does not match the vision tower: missing {missing[:3]}, extra {extra[:3]}"
+        )
+    vision.load_state_dict({name: tensor.to(dtype) for name, tensor in state.items()}, strict=True)
+
+
 class SiglipEncoder:
     """SigLIP 2's image and text towers through ``transformers``, loaded on the first call.
 
@@ -263,13 +326,22 @@ class SiglipEncoder:
     """
 
     def __init__(
-        self, config: DrawingConfig, device: str | None = None, prepare: PrepareConfig | None = None
+        self,
+        config: DrawingConfig,
+        device: str | None = None,
+        prepare: PrepareConfig | None = None,
+        candidate: Path | None = None,
     ) -> None:
         self.config = config
         self.device = device
         #: How a decoded drawing becomes the tower's input (`preprocess.prepare_drawing`). None is
         #: the shipped `drawing_preprocess.yaml`; S6c2 passes its variants here.
         self.prepare = prepare
+        #: An S6d-1 checkpoint folder whose vision weights replace the base tower's (S6d-2a), and
+        #: what identifies it. Checked here, before any weights load, so a mismatched candidate
+        #: is refused at construction rather than after the bucket is read.
+        self.candidate = candidate
+        self.candidate_identity = None if candidate is None else read_candidate(candidate, config)
         self._model: Any = None
         self._processor: Any = None
         self._dtype: Any = None
@@ -356,6 +428,8 @@ class SiglipEncoder:
             model = AutoModel.from_pretrained(
                 self.config.encoder, revision=self.config.encoder_revision, dtype=dtype
             ).to(device)
+            if self.candidate is not None:
+                load_candidate_weights(model, self.candidate, dtype)
             model.eval()
             # Published last, and only once it is on the device and out of training mode. A
             # half-initialised encoder reachable from another thread is the failure this ordering
