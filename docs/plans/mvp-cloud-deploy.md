@@ -867,6 +867,46 @@ slice makes it the fourth `kind`, `bias`, on `tracking.py` and on `evaluate.py`'
 - **Depends on** — S6g (#45, unmerged: this branch is stacked on it) and S6f2 (#46, merged).
   **Jira** — KAN-38.
 
+### S6g3 · Calibrate the label-mix test's variance
+
+*size: small · stacked on S6g2 (#74), the third PR of Stack A · added 2026-12-02*
+
+KAN-135. In `bias_report`'s country test, the expectation's own error adds k² p̂(1−p̂)/m per label.
+That plug-in is biased low by (m−1)/m, and it is exactly zero for a label whose outside rate is 0
+or 1. The zero-variance floor applies only when *every* compared label is degenerate. Measured in
+`tests/drawing/null_calibration.py`: a country at a median of 3 outside drawings per label rejects
+19% of null worlds at a nominal 5%; at 10 to 108 it is 2% to 6%. On v1.1 `test` the smallest median
+is 101 (the US), so the shipped verdicts are on the calibrated side. The fix matters for smaller
+splits (`val`, probes) and for a call at the line (TH, Holm p=0.0495; KAN-134).
+
+- **Why separate, and why before S6d-2.** It changes the statistic that S6d-2 holds a candidate to
+  (`CARD.md` *Slices*: the baseline's 95% half-width). Folded into S6d-2, the baseline's intervals
+  and the candidate's verdicts would move in one PR, and nobody could tell whether a country's
+  change came from the model or from the statistics. The bar is fixed first, then a candidate is
+  judged against it.
+- **Target behaviour.**
+  - Every label's outside-rate variance is corrected, not only the all-degenerate case: the
+    m/(m−1) correction, or half-hit shrinkage, applied per label rather than as a cliff. Which one
+    is chosen by the null simulation.
+  - The thin-data figure that the warning (or refusal) reads is weighted by k², the weight the
+    variance itself gives a label. A median cannot see a country whose few heavy labels are the
+    thin ones.
+  - **The KAN-38 owner decides:** whether a country below the threshold is refused or only warned
+    about. Today it is a warning, at a median of 10.
+- **Proof.**
+  - **The null simulation** (`tests/drawing/null_calibration.py`, seeded): the small and large
+    scenarios, and a probe between 3 and 10 outside drawings per label, where the onset is not yet
+    measured. The rejection rate stays near the nominal 5% at every size, the thin country included.
+  - **Re-derivation from the real rows, with no GPU run:** S6g2's run `f4dd9b8c` holds
+    `eval/rows.csv.gz` (63,310 rows). The named countries and every interval are re-derived from
+    it. `CARD.md` *Slices* and S6g's Verified facts are updated, and any country whose verdict
+    changes (TH first) is named in the PR.
+- **Not doing** — any change to how a disparity is defined (the label-mix control, Holm, the
+  100-drawing floor); clustering by drawer (Quick, Draw! has no drawer id); the candidate's own
+  report (S6d-2).
+- **Depends on** — S6g (#45) and S6g2 (#74, the base of this branch, which holds the rows).
+  **Merges before** S6d-2. **Jira** — KAN-135 (parent KAN-7), under KAN-38's plan.
+
 ### S7a · Illustration model, pretrained baseline
 
 *size: small*
@@ -996,6 +1036,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6f | merged | [#39](https://github.com/keithfernandes12/young-illustrators-primer/pull/39) | sensitivity: stroke drop, line width, erasure, prompt template, occlusion; paired bootstrap intervals; runs on `val`. Also carries the prompt switch to `a child's drawing of a {label}.` (S6c 0.5436 on `test`, S6c2 re-measured). Re-run under it: strokes -14.7 / -21.8, 7 px -2.5. KAN-38 |
 | S6f2 | merged | [#46](https://github.com/keithfernandes12/young-illustrators-primer/pull/46) | merged 2026-11-23 as `2d3f077`. `sensitivity --mlflow` through `tracking.py` as kind `sensitivity`, with the shared `--owner` and early refusals; metric names unchanged (98 = 98 on a real run, values identical). Round-tripped on the real server (run `8abefd45`; all 96 of `dfaee7e2`'s metrics reproduced exactly). KAN-38 |
 | S6g2 | in review | [#74](https://github.com/keithfernandes12/young-illustrators-primer/pull/74), stacked on #45 | real round trip done, with the rows: run `f4dd9b8c` in `yip-drawing-scratch`, 3,825 metrics, `eval/rows.csv.gz` byte-identical. log S6g's bias report through `tracking.py` as a fourth kind (`bias`), and give `bias_report` the shared `--mlflow` / `--owner`. Stacked on #45 (S6g); S6f2 merged (#46). KAN-38 |
+| S6g3 | not started | | calibrate the label-mix test's variance per label (KAN-135), re-derive the named countries and `CARD.md` from run `f4dd9b8c`'s rows; stacked on #74, merges before S6d-2. Refuse-or-warn below the threshold is the KAN-38 owner's call. KAN-135 |
 | S7a | in progress | branch `feat/KAN-42-controlnet-baseline` | pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b | not started | | needs S1, GPU quota in region, a working `consistency()`, and KAN-94 |
 | S8 | not started | | |
@@ -2156,7 +2197,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   drawings per label and did not probe 3. A median is blind to a country whose few heavy labels
   are the thin ones (the variance weights labels by their count squared); a weighted figure is
   part of the proper fix. *Recommended:* apply the correction to every label, re-run the null
-  simulation and the real scoring, and re-derive the nine named countries with S6d. *Decides:* the
+  simulation, and re-derive the named countries from the real rows, as slice S6g3 (before S6d-2). *Decides:* the
   KAN-38 owner. *Tracked:* KAN-135.
 
 - **What S6c hands to S6d, found in review of #37.** None is a defect in S6c as shipped. S6d is
