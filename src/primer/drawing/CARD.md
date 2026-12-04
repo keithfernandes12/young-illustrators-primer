@@ -57,7 +57,7 @@ transfers, but it is far below 0.85, and kiddraw is clean tablet ink, so photogr
 likely score lower still. Quote 0.9249 only with its dataset.
 
 **How kiddraw's labels are scored.** kiddraw has 48 categories, and the model knows the 345 Quick,
-Draw! labels, so every kiddraw figure here is scored against **347 labels: the 345 plus `person`
+Draw! labels, so every kiddraw top-5 figure here is scored against **347 labels: the 345 plus `person`
 and `bowl`**, with each kiddraw category mapped to the label or labels that count as correct. A
 drawing is a top-5 hit when the best-ranked of its accepted labels is in the top 5.
 
@@ -76,14 +76,37 @@ drawing is a top-5 hit when the best-ranked of its accepted labels is in the top
 
 Read the number with three things in mind:
 - **Two labels are added at scoring time only.** No candidate was trained on `person` or `bowl`
-  (the tower is fine-tuned against the 345), so those 226 drawings (3.2%) are scored zero-shot.
+  (the tower is fine-tuned against the 345), so it never trained against those two labels' text.
+  Those 226 drawings are 3.2% of the 7,100.
 - **Two categories get more than one chance.** `phone` and `boat` accept two and four labels, so a
   hit is easier there (491 drawings, 6.9%).
 - **Two near matches are narrower than the category.** `bottle` and `lamp` count only as `wine
-  bottle` and `floor lamp`, so a child's table lamp is judged against "floor lamp".
+  bottle` and `floor lamp`, so a child's table lamp is judged against "floor lamp". No
+  per-category figure was measured for these two.
 
-Every model is scored with this same mapping, so comparisons between them hold. The mapping is
-`SYNONYMS` and `ADDED` in the R3 evaluation script, which is kept locally, not in this repository.
+The first two caveats do not move the score in the direction their mechanism suggests. Top-5 cut
+by how a category is matched (measured 2026-12-03):
+
+| Cut | Drawings | Base model | S6d-2b candidate |
+|---|---|---|---|
+| 39 exact matches | 5,748 | 0.4179 | 0.5762 |
+| 7 near matches | 1,126 | 0.3464 | 0.5222 |
+| 2 added (`person`, `bowl`) | 226 | 0.5973 | 0.5841 |
+
+The near matches score below the exact ones and the two added labels score at or above them (for
+the base model, well above), so these cuts show no inflation from the near matches and no penalty
+from the added labels.
+
+**Comparing kiddraw figures.** Figures scored with the 347-label mapping, the same prompt and the
+same split compare with each other. The 48-label figures (0.7349 for the candidate), a bare prompt
+or another vocabulary do not compare with these. All of them are scored in fp32 on cached features,
+so they are not what `primer.drawing.evaluate` would print: the base model's top-5 is 0.4123 in
+fp32 and 0.4110 in bf16, and ranks differ on 38.3% of drawings.
+
+Where the mapping is: `SYNONYMS` and `ADDED` are in `code/r3_eval.py`, an artifact of every
+`r3-kiddraw/...` run in the `yip-drawing` MLflow experiment. The 347-label runs are named
+`r3-kiddraw/<model>/347/ours/test`, and the 0.5679 is `r3-kiddraw/candidate-s6d2b/347/ours/test`.
+The script is not in this repository.
 
 kiddraw: Long, Fan, Huey, Chai & Frank, *Nature Communications* 15:1191 (2024),
 doi:10.1038/s41467-023-44529-9 (OSF `qymjr`). Used with the data owner's written permission for this
