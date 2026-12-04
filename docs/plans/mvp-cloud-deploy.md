@@ -1209,12 +1209,17 @@ Vertex job (training ADR, clauses 1–2); CI only evaluates and promotes.
     - the drawing image;
     - the service accounts;
     - Workload Identity Federation;
-    - how the job reaches MLflow (a decision);
+    - how the job reaches MLflow (decided 2026-12-04, below);
     - GPU quota;
     - the job definition;
     - the approval environment.
-  - **S6h waits for S1's artifact bucket.** It is not built against MLflow's registry, and the
-    `candidate` / `production` / `rollback` aliases stay reserved for Vertex runs (clause 4).
+  - **S6h waited for S1's artifact bucket.** That bucket now exists (`gs://yip-models`, per S6h's
+    row), so S6h is unblocked. It is not built against MLflow's registry, whose `candidate` /
+    `production` / `rollback` aliases stay reserved for Vertex runs (clause 4).
+- **Decided (the MLflow server's owner, 2026-12-04).** The eval job reaches MLflow by Direct VPC
+  egress on a dedicated subnet (`yip-eval`, `10.20.0.0/26`) plus one firewall rule admitting only
+  that range to port 5000: option A in the runbook's step 6. Nothing is applied yet; a person
+  applies it.
 - **Registered production.** It still needs a run reproducible on Vertex from that container
   (clause 4). CI's promotion moves the *comparison baseline*, not the production alias, until that
   exists.

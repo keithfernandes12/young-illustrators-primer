@@ -20,8 +20,11 @@ Every step here is **a person's**. Each one creates infrastructure, changes cred
 access, and `guard_bash.py` / `guard_cloud.py` refuse these steps from an agent session. An agent
 can prepare and check them; a person runs them.
 
-**Do them in order:** each step depends on the ones before it. Step 6 is a decision, not a
-command.
+**Do them in order:** each step depends on the ones before it. Step 6 was decided on 2026-12-04
+(option A); its commands are below.
+
+**Git Bash only.** The commands use `$VAR`, `\` line continuations and `$(...)`, none of which
+work in PowerShell.
 
 **Cost.** A comparison is a Cloud Run job, billed only while an execution runs. Each one costs
 about **$0.35–0.47** (about 20 minutes on one L4). Storing the image and the weights while nothing
@@ -34,24 +37,26 @@ runs is **under $1 a month**. The figures and sources are in the plan's S6h–S6
 - **Your tools:** `gcloud`, authenticated as yourself.
 - **Name the project every time.** Every line below passes
   `--project=young-illustrators-primer`; the guard refuses a cloud write that doesn't.
-- **Set these once in your shell.** In PowerShell, use `$env:NAME = "value"` instead of `export`.
+- **Set these once in your shell** (Git Bash):
 
   ```bash
   export PROJECT=young-illustrators-primer
   export REGION=us-central1
+  export ARTIFACT_BUCKET=yip-models
   export REPO=keithfernandes12/young-illustrators-primer
   export PROJECT_NUMBER=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')
   ```
 
 - **Check every flag** against `gcloud <command> --help` before you run it. These lines were written
-  on 2026-12-03 and checked against no live command.
+  on 2026-12-03 and checked against no live command, except step 6's address and subnet, which were
+read on 2026-12-04.
 
 ## Steps
 
 ### 1. The artifact bucket (S1)
 
-The candidate's weights go to `gs://$YIP_ARTIFACT_BUCKET/models/drawing/<run>/`
-(`model-development.md`, "Registry and rollback"). **That bucket is S1's.** It is created by S1's
+The candidate's weights go to `gs://$ARTIFACT_BUCKET/models/drawing/<run>/` (`gs://yip-models`;
+`model-development.md`, "Registry and rollback"). **That bucket is S1's.** It is created by S1's
 Terraform, which only a person applies. Don't create it by hand here.
 
 - **Check it exists:**
@@ -60,8 +65,12 @@ Terraform, which only a person applies. Don't create it by hand here.
   gcloud storage buckets list --project=$PROJECT --format='value(name)'
   ```
 
-- **Expect:** a bucket beside `yip-mlflow-artifacts` and `young-illustrators-primer-data`. On
-  2026-12-03 only those two existed.
+- **Expect:** `yip-models` beside `yip-mlflow-artifacts` and `young-illustrators-primer-data`. On
+  2026-12-03 only the other two existed; PR #85 records that a person created `yip-models` on
+  2026-12-04. If so, S1's Terraform must import it rather than create it, and the same holds for
+  the other resources steps 2, 4 and 5 create by hand (Artifact Registry `yip`, the service
+  accounts, the Workload Identity pool). Who owns each, and the import, is open: ask S1's owner
+  before applying Terraform over them.
 - **This also unblocks S6h** (`register.py`), which the KAN-38 owner decided to build only once
   this bucket exists.
 
@@ -112,25 +121,43 @@ $REGION-docker.pkg.dev/$PROJECT/yip`.
 - **`yip-eval-job`** is the job's own identity. It needs:
   - read on `young-illustrators-primer-data` (never write);
   - read on the artifact bucket's `models/drawing/`;
-  - write on the outputs folder of that same bucket.
+  - write under `outputs/` of that same bucket.
 - **`yip-ci`** is what GitHub becomes. It needs to:
-  - start an execution of the job;
+  - start an execution of **the `yip-eval` job only**, not any other Cloud Run job or service (the
+    serving gateway lives in the same project);
   - act as `yip-eval-job`;
-  - read the verdict back.
+  - read the verdict back from the bucket.
+
+IAM on a bucket is not folder-scoped, so "a folder" is an IAM condition on the object name prefix
+(this needs uniform bucket-level access on the bucket; check that it is on).
 
 ```bash
 gcloud iam service-accounts create yip-eval-job --project=$PROJECT
 gcloud iam service-accounts create yip-ci --project=$PROJECT
 gcloud storage buckets add-iam-policy-binding gs://young-illustrators-primer-data \
   --member=serviceAccount:yip-eval-job@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectViewer
-gcloud projects add-iam-policy-binding $PROJECT \
-  --member=serviceAccount:yip-ci@$PROJECT.iam.gserviceaccount.com --role=roles/run.developer
 gcloud iam service-accounts add-iam-policy-binding yip-eval-job@$PROJECT.iam.gserviceaccount.com \
   --member=serviceAccount:yip-ci@$PROJECT.iam.gserviceaccount.com --role=roles/iam.serviceAccountUser \
   --project=$PROJECT
 ```
 
-Grant the artifact-bucket roles once step 1's bucket exists.
+Then, once step 1's bucket exists, the bucket roles, each limited to a prefix:
+
+```bash
+gcloud storage buckets add-iam-policy-binding gs://$ARTIFACT_BUCKET \
+  --member=serviceAccount:yip-eval-job@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectViewer \
+  --condition='expression=resource.name.startsWith("projects/_/buckets/yip-models/objects/models/drawing/"),title=read-drawing-models'
+gcloud storage buckets add-iam-policy-binding gs://$ARTIFACT_BUCKET \
+  --member=serviceAccount:yip-eval-job@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectUser \
+  --condition='expression=resource.name.startsWith("projects/_/buckets/yip-models/objects/outputs/"),title=write-outputs'
+gcloud storage buckets add-iam-policy-binding gs://$ARTIFACT_BUCKET \
+  --member=serviceAccount:yip-ci@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectViewer \
+  --condition='expression=resource.name.startsWith("projects/_/buckets/yip-models/objects/outputs/"),title=read-verdict'
+```
+
+(The prefix in each expression hard-codes the bucket name `yip-models`; change it if the bucket is
+named otherwise.) The permission to start the job is granted in step 8, after the job exists, so
+that it names the job and not the project.
 
 **Undo:** `gcloud iam service-accounts delete <email> --project=$PROJECT`. Remove the bindings first.
 
@@ -148,7 +175,8 @@ gcloud iam service-accounts add-iam-policy-binding yip-ci@$PROJECT.iam.gservicea
 ```
 
 Then, in the GitHub repository's **Settings → Secrets and variables → Actions → Variables**, add:
-- `GCP_WIF_PROVIDER` = `projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/github/providers/github-repo`
+- `GCP_WIF_PROVIDER` = `projects/<number>/locations/global/workloadIdentityPools/github/providers/github-repo`,
+  where `<number>` is the output of `echo $PROJECT_NUMBER` (GitHub does not expand shell variables)
 - `GCP_CI_SA` = `yip-ci@young-illustrators-primer.iam.gserviceaccount.com`
 
 These are variables, not secrets: neither is a credential.
@@ -156,10 +184,19 @@ These are variables, not secrets: neither is a credential.
 **The attribute condition** restricts the pool to this repository. Without it, any GitHub
 repository could ask for tokens.
 
+**What it does not restrict.** Any branch or workflow in the repository can use the pool, and the
+approval gate in step 9 covers only the promote step. So anyone who can push a workflow can start
+the `yip-eval` job as `yip-ci` (a GPU bill, not a change to serving: step 8 grants `yip-ci` that one
+job and nothing else). To narrow it, add `&& assertion.ref=='refs/heads/main'` to the condition
+(but then a pull-request run cannot authenticate), or bind `yip-ci` to the `drawing-promotion`
+environment instead. Which one S6j needs depends on whether comparisons run on pull requests;
+decide that when S6j is built.
+
 ### 6. Decide how the job reaches MLflow
 
 The server admits only IAP's range (`docs/runbooks/mlflow-server.md`, Network), so a Cloud Run
-job has no path in. **The MLflow server's owner chooses one option** and records it there:
+job has no path in. Three options were weighed; the table is the rationale, and the decision is
+below it:
 
 | Option | What changes | Cost or risk |
 |---|---|---|
@@ -175,8 +212,10 @@ job has no path in. **The MLflow server's owner chooses one option** and records
   to MLflow, which has no login.
 - **Why `10.20.0.0/26`.** It lies outside the default network's `10.128.0.0/9`, so
   `default-allow-internal` does not cover it and only the rule below admits it. `/26` is the
-  smallest range the Cloud Run docs recommend for Direct VPC egress; check that against the current
-  docs before running.
+  smallest range the Cloud Run docs allow for Direct VPC egress ("/26 or larger"); check that
+  against the current docs before running. Also check that a **GPU** job supports Direct VPC egress:
+  the GPU-jobs page does not mention it, so option A is untested for this job type. If it does not,
+  fall back to option B.
 - **What the job connects to.** The MLflow VM's internal address, `10.128.0.2` on `default`, tag
   `mlflow`, read 2026-12-04. Re-read it before running, in case the VM was recreated:
 
@@ -235,8 +274,27 @@ gcloud run jobs create yip-eval --project=$PROJECT --region=$REGION \
   --no-gpu-zonal-redundancy --cpu=4 --memory=16Gi --max-retries=0 --task-timeout=3600 \
   --service-account=yip-eval-job@$PROJECT.iam.gserviceaccount.com \
   --network=default --subnet=yip-eval --vpc-egress=private-ranges-only \
-  --set-env-vars=MLFLOW_TRACKING_URI=http://10.128.0.2:5000,MLFLOW_EXPERIMENT_NAME=yip-drawing
+  --set-env-vars=MLFLOW_TRACKING_URI=http://10.128.0.2:5000,MLFLOW_EXPERIMENT_NAME=yip-drawing \
+  --command=python --args=-m,primer.drawing.compare
 ```
+
+- **What it runs.** The image's ENTRYPOINT is `primer.drawing.train` (a stub today), so
+  `--command` and `--args` make a bare `gcloud run jobs execute yip-eval` run the comparison, not
+  training. S6j passes the real flags per execution with `gcloud run jobs execute yip-eval
+  --args=...`.
+- **Let `yip-ci` start it, and only it.** The job exists now, so bind the permission to the job:
+
+  ```bash
+  gcloud run jobs add-iam-policy-binding yip-eval --region=$REGION --project=$PROJECT \
+    --member=serviceAccount:yip-ci@$PROJECT.iam.gserviceaccount.com --role=roles/run.invoker
+  ```
+
+  `roles/run.invoker` may not include overriding args at execution time
+  (`run.jobs.runWithOverrides`). Check with `gcloud iam roles describe roles/run.invoker`; if S6j
+  passes `--args`, you need a role that has it, such as `roles/run.developer`, bound on this job
+  and not on the project.
+- **The MLflow address is an ephemeral internal IP.** If the VM is recreated it changes. A static
+  internal address or the VM's internal DNS name would remove that; see the follow-up below.
 
 - **Network (step 6, option A).** `--network` and `--subnet` put the job on `yip-eval`.
   `--vpc-egress=private-ranges-only` sends only private addresses (MLflow) through the VPC; Hugging
@@ -255,9 +313,12 @@ gcloud run jobs create yip-eval --project=$PROJECT --region=$REGION \
 1. **The environment.** Under **Settings → Environments**, create **`drawing-promotion`**, with
    **Required reviewers** set to the KAN-38 owner. S6j's promote step runs in this environment, so
    nothing is promoted without that click.
-2. **Email.** GitHub emails the person who triggered a run when it fails. Each person who must hear
-   about passes as well sets that in their own notification settings (**Settings → Notifications →
-   Actions**). Cloud Monitoring email (S12) covers serving, not this workflow.
+2. **Email.** GitHub emails only the person who triggered a run, and only about failures by
+   default; it does not email other people about passes. What does reach the owner is the approval
+   request: a run that waits on the `drawing-promotion` environment notifies its required
+   reviewers. S6j's plan promises "emails the result either way"; that needs a step in the workflow
+   itself (S6j's to build), or a person reading the run. Cloud Monitoring email (S12) covers
+   serving, not this workflow.
 
 ## If something goes wrong
 

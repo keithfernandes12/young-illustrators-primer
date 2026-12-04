@@ -138,7 +138,8 @@ configuration**: model, weights, seed and sampler settings, which must be pinned
 ### Tracking conventions
 
 Every run, local or cloud, logs to the shared MLflow server. (It is reached through an IAP tunnel, so
-a cloud job has no path in; how cloud jobs log is an open decision there.) The experiment name is fixed by
+a cloud job has no path in yet; for the drawing eval job, a dedicated subnet and one firewall rule were
+decided on 2026-12-04 and are not yet applied: `docs/runbooks/drawing-candidate-ci-setup.md`, step 6.) The experiment name is fixed by
 `train-vertex`: **`MLFLOW_EXPERIMENT_NAME=yip-<component>`**. On top of that, these tags, without which
 runs from six machines cannot be compared:
 
