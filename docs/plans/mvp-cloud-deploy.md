@@ -1146,17 +1146,17 @@ Vertex job (training ADR, clauses 1–2); CI only evaluates and promotes.
 
 - **What.** Upload an S6d candidate's `vision.safetensors` and `manifest.json` to
   `gs://$YIP_ARTIFACT_BUCKET/models/drawing/<run>/`. Record three **comparison aliases**,
-  `candidate`, `baseline` and `rollback`, in a small alias file in the bucket, or against MLflow
-  runs (the open question on the alias home). Promotion moves `baseline` to the winner and
-  the old baseline to `rollback`; rolling back is one alias move.
-- **Not the MLflow Model Registry aliases.** These comparison aliases say which weights CI compares
-  against. They are not the `candidate` / `production` / `rollback` aliases of the MLflow Model
-  Registry, which `src/primer/drawing/register.py` (a stub today) is documented to set, and which stay
+  `challenger`, `baseline` and `previous-baseline`, in a small alias file in the bucket, or against
+  MLflow runs (the open question on the alias home). Promotion moves `baseline` to the winner and
+  the old baseline to `previous-baseline`; rolling back is one alias move.
+- **Not the MLflow Model Registry aliases, and named so they cannot be mistaken for them.** These
+  comparison aliases say which weights CI compares against. They are not the `candidate` /
+  `production` / `rollback` aliases of the MLflow Model Registry, which `src/primer/drawing/register.py` (a stub today) is documented to set, and which stay
   under the training ADR's clause 4 (a run reproducible on Vertex from the area's container) and
   `docs/engineering/model-development.md`'s rule that only a `GATE_RESULT: PASS` run may take the
   registry's `candidate` alias. S6h **extends** that module with the bucket upload and the
-  comparison aliases and **does not change** the registry path or its rule. If the open question
-  is answered by MLflow, the aliases must take names that cannot be mistaken for the registry's.
+  comparison aliases and **does not change** the registry path or its rule. The three names share
+  none with the registry's, wherever the open question puts them.
 - **Blocked by.** S1 (the artifact bucket, the shared project). The registry home: the MLflow server
   is reachable only through the IAP tunnel, and a CI or cloud job "has no path in" (the open
   question).
@@ -1337,7 +1337,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6f2 | merged | [#46](https://github.com/keithfernandes12/young-illustrators-primer/pull/46) | merged 2026-11-23 as `2d3f077`. `sensitivity --mlflow` through `tracking.py` as kind `sensitivity`, with the shared `--owner` and early refusals; metric names unchanged (98 = 98 on a real run, values identical). Round-tripped on the real server (run `8abefd45`; all 96 of `dfaee7e2`'s metrics reproduced exactly). KAN-38 |
 | S6g2 | merged | [#74](https://github.com/keithfernandes12/young-illustrators-primer/pull/74) (`3362438`), stacked on #45 | real round trip done, with the rows: run `f4dd9b8c` in `yip-drawing-scratch`, 3,825 metrics, `eval/rows.csv.gz` byte-identical. log S6g's bias report through `tracking.py` as a fourth kind (`bias`), and give `bias_report` the shared `--mlflow` / `--owner`. Stacked on #45 (S6g); S6f2 merged (#46). KAN-38 |
 | S6g3 | merged | [#77](https://github.com/keithfernandes12/young-illustrators-primer/pull/77), stacked on #76 | m/(m−1) variance, calibrated 4.3–5.2% at every simulated size; TH no longer named (8 of 54). calibrate the label-mix test's variance per label (KAN-135), re-derive the named countries and `CARD.md` from a GPU re-score at `bb15acc` (run `f4dd9b8c`'s rows file differed; see the 2026-12-03 Verified fact); stacked on #76, merges before S6d-2. Below the threshold: warn, not refuse (decided 2026-12-02). KAN-135 |
-| S6h | not started | | `register.py`: candidate weights and manifest to the artifact bucket; `candidate` / `baseline` / `rollback` aliases. Blocked by S1 and the MLflow-reachability decision. KAN-38 |
+| S6h | not started | | `register.py`: candidate weights and manifest to the artifact bucket; `challenger` / `baseline` / `previous-baseline` comparison aliases. Blocked by S1 and the MLflow-reachability decision. KAN-38 |
 | S6i | in review | [#82](https://github.com/keithfernandes12/young-illustrators-primer/pull/82), stacked on #80 | verdict on the real candidate: PROMOTE (top-5 0.9249 vs 0.5436, bias bar passes; MLflow `555654bd`). `primer.drawing.compare`: test top-5 + stability + bias bar against the baseline, one verdict file, comparison plots, MLflow. Buildable now. KAN-38 |
 | S6j | not started | | CI workflow running S6i as a Cloud Run L4 job (about $0.35–0.47 a run, idle under $1 a month); promotes on a strictly higher top-5 and a passing bias bar, after owner approval. Blocked by S6h, S6i, CI credentials, GPU quota, the drawing container. KAN-38 |
 | S7a | in progress | branch `feat/KAN-42-controlnet-baseline` | pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
@@ -2711,7 +2711,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     "has no path in" (`docs/runbooks/mlflow-server.md`). *Options:* (a) a small JSON alias file in
     the artifact bucket, written by `register.py` and read by the job; (b) MLflow, reached some other
     way. *Recommendation:* (a). It needs no tunnel, S6i already writes a verdict file the
-    same way, and it keeps the names clear of the Model Registry's (S6h).
+    same way, and the registry stays out of the CI path altogether.
   - **The project.** `train-vertex` runs jobs in the member's own `$YIP_COMPUTE_PROJECT`, while S6j
     implies a shared CI identity. *Options:* the shared project, billed to the team; or a member's.
     *Recommendation:* the shared project, since the workflow runs under the repository's identity;
