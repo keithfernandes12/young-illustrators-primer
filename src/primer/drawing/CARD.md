@@ -1,9 +1,10 @@
 # Model card: drawing
 
-The pretrained zero-shot baseline (KAN-38, plan slice S6a), and the first fine-tuned candidate
-(S6d-2b, #80). **Nothing is registered:** the candidate is an agent's capped local run, which can
-motivate a registration but never be one (training ADR, clause 4). S6c measured the baseline's
-`drawing_top5_acc` over S6b's rendered test split, and S6d-2b the candidate's (below).
+The pretrained zero-shot baseline (KAN-38, plan slice S6a), the first fine-tuned candidate
+(S6d-2b, #80), and the tuned candidate from the S6k sweep (#89). **Nothing is registered:** the
+candidates are an agent's capped local runs, which can motivate a registration but never be one
+(training ADR, clause 4). S6c measured the baseline's `drawing_top5_acc` over S6b's rendered test
+split, S6d-2b the first candidate's and S6k the tuned candidate's (below).
 
 | Field | Value |
 |---|---|
@@ -48,13 +49,15 @@ Gated keys this stage owns are listed in `evaluate.py` as `OWNED_METRICS`, taken
 |---|---|---|---|
 | `drawing_top5_acc` | 0.5436 over all 63,310 test drawings (**fails** the 0.85 gate) | chance 0.0145 (5 of 345); target 0.85 | MLflow `b72bc442f32f43cba857e9127f2b6c6f`, experiment `yip-drawing` |
 | `drawing_top5_acc`, S6d-2b candidate | 0.9249 over the same 63,310 drawings (top-1 0.723) | the zero-shot 0.5436 above; target 0.85 | MLflow `bfc1d76de48144a48d144e6b6accf077`, experiment `yip-drawing-scratch` (not a registration) |
+| `drawing_top5_acc`, S6k tuned candidate | 0.9440 over the same 63,310 drawings | S6d-2b's 0.9249 (same steps, cap and data; lr 3e-5 and wd 0.1 against 1e-5 and 0.01); target 0.85 | MLflow `8eda2e7808314867b51ce0d641133a9b`, experiment `yip-drawing-scratch` (not a registration); kiddraw 0.5713 [0.5522, 0.5908] (experiment `yip-drawing-scratch`, runs tagged `kind=s6k-kiddraw`) |
 
 **The candidate's 0.9249 is on rendered Quick, Draw!, the gate's data.** On the kiddraw children's
 drawings (7,100 held-out drawings, split by session; measured 2026-12-03, MLflow experiment
 `yip-drawing`, runs tagged `kind=r3-kiddraw-zeroshot`) the same candidate scores **0.5679**, and
 0.5475 on ages 3 to 8. That is above the base model's 0.4123 on the same drawings, so the fine-tune
 transfers, but it is far below 0.85, and kiddraw is clean tablet ink, so photographs of paper will
-likely score lower still. Quote 0.9249 only with its dataset.
+likely score lower still. Quote 0.9249 (S6d-2b) and 0.9440 (the S6k tuned candidate) only with
+their dataset: on the same kiddraw drawings the tuned candidate scores 0.5713 (S6k section below).
 
 kiddraw: Long, Fan, Huey, Chai & Frank, *Nature Communications* 15:1191 (2024),
 doi:10.1038/s41467-023-44529-9 (OSF `qymjr`). Used with the data owner's written permission for this
@@ -178,7 +181,8 @@ drawings each). Top-5 runs from 0.00 to 0.996.
   on 22.7% of kiddraw's 770 drawings of a person, against 32.1% without (MLflow, runs tagged
   `r4-person-label`; the base model goes to 49.6% `person`), so closing KAN-111 for this
   model needs a retrain. Reported, not judged; the collapse check is report-only (the KAN-38 owner,
-  2026-12-03).
+  2026-12-03). The S6k tuned candidate concentrates further: 0.360 (`yoga`), 86 distinct answers
+  and a median top-1 confidence of 0.377 (S6k section below).
 - **The prompt trades children's-drawing stability for the gate's number.** `a child's drawing of
   a {label}.` adds 4.8 top-5 points on rendered Quick, Draw!, but on S6c2's 1,000 children's
   drawings top-1 changes more often between preprocessing variants (34 / 66 / 50% against 25 / 50 /
@@ -245,9 +249,54 @@ interval. Baseline top-5 on the sample is 0.518.
 - **Uncorrected intervals.** About ten 95% intervals are reported with no multiplicity correction;
   the 7 px result is the one line-width interval that excludes zero, so treat it as suggestive
   given the uncorrected intervals.
-- **Not covered:** training hyperparameters (S6d-2b trained one configuration, cap 0.25 and 2,000
-  steps; no search has been run), and children's drawings, for which see S6c2's preprocessing
-  stability.
+- **Not covered here:** children's drawings, for which see S6c2's preprocessing stability, and
+  training hyperparameters, which have their own section below.
 - **History:** the first run (MLflow `d99d75b514934b18836e4ad94ddbc32f`, 2026-11-15) was under the
   old prompt and gave the same picture: -11.7 and -19.9 for strokes, no clear line-width change, and
   +4.3 for this prompt.
+
+## Sensitivity to the training settings (S6k)
+
+A grid of learning rate {3e-6, 1e-5, 3e-5} × weight decay {0, 0.01, 0.1} (the KAN-38 owner,
+2026-12-04), each trial 1,000 steps of the S6d-2b settings (warm-up 50, not 100, at that length)
+with the country cap fixed at 0.25, scored on the same 5,000 `val` drawings and selected on them
+alone. MLflow sweep run `069489322738476c852f853f679608b0`; the full table is in the plan's
+Verified facts.
+
+- **Learning rate is the setting that matters, at 1,000 steps.** Mean `val` top-5 is 0.836, 0.890
+  and 0.925 at the three rates: 8.9 points at that budget, against a 0.96-point range for the
+  winner across three seeds. It is not a property of the rate alone: at 2,000 steps the tuned
+  candidate (lr 3e-5) leads S6d-2b (lr 1e-5) by 1.9 points on `test` (0.9440 against 0.9249), and
+  learning rate and step count largely substitute. S6d-2b ended at `val` 0.9258 (lr 1e-5, 2,000
+  steps), close to the sweep's lr 3e-5 at 1,000 steps (0.9272), though on a 512-drawing `val`
+  sample (standard error about 1.2 points, against 0.4 for 5,000), so that is suggestive only.
+- **Weight decay does not matter, at these values.** 0.8831, 0.8839 and 0.8840: 0.09 points, inside
+  the seed range. wd 0.1 won among values that cannot be told apart (at lr 3e-5, 0.9272 against
+  0.9254 for wd 0.01: 0.18 points, standard error about 0.37 per score), and decoupled decay
+  shrinks weights by roughly lr × wd × steps, about 3e-5 × 0.1 × 1,000 = 0.3%, so it cannot matter
+  at these budgets.
+- **The best rate is the highest one tried,** so the grid did not find the peak. At 1,000 steps a
+  higher rate may do better; at 2,000 steps, where 1e-5 already reaches a similar `val`, the gain
+  from a still higher rate has not been tried.
+- **On children's drawings the effect is much smaller.** By main-effect means kiddraw top-5 is
+  0.5464, 0.5586 and 0.5605 at the three rates (cells 0.5459 to 0.5618): 1.4 points, which still
+  exceeds the 0.46-point range of the winner's seeds (0.5618 / 0.5617 / 0.5572), while 1e-5
+  against 3e-5 (0.19 points) is within it. The tuned candidate retrained at 2,000 steps scores
+  0.9440 on Quick, Draw! `test` (S6d-2b: 0.9249) but 0.5713 on kiddraw [0.5522, 0.5908] (S6d-2b:
+  0.5679 [0.5498, 0.5866]; 7,100 drawings, experiment `yip-drawing-scratch`, runs tagged
+  `kind=s6k-kiddraw`, 26 runs): within the seed range, intervals overlapping. Tuning on Quick,
+  Draw! improved Quick, Draw!.
+- **What else moved with it** (S6i, MLflow `a273b92eac80475fa73f2bc8b0069365`). S6i's PROMOTE is
+  **against the zero-shot baseline** (`verdict.json`: baseline top-5 0.5436, `baseline_candidate`
+  null). S6i was not run with `--baseline-candidate` against S6d-2b's reports, so the bias bar
+  against S6d-2b is not checked, though 0.9440 is strictly higher than 0.9249.
+  - The bar against the zero-shot baseline passes, with only SA named (−2.9). Gaps in points,
+    zero-shot → S6d-2b → tuned: US −2.5 → −0.5 → −0.0, GB −3.2 → −0.8 → −0.6, RO −6.9 → −2.4 →
+    −0.5, SA −6.4 → −4.0 → −2.9.
+  - Relative disparity (miss rate over the label mix's), zero-shot → S6d-2b → tuned: US 1.056 →
+    1.067 → 1.003, GB 1.072 → 1.105 → 1.102, RO 1.151 → 1.345 → 1.106, SA 1.142 → 1.544 → 1.527.
+    Against zero-shot, US and RO improved and GB and SA worsened. The US and RO moves are
+    single-seed, and the tuned gaps' 95% intervals include zero (RO −0.0055, [−0.026, +0.015], on
+    452 drawings; US −0.0001, [−0.0038, +0.0035]).
+  - On S6c2's children's drawings `yoga` rose to 36% of answers (S6d-2b 31%), 86 distinct answers
+    against 100.
