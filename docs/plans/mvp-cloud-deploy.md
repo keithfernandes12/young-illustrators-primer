@@ -1221,6 +1221,28 @@ Vertex job (training ADR, clauses 1–2); CI only evaluates and promotes.
   - GPU quota in the region;
   - the drawing area's container: `src/primer/drawing/Dockerfile` is still a stub (`python:3.11-slim`,
     no CUDA, with `primer.drawing.train` as its ENTRYPOINT, so the eval job overrides the command).
+- **Decided (the KAN-38 owner, 2026-12-03).**
+  - **S6j stays blocked** until a person has done the steps in
+    `docs/runbooks/drawing-candidate-ci-setup.md`:
+    - S1's bucket;
+    - Artifact Registry;
+    - the drawing image;
+    - the service accounts;
+    - Workload Identity Federation;
+    - how the job reaches MLflow (decided 2026-12-04, below);
+    - GPU quota;
+    - the job definition;
+    - the approval environment.
+  - **S6h waited for S1's artifact bucket.** That bucket now exists (`gs://yip-models`, created by a person
+    on 2026-12-04; S6h's PR, #85, records it), so S6h is unblocked. It is not built against MLflow's registry, whose `candidate` /
+    `production` / `rollback` aliases stay reserved for Vertex runs (clause 4).
+- **Decided (the KAN-38 owner, 2026-12-04).** `yip-eval` lives in the shared project
+  (`young-illustrators-primer`), not a member's `$YIP_COMPUTE_PROJECT`; Keith owns S1's Terraform
+  and imports the resources a person created by hand (the runbook's step 1).
+- **Decided (the MLflow server's owner, 2026-12-04).** The eval job reaches MLflow by Direct VPC
+  egress on a dedicated subnet (`yip-eval`, `10.20.0.0/26`) plus one firewall rule admitting only
+  that range to port 5000: option A in the runbook's step 6. Nothing is applied yet; a person
+  applies it.
 - **Registered production.** It still needs a run reproducible on Vertex from that container
   (clause 4). CI's promotion moves the *comparison baseline*, not the production alias, until that
   exists.
