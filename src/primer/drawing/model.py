@@ -24,6 +24,7 @@ S6d has to beat.
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import math
@@ -385,16 +386,24 @@ def check_baseline_identity(
     record exactly that: a candidate's file passed where the base tower's belongs, or another
     candidate's, is a mix-up, not a comparison. One rule for S6i's accuracy check and the bias bar's.
     """
-    found = (recorded or {}).get("weights_sha256") if recorded else None
-    if expected is None and found is not None:
+    # Any recorded candidate counts, even one without a hash: the old guard refused on that alone.
+    found = recorded.get("weights_sha256") if isinstance(recorded, Mapping) else None
+    if expected is None and recorded:
         raise ValueError(
-            f"{flag} is a candidate's file (weights {found[:16]}); the baseline is the base tower's, "
+            f"{flag} is a candidate's file (weights {str(found)[:16]}); the baseline is the base tower's, "
             "unless --baseline-candidate names the promoted baseline's weights"
         )
     if expected is not None and found != expected:
         raise ValueError(f"{flag} records weights {found!r}, but --baseline-candidate is {expected!r}")
     if expected is not None and expected == candidate_sha256:
         raise ValueError("--baseline-candidate is the candidate itself: there is nothing to compare")
+
+
+def full_sha256(value: str) -> str:
+    """An argparse type: a full, lower-case sha256 in hex, as ``read_candidate`` records it."""
+    if len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
+        raise argparse.ArgumentTypeError(f"{value!r} is not a full sha256 (64 lower-case hex digits)")
+    return value
 
 
 def verified_bytes(path: Path, expected_sha256: str) -> bytes:

@@ -75,7 +75,7 @@ from primer.drawing.evaluate import (
     log_to_mlflow,
     write_atomic,
 )
-from primer.drawing.model import check_baseline_identity
+from primer.drawing.model import check_baseline_identity, full_sha256
 from primer.drawing.slices import SMALL_SLICE
 from primer.drawing.tracking import bias_result
 
@@ -735,13 +735,14 @@ def parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help=(
-            "the base tower's bias.json: hold this candidate's report to CARD.md's bar against it "
-            "(S6d-2b). The verdict is reported (JSON `bar`, findings, Markdown) and a failing bar still "
+            "the baseline's bias.json (the base tower's, or a promoted candidate's with "
+            "--baseline-candidate): hold this candidate's report to CARD.md's bar against it (S6d-2b). The verdict is reported (JSON `bar`, findings, Markdown) and a failing bar still "
             "exits 0: a yardstick for a person, not a test that stops a run"
         ),
     )
     p.add_argument(
         "--baseline-candidate",
+        type=full_sha256,
         default=None,
         help="the full weights sha256 of a promoted baseline (S6h); omit when --baseline is the base tower's",
     )

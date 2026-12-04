@@ -1175,6 +1175,11 @@ Vertex job (training ADR, clauses 1–2); CI only evaluates and promotes.
   `baseline_files` must hash to the baseline's stored reports, and its `baseline_candidate` must be
   the baseline's weights. Rolling back is one level: `previous-baseline` is cleared, and older
   baselines stay in the alias file's `history` and their folders.
+- **What S6j must pass.** All three of the baseline's stored reports (`--baseline-metrics`,
+  `--baseline-bias`, `--baseline-stability`), downloaded unchanged, and `--baseline-candidate` set to
+  the baseline record's weights hash unless it is the pretrained encoder. `promote` compares the
+  verdict's `baseline_files` with every stored report, so a run without the stability file cannot
+  be promoted; and S6i refuses a baseline whose three files are not all the same model.
 
 #### S6i · `primer.drawing.compare`: the comparison as one command
 
