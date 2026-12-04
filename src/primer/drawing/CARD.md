@@ -56,6 +56,35 @@ drawings (7,100 held-out drawings, split by session; measured 2026-12-03, MLflow
 transfers, but it is far below 0.85, and kiddraw is clean tablet ink, so photographs of paper will
 likely score lower still. Quote 0.9249 only with its dataset.
 
+**How kiddraw's labels are scored.** kiddraw has 48 categories, and the model knows the 345 Quick,
+Draw! labels, so every kiddraw figure here is scored against **347 labels: the 345 plus `person`
+and `bowl`**, with each kiddraw category mapped to the label or labels that count as correct. A
+drawing is a top-5 hit when the best-ranked of its accepted labels is in the top 5.
+
+| kiddraw category | Counted correct if the model says | Held-out drawings |
+|---|---|---|
+| 39 exact matches: airplane, apple, bear, bed, bee, bird, book, cactus, camel, car, cat, chair, clock, couch, cow, cup, dog, elephant, face, fish, frog, hand, hat, horse, house, ice cream, key, mushroom, octopus, piano, rabbit, scissors, sheep, snail, spider, tiger, train, tree, whale | the same label | 5,748 |
+| TV | television | 165 |
+| bike | bicycle | 90 |
+| watch | wristwatch | 146 |
+| bottle | wine bottle | 122 |
+| lamp | floor lamp | 112 |
+| phone | cell phone *or* telephone | 352 |
+| boat | sailboat *or* speedboat *or* canoe *or* cruise ship | 139 |
+| person | `person`, **added**: not one of the 345 | 144 |
+| bowl | `bowl`, **added**: not one of the 345 | 82 |
+
+Read the number with three things in mind:
+- **Two labels are added at scoring time only.** No candidate was trained on `person` or `bowl`
+  (the tower is fine-tuned against the 345), so those 226 drawings (3.2%) are scored zero-shot.
+- **Two categories get more than one chance.** `phone` and `boat` accept two and four labels, so a
+  hit is easier there (491 drawings, 6.9%).
+- **Two near matches are narrower than the category.** `bottle` and `lamp` count only as `wine
+  bottle` and `floor lamp`, so a child's table lamp is judged against "floor lamp".
+
+Every model is scored with this same mapping, so comparisons between them hold. The mapping is
+`SYNONYMS` and `ADDED` in the R3 evaluation script, which is kept locally, not in this repository.
+
 kiddraw: Long, Fan, Huey, Chai & Frank, *Nature Communications* 15:1191 (2024),
 doi:10.1038/s41467-023-44529-9 (OSF `qymjr`). Used with the data owner's written permission for this
 course project; the drawings are not redistributed.
