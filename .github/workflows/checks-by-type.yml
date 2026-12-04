@@ -314,6 +314,10 @@ jobs:
           cache: pip
       - run: pip install "apache-airflow==3.3.2" -e ".[dev]"
       - run: python -c "import airflow; print(airflow.__version__)"
+      # Airflow 3's DagBag.get_dag reads the metadata database, which the compose stack creates and
+      # a bare runner does not: without this every test after the import check fails with
+      # "no such table: dag". SQLite under AIRFLOW_HOME, thrown away with the runner.
+      - run: airflow db migrate
       - run: pytest tests/dags -v
 
   # --- Notebooks -------------------------------------------------------------------------------
