@@ -1446,7 +1446,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6i | merged | [#82](https://github.com/keithfernandes12/young-illustrators-primer/pull/82) | merged 2026-12-04 as `f38a15b`. verdict on the real candidate: PROMOTE (top-5 0.9249 vs 0.5436, bias bar passes; MLflow `555654bd`). `primer.drawing.compare`: test top-5 + stability + bias bar against the baseline, one verdict file, comparison plots, MLflow. KAN-38 |
 | S6j | not started | | CI workflow running S6i as a Cloud Run L4 job (about $0.35–0.47 a run, idle under $1 a month); promotes on a strictly higher top-5 and a passing bias bar, after owner approval. Blocked by S6h, S6i, CI credentials, GPU quota, the drawing container. KAN-38 |
 | S6k-1 | in review | [#88](https://github.com/keithfernandes12/young-illustrators-primer/pull/88) | `primer.drawing.sweep`: learning rate × weight decay grid (9 trials at 1,000 steps), 2 seed replicates, selection on 5,000 `val` drawings, main effects, `sweep` tracking kind. KAN-38 |
-| S6k-2 | in review | stacked on #88 | sweep run (`069489322`): learning rate is the setting (8.9 `val` points against a 0.96-point seed range), weight decay is noise (0.09); winner lr 3e-5 / wd 0.1, at the grid's edge. Retrained at 2,000 steps: **`drawing_top5_acc` 0.9440** on `test` (S6d-2b 0.9249), bias bar passes (only SA named), PROMOTE; kiddraw 0.5713 (S6d-2b 0.5679); `yoga` concentration 36%. KAN-38 |
+| S6k-2 | in review | [#89](https://github.com/keithfernandes12/young-illustrators-primer/pull/89) | stacked on [#88](https://github.com/keithfernandes12/young-illustrators-primer/pull/88). sweep run (`06948932`): at 1,000 steps learning rate is the setting (8.9 `val` points against a 0.96-point seed range), weight decay is noise (0.09); winner lr 3e-5 / wd 0.1, at the grid's edge. Retrained at 2,000 steps: **`drawing_top5_acc` 0.9440** on `test` (S6d-2b 0.9249: +1.9 points, one seed each, most plausibly the learning rate with step count; wd 0.1 cannot matter at these budgets), bias bar passes (only SA named), PROMOTE **against the zero-shot baseline**; S6i was not run against S6d-2b, so the bias bar against it is not checked; kiddraw 0.5713 (S6d-2b 0.5679); `yoga` concentration 36% (S6d-2b 31%), reported. KAN-38 |
 | S7a | in progress | branch `feat/KAN-42-controlnet-baseline` | pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b | not started | | needs S1, GPU quota in region, a working `consistency()`, and KAN-94 |
 | S8 | not started | | |
@@ -2839,11 +2839,14 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   Agent's capped local runs (clause 2), all in `yip-drawing-scratch`, owner `rishiparekh`; they can
   motivate a registration, never be one (clause 4).
   - **The sweep: MLflow `069489322738476c852f853f679608b0`** (kind `sweep`), from `sweep.py` at
-    `b72b977`. Nine grid trials at 1,000 steps ran from clean `4207327`; one, `lr1e-05-wd0-s0`, was
-    stopped by the clock at 861 steps when the laptop slept from 5:34 to 12:43 under memory pressure
-    (a 15.6 GB OneDrive process, not the trial), and was re-run at `b72b977`, whose only change is
-    the sweep's resume and its balance and edge flags. The first sweep run, `515824cb`, read
-    unbalanced effects and is superseded.
+    `b72b977`. By each trial's `train.json`, eight grid trials and the two seed replicates (ten
+    in all) ran from clean `4207327` and one grid trial, `lr1e-05-wd0-s0`, from clean `b72b977`.
+    That trial was first stopped by the clock at 861 steps when the laptop slept from 5:34 to 12:43
+    under memory pressure (a 15.6 GB OneDrive process, not the trial); the stopped attempt survives
+    as `lr1e-05-wd0-s0.stale-1` (861 steps, 26,662 s on the clock, `val` top-5 0.8888) with its
+    `train.json`, and the re-run is at `b72b977`, whose only change is the sweep's resume and its
+    balance and edge flags. The first sweep run, `515824cb`, read unbalanced effects and is
+    superseded.
   - **`val` top-5 over the same 5,000 drawings** (start 0.5364 for every trial):
 
     | | wd 0 | wd 0.01 | wd 0.1 | mean |
@@ -2855,35 +2858,72 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 
   - **The noise floor:** the winner `lr3e-05-wd0.1` at seeds 0 / 1 / 2 scored 0.9272 / 0.9284 /
     0.9188, a range of 0.96 points (sd 0.52).
-  - **Sensitivity (§5):** learning rate moves `val` top-5 by **8.9 points**, larger than the seed
-    range; weight decay by **0.09 points**, within it. The winner sits at the top of the
-    learning-rate range (`winner_at_edge`), so the grid did not bracket the best value: a higher
-    rate may be better still. Weight decay's edge does not matter at that size.
-  - **On kiddraw's 7,100 held-out children's drawings** (reported only; R5, 26 MLflow runs, kind
-    `s6k-kiddraw`; the same encoder path, split and 347 labels as R3, which re-scored #80 at exactly
-    0.5679 as a check): the same order, compressed. Top-5 is about 0.546 at lr 3e-6, 0.558 at 1e-5
-    and 0.559–0.562 at 3e-5; the winner's seeds give 0.5618 / 0.5617 / 0.5572. The 8.9-point `val`
-    effect is about 1.5 points here, and 1e-5 against 3e-5 is within the seed range.
+  - **Sensitivity (§5):** at 1,000 steps learning rate moves `val` top-5 by **8.9 points**, larger
+    than the seed range; weight decay by **0.09 points**, within it. The 8.9 points are the range
+    at a 1,000-step budget, not a property of the rate alone: at 2,000 steps the S6d-2b-to-winner
+    difference (lr 1e-5 → 3e-5) on `test` is **1.9 points** (0.9249 → 0.9440), and doubling the
+    steps at lr 3e-5 took `val` from 0.9272 to 0.9438 on the same 5,000 drawings. Learning rate and
+    step count largely substitute: S6d-2b (lr 1e-5, 2,000 steps) ended at `val` 0.9258, close to
+    the sweep's lr 3e-5 at 1,000 steps (0.9272), though S6d-2b's `val` was a 512-drawing sample
+    (its start was 0.5547, against 0.5364; standard error about 1.2 points, against 0.4 for
+    5,000), so that is suggestive only. The winner sits at the top of the learning-rate range
+    (`winner_at_edge`), so the grid did not bracket the best value: at 1,000 steps a higher rate
+    may be better still, and at 2,000 steps what a rate above 3e-5 would add is untested. Weight
+    decay's edge does not matter at that size.
+  - **On kiddraw's 7,100 held-out children's drawings** (reported only; R5: experiment
+    `yip-drawing-scratch`, tag `kind=s6k-kiddraw`, 26 runs, being `r5_results.json`'s 24 and
+    `r5_winner_results.json`'s 2 (the 11 trials, the winner and the S6d-2b re-score, each at the
+    347 labels and a 48-label vocabulary); the same encoder path, split and 347 labels as R3, which
+    re-scored #80 at exactly 0.5679 as a check): the same order, compressed. By main-effect means,
+    top-5 is 0.5464 at lr 3e-6, 0.5586 at 1e-5 and 0.5605 at 3e-5 (cells 0.5459–0.5618); the
+    winner's seeds give 0.5618 / 0.5617 / 0.5572 (a 0.46-point range). The learning-rate effect is
+    1.4 points (the 8.9-point `val` effect, compressed), larger than the 0.46-point kiddraw seed
+    range, so it still registers on kiddraw; only 1e-5 against 3e-5 (0.19 points) is within it.
+    (The winner against the worst cell, 0.5618 against 0.5459, is 1.6 points.)
   - **The winner retrained at 2,000 steps** (`winner.yaml`: lr 3e-5, wd 0.1, cap 0.25, warm-up 100):
     MLflow `583b4aefd9d9498a94faa64a2d69542e`, from clean `b72b977`, 1,428 s, `val` top-5 0.9438.
-  - **S6i's comparison on all 63,310 `test` drawings: PROMOTE** (MLflow `a273b92eac80475fa73f2bc8b0069365`;
-    accuracy `8eda2e78`, stability `34ffe207`, bias `744a8206`).
+  - **Peak VRAM for this candidate (AGENTS.md's measured figure), 2026-12-04:** 5,269,107,712 B
+    (5.27 GB, `max_memory_allocated`, batch 32) on the retrain, 1,428 s for 2,000 steps (64,000
+    drawings seen), from `s6k-winner/train.json`; every sweep trial's `train.json` records the
+    same peak, and it matches S6d-1's 5.27 GB.
+  - **S6i's comparison on all 63,310 `test` drawings: PROMOTE against the zero-shot baseline**
+    (MLflow `a273b92eac80475fa73f2bc8b0069365`; accuracy `8eda2e78`, stability `34ffe207`, bias
+    `744a8206`). `verdict.json` has `baseline_top5` 0.5436 and `baseline_candidate` null, so this
+    says nothing about replacing S6d-2b: S6i was **not** run with `--baseline-candidate` against
+    S6d-2b's reports (no such verdict is in `.local-data/`). Top-5 0.9440 against 0.9249 is
+    strictly higher, but the bias bar against S6d-2b is not checked.
     - **`drawing_top5_acc` 0.9440**, against the pretrained 0.5436 and S6d-2b's 0.9249 (+1.9
-      points from tuning alone; same steps, cap and data).
-    - **The bias bar passes.** US −2.5 → −0.0, GB −3.2 → −0.6, RO −6.9 → −0.5, all held; only SA is
-      still named, −2.9 (Holm p 0.048), against −4.0 for S6d-2b. Relative disparity (miss rate over
-      the label mix's), which S6d-2b did **not** improve, does for two: US 1.003 (S6d-2b 1.067), RO
-      1.106 (1.345); GB 1.102 (1.105) and SA 1.527 (1.544) are unchanged.
-    - **Concentration on S6c2's children's drawings rose again** (reported, not blocking): `yoga`
+      points, one seed against one seed). Steps (2,000), cap (0.25) and data (`v1.1`) are the
+      same, but the retrain also changed lr 1e-5 → 3e-5, wd 0.01 → 0.1, and the code and its `val`
+      monitor (`b96c069` → `b72b977`; `val_size` 512 → 5,000), none isolated by a one-factor run.
+      The gain is most plausibly the learning rate, with step count (above). wd 0.1 was picked
+      among values that cannot be told apart (at lr 3e-5, 0.9272 against 0.9254 for wd 0.01, 0.18
+      points; standard error about 0.37 points per score on 5,000 drawings), and decoupled decay
+      shrinks weights by roughly lr × wd × steps ≈ 3e-5 × 0.1 × 1,000 ≈ 0.3%, so weight decay
+      cannot matter at these budgets.
+    - **The bias bar passes, against the zero-shot baseline.** Gaps in points, zero-shot →
+      S6d-2b → tuned: US −2.5 → −0.5 → −0.0, GB −3.2 → −0.8 → −0.6, RO −6.9 → −2.4 → −0.5, SA
+      −6.4 → −4.0 → −2.9; all held. Only SA is still named, −2.9 (Holm p 0.048). Relative
+      disparity (miss rate over the label mix's), zero-shot → S6d-2b → tuned: US 1.056 → 1.067 →
+      1.003, GB 1.072 → 1.105 → 1.102, RO 1.151 → 1.345 → 1.106, SA 1.142 → 1.544 → 1.527. S6d-2b
+      worsened all four; the tuned candidate is better than zero-shot for US and RO and worse for
+      GB and SA, and about S6d-2b's for GB and SA. The US and RO moves are single-seed, and the
+      tuned gaps' intervals include zero (RO −0.0055, 95% [−0.026, +0.015], on 452 drawings).
+    - **Concentration on S6c2's children's drawings rose again** (reported, not judged): `yoga`
       is 36% of top answers (S6d-2b 31%, base 18%), 86 distinct answers (100, 159), and the median
-      top-1 confidence fell to 0.377 (0.531, 0.926), so it is not the collapse pattern.
-    - **On kiddraw: 0.5713** top-5 (347 labels), against S6d-2b's 0.5679: within the seed range.
-      The tuning gain is a Quick, Draw! gain.
+      top-1 confidence fell to 0.377 (0.531, 0.926). As for S6d-2b, the acceptance's rule only
+      names a signature (stability rising while confidence rises and margins widen), so its
+      absence does not clear the candidate, and concentration is what collapse would look like.
+      The evidence moved the wrong way against S6d-2b on three counts: the share 0.311 → 0.360,
+      distinct answers 100 → 86, and the binarised variant's share 0.244 → 0.26.
+    - **On kiddraw: 0.5713** top-5 (347 labels, 95% interval [0.5522, 0.5908]), against S6d-2b's
+      0.5679: within the seed range. The tuning gain is a Quick, Draw! gain.
   - **Where the files are:** the main checkout's gitignored `.local-data/` (`s6k-sweep/`,
     `s6k-winner/` with the weights, `s6k-compare/`, `r3/r5_*`).
   - **What this does not settle.** Whether the tuned candidate replaces S6d-2b as the comparison
-    baseline (`register comparison promote`, a person's); registration (clause 4); whether a
-    learning rate above 3e-5 is better.
+    baseline (`register comparison promote`, a person's; S6i would first need running with
+    `--baseline-candidate` against S6d-2b's reports); registration (clause 4); whether a learning
+    rate above 3e-5 is better, alone or crossed with step count.
 
 ## Open questions
 
