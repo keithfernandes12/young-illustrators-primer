@@ -167,6 +167,54 @@ job has no path in. **The MLflow server's owner chooses one option** and records
 | **B. The job logs nothing; a person does** | The job writes `verdict.json` and the charts to the artifact bucket; a person, with the tunnel open, logs them with `--mlflow` | No network change. Promotion waits for a person, which S6j's approval step already requires. |
 | **C. An authenticating proxy in front of MLflow** | IAP for HTTPS, or a login proxy | The most work; it secures the server for every caller, not only this job. |
 
+**Decided (the MLflow server's owner, 2026-12-04): option A**, with a dedicated subnet, not
+`default`.
+
+- **Why a dedicated subnet.** On 2026-12-04 the only subnet in us-central1 was `default`
+  (`10.128.0.0/20`), shared by every VM in the project. Admitting it would let any of them write
+  to MLflow, which has no login.
+- **Why `10.20.0.0/26`.** It lies outside the default network's `10.128.0.0/9`, so
+  `default-allow-internal` does not cover it and only the rule below admits it. `/26` is the
+  smallest range the Cloud Run docs recommend for Direct VPC egress; check that against the current
+  docs before running.
+- **What the job connects to.** The MLflow VM's internal address, `10.128.0.2` on `default`, tag
+  `mlflow`, read 2026-12-04. Re-read it before running, in case the VM was recreated:
+
+  ```bash
+  gcloud compute instances describe mlflow --zone=us-central1-a --project=$PROJECT \
+    --format='value(networkInterfaces[0].networkIP)'
+  ```
+
+1. **The subnet, used by nothing but the eval job:**
+
+   ```bash
+   gcloud compute networks subnets create yip-eval --network=default --region=$REGION \
+     --range=10.20.0.0/26 --project=$PROJECT
+   ```
+
+2. **One rule admitting only that range, only to MLflow's port.** It needs a priority between 800
+   (`allow-iap-mlflow`) and 900 (`deny-non-iap-mlflow`), so it is checked before the deny:
+
+   ```bash
+   gcloud compute firewall-rules create allow-eval-mlflow --network=default --direction=INGRESS \
+     --priority=850 --action=ALLOW --rules=tcp:5000 --source-ranges=10.20.0.0/26 \
+     --target-tags=mlflow --project=$PROJECT
+   ```
+
+- **Expect:** `gcloud compute firewall-rules list --project=$PROJECT` shows `allow-eval-mlflow` at
+  850, `10.20.0.0/26`, `mlflow`, `tcp:5000`, and the IAP and deny rules unchanged.
+- **Record it** in `docs/runbooks/mlflow-server.md`, Network, which today says only IAP is
+  admitted.
+- **Undo:** delete the rule first, then the subnet. This closes MLflow to the job at once:
+
+  ```bash
+  gcloud compute firewall-rules delete allow-eval-mlflow --project=$PROJECT
+  gcloud compute networks subnets delete yip-eval --region=$REGION --project=$PROJECT
+  ```
+
+- **The residual risk.** Anything that runs on `yip-eval` can write to MLflow. Keep the subnet
+  for this one job, and run nothing else in it.
+
 ### 7. GPU quota
 
 - **Check the quota.** In the Console: **IAM & Admin → Quotas**, Cloud Run, the L4 GPU quota
@@ -185,9 +233,15 @@ and 16 GiB, and non-zonal redundancy, which GPU jobs require.
 gcloud run jobs create yip-eval --project=$PROJECT --region=$REGION \
   --image=$REGION-docker.pkg.dev/$PROJECT/yip/drawing:<tag> --gpu=1 --gpu-type=nvidia-l4 \
   --no-gpu-zonal-redundancy --cpu=4 --memory=16Gi --max-retries=0 --task-timeout=3600 \
-  --service-account=yip-eval-job@$PROJECT.iam.gserviceaccount.com
+  --service-account=yip-eval-job@$PROJECT.iam.gserviceaccount.com \
+  --network=default --subnet=yip-eval --vpc-egress=private-ranges-only \
+  --set-env-vars=MLFLOW_TRACKING_URI=http://10.128.0.2:5000,MLFLOW_EXPERIMENT_NAME=yip-drawing
 ```
 
+- **Network (step 6, option A).** `--network` and `--subnet` put the job on `yip-eval`.
+  `--vpc-egress=private-ranges-only` sends only private addresses (MLflow) through the VPC; Hugging
+  Face and Google APIs still go out directly.
+- **Re-check MLflow's address** with step 6's command before creating the job.
 - **A defined job costs nothing until it is executed.** Only S6j's workflow executes it.
 - **`--max-retries=0`:** a failed comparison is read, not retried.
 - **Undo:**

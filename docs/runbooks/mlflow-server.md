@@ -40,9 +40,12 @@ One server holds every run the team logs, local runs included
   images; that IP is billed. It is public, but no rule admits the internet to port 5000 or port 22.
   The rules and the bucket's public-access prevention were applied to the live server on
   2026-11-15 and checked as described under **Harden the live server**.
-- **Cloud jobs.** Only IAP can reach the server, so a Vertex or Cloud Run job has no path in. How
-  cloud runs log is an open decision (an internal-only rule for a tagged range, or a login proxy);
-  until it is made, log from a machine with the tunnel open.
+- **Cloud jobs.** Only IAP can reach the server, so a Vertex or Cloud Run job has no path in yet.
+  Decided 2026-12-04 for the drawing eval job: a dedicated subnet `yip-eval` (`10.20.0.0/26`,
+  outside `10.128.0.0/9`) and rule `allow-eval-mlflow` (priority 850, `tcp:5000`, tag `mlflow`),
+  set out in `drawing-candidate-ci-setup.md`, step 6. **Not applied yet:** until a person applies
+  it, log from a machine with the tunnel open. Once applied, anything on `yip-eval` can write to
+  MLflow, so nothing else runs there.
 
 ## Before you start
 
