@@ -2703,6 +2703,31 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
       to measure it on.
     - **Whether the rise in concentration is the vocabulary or the model.**
 
+- **2026-12-03 — S6i: `primer.drawing.compare` on the real candidate. Verdict: PROMOTE.** The
+  section and status row for S6i are in the docs PR that adds S6h–S6j (#81); this records the run.
+  - **The command.** `python -m primer.drawing.compare --candidate <S6d-2b's checkpoint> --version
+    v1.1 --baseline-metrics … --baseline-bias … --baseline-stability … --reuse --mlflow` ran from
+    clean `b1376a4`.
+    - `--reuse` kept S6d-2b's scoring and stability outputs, which record the same weights sha256
+      (`f2660d22…`).
+    - The bias step re-ran, because #80's review had changed the bar code since that report. It is
+      MLflow `ca3bcffa44cd4ec9b4732b8232997d40`: the bar passes, only SA is named, and US, GB, RO
+      and SA all hold.
+  - **The verdict.**
+    - Top-5 0.9249 against 0.5436: strictly higher, a gain of 0.3813.
+    - The bias bar passes.
+    - Against the 0.85 target: met (reported, not required).
+    - The exit status is 0.
+  - **Logged.** MLflow `555654bde1554828a60e3eebb4b3a65a` (`s6i-compare`, kind `compare`,
+    `gate_eligible=false`), with 18 params (`promote=true`, `candidate.weights_sha256`, the
+    baseline files' hashes) and 38 metrics (the two top-5 figures, the gain, the bar's counts, the
+    collapse figures by variant). `eval/` holds `verdict.json` and three SVG charts: `top5.svg`,
+    `countries.svg` and `concentration.svg`.
+  - **Two earlier runs from the same commits are superseded,** because only the charts changed
+    (value labels, then headroom): `24fff4ce` and `466115cd`.
+  - **No plotting library.** `matplotlib` is not in the venv and installing it would be a download,
+    so the charts are written as SVG directly, which CI can render and test.
+
 ## Open questions
 
 - **Where do S6h's comparison aliases live, and who hosts and bills `yip-eval`?** *Open, 2026-12-03,

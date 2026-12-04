@@ -1,6 +1,6 @@
-"""Log the drawing stage's evaluation and training files to the shared MLflow server (S6c3, S6f2, S6g2, S6d-1).
+"""Log the drawing stage's evaluation, training and comparison files to the shared MLflow server (S6c3, S6f2, S6g2, S6d-1, S6i).
 
-`evaluate.py`, `sensitivity.py`, `bias_report.py` and `train.py` call this with ``--mlflow`` after
+`evaluate.py`, `sensitivity.py`, `bias_report.py`, `train.py` and `compare.py` call this with ``--mlflow`` after
 their file is written, so a run is a copy of a file that already exists on disk, never the only record of a
 number. The names follow `docs/engineering/model-development.md` (Tracking conventions):
 experiment ``yip-drawing``, the seven comparison tags, params from the settings the file records, ``overall`` and ``baseline``
@@ -369,7 +369,7 @@ def log_run(
     ``SERIES[kind]``, when the kind has one, logs per-step points as metrics with a step: only
     ``train`` has one (its loss curve), and every other kind logs no points.
 
-    ``kind`` is ``accuracy``, ``stability``, ``sensitivity``, ``bias`` or ``train``. The experiment is
+    ``kind`` is ``accuracy``, ``stability``, ``sensitivity``, ``bias``, ``train`` or ``compare``. The experiment is
     ``MLFLOW_EXPERIMENT_NAME`` if set, else ``yip-drawing``; the server is ``MLFLOW_TRACKING_URI``,
     which for the shared server is the IAP tunnel (`docs/runbooks/mlflow-server.md`).
     """
@@ -412,6 +412,47 @@ def _no_params(result: Mapping[str, Any]) -> dict[str, str]:
     return {}
 
 
+def compare_metrics(verdict: Mapping[str, Any]) -> dict[str, float]:
+    """S6i's ``verdict.json``: the two top-5 figures, the gain, the bar's counts and the collapse figures.
+
+    The decisions themselves are booleans and are params (`compare_params`), not measurements.
+    """
+    metrics = _numbers(
+        "",
+        {
+            key: verdict[key]
+            for key in ("baseline_top5", "candidate_top5", "top5_gain", "target")
+            if verdict.get(key) is not None
+        },
+    )
+    _put(metrics, "bias_rejected", float(len(verdict["bias_rejected"])))
+    _put(metrics, "bias_checked", float(len(verdict["bias_checked"])))
+    for variant, figures in (verdict.get("collapse") or {}).items():
+        for name, pair in figures.items():
+            for side in ("baseline", "candidate"):
+                value = pair.get(side)
+                if isinstance(value, int | float) and not isinstance(value, bool):
+                    _put(metrics, f"collapse/{metric_part(variant)}/{metric_part(name)}/{side}", float(value))
+    return metrics
+
+
+def compare_params(verdict: Mapping[str, Any]) -> dict[str, str]:
+    """The decision and what it was taken between: promote, why, and the baseline files' hashes."""
+    params = {
+        "promote": str(bool(verdict["promote"])).lower(),
+        "beats": str(bool(verdict["beats"])).lower(),
+        "bias_passes": str(bool(verdict["bias_passes"])).lower(),
+        "meets_target": "unknown"
+        if verdict.get("meets_target") is None
+        else str(verdict["meets_target"]).lower(),
+        "bias_rejected_countries": ",".join(verdict["bias_rejected"]),
+        "reason": str(verdict["reason"]),
+    }
+    for name, sha in (verdict.get("baseline_files") or {}).items():
+        params[f"baseline.{metric_part(name)}_sha256"] = str(sha)
+    return params
+
+
 #: Each kind of file: how its metrics are named, and the params it records beyond `run_params`.
 BUILDERS: dict[
     str,
@@ -422,6 +463,7 @@ BUILDERS: dict[
     "sensitivity": (sensitivity_metrics, sensitivity_params),
     "train": (train_metrics, train_params),
     "bias": (bias_metrics, bias_params),
+    "compare": (compare_metrics, compare_params),
 }
 
 #: Kinds that also log a per-step series (a metric with a step), and how it is built.
