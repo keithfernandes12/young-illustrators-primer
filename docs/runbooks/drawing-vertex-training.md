@@ -59,7 +59,7 @@ git status --short        # must print nothing: the image records $SHA as its co
 docker build -f src/primer/drawing/Dockerfile --build-arg GIT_SHA=$SHA -t $IMAGE .
 ```
 
-- **Expect** an image of about 10.4 GB uncompressed (measured 2026-12-04; `docker images` shows
+- **Expect** an image of about 10.7 GB uncompressed (measured 2026-12-04; `docker images` shows
   the uncompressed size, and the push is compressed). The first build downloads `python:3.13-slim`
   and torch 2.14.1+cu130 with its CUDA libraries, and took about 4 minutes after the downloads.
 - **Docker Desktop needs memory headroom.** On a 15 GB laptop its WSL VM grew to 10 GB during the
@@ -77,7 +77,9 @@ docker build -f src/primer/drawing/Dockerfile --build-arg GIT_SHA=$SHA -t $IMAGE
   ```
 
   It should end `300 steps (max_steps, …)` with a rising `val` top-5 and `checkpoint round trip
-  True`.
+  True`. Measured 2026-12-04 on image `16a1be2` (RTX 4060, Docker Desktop): 289 s, `val` top-5
+  0.5527 to 0.8320 on 512 drawings, 5.27 GB peak VRAM, the same as S6d-1's laptop run of this config
+  (0.555 to 0.832).
 
 ### 2. Push it
 
