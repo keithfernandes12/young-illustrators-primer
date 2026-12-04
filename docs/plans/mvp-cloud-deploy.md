@@ -1247,6 +1247,36 @@ Vertex job (training ADR, clauses 1–2); CI only evaluates and promotes.
   (clause 4). CI's promotion moves the *comparison baseline*, not the production alias, until that
   exists.
 
+### S6l · The drawing image, and a Vertex run of the tuned candidate
+
+*Added 2026-12-04 at the KAN-38 owner's request.* The training ADR's clause 4 admits to the
+registry only a run reproducible on Vertex AI from the area's container, and every drawing run so
+far is a laptop run. This slice makes the container real and prepares the one Vertex run of S6k's
+winner, for a person to launch. It also meets the course guidelines' §8.1 (Docker format).
+
+- **What.**
+  - **`src/primer/drawing/Dockerfile`**, from a stub to a real build: `python:3.13-slim` plus torch
+    2.14.1+cu130 (the member machines' build; its wheels carry the CUDA runtime, so no NVIDIA base
+    image), installed first as its own layer so every area's image can share it in Artifact
+    Registry, then the package with the `drawing` extra. `GIT_SHA` sets `PRIMER_GIT_SHA`.
+  - **`primer.drawing.cloud_train`.** `run` trains with a local `--out`, writes `where` and
+    `image_uri` into `train.json`, and uploads the folder to `gs://yip-models/runs/drawing/<name>`.
+    `log` logs that record to MLflow later, from a machine with the tunnel: a Vertex job cannot
+    reach the IAP-only server (the CI runbook's option B).
+  - **`tracking.run_tags`** prefers the file's `where` to the logger's environment.
+  - **`configs/drawing_train_tuned.yaml`** (S6k's winner at 2,000 steps) and
+    **`infra/vertex/drawing-train-tuned.yaml`** (one L4, `YIP_WHERE=vertex`).
+  - **`docs/runbooks/drawing-vertex-training.md`**, the person's steps: build, push, launch, log,
+    compare.
+- **Decisions (the KAN-38 owner, 2026-12-04).** Go ahead with a Vertex run of the S6k winner. The
+  base-image and torch downloads were approved. One image per area stays (`model-development.md`);
+  sharing the first layers is proposed to the other areas, not imposed.
+- **Not doing.** Launching anything in the cloud (clause 1); the MLflow Model Registry push
+  (`register.py --run-id` is still a stub); other areas' Dockerfiles.
+- **Blocked by, for the launch only.** Push to Artifact Registry `yip`, Vertex job launch and a
+  training service account (the project owner); L4 custom-training quota in us-central1; the
+  Vertex AI API.
+
 ### S7a · Illustration model, pretrained baseline
 
 *size: small*
@@ -1382,6 +1412,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6h | merged | [#85](https://github.com/keithfernandes12/young-illustrators-primer/pull/85) | merged 2026-12-04 as `7078542`; S6i gained `--baseline-candidate` so a promoted candidate's own reports are the next baseline. `register.py`: candidate weights and manifest to `gs://yip-models`; `challenger` / `baseline` / `previous-baseline` comparison aliases in `models/drawing/aliases.json`. Built and tested hermetically; nothing is in the bucket yet: the seed and first upload are a person's. KAN-38 |
 | S6i | merged | [#82](https://github.com/keithfernandes12/young-illustrators-primer/pull/82) | merged 2026-12-04 as `f38a15b`. verdict on the real candidate: PROMOTE (top-5 0.9249 vs 0.5436, bias bar passes; MLflow `555654bd`). `primer.drawing.compare`: test top-5 + stability + bias bar against the baseline, one verdict file, comparison plots, MLflow. KAN-38 |
 | S6j | not started | | CI workflow running S6i as a Cloud Run L4 job (about $0.35–0.47 a run, idle under $1 a month); promotes on a strictly higher top-5 and a passing bias bar, after owner approval. Blocked by S6h, S6i, CI credentials, GPU quota, the drawing container. KAN-38 |
+| S6l | in progress | branch `feat/KAN-38-drawing-image` | the real drawing image (torch 2.14.1+cu130), `cloud_train` (train, stamp `where`, upload; log later), the tuned config, a one-L4 Vertex job spec and its runbook. The launch is a person's, blocked on IAM, L4 quota and the Vertex AI API. KAN-38 |
 | S7a | in progress | branch `feat/KAN-42-controlnet-baseline` | pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b | not started | | needs S1, GPU quota in region, a working `consistency()`, and KAN-94 |
 | S8 | not started | | |
