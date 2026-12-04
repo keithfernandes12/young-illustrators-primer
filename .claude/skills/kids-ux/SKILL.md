@@ -1,0 +1,139 @@
+---
+name: kids-ux
+description: The interaction rules for any screen a child aged 3–8 touches in Young Illustrator's Primer — touch-target size, icon-and-voice navigation, reading-free flows, refusal and error states, and the child-data constraints that bind the markup. Use before designing or building anything under app/ for the kid flow, when reviewing it, and whenever a design decision rests on what a child can read or reach. Parent and developer screens follow ordinary adult conventions instead.
+---
+
+# Designing for a reader who cannot read yet
+
+Repo skills: `privacy-guard`, `web-design-guidelines`.
+
+The product is for children aged 3–8 (`docs/project_scoping.md` §1). The youngest users cannot
+read, cannot type, and cannot recover from a dead end on their own. Every rule below exists
+because an adult convention fails for them.
+
+Parent and developer screens are ordinary adult product UI. Apply this skill to the kid flow only,
+and say which you are building before you start.
+
+## Hard rules
+
+**Primary child controls are at least 120 CSS px square. Nothing a child taps goes below 104.**
+Nielsen Norman Group measured young children's targets at a physical **2 cm × 2 cm minimum** —
+four times the 1 cm they recommend for adults — after watching children fail to hit small controls.
+
+Converting that to CSS pixels is where this goes wrong, so do it carefully. The `1in = 96px` of the
+CSS spec is a print ratio; on a touch screen a CSS pixel is physically smaller, because the device
+pixel ratio is chosen for legibility rather than to preserve inches. What matters is CSS px per
+physical inch, which is the panel's ppi divided by its DPR:
+
+| Device | ppi / DPR | CSS px per inch | 2 cm is |
+|---|---|---|---|
+| Standard iPad | 264 / 2 | 132 | **104 px** |
+| iPad mini, dense tablets | 326 / 2 | 163 | **128 px** |
+| Phone | 326 / 3 | 109 | **86 px** |
+
+So 120 px clears 2 cm on a standard iPad and sits just under it on the densest tablets, which is
+the right side of the line to be on. The Figma idea board's "64px or more" is about **1.2 cm** on an
+iPad — well under the floor, and the one number from the mockup not to carry over.
+
+Never write `2cm` in CSS to express this. The browser resolves physical units through the print
+ratio, so `2cm` becomes 76 px and is too small on every device in that table. Write pixels.
+
+Leave at least 12 px between adjacent targets so a fist-grip tap cannot land on two.
+
+**Nothing on a child screen requires reading.** Navigation is icon and voice. Every control carries
+a picture that means something without its label, and every screen can be driven by someone who
+reads nothing. Text may be present — the whole point is learning to read — but it is never the
+*only* way to understand a control.
+
+**Every word on a story page is tappable**, and a tap speaks that word. This is the product's
+teaching mechanism, not a nice-to-have.
+
+Nothing in `src/primer/` speaks it yet — narration is stage 7 and KAN-43 has no owner — so until
+it lands, the tap is wired to a stand-in that the UI labels as one. If that stand-in is the
+browser's `speechSynthesis`, filter the voice list to `voice.localService === true`. The
+network-backed voices (Chrome's "Google …" set) send the utterance to a server, and the utterance
+is the child's story text and character name. That makes the voice picker a privacy decision, not
+a preference.
+
+**One primary action per screen.** The thing to do next is the biggest, highest-contrast element.
+Secondary actions are smaller and quieter; destructive ones are not on child screens at all.
+
+**No time pressure.** No countdowns, no auto-advance, no session timeouts, no disappearing toasts
+carrying information the child needs. A child may stare at a page for two minutes.
+
+**No dead ends.** Every screen has a visible way back that a non-reader can recognise — a
+consistent icon in a consistent place. Never rely on the browser's back button.
+
+**Errors are shown and spoken, never written.** A failure gets a picture and a voice line in words
+a five-year-old knows. "Something went wrong. Try again?" is already too abstract; show the thing
+that failed and the one button that retries. This overrides the Web Interface Guidelines' rule that
+errors carry a written next step — true for parents and developers, wrong here.
+
+**Sentence case, short words, no idiom.** Not Title Case. Write what a five-year-old would say.
+
+**Motion is calm and interruptible.** Honour `prefers-reduced-motion`. No looping animation longer
+than five seconds without a control to stop it. Never animate something the child is trying to tap.
+
+## The two age modes
+
+`StoryRequest.age_mode` carries these, and the UI must not invent a third.
+
+| Mode | Ages | Reader shape |
+|---|---|---|
+| `learn_to_read` | 3–5 | Big picture, a handful of sight words, one line of text, one play button. **Built.** |
+| `grow_vocabulary` | 5–8 | More text, tappable glossary with pronunciation, word collection. **Not built yet** — `story/interface.py` says "Only learn_to_read is built so far." |
+
+Build the 3–5 reader first and completely. Treat the 5–8 reader as a second slice, and do not let
+an unbuilt mode block the one that works.
+
+## Child data binds the markup
+
+`privacy-guard` is the authority and runs before every PR; these are the parts that change how you
+write components. `Character` and `StoryRequest` state them in their own docstrings.
+
+- **Never in a URL, a route, a query param, a log line, an analytics event or an object name:** the
+  child's name (`StoryRequest.character_name` — it may be the child's own name), the drawing, and
+  `Character.embedding`, `crop_ref`, `mask_ref` and `keypoints`. Keep that state in the session.
+  Route on an opaque id or nothing at all.
+- **No third-party analytics, no ad SDK, no social embed, no font CDN.** Self-host fonts and assets.
+  A request to another origin from a child's screen is a disclosure.
+- **Read-aloud is off by default** and the audio is never stored. The parent panel promises
+  "Speech is processed on the fly and deleted right away. Nothing is recorded." If the UI cannot
+  honour that end to end, the control does not ship.
+
+## Build only what the backend can serve
+
+`src/primer/serving/book.py` composes the stages through Protocols, and every area ships a Fake, so
+the whole path runs with no weights and no network. Design against these, not against the mockup's
+aspirations:
+
+- **The label chips are real.** `Character.candidates` is a ranked `(label, confidence)` list and
+  `top_labels(k)` returns the top k. That *is* the mockup's "ZIGGY IS A… Dragon / Dog / Robot"
+  row. Show the top few as chips and let the child pick; never present one guess as fact. This is
+  also why the recogniser is measured on top-5 rather than top-1.
+- **A refusal is a required screen, not an edge case.** Safety is checked twice, and
+  `build_book` returns a `Book` with `safety.flagged` set and no story. Design that state: calm,
+  blameless, never implying the child did something wrong.
+- **Narration has no owner** (KAN-43) and `Illustrator.consistency()` raises on `main`. Anything
+  depending on them is a labelled stand-in or is left out. Do not draw a progress bar for a stage
+  that does not exist.
+
+## Before opening a PR
+
+```bash
+python .claude/skills/privacy-guard/scripts/privacy_lint.py src app
+```
+
+Then review the changed files with `web-design-guidelines`, honouring the overrides it lists, and
+look at the result at the tablet and mobile viewport presets — this demographic is on a tablet, and
+a layout that only works at desktop width has not been tested.
+
+## Sources
+
+- Nielsen Norman Group, [Children's UX: Physical Development](https://www.nngroup.com/articles/children-ux-physical-development/)
+  (the 2 cm target figure) and [Kids' Cognition](https://www.nngroup.com/articles/kids-cognition/).
+- The team's Figma, *Young Illustrator's Primer — Mockup Ideas*, 00 Idea board — the principles
+  list and the kid flow. Exploratory, dated Oct 2026; its dashboard numbers are marked "mock".
+- `docs/project_scoping.md` §2.4 (Data Rights and Privacy — COPPA, parent-owned accounts,
+  verifiable parental consent) and §11's acceptance criterion "no PII in logs", plus
+  `.claude/skills/privacy-guard/SKILL.md`.
