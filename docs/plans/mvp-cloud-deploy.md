@@ -1213,8 +1213,8 @@ Vertex job (training ADR, clauses 1–2); CI only evaluates and promotes.
     - GPU quota;
     - the job definition;
     - the approval environment.
-  - **S6h waited for S1's artifact bucket.** That bucket now exists (`gs://yip-models`, per S6h's
-    row), so S6h is unblocked. It is not built against MLflow's registry, whose `candidate` /
+  - **S6h waited for S1's artifact bucket.** That bucket now exists (`gs://yip-models`, created by a person
+    on 2026-12-04; S6h's PR, #85, records it), so S6h is unblocked. It is not built against MLflow's registry, whose `candidate` /
     `production` / `rollback` aliases stay reserved for Vertex runs (clause 4).
 - **Decided (the MLflow server's owner, 2026-12-04).** The eval job reaches MLflow by Direct VPC
   egress on a dedicated subnet (`yip-eval`, `10.20.0.0/26`) plus one firewall rule admitting only

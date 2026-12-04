@@ -49,15 +49,16 @@ runs is **under $1 a month**. The figures and sources are in the plan's S6h–S6
 
 - **Check every flag** against `gcloud <command> --help` before you run it. These lines were written
   on 2026-12-03 and checked against no live command, except step 6's address and subnet, which were
-read on 2026-12-04.
+  read on 2026-12-04.
 
 ## Steps
 
 ### 1. The artifact bucket (S1)
 
 The candidate's weights go to `gs://$ARTIFACT_BUCKET/models/drawing/<run>/` (`gs://yip-models`;
-`model-development.md`, "Registry and rollback"). **That bucket is S1's.** It is created by S1's
-Terraform, which only a person applies. Don't create it by hand here.
+`model-development.md`, "Registry and rollback"). **That bucket is S1's** to define in Terraform,
+which only a person applies. This runbook does not create it; if S1's Terraform has not run, a
+person has created it by hand (see below), and S1 must import it.
 
 - **Check it exists:**
 
@@ -121,12 +122,19 @@ $REGION-docker.pkg.dev/$PROJECT/yip`.
 - **`yip-eval-job`** is the job's own identity. It needs:
   - read on `young-illustrators-primer-data` (never write);
   - read on the artifact bucket's `models/drawing/`;
-  - write under `outputs/` of that same bucket.
+  - write under `outputs/` of that same bucket. **This prefix is new to this runbook**; no other
+    document names it. S6j decides how `compare`'s `--out-dir` reaches
+    `outputs/drawing/<run>/` (uploaded or mounted).
 - **`yip-ci`** is what GitHub becomes. It needs to:
   - start an execution of **the `yip-eval` job only**, not any other Cloud Run job or service (the
-    serving gateway lives in the same project);
+    serving gateway lives in the same project), pass it arguments, and read the execution's state;
   - act as `yip-eval-job`;
-  - read the verdict back from the bucket.
+  - read the verdict back from `outputs/`.
+
+  **Not granted here: promotion.** Promoting moves the aliases in `models/drawing/aliases.json`
+  (S6h), which needs write on that prefix. The plan says CI promotes after the owner's approval;
+  S6h's PR says a person runs it. Until the owner decides which, `yip-ci` has no write there. If CI
+  promotes, add a write grant for `yip-ci` on `models/drawing/`, conditioned like the ones below.
 
 IAM on a bucket is not folder-scoped, so "a folder" is an IAM condition on the object name prefix
 (this needs uniform bucket-level access on the bucket; check that it is on).
@@ -146,18 +154,26 @@ Then, once step 1's bucket exists, the bucket roles, each limited to a prefix:
 ```bash
 gcloud storage buckets add-iam-policy-binding gs://$ARTIFACT_BUCKET \
   --member=serviceAccount:yip-eval-job@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectViewer \
-  --condition='expression=resource.name.startsWith("projects/_/buckets/yip-models/objects/models/drawing/"),title=read-drawing-models'
+  --condition="expression=resource.name.startsWith('projects/_/buckets/$ARTIFACT_BUCKET/objects/models/drawing/'),title=read-drawing-models"
 gcloud storage buckets add-iam-policy-binding gs://$ARTIFACT_BUCKET \
   --member=serviceAccount:yip-eval-job@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectUser \
-  --condition='expression=resource.name.startsWith("projects/_/buckets/yip-models/objects/outputs/"),title=write-outputs'
+  --condition="expression=resource.name.startsWith('projects/_/buckets/$ARTIFACT_BUCKET/objects/outputs/'),title=write-outputs"
 gcloud storage buckets add-iam-policy-binding gs://$ARTIFACT_BUCKET \
   --member=serviceAccount:yip-ci@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectViewer \
-  --condition='expression=resource.name.startsWith("projects/_/buckets/yip-models/objects/outputs/"),title=read-verdict'
+  --condition="expression=resource.name.startsWith('projects/_/buckets/$ARTIFACT_BUCKET/objects/outputs/'),title=read-verdict"
 ```
 
-(The prefix in each expression hard-codes the bucket name `yip-models`; change it if the bucket is
-named otherwise.) The permission to start the job is granted in step 8, after the job exists, so
-that it names the job and not the project.
+**These grants allow reads and writes of exact object paths, not listing.** A condition on
+`resource.name` does not match a bucket-level list call, so `gcloud storage ls` or a recursive copy
+under the prefix is likely to be refused (403) even though `objectViewer` includes
+`storage.objects.list`; this comes from how Cloud Storage conditions work and was not tested here.
+S6i and S6h read named files (`aliases.json`, a run's `record.json`), which is why it can work. If a
+step needs to list, add a clause on the `storage.googleapis.com/objectListPrefix` attribute, which
+contains commas and so must go in a `--condition-from-file`; check the syntax against
+`gcloud storage buckets add-iam-policy-binding --help` first.
+
+The permission to start the job is granted in step 8, after the job exists, so that it names the job
+and not the project.
 
 **Undo:** `gcloud iam service-accounts delete <email> --project=$PROJECT`. Remove the bindings first.
 
@@ -186,8 +202,8 @@ repository could ask for tokens.
 
 **What it does not restrict.** Any branch or workflow in the repository can use the pool, and the
 approval gate in step 9 covers only the promote step. So anyone who can push a workflow can start
-the `yip-eval` job as `yip-ci` (a GPU bill, not a change to serving: step 8 grants `yip-ci` that one
-job and nothing else). To narrow it, add `&& assertion.ref=='refs/heads/main'` to the condition
+the `yip-eval` job as `yip-ci` (a GPU bill, not a change to serving: `yip-ci` holds no project-level
+Cloud Run role, only the job-level roles in step 8). To narrow it, add `&& assertion.ref=='refs/heads/main'` to the condition
 (but then a pull-request run cannot authenticate), or bind `yip-ci` to the `drawing-promotion`
 environment instead. Which one S6j needs depends on whether comparisons run on pull requests;
 decide that when S6j is built.
@@ -286,15 +302,20 @@ gcloud run jobs create yip-eval --project=$PROJECT --region=$REGION \
 
   ```bash
   gcloud run jobs add-iam-policy-binding yip-eval --region=$REGION --project=$PROJECT \
-    --member=serviceAccount:yip-ci@$PROJECT.iam.gserviceaccount.com --role=roles/run.invoker
+    --member=serviceAccount:yip-ci@$PROJECT.iam.gserviceaccount.com \
+    --role=roles/run.jobsExecutorWithOverrides
+  gcloud run jobs add-iam-policy-binding yip-eval --region=$REGION --project=$PROJECT \
+    --member=serviceAccount:yip-ci@$PROJECT.iam.gserviceaccount.com --role=roles/run.viewer
   ```
 
-  `roles/run.invoker` may not include overriding args at execution time
-  (`run.jobs.runWithOverrides`). Check with `gcloud iam roles describe roles/run.invoker`; if S6j
-  passes `--args`, you need a role that has it, such as `roles/run.developer`, bound on this job
-  and not on the project.
+  `roles/run.invoker` is not enough: it carries `run.jobs.run` only, without
+  `run.jobs.runWithOverrides` (needed to pass `--args` per execution) or `run.executions.get`
+  (needed to wait for or poll an execution). Per Google's Cloud Run roles reference, the first role
+  adds the overrides and the second the read access; both are bound on this job, not the project.
+  Confirm with `gcloud iam roles describe roles/run.jobsExecutorWithOverrides`.
 - **The MLflow address is an ephemeral internal IP.** If the VM is recreated it changes. A static
-  internal address or the VM's internal DNS name would remove that; see the follow-up below.
+  internal address or the VM's internal DNS name would remove that. That is a follow-up to open
+  under KAN-38 (not opened yet); until then, re-read the address as above.
 
 - **Network (step 6, option A).** `--network` and `--subnet` put the job on `yip-eval`.
   `--vpc-egress=private-ranges-only` sends only private addresses (MLflow) through the VPC; Hugging
