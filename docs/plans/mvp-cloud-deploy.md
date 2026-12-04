@@ -1105,6 +1105,106 @@ splits (`val`, probes) and for a call at the line (TH, Holm p=0.0495; KAN-134).
 - **Depends on** — S6g (#45) and S6g2 (#74, the base of this branch, which holds the rows).
   **Merges before** S6d-2. **Jira** — KAN-135 (parent KAN-7), under KAN-38's plan.
 
+### S6h–S6j · Compare a candidate against the baseline, in CI, and promote the winner
+
+*Added 2026-12-03 at the KAN-38 owner's request.* These meet the course guidelines' §7 (automated
+validation, bias detection that blocks, registry push, notifications, rollback) and §8.6 (selection
+after the bias check) **without training in CI.** Training stays a capped local run or a person's
+Vertex job (training ADR, clauses 1–2); CI only evaluates and promotes.
+
+**Decisions (the KAN-38 owner, 2026-12-03).**
+- **"Beats the baseline" means a strictly higher `drawing_top5_acc`** on all of v1.1 `test`, *and*
+  passing `CARD.md`'s bias bar (`bias_report --baseline`, S6d-2b). The 0.85 target is reported
+  beside it, not required for promotion.
+- **The collapse check (stability, confidence, margin and concentration on S6c2's 1,000 Amateur
+  Drawings) is reported, not blocking,** for now.
+- **Compute is a Cloud Run job with one L4 GPU,** because it is billed only while it runs. Any idle
+  cost must be estimated first (below).
+
+**Cost, from Google's pricing and GPU pages, read 2026-12-03 (us-central1, list prices).**
+- **Billing.** A job is billed "for the entire lifetime of any instance started, with a minimum of 1
+  minute". There is no instance between executions, so **a defined job costs nothing while idle**.
+- **Configuration.** An L4 needs at least 4 vCPU and 16 GiB. GPU jobs must use non-zonal
+  redundancy.
+- **Rates.** L4 is $0.0001867 per second, CPU $0.000018 per vCPU-second, memory $0.000002 per
+  GiB-second. The free tier is 240,000 vCPU-seconds and 450,000 GiB-seconds a month, across the
+  billing account. There is no GPU free tier.
+- **One comparison is estimated at about 20 minutes:**
+  - scoring all 63,310 `test` drawings took 703 s on the RTX 4060;
+  - plus the candidate's stability run, the bias report, and the start-up and weight load.
+  - **The estimate is about $0.35 at 4 vCPU / 16 GiB, or $0.47 at 8 vCPU / 32 GiB, and $0.22 if
+    the CPU and memory fall inside the free tier.** A 30-minute run at 8 vCPU is about $0.70.
+- **Idle costs, which are not the job.**
+  - The container image in Artifact Registry is about $0.10 per GB-month after the first 0.5 GB. A
+    torch + CUDA image of about 6 GB is **about $0.55 a month**.
+  - The candidate weights in Cloud Storage are 0.37 GB each, a cent or less a month.
+  - **Total idle: under $1 a month.**
+- **Quota.** A project's first L4 deployment in a region is granted 3 GPUs automatically, subject
+  to availability, and us-central1 "might require a quota increase request". Check it before S6j.
+
+#### S6h · `register.py`: put a candidate where CI can reach it
+
+- **What.** Upload an S6d candidate's `vision.safetensors` and `manifest.json` to
+  `gs://$YIP_ARTIFACT_BUCKET/models/drawing/<run>/`. Record three **comparison aliases**,
+  `challenger`, `baseline` and `previous-baseline`, in a small alias file in the bucket, or against
+  MLflow runs (the open question on the alias home). Promotion moves `baseline` to the winner and
+  the old baseline to `previous-baseline`; rolling back is one alias move.
+- **Not the MLflow Model Registry aliases, and named so they cannot be mistaken for them.** These
+  comparison aliases say which weights CI compares against. They are not the `candidate` /
+  `production` / `rollback` aliases of the MLflow Model Registry, which `src/primer/drawing/register.py` (a stub today) is documented to set, and which stay
+  under the training ADR's clause 4 (a run reproducible on Vertex from the area's container) and
+  `docs/engineering/model-development.md`'s rule that only a `GATE_RESULT: PASS` run may take the
+  registry's `candidate` alias. S6h **extends** that module with the bucket upload and the
+  comparison aliases and **does not change** the registry path or its rule. The three names share
+  none with the registry's, wherever the open question puts them.
+- **Blocked by.** S1 (the artifact bucket, the shared project). The registry home: the MLflow server
+  is reachable only through the IAP tunnel, and a CI or cloud job "has no path in" (the open
+  question).
+
+#### S6i · `primer.drawing.compare`: the comparison as one command
+
+- **What.** One command, given a candidate and the current baseline's stored reports, that:
+  - runs `evaluate --candidate` on all of `test` with per-drawing rows, and the candidate's
+    stability run;
+  - runs `bias_report --baseline`;
+  - writes one verdict file: `beats` (strictly higher top-5), `bias_bar` (pass or fail), the
+    collapse figures (reported), and the 0.85 target (reported);
+  - writes the comparison plots the guidelines' §4 asks for (top-5 and per-country differences,
+    as bar charts);
+  - logs everything to MLflow.
+
+  It is locally runnable, and S6j wraps it.
+- **Blocked by.** Nothing: it builds on S6d-2a's `--candidate` and S6d-2b's `--baseline`.
+
+#### S6j · The CI workflow (its own `.github/` PR)
+
+- **What.**
+  - A GitHub Actions workflow, started by a person (`workflow_dispatch`), that executes S6i as a
+    Cloud Run job (`yip-eval`, one L4). The job follows `train-vertex`'s Option B (`gcloud run jobs
+    create yip-eval`), whose `--cpu 8 --memory 32Gi` is the $0.47 case above; at 4 vCPU / 16 GiB it
+    is resized to the $0.35 case.
+  - It reads the verdict. On a pass it promotes the candidate (S6h), held for the KAN-38 owner's
+    approval through a GitHub environment. On a fail it blocks.
+  - It emails the result either way.
+- **Agents.** An agent never launches the job (ADR clause 1: a Cloud Run job is "a person's
+  action"). So the workflow has **no automatic trigger**, such as "when a candidate is registered":
+  that would be unattended spend with no person behind it, and `model-development.md` §9 has model
+  CI dispatched by hand. An automatic trigger needs an amendment to the ADR first, and is a named
+  prerequisite of any slice that adds one. The workflow runs under the repository's identity.
+- **Acceptance, beside the estimate.** The first real run's duration and cost are recorded next to
+  the roughly 20-minute estimate above. That estimate rests on the RTX 4060's 703 s; the L4's
+  throughput has not been measured, and other full-`test` runs took 757 s and 967 s (the latter with
+  `--per-drawing` rows, which S6i needs).
+- **Blocked by.**
+  - S6h and S6i;
+  - CI's GCP credentials (Workload Identity Federation, set up by an admin);
+  - GPU quota in the region;
+  - the drawing area's container: `src/primer/drawing/Dockerfile` is still a stub (`python:3.11-slim`,
+    no CUDA, with `primer.drawing.train` as its ENTRYPOINT, so the eval job overrides the command).
+- **Registered production.** It still needs a run reproducible on Vertex from that container
+  (clause 4). CI's promotion moves the *comparison baseline*, not the production alias, until that
+  exists.
+
 ### S7a · Illustration model, pretrained baseline
 
 *size: small*
@@ -1228,15 +1328,18 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6c2 | merged | [#33](https://github.com/keithfernandes12/young-illustrators-primer/pull/33) | 1,000 frozen drawings (unstratified), four variants: under the model card's prompt, top-1 moves 25% / 50% / 41% between adjacent variants and over half the drawings come out `squiggle`; under the shipped prompt (re-measured 2026-11-16) 34% / 66% / 50% and the most common answer is `The Great Wall of China`. Reproduces exactly. KAN-109 |
 | S6c3 | merged | [#44](https://github.com/keithfernandes12/young-illustrators-primer/pull/44) | `evaluate.py --mlflow --owner` for accuracy and stability through `tracking.py`; refuses probes, owner-less runs, a missing `MLFLOW_TRACKING_URI` and colliding names. Round-tripped on the real server. KAN-38 |
 | S6g | merged | [#45](https://github.com/keithfernandes12/young-illustrators-primer/pull/45) (`a7293b1`) | bias report: 9 of 54 judged countries differ from their label mix (Holm, 5%): US −2.5, GB −3.2, JP +11.7 …; categories 0.00–0.996. Mitigation proposed for S6d. KAN-38 |
-| S6d-1 | in review | [#75](https://github.com/keithfernandes12/young-illustrators-primer/pull/75) | logged run `c4f1581b` at head `42ca87c`: 300 steps in 331 s, loss 7.72 → 3.06, val-subset top-5 0.555 → 0.832, 5.27 GB peak VRAM (wiring, not quality); the earlier logged run `57ea62b5` (at `66f8d0e`) agrees. `train.py` with config caps (`max_steps`, 30-min clock from process start), SigLIP sigmoid loss on the vision tower, scored by the arithmetic `SiglipEncoder` uses, logged as kind `train`. KAN-38 |
-| S6d-2a | in review | [#78](https://github.com/keithfernandes12/young-illustrators-primer/pull/78) | GPU check (on `1a67a91`): candidate loads exactly, top-1 = training path on 64/64, cap set the US's expected share to 0.25. `SiglipEncoder(candidate=…)` and `evaluate --candidate`, with the candidate's identity in every result; `max_country_share` in `drawing_train.yaml` (off by default) sampling through `capped_weights`. KAN-38 |
-| S6d-2b | in review | [#80](https://github.com/keithfernandes12/young-illustrators-primer/pull/80), stacked on #78 | capped candidate (0.25, 2,000 steps): **`drawing_top5_acc` 0.9249** on `test` (base 0.5436, target 0.85); bias bar passes (only SA still named); stability mostly up (one pair's top-5 overlap down), confidence down, concentration up on children's drawings (31% "yoga"). Agent run, not a registration. KAN-38 |
+| S6d-1 | merged | [#75](https://github.com/keithfernandes12/young-illustrators-primer/pull/75) | merged 2026-12-03 as `95958a4`. logged run `c4f1581b` at head `42ca87c`: 300 steps in 331 s, loss 7.72 → 3.06, val-subset top-5 0.555 → 0.832, 5.27 GB peak VRAM (wiring, not quality); the earlier logged run `57ea62b5` (at `66f8d0e`) agrees. `train.py` with config caps (`max_steps`, 30-min clock from process start), SigLIP sigmoid loss on the vision tower, scored by the arithmetic `SiglipEncoder` uses, logged as kind `train`. KAN-38 |
+| S6d-2a | merged | [#78](https://github.com/keithfernandes12/young-illustrators-primer/pull/78) | merged 2026-12-03 as `2dad6a4`. GPU check (on `1a67a91`): candidate loads exactly, top-1 = training path on 64/64, cap set the US's expected share to 0.25. `SiglipEncoder(candidate=…)` and `evaluate --candidate`, with the candidate's identity in every result; `max_country_share` in `drawing_train.yaml` (off by default) sampling through `capped_weights`. KAN-38 |
+| S6d-2b | merged | [#80](https://github.com/keithfernandes12/young-illustrators-primer/pull/80) | merged 2026-12-03 as `623642e`. capped candidate (0.25, 2,000 steps): **`drawing_top5_acc` 0.9249** on `test` (base 0.5436, target 0.85); bias bar passes (only SA still named); stability mostly up (one pair's top-5 overlap down), confidence down, concentration up on children's drawings (31% "yoga"). Agent run, not a registration. KAN-38 |
 | S6e | merged | [#35](https://github.com/keithfernandes12/young-illustrators-primer/pull/35) | `sheet.py`: Florence-2 + SAM 2.1 + ViTPose beside SigLIP 2; every field filled on 82/82 real sheets; two figures found as two on 12/20. Unblocks KAN-42 |
-| S6e2 | in review | [#79](https://github.com/keithfernandes12/young-illustrators-primer/pull/79) | `min_mask_share: 0.15` in `drawing_sheet.yaml`, from SAM mask share over the 82 real sheets (median 0.379, no natural break); all 11 below it miss the annotated figure, so 11 sheets now keep their unmasked box. Must land before the first consumer of `mask_ref`. KAN-38 |
+| S6e2 | merged | [#79](https://github.com/keithfernandes12/young-illustrators-primer/pull/79) | merged 2026-12-03 as `c2c9a83`. `min_mask_share: 0.15` in `drawing_sheet.yaml`, from SAM mask share over the 82 real sheets (median 0.379, no natural break); all 11 below it miss the annotated figure, so 11 sheets now keep their unmasked box. Must land before the first consumer of `mask_ref`. KAN-38 |
 | S6f | merged | [#39](https://github.com/keithfernandes12/young-illustrators-primer/pull/39) | sensitivity: stroke drop, line width, erasure, prompt template, occlusion; paired bootstrap intervals; runs on `val`. Also carries the prompt switch to `a child's drawing of a {label}.` (S6c 0.5436 on `test`, S6c2 re-measured). Re-run under it: strokes -14.7 / -21.8, 7 px -2.5. KAN-38 |
 | S6f2 | merged | [#46](https://github.com/keithfernandes12/young-illustrators-primer/pull/46) | merged 2026-11-23 as `2d3f077`. `sensitivity --mlflow` through `tracking.py` as kind `sensitivity`, with the shared `--owner` and early refusals; metric names unchanged (98 = 98 on a real run, values identical). Round-tripped on the real server (run `8abefd45`; all 96 of `dfaee7e2`'s metrics reproduced exactly). KAN-38 |
 | S6g2 | merged | [#74](https://github.com/keithfernandes12/young-illustrators-primer/pull/74) (`3362438`), stacked on #45 | real round trip done, with the rows: run `f4dd9b8c` in `yip-drawing-scratch`, 3,825 metrics, `eval/rows.csv.gz` byte-identical. log S6g's bias report through `tracking.py` as a fourth kind (`bias`), and give `bias_report` the shared `--mlflow` / `--owner`. Stacked on #45 (S6g); S6f2 merged (#46). KAN-38 |
-| S6g3 | in review | [#77](https://github.com/keithfernandes12/young-illustrators-primer/pull/77), stacked on #76 | m/(m−1) variance, calibrated 4.3–5.2% at every simulated size; TH no longer named (8 of 54). calibrate the label-mix test's variance per label (KAN-135), re-derive the named countries and `CARD.md` from a GPU re-score at `bb15acc` (run `f4dd9b8c`'s rows file differed; see the 2026-12-03 Verified fact); stacked on #76, merges before S6d-2. Below the threshold: warn, not refuse (decided 2026-12-02). KAN-135 |
+| S6g3 | merged | [#77](https://github.com/keithfernandes12/young-illustrators-primer/pull/77), stacked on #76 | m/(m−1) variance, calibrated 4.3–5.2% at every simulated size; TH no longer named (8 of 54). calibrate the label-mix test's variance per label (KAN-135), re-derive the named countries and `CARD.md` from a GPU re-score at `bb15acc` (run `f4dd9b8c`'s rows file differed; see the 2026-12-03 Verified fact); stacked on #76, merges before S6d-2. Below the threshold: warn, not refuse (decided 2026-12-02). KAN-135 |
+| S6h | not started | | `register.py`: candidate weights and manifest to the artifact bucket; `challenger` / `baseline` / `previous-baseline` comparison aliases. Blocked by S1 and the MLflow-reachability decision. KAN-38 |
+| S6i | in review | [#82](https://github.com/keithfernandes12/young-illustrators-primer/pull/82), stacked on #80 | verdict on the real candidate: PROMOTE (top-5 0.9249 vs 0.5436, bias bar passes; MLflow `555654bd`). `primer.drawing.compare`: test top-5 + stability + bias bar against the baseline, one verdict file, comparison plots, MLflow. Buildable now. KAN-38 |
+| S6j | not started | | CI workflow running S6i as a Cloud Run L4 job (about $0.35–0.47 a run, idle under $1 a month); promotes on a strictly higher top-5 and a passing bias bar, after owner approval. Blocked by S6h, S6i, CI credentials, GPU quota, the drawing container. KAN-38 |
 | S7a | in progress | branch `feat/KAN-42-controlnet-baseline` | pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b | not started | | needs S1, GPU quota in region, a working `consistency()`, and KAN-94 |
 | S8 | not started | | |
@@ -2602,6 +2705,26 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 
 ## Open questions
 
+- **Where do S6h's comparison aliases live, and who hosts and bills `yip-eval`?** *Open, 2026-12-03,
+  for the KAN-38 owner; it blocks S6h and S6j.* (KAN-38)
+  - **The alias home.** The MLflow server is reachable only through the IAP tunnel, and a cloud job
+    "has no path in" (`docs/runbooks/mlflow-server.md`). *Options:* (a) a small JSON alias file in
+    the artifact bucket, written by `register.py` and read by the job; (b) MLflow, reached some other
+    way. *Recommendation:* (a). It needs no tunnel, S6i already writes a verdict file the
+    same way, and the registry stays out of the CI path altogether.
+  - **The project.** `train-vertex` runs jobs in the member's own `$YIP_COMPUTE_PROJECT`, while S6j
+    implies a shared CI identity. *Options:* the shared project, billed to the team; or a member's.
+    *Recommendation:* the shared project, since the workflow runs under the repository's identity;
+    the idle cost is under $1 a month either way.
+- **Does "strictly higher" want a tolerance?** *Decided 2026-12-03 as written, noted here only so
+  it is a choice and not an oversight.* Two runs of the same weights tie and do not promote, but a
+  gain of 0.0001 on 63,310 drawings (about six drawings) does. (KAN-38)
+- **Is Quick, Draw! `test` the right place to select on?** *Open.* "Beats" is decided on it alone,
+  and the #80 candidate's 0.9249 top-5 scored 0.5679 on the kiddraw children's drawings (the `test`
+  split by session, 7,100 drawings), measured 2026-12-03 in the `yip-drawing` MLflow experiment,
+  runs tagged `kind=r3-kiddraw-zeroshot`; that is not yet written up in this repo. S6i's verdict
+  file should carry a children's-drawing figure, reported only, once KAN-111's set exists. Tracked
+  as KAN-157, which follows from KAN-111's outcome.
 - **~~S6g and S6d-1 (#75) both change `evaluate.py`'s write block and spell the hit rule.~~**
   **Answered 2026-12-03:** #45 and #74 merged first, so #75 merged `main` in (not a rebase, so the
   commits quoted in the Verified facts stay valid), dropped its own `write_json_atomic`, and
