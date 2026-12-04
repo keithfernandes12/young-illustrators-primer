@@ -122,6 +122,9 @@ def decide(
         raise ValueError(
             "the candidate's bias report was not held to the bar: run bias_report with --baseline"
         )
+    if baseline_bias is not None and not baseline_bias.get("rows_sha256"):
+        # Two missing hashes would match each other, and prove nothing.
+        raise ValueError("--baseline-bias records no rows_sha256, so the bar cannot be tied to it")
     if baseline_bias is not None and bar.get("baseline_rows_sha256") != baseline_bias.get("rows_sha256"):
         raise ValueError(
             "the bias bar was held to a different baseline than --baseline-bias: "
@@ -173,6 +176,7 @@ def bar_chart(
     reference: tuple[str, float] | None = None,
     width: int = 640,
     height: int = 320,
+    note: str = "",
 ) -> str:
     """A grouped bar chart as standalone SVG: no plotting library, so CI renders it too.
 
@@ -204,6 +208,8 @@ def bar_chart(
         ),
         f'<rect width="{width}" height="{height}" fill="#ffffff"/>',
         f'<text x="{left}" y="20" font-size="14" font-weight="bold">{escape(title)}</text>',
+        # A second, smaller line, so a long note cannot run off the right edge of a bold title.
+        *([f'<text x="{left}" y="33" font-size="10" fill="#c92a2a">{escape(note)}</text>'] if note else []),
         f'<line x1="{left}" x2="{width - right}" y1="{y(0):.1f}" y2="{y(0):.1f}" stroke="#999"/>',
     ]
     for i, category in enumerate(categories):
@@ -260,13 +266,13 @@ def charts(verdict: Mapping[str, Any]) -> dict[str, str]:
     unmeasured = sorted(set(checked) - set(measured))
     if measured:
         out["countries.svg"] = bar_chart(
-            "difference from label mix, countries the bar checks"
-            + (f" (unmeasured, not drawn: {', '.join(unmeasured)})" if unmeasured else ""),
+            "difference from label mix, countries the bar checks",
             measured,
             {
                 "baseline": [checked[c]["baseline"] for c in measured],
                 "candidate": [checked[c]["candidate"] for c in measured],
             },
+            note=f"unmeasured, not drawn: {', '.join(unmeasured)}" if unmeasured else "",
         )
     # Reported figures can be missing (a variant without `top1_label_share`): skip those variants
     # rather than raise, since the verdict is already decided and written.
@@ -348,6 +354,9 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, TypeError) as error:
         cli.error(str(error))
     args.out_dir.mkdir(parents=True, exist_ok=True)
+    # An earlier run's verdict must not sit beside an error exit: CI keys on the exit status, but a
+    # person reading the folder keys on the file.
+    (args.out_dir / "verdict.json").unlink(missing_ok=True)
     sha = identity["weights_sha256"]
     log = ["--mlflow", "--owner", args.owner] if args.mlflow else []
     device = ["--device", args.device] if args.device else []
@@ -355,7 +364,9 @@ def main(argv: list[str] | None = None) -> int:
     stability, bias = args.out_dir / "candidate_stability.json", args.out_dir / "candidate_bias.json"
 
     scored = {"data_version": args.version}
-    if not (args.reuse and _records(test, sha, **scored, split="test") and rows.is_file()):
+    # Whether the rows file below is new: a bias report made from the old rows must not outlive it.
+    rescored = not (args.reuse and _records(test, sha, **scored, split="test") and rows.is_file())
+    if rescored:
         code = evaluate.main(
             [
                 "--model",
@@ -392,7 +403,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         if code:
             raise SystemExit(f"the candidate's stability run failed ({code})")
-    if not (args.reuse and _records(bias, sha, key="provenance") and _bar_is_for(bias, baseline_bias)):
+    if rescored or not (
+        args.reuse and _records(bias, sha, key="provenance") and _bar_is_for(bias, baseline_bias)
+    ):
         code = bias_report.main(
             [
                 "--metrics",

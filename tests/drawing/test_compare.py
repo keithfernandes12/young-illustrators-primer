@@ -148,6 +148,13 @@ def test_a_bar_held_to_another_baseline_is_refused():
     assert decide(BASE, metrics(0.9, IDENTITY), bias(), baseline_bias=current)["promote"]
 
 
+def test_a_baseline_bias_file_with_no_rows_hash_is_refused_not_matched_to_nothing():
+    unhashed = bias(against=None)
+
+    with pytest.raises(ValueError, match="no rows_sha256"):
+        decide(BASE, metrics(0.9, IDENTITY), unhashed, baseline_bias={})
+
+
 # ------------------------------------------------------------------------------------- charts
 
 
@@ -361,7 +368,8 @@ def test_reuse_scores_again_when_the_outputs_are_for_another_data_version(world)
 
     compare.main([*args, "--reuse"])
 
-    assert state["calls"] == ["test"]
+    # The bias report was made from the old rows, so it is made again from the new ones.
+    assert state["calls"] == ["test", "bias"]
 
 
 def test_reuse_runs_the_bias_report_again_when_the_baseline_has_moved(world):
@@ -396,6 +404,18 @@ def test_a_refused_comparison_is_an_error_not_a_verdict(world):
         compare.main(args)
 
     assert "dtype" in str(raised.value) and raised.value.code not in (0, compare.NOT_PROMOTED)
+    assert not (out / "verdict.json").exists()
+
+
+def test_an_earlier_verdict_does_not_survive_a_run_that_errors(world):
+    state, args, out = world
+    compare.main(args)
+    assert (out / "verdict.json").exists()
+    state["fail"] = "test"
+
+    with pytest.raises(SystemExit):
+        compare.main(args)
+
     assert not (out / "verdict.json").exists()
 
 
