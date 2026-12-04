@@ -15,11 +15,19 @@ FROM python:3.13-slim
 
 WORKDIR /work
 
-# The shared layer, first and on its own: the same two lines in every area's Dockerfile give an
-# identical layer, which Artifact Registry stores once for all of them (model-development.md, "Six
+# The shared layers, first and on their own: the same lines in every area's Dockerfile give
+# identical layers, which Artifact Registry stores once for all of them (model-development.md, "Six
 # copies of a multi-gigabyte CUDA image"). The version and CUDA build are the member machines'
 # (torch 2.14.1+cu130, 2026-12-04); a different build can move near-tie rankings.
 RUN pip install --no-cache-dir torch==2.14.1 --index-url https://download.pytorch.org/whl/cu130
+
+# A C compiler, because Linux torch hands some backward kernels to Triton, which compiles a small
+# GPU launcher the first time it runs; without one, training stopped at the first `loss.backward()`
+# with "Failed to find C compiler" (2026-12-04). Windows runs never take that path. After torch, so
+# the 3 GB torch layer above stays cached when this changes.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
 
 # Everything the editable install reads must be present BEFORE pip runs: pyproject.toml names
 # README.md as the project readme, and the package lives under src/. Installing first and copying

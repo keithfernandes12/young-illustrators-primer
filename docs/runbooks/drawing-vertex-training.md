@@ -59,8 +59,12 @@ git status --short        # must print nothing: the image records $SHA as its co
 docker build -f src/primer/drawing/Dockerfile --build-arg GIT_SHA=$SHA -t $IMAGE .
 ```
 
-- **Expect** an image of about 6 GB. The first build downloads `python:3.13-slim` and torch
-  2.14.1+cu130 with its CUDA libraries (about 3 GB).
+- **Expect** an image of about 10.4 GB uncompressed (measured 2026-12-04; `docker images` shows
+  the uncompressed size, and the push is compressed). The first build downloads `python:3.13-slim`
+  and torch 2.14.1+cu130 with its CUDA libraries, and took about 4 minutes after the downloads.
+- **Docker Desktop needs memory headroom.** On a 15 GB laptop its WSL VM grew to 10 GB during the
+  first build and the machine ran out; capping it (`memory=6GB` under `[wsl2]` in
+  `%USERPROFILE%\.wslconfig`, then `wsl --shutdown`) let the build finish.
 - **Check it on your GPU first** with S6d-1's 300-step wiring config (about 6 minutes; your own
   gcloud credentials are mounted read-only so it can read the data bucket; `MSYS_NO_PATHCONV=1`
   stops Git Bash rewriting the container's paths, `docs/engineering/model-containers-on-windows.md`):
