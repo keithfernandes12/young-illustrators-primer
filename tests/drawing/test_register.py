@@ -88,7 +88,7 @@ def test_an_upload_names_the_folder_by_the_weights_hash_and_sets_the_candidate_a
     assert store.read_json(f"{base}/manifest.json")["encoder_revision"] == config.encoder_revision
     assert store.read_json(f"{base}/record.json")["candidate"]["weights_sha256"] == sha
     aliases = store.read_json(register.ALIASES)
-    assert aliases["aliases"] == {"candidate": result["model"], "baseline": None, "rollback": None}
+    assert aliases["aliases"] == {"challenger": result["model"], "baseline": None, "previous-baseline": None}
     assert aliases["kind"] == register.FILE_KIND
     assert "Not the MLflow Model Registry" in aliases["note"]
 
@@ -169,7 +169,7 @@ def test_promote_moves_baseline_to_the_winner_and_the_old_one_to_rollback(tmp_pa
     sha = file_sha256(folder / "vision.safetensors")
     result = register.promote(store, verdict_dir(tmp_path, sha), "tester")
     pretrained = f"pretrained-{config.encoder_revision[:12]}"
-    assert result["aliases"] == {"candidate": None, "baseline": model, "rollback": pretrained}
+    assert result["aliases"] == {"challenger": None, "baseline": model, "previous-baseline": pretrained}
     reports = store.read_json(f"{register.MODELS}/{model}/record.json")["reports"]
     assert set(reports) == {"metrics", "bias", "stability", "verdict"}
     assert store.read_json(reports["bias"])["provenance"]["candidate"]["weights_sha256"] == sha
@@ -202,7 +202,7 @@ def test_promote_is_refused_unless_the_verdict_and_reports_are_this_candidates(t
 
 def test_promote_without_a_candidate_is_refused(tmp_path, store, config):
     seeded(store, tmp_path, config)
-    with pytest.raises(ValueError, match="no candidate"):
+    with pytest.raises(ValueError, match="no challenger"):
         register.promote(store, tmp_path, "tester")
 
 
@@ -213,7 +213,7 @@ def test_rollback_is_one_alias_move_and_keeps_the_history(tmp_path, store, confi
     register.promote(store, verdict_dir(tmp_path, file_sha256(folder / "vision.safetensors")), "tester")
     result = register.rollback(store, "tester")
     assert result["aliases"]["baseline"] == f"pretrained-{config.encoder_revision[:12]}"
-    assert result["aliases"]["rollback"] is None
+    assert result["aliases"]["previous-baseline"] is None
     actions = [entry["action"] for entry in store.read_json(register.ALIASES)["history"]]
     assert actions == ["seed-baseline", "upload", "promote", "rollback"]
     with pytest.raises(ValueError, match="nothing to roll back"):
@@ -235,7 +235,7 @@ def test_the_cli_uploads_and_shows_and_refuses_with_exit_2(tmp_path, config, cap
     assert register.main(["comparison", "--bucket", bucket, "--by", "t", "upload", str(folder)], {}) == 0
     assert register.main(["comparison", "--bucket", bucket, "show"], {}) == 0
     shown = json.loads(capsys.readouterr().out.split("\n}\n", 1)[1])
-    assert shown["records"]["candidate"]["pretrained"] is False
+    assert shown["records"]["challenger"]["pretrained"] is False
     assert register.main(["comparison", "show"], {}) == 2
     assert "YIP_ARTIFACT_BUCKET" in capsys.readouterr().err
 
@@ -243,3 +243,8 @@ def test_the_cli_uploads_and_shows_and_refuses_with_exit_2(tmp_path, config, cap
 def test_the_registry_path_is_still_the_stub():
     with pytest.raises(NotImplementedError, match="stub"):
         register.main(["--run-id", "r", "--alias", "production"])
+
+
+def test_no_comparison_alias_shares_a_name_with_the_model_registrys():
+    assert set(register.COMPARISON_ALIASES) == {"challenger", "baseline", "previous-baseline"}
+    assert not set(register.COMPARISON_ALIASES) & {"candidate", "production", "rollback"}

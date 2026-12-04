@@ -8,9 +8,10 @@ that produced them ran in the member's own compute project.
 **Comparison aliases (S6h).** ``register comparison ...`` is a separate path: it puts a candidate's
 weights where CI can reach them, ``gs://$YIP_ARTIFACT_BUCKET/models/drawing/<id>/``, and keeps three
 *comparison* aliases in ``models/drawing/aliases.json`` in that bucket. They say which weights S6i
-compares against: ``candidate`` (to be compared), ``baseline`` (the one to beat) and ``rollback`` (the
-baseline before it). They are **not** the MLflow Model Registry's ``candidate`` / ``production`` /
-``rollback`` aliases above, which stay under the training ADR's clause 4 and ``GATE_RESULT: PASS``.
+compares against: ``challenger`` (to be compared), ``baseline`` (the one to beat) and
+``previous-baseline`` (the baseline before it). They share no name with the MLflow Model Registry's
+``candidate`` / ``production`` / ``rollback`` aliases above, which stay under the training ADR's
+clause 4 and ``GATE_RESULT: PASS``.
 Every command except ``show`` writes to the bucket, so a person runs it; tests use a local folder.
 """
 
@@ -36,7 +37,7 @@ RECORD = "record.json"
 #: the bucket, and the names S6i's ``--out-dir`` gives a candidate's own.
 REPORTS = {"metrics": "candidate_test.json", "bias": "candidate_bias.json", "stability": "candidate_stability.json"}
 VERDICT = "verdict.json"
-COMPARISON_ALIASES = ("candidate", "baseline", "rollback")
+COMPARISON_ALIASES = ("challenger", "baseline", "previous-baseline")
 FILE_KIND = "drawing-comparison-aliases"
 NOT_THE_REGISTRY = (
     "Comparison aliases for S6i/S6j: which weights CI compares against. "
@@ -129,7 +130,7 @@ def put_reports(store: Store, model: str, files: Mapping[str, Path]) -> dict[str
 
 
 def upload(store: Store, folder: Path, config: DrawingConfig, by: str) -> dict[str, Any]:
-    """Upload an S6d candidate and point the ``candidate`` comparison alias at it.
+    """Upload an S6d candidate and point the ``challenger`` comparison alias at it.
 
     ``read_candidate`` checks the folder first, so weights trained for another encoder, revision or
     prompt set never reach the bucket. The folder is named by the weights' hash, so an upload never
@@ -151,7 +152,7 @@ def upload(store: Store, folder: Path, config: DrawingConfig, by: str) -> dict[s
         record = {"model": model, "pretrained": False, "candidate": identity, "uploaded_at": now(),
                   "uploaded_by": by, "weights_uri": store.url(weights), "reports": {}}
         store.write_json(f"{base}/{RECORD}", record)
-    data = moved(read_aliases(store), {"candidate": model}, "upload", by)
+    data = moved(read_aliases(store), {"challenger": model}, "upload", by)
     store.write_json(ALIASES, data)
     return {"model": model, "record": record, "aliases": data["aliases"]}
 
@@ -184,25 +185,25 @@ def seed_baseline(store: Store, config: DrawingConfig, reports: Mapping[str, Pat
 
 
 def promote(store: Store, verdict_dir: Path, by: str) -> dict[str, Any]:
-    """Move ``baseline`` to the candidate S6i promoted, and the old baseline to ``rollback``.
+    """Move ``baseline`` to the candidate S6i promoted, and the old baseline to ``previous-baseline``.
 
-    Refused unless ``verdict.json`` says promote, names the weights the ``candidate`` alias points
+    Refused unless ``verdict.json`` says promote, names the weights the ``challenger`` alias points
     at, and its candidate reports are that candidate's: the stored reports become what the next
     candidate is compared against. Only two verdict fields are read, so this does not import S6i.
     """
     data = read_aliases(store)
-    model = data["aliases"]["candidate"]
+    model = data["aliases"]["challenger"]
     if not model:
-        raise ValueError("no candidate alias: upload a candidate first")
+        raise ValueError("no challenger alias: upload a candidate first")
     record = read_record(store, model)
     if record is None:
-        raise ValueError(f"the candidate alias names {model}, which has no {RECORD}")
+        raise ValueError(f"the challenger alias names {model}, which has no {RECORD}")
     sha = record["candidate"]["weights_sha256"]
     verdict = load_report(verdict_dir / VERDICT)
     if verdict.get("promote") is not True:
         raise ValueError(f"{verdict_dir / VERDICT} does not promote: {verdict.get('reason')!r}")
     if (verdict.get("candidate") or {}).get("weights_sha256") != sha:
-        raise ValueError(f"{verdict_dir / VERDICT} is for other weights than the candidate alias's {model}")
+        raise ValueError(f"{verdict_dir / VERDICT} is for other weights than the challenger alias's {model}")
     files = {role: verdict_dir / name for role, name in REPORTS.items()}
     for role, path in files.items():
         if report_candidate(load_report(path)) != sha:
@@ -211,18 +212,18 @@ def promote(store: Store, verdict_dir: Path, by: str) -> dict[str, Any]:
                        "promoted_at": now(), "promoted_by": by}
     store.write_json(f"{MODELS}/{model}/{RECORD}", record)
     old = data["aliases"]["baseline"]
-    data = moved(data, {"baseline": model, "rollback": old, "candidate": None}, "promote", by)
+    data = moved(data, {"baseline": model, "previous-baseline": old, "challenger": None}, "promote", by)
     store.write_json(ALIASES, data)
     return {"model": model, "aliases": data["aliases"]}
 
 
 def rollback(store: Store, by: str) -> dict[str, Any]:
-    """Put ``rollback`` back as ``baseline``: one alias move. The demoted baseline keeps its folder."""
+    """Put ``previous-baseline`` back as ``baseline``: one alias move. The demoted baseline keeps its folder."""
     data = read_aliases(store)
-    previous = data["aliases"]["rollback"]
+    previous = data["aliases"]["previous-baseline"]
     if not previous:
-        raise ValueError("no rollback alias: there is nothing to roll back to")
-    data = moved(data, {"baseline": previous, "rollback": None}, "rollback", by)
+        raise ValueError("no previous-baseline alias: there is nothing to roll back to")
+    data = moved(data, {"baseline": previous, "previous-baseline": None}, "rollback", by)
     store.write_json(ALIASES, data)
     return {"model": previous, "aliases": data["aliases"]}
 
@@ -239,14 +240,14 @@ def comparison_main(argv: Sequence[str], environ: Mapping[str, str]) -> int:
     parser.add_argument("--by", default=environ.get("USERNAME") or environ.get("USER") or "unknown",
                         help="who made the change, for the alias history")
     commands = parser.add_subparsers(dest="command", required=True)
-    up = commands.add_parser("upload", help="upload an S6d candidate folder and set the candidate alias")
+    up = commands.add_parser("upload", help="upload an S6d candidate folder and set the challenger alias")
     up.add_argument("folder", type=Path)
     seed = commands.add_parser("seed-baseline", help="make the pretrained encoder the first baseline")
     for role in REPORTS:
         seed.add_argument(f"--{role}", type=Path, required=True, help=f"the pretrained encoder's {role} report")
     pro = commands.add_parser("promote", help="promote the candidate on S6i's PROMOTE verdict")
     pro.add_argument("verdict_dir", type=Path, help="S6i's --out-dir")
-    commands.add_parser("rollback", help="put the rollback alias back as the baseline")
+    commands.add_parser("rollback", help="put the previous-baseline alias back as the baseline")
     commands.add_parser("show", help="print the aliases and their records (read-only)")
     args = parser.parse_args(argv)
     config = DrawingConfig.from_yaml()
