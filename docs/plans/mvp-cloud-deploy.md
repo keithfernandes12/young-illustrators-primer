@@ -1247,6 +1247,69 @@ Vertex job (training ADR, clauses 1–2); CI only evaluates and promotes.
   (clause 4). CI's promotion moves the *comparison baseline*, not the production alias, until that
   exists.
 
+### S6k · Tune the fine-tune, and measure what its settings do
+
+*Added 2026-12-04 at the KAN-38 owner's request.* These meet the course guidelines' §3
+(hyperparameter tuning, with the search space and process documented) and the hyperparameter half
+of §5 (sensitivity). S6f measured sensitivity to the *input*; nothing yet measures it to the
+*training settings*. S6d-2b trained one configuration (cap 0.25, 2,000 steps, learning rate 1e-5,
+weight decay 0.01), and `CARD.md` says no search has been run.
+
+**Decisions (the KAN-38 owner, 2026-12-04).**
+- **The search space is a grid of learning rate × weight decay:** learning rate {3e-6, 1e-5, 3e-5}
+  × weight decay {0, 0.01, 0.1}, 9 trials at 1,000 steps. Everything else stays as S6d-2b's
+  `drawing_train_candidate.yaml`. The best configuration is then trained at 2 more seeds, so that
+  the spread between seeds gives a noise floor to read every difference against.
+- **The country cap stays fixed at 0.25.** It is the bias mitigation (`CARD.md` Slices), not an
+  accuracy setting, so the search does not trade it away.
+- **Each trial is scored on 5,000 `val` drawings,** the same 5,000 for every trial (`val_seed`
+  fixed), so the trials compare on identical drawings. About ±0.4 points of standard error at
+  top-5 near 0.9. **Selection is on `val` only, never `test`.**
+- **The winner is retrained at 2,000 steps** (as S6d-2b was) and compared on `test` with S6i
+  against the pretrained baseline, beside S6d-2b's candidate. Promoting it stays a person's
+  `register comparison promote`.
+
+**Cost.** Each trial is one capped local run (training ADR, clause 2: `max_steps` plus a 30-minute
+clock), started as its own process so each gets its own clock. At about 0.6 s a step on the RTX
+4060, plus two 5,000-drawing `val` checks, a 1,000-step trial is about 13 minutes: 11 trials are
+about 2.4 GPU-hours, and the winner's retrain and comparison about 50 minutes more. No cloud spend.
+
+#### S6k-1 · `primer.drawing.sweep`: run the grid and read it
+
+- **What.** `python -m primer.drawing.sweep --sweep-config configs/drawing_sweep.yaml --data-version
+  v1.1 --out <folder> [--mlflow --owner NAME]`:
+  - expands the grid into trial configs (the base config with one setting changed each), written
+    beside each trial's output, so each trial's exact settings are on disk;
+  - runs each trial as `python -m primer.drawing.train` in its own process, with `--mlflow` passed
+    through, so every trial is a logged `train` run;
+  - skips a trial whose `train.json` already records the same settings, so a stopped sweep
+    resumes;
+  - picks the best by `val_top5_end`, ties to the smaller learning rate, then the smaller weight
+    decay;
+  - trains the best at the replicate seeds, and reports their spread;
+  - writes `sweep.json`: every trial's settings and `val` top-5, the winner, the seed spread, and
+    the **main effect** of each setting (its mean `val` top-5 at each value, averaged over the
+    other), each read against the seed spread;
+  - writes the winner's config at the winning steps (2,000) for the retrain, and SVG charts (each
+    trial's `val` top-5 against the best; each setting's main effect);
+  - logs the sweep as a new `tracking.py` kind, `sweep`.
+- **Not doing.** Random or Bayesian search; tuning the cap, steps or batch size; any cloud job
+  (clause 1: Vertex hyperparameter-tuning jobs stay a person's); selecting on `test`.
+- **Proof.** Hermetic tests with a fake trial runner: the grid expands to the right configs; a
+  finished trial is not re-run; the selection and its tie-break; the main effects and the seed
+  spread on known numbers; a failed trial is reported, not selected; the `sweep` kind's metric
+  names.
+- **Blocked by.** Nothing.
+
+#### S6k-2 · Run the sweep, retrain the winner, record it
+
+- **What.** Run S6k-1 on the GPU, logged to MLflow; retrain the winner at 2,000 steps; run S6i's
+  `compare` against the pretrained baseline. Record the grid, the winner, the seed spread, the
+  main effects and the comparison in this plan's Verified facts, and in `CARD.md` (a
+  hyperparameter part of Sensitivity, and the tuned candidate's row if it is kept).
+- **Not doing.** Promoting or registering anything; that stays a person's.
+- **Blocked by.** S6k-1. The MLflow tunnel open for the run.
+
 ### S7a · Illustration model, pretrained baseline
 
 *size: small*
@@ -1382,6 +1445,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6h | merged | [#85](https://github.com/keithfernandes12/young-illustrators-primer/pull/85) | merged 2026-12-04 as `7078542`; S6i gained `--baseline-candidate` so a promoted candidate's own reports are the next baseline. `register.py`: candidate weights and manifest to `gs://yip-models`; `challenger` / `baseline` / `previous-baseline` comparison aliases in `models/drawing/aliases.json`. Built and tested hermetically; nothing is in the bucket yet: the seed and first upload are a person's. KAN-38 |
 | S6i | merged | [#82](https://github.com/keithfernandes12/young-illustrators-primer/pull/82) | merged 2026-12-04 as `f38a15b`. verdict on the real candidate: PROMOTE (top-5 0.9249 vs 0.5436, bias bar passes; MLflow `555654bd`). `primer.drawing.compare`: test top-5 + stability + bias bar against the baseline, one verdict file, comparison plots, MLflow. KAN-38 |
 | S6j | not started | | CI workflow running S6i as a Cloud Run L4 job (about $0.35–0.47 a run, idle under $1 a month); promotes on a strictly higher top-5 and a passing bias bar, after owner approval. Blocked by S6h, S6i, CI credentials, GPU quota, the drawing container. KAN-38 |
+| S6k-1 | in progress | branch `feat/KAN-38-s6k-sweep` | `primer.drawing.sweep`: learning rate × weight decay grid (9 trials at 1,000 steps), 2 seed replicates, selection on 5,000 `val` drawings, main effects, `sweep` tracking kind. KAN-38 |
+| S6k-2 | not started | | run the sweep on the GPU, retrain the winner at 2,000 steps, S6i compare; record in Verified facts and `CARD.md`. Blocked by S6k-1. KAN-38 |
 | S7a | in progress | branch `feat/KAN-42-controlnet-baseline` | pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b | not started | | needs S1, GPU quota in region, a working `consistency()`, and KAN-94 |
 | S8 | not started | | |
