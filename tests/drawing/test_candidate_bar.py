@@ -121,7 +121,7 @@ def test_a_country_named_below_in_the_baseline_but_missing_from_the_candidate_is
 @pytest.mark.parametrize(
     "baseline, candidate, message",
     [
-        (report(candidate=CAND), report(candidate=CAND), "itself a candidate"),
+        (report(candidate=CAND), report(candidate=CAND), "a candidate's file"),
         (report(), report(), "base tower's"),
     ],
 )
@@ -229,3 +229,12 @@ def test_a_baseline_that_names_no_country_below_is_not_a_vacuous_pass():
 
     assert len(lines) == 1
     assert "with nothing to hold it to" in lines[0] and "0 countries" not in lines[0]
+
+
+def test_a_promoted_candidates_bias_report_is_a_baseline_when_named_by_its_weights_hash():
+    promoted = report(candidate={"weights_sha256": "old"})
+    check_comparable(promoted, report(candidate=CAND), baseline_candidate="old")
+    with pytest.raises(ValueError, match="records weights 'old'"):
+        check_comparable(promoted, report(candidate=CAND), baseline_candidate="other")
+    with pytest.raises(ValueError, match="a candidate's file"):
+        check_comparable(promoted, report(candidate=CAND))

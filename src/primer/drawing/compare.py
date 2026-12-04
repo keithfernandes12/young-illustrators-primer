@@ -43,6 +43,7 @@ from primer.drawing.evaluate import (
     log_to_mlflow,
     write_atomic,
 )
+from primer.drawing.model import check_baseline_identity
 
 THRESHOLDS = PACKAGE.parents[2] / ".claude" / "skills" / "golden-gate" / "thresholds.json"
 GATED = "drawing_top5_acc"
@@ -63,10 +64,20 @@ def target(path: Path = THRESHOLDS) -> float | None:
     )
 
 
-def check_scores(baseline: Mapping[str, Any], candidate: Mapping[str, Any]) -> None:
-    """Refuse two accuracy files that are not a candidate against the base tower on the same drawings."""
-    if baseline.get("candidate"):
-        raise ValueError("--baseline-metrics is a candidate's file; the baseline is the base tower's")
+def check_scores(
+    baseline: Mapping[str, Any], candidate: Mapping[str, Any], baseline_candidate: str | None = None
+) -> None:
+    """Refuse two accuracy files that are not a candidate against the baseline on the same drawings.
+
+    The baseline is the base tower, or the promoted candidate whose weights hash ``baseline_candidate``
+    names (S6h).
+    """
+    check_baseline_identity(
+        "--baseline-metrics",
+        baseline.get("candidate"),
+        baseline_candidate,
+        (candidate.get("candidate") or {}).get("weights_sha256"),
+    )
     if not candidate.get("candidate"):
         raise ValueError(
             "the candidate's accuracy file records no candidate: it was not scored with --candidate"
@@ -110,13 +121,14 @@ def decide(
     candidate_stability: Mapping[str, Any] | None = None,
     gate_target: float | None = None,
     baseline_bias: Mapping[str, Any] | None = None,
+    baseline_candidate: str | None = None,
 ) -> dict[str, Any]:
     """The verdict: promote when the top-5 is strictly higher **and** the bias bar passes.
 
     ``baseline_bias`` is the baseline's bias report the bar must have been held to; when given, a bar
     computed against a different baseline is refused. `main` always gives it.
     """
-    check_scores(baseline_metrics, candidate_metrics)
+    check_scores(baseline_metrics, candidate_metrics, baseline_candidate)
     bar = candidate_bias.get("bar")
     if bar is None:
         raise ValueError(
@@ -306,6 +318,11 @@ def parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--baseline-bias", required=True, type=Path, help="the base tower's bias.json")
     p.add_argument("--baseline-stability", type=Path, default=None, help="the base tower's stability file")
+    p.add_argument(
+        "--baseline-candidate",
+        default=None,
+        help="the full weights sha256 of a promoted baseline (S6h); omit when the baseline is the base tower",
+    )
     p.add_argument("--out-dir", required=True, type=Path, help="where every output and the verdict go")
     p.add_argument("--model", type=Path, default=PACKAGE / "configs" / "drawing_baseline.yaml")
     p.add_argument("--device", choices=("cpu", "cuda"), default=None)
@@ -414,6 +431,7 @@ def main(argv: list[str] | None = None) -> int:
                 str(rows),
                 "--baseline",
                 str(args.baseline_bias),
+                *(["--baseline-candidate", args.baseline_candidate] if args.baseline_candidate else []),
                 "--out",
                 str(bias),
                 *log,
@@ -431,6 +449,7 @@ def main(argv: list[str] | None = None) -> int:
             _load(stability) if baseline_stability is not None else None,
             target(),
             baseline_bias,
+            args.baseline_candidate,
         )
     except (KeyError, ValueError, TypeError) as error:
         raise SystemExit(f"cannot compare: {error}") from error
@@ -448,6 +467,7 @@ def main(argv: list[str] | None = None) -> int:
             if path is not None
         },
         "baseline_bias_rows_sha256": baseline_bias.get("rows_sha256"),
+        "baseline_candidate": args.baseline_candidate,
     }
     # The verdict first: minutes of scoring must not end with charts that fail and no verdict.
     out = args.out_dir / "verdict.json"

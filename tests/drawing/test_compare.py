@@ -461,3 +461,26 @@ def test_compare_imports_no_plotting_or_tracking_library():
         (node.module or "").split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
     }
     assert not names & {"mlflow", "matplotlib"}
+
+
+# ------------------------------------------------- a promoted candidate as the baseline (S6h)
+
+PROMOTED = IDENTITY | {"weights_sha256": "old"}
+
+
+def test_a_promoted_candidates_scores_are_a_baseline_when_named_by_its_weights_hash():
+    compare.check_scores(metrics(0.9, PROMOTED), metrics(0.95, IDENTITY), baseline_candidate="old")
+
+
+@pytest.mark.parametrize(
+    ("baseline", "named", "message"),
+    [
+        (metrics(0.9, PROMOTED), None, "candidate's file"),
+        (metrics(0.9, PROMOTED), "other", "records weights 'old'"),
+        (metrics(0.5), "old", "records weights None"),
+        (metrics(0.9, IDENTITY), "abc", "the candidate itself"),
+    ],
+)
+def test_a_baseline_that_is_not_the_one_named_is_refused(baseline, named, message):
+    with pytest.raises(ValueError, match=message):
+        compare.check_scores(baseline, metrics(0.95, IDENTITY), baseline_candidate=named)

@@ -375,6 +375,28 @@ def load_candidate_weights(model: Any, folder: Path, dtype: Any, identity: Mappi
     vision.load_state_dict({name: tensor.to(dtype) for name, tensor in state.items()}, strict=True)
 
 
+def check_baseline_identity(
+    flag: str, recorded: Mapping[str, Any] | None, expected: str | None, candidate_sha256: str | None
+) -> None:
+    """Refuse a baseline file that is not the baseline the comparison was told to use.
+
+    The baseline is the base tower unless ``expected`` names the weights hash of a promoted candidate
+    (S6h keeps a promoted candidate's own reports as the next baseline's). Either way the file must
+    record exactly that: a candidate's file passed where the base tower's belongs, or another
+    candidate's, is a mix-up, not a comparison. One rule for S6i's accuracy check and the bias bar's.
+    """
+    found = (recorded or {}).get("weights_sha256") if recorded else None
+    if expected is None and found is not None:
+        raise ValueError(
+            f"{flag} is a candidate's file (weights {found[:16]}); the baseline is the base tower's, "
+            "unless --baseline-candidate names the promoted baseline's weights"
+        )
+    if expected is not None and found != expected:
+        raise ValueError(f"{flag} records weights {found!r}, but --baseline-candidate is {expected!r}")
+    if expected is not None and expected == candidate_sha256:
+        raise ValueError("--baseline-candidate is the candidate itself: there is nothing to compare")
+
+
 def verified_bytes(path: Path, expected_sha256: str) -> bytes:
     """``path``'s bytes, read once, refused unless they hash to ``expected_sha256``.
 
