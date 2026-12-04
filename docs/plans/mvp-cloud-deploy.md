@@ -1146,17 +1146,17 @@ Vertex job (training ADR, clauses 1–2); CI only evaluates and promotes.
 
 - **What.** Upload an S6d candidate's `vision.safetensors` and `manifest.json` to
   `gs://$YIP_ARTIFACT_BUCKET/models/drawing/<run>/`. Record three **comparison aliases**,
-  `candidate`, `baseline` and `rollback`, in a small alias file in the bucket, or against MLflow
-  runs (the open question on the alias home). Promotion moves `baseline` to the winner and
-  the old baseline to `rollback`; rolling back is one alias move.
-- **Not the MLflow Model Registry aliases.** These comparison aliases say which weights CI compares
-  against. They are not the `candidate` / `production` / `rollback` aliases of the MLflow Model
-  Registry, which `src/primer/drawing/register.py` (a stub today) is documented to set, and which stay
+  `challenger`, `baseline` and `previous-baseline`, in a small alias file in the bucket, or against
+  MLflow runs (the open question on the alias home). Promotion moves `baseline` to the winner and
+  the old baseline to `previous-baseline`; rolling back is one alias move.
+- **Not the MLflow Model Registry aliases, and named so they cannot be mistaken for them.** These
+  comparison aliases say which weights CI compares against. They are not the `candidate` /
+  `production` / `rollback` aliases of the MLflow Model Registry, which `src/primer/drawing/register.py` (a stub today) is documented to set, and which stay
   under the training ADR's clause 4 (a run reproducible on Vertex from the area's container) and
   `docs/engineering/model-development.md`'s rule that only a `GATE_RESULT: PASS` run may take the
   registry's `candidate` alias. S6h **extends** that module with the bucket upload and the
-  comparison aliases and **does not change** the registry path or its rule. If the open question
-  is answered by MLflow, the aliases must take names that cannot be mistaken for the registry's.
+  comparison aliases and **does not change** the registry path or its rule. The three names share
+  none with the registry's, wherever the open question puts them.
 - **Blocked by.** S1 (the artifact bucket, the shared project). The registry home: the MLflow server
   is reachable only through the IAP tunnel, and a CI or cloud job "has no path in" (the open
   question).
@@ -1351,7 +1351,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6f2 | merged | [#46](https://github.com/keithfernandes12/young-illustrators-primer/pull/46) | merged 2026-11-23 as `2d3f077`. `sensitivity --mlflow` through `tracking.py` as kind `sensitivity`, with the shared `--owner` and early refusals; metric names unchanged (98 = 98 on a real run, values identical). Round-tripped on the real server (run `8abefd45`; all 96 of `dfaee7e2`'s metrics reproduced exactly). KAN-38 |
 | S6g2 | merged | [#74](https://github.com/keithfernandes12/young-illustrators-primer/pull/74) (`3362438`), stacked on #45 | real round trip done, with the rows: run `f4dd9b8c` in `yip-drawing-scratch`, 3,825 metrics, `eval/rows.csv.gz` byte-identical. log S6g's bias report through `tracking.py` as a fourth kind (`bias`), and give `bias_report` the shared `--mlflow` / `--owner`. Stacked on #45 (S6g); S6f2 merged (#46). KAN-38 |
 | S6g3 | merged | [#77](https://github.com/keithfernandes12/young-illustrators-primer/pull/77), stacked on #76 | m/(m−1) variance, calibrated 4.3–5.2% at every simulated size; TH no longer named (8 of 54). calibrate the label-mix test's variance per label (KAN-135), re-derive the named countries and `CARD.md` from a GPU re-score at `bb15acc` (run `f4dd9b8c`'s rows file differed; see the 2026-12-03 Verified fact); stacked on #76, merges before S6d-2. Below the threshold: warn, not refuse (decided 2026-12-02). KAN-135 |
-| S6h | not started | | `register.py`: candidate weights and manifest to the artifact bucket; `candidate` / `baseline` / `rollback` aliases. Blocked by S1 and the MLflow-reachability decision. KAN-38 |
+| S6h | not started | | `register.py`: candidate weights and manifest to the artifact bucket; `challenger` / `baseline` / `previous-baseline` comparison aliases. Blocked by S1 and the MLflow-reachability decision. KAN-38 |
 | S6i | in review | [#82](https://github.com/keithfernandes12/young-illustrators-primer/pull/82), stacked on #80 | verdict on the real candidate: PROMOTE (top-5 0.9249 vs 0.5436, bias bar passes; MLflow `555654bd`). `primer.drawing.compare`: test top-5 + stability + bias bar against the baseline, one verdict file, comparison plots, MLflow. Buildable now. KAN-38 |
 | S6j | not started | | CI workflow running S6i as a Cloud Run L4 job (about $0.35–0.47 a run, idle under $1 a month); promotes on a strictly higher top-5 and a passing bias bar, after owner approval. Blocked by S6h, S6i, CI credentials, GPU quota, the drawing container. KAN-38 |
 | S7a | in progress | branch `feat/KAN-42-controlnet-baseline` | pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
@@ -2717,6 +2717,31 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
       to measure it on.
     - **Whether the rise in concentration is the vocabulary or the model.**
 
+- **2026-12-03 — S6i: `primer.drawing.compare` on the real candidate. Verdict: PROMOTE.** The
+  section and status row for S6i are in the docs PR that adds S6h–S6j (#81); this records the run.
+  - **The command.** `python -m primer.drawing.compare --candidate <S6d-2b's checkpoint> --version
+    v1.1 --baseline-metrics … --baseline-bias … --baseline-stability … --reuse --mlflow` ran from
+    clean `b1376a4`.
+    - `--reuse` kept S6d-2b's scoring and stability outputs, which record the same weights sha256
+      (`f2660d22…`).
+    - The bias step re-ran, because #80's review had changed the bar code since that report. It is
+      MLflow `ca3bcffa44cd4ec9b4732b8232997d40`: the bar passes, only SA is named, and US, GB, RO
+      and SA all hold.
+  - **The verdict.**
+    - Top-5 0.9249 against 0.5436: strictly higher, a gain of 0.3813.
+    - The bias bar passes.
+    - Against the 0.85 target: met (reported, not required).
+    - The exit status is 0.
+  - **Logged.** MLflow `555654bde1554828a60e3eebb4b3a65a` (`s6i-compare`, kind `compare`,
+    `gate_eligible=false`), with 18 params (`promote=true`, `candidate.weights_sha256`, the
+    baseline files' hashes) and 38 metrics (the two top-5 figures, the gain, the bar's counts, the
+    collapse figures by variant). `eval/` holds `verdict.json` and three SVG charts: `top5.svg`,
+    `countries.svg` and `concentration.svg`.
+  - **Two earlier runs from the same commits are superseded,** because only the charts changed
+    (value labels, then headroom): `24fff4ce` and `466115cd`.
+  - **No plotting library.** `matplotlib` is not in the venv and installing it would be a download,
+    so the charts are written as SVG directly, which CI can render and test.
+
 ## Open questions
 
 - **Where do S6h's comparison aliases live, and who hosts and bills `yip-eval`?** *Open, 2026-12-03,
@@ -2725,7 +2750,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     "has no path in" (`docs/runbooks/mlflow-server.md`). *Options:* (a) a small JSON alias file in
     the artifact bucket, written by `register.py` and read by the job; (b) MLflow, reached some other
     way. *Recommendation:* (a). It needs no tunnel, S6i already writes a verdict file the
-    same way, and it keeps the names clear of the Model Registry's (S6h).
+    same way, and the registry stays out of the CI path altogether.
   - **The project.** `train-vertex` runs jobs in the member's own `$YIP_COMPUTE_PROJECT`, while S6j
     implies a shared CI identity. *Options:* the shared project, billed to the team; or a member's.
     *Recommendation:* the shared project, since the workflow runs under the repository's identity;
@@ -2737,8 +2762,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   and the #80 candidate's 0.9249 top-5 scored 0.5679 on the kiddraw children's drawings (the `test`
   split by session, 7,100 drawings), measured 2026-12-03 in the `yip-drawing` MLflow experiment,
   runs tagged `kind=r3-kiddraw-zeroshot`; that is not yet written up in this repo. S6i's verdict
-  file should carry a children's-drawing figure, reported only, once KAN-111's set exists. **Not yet
-  raised in Jira**: to be raised on KAN-111.
+  file should carry a children's-drawing figure, reported only, once KAN-111's set exists. Tracked
+  as KAN-157, which follows from KAN-111's outcome.
 - **~~S6g and S6d-1 (#75) both change `evaluate.py`'s write block and spell the hit rule.~~**
   **Answered 2026-12-03:** #45 and #74 merged first, so #75 merged `main` in (not a rebase, so the
   commits quoted in the Verified facts stay valid), dropped its own `write_json_atomic`, and
