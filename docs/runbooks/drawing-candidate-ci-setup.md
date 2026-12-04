@@ -70,8 +70,13 @@ person has created it by hand (see below), and S1 must import it.
   2026-12-03 only the other two existed; PR #85 records that a person created `yip-models` on
   2026-12-04. If so, S1's Terraform must import it rather than create it, and the same holds for
   the other resources steps 2, 4 and 5 create by hand (Artifact Registry `yip`, the service
-  accounts, the Workload Identity pool). Who owns each, and the import, is open: ask S1's owner
-  before applying Terraform over them.
+  accounts, the Workload Identity pool). **Decided 2026-12-04 (KAN-38 owner): Keith owns the
+  Terraform (S1).** So Keith imports these hand-created resources into S1 rather than recreating
+  them; tell him what a person created, and do not apply Terraform over them without him.
+- **Project (decided 2026-12-04, KAN-38 owner): `yip-eval` lives in the shared project**,
+  `young-illustrators-primer`, billed to the team, because the workflow runs under the repository's
+  identity. This is an exception to `train-vertex`'s rule that jobs run in a member's
+  `$YIP_COMPUTE_PROJECT`, which stays the rule for Vertex training.
 - **This also unblocks S6h** (`register.py`), which the KAN-38 owner decided to build only once
   this bucket exists.
 
