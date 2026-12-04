@@ -28,7 +28,35 @@ Each rule below is marked:
 | `ci.yml` / `test` | every PR, every push to `main` | `ruff check .` → `mypy src` → `pytest` (includes the hook tests, the no-GCS guard and the docs frontmatter check) | after `protect-main` requires it (framework plan, S3) |
 | `pr-rules.yml` / `pr-rules` | PR opened, edited, new commits | PR title and every commit subject match `type(scope): summary (KAN-<n>)`; PR body has a Jira key. Commits from before the format existed (up to `6240f42`, see `PRE_FORMAT_TIP` in `scripts/check_pr.py`) are not checked | same |
 
-The full suite takes about 13 seconds, so CI runs everything on every PR. There is no
+| `checks-by-type.yml` / one job per file type | PRs and pushes to `main` that touch that type; everything on Mondays and on a manual run | see [checks-by-type](#checks-by-type) below | no: warn-only (`continue-on-error`) until its findings are fixed (principle 11) |
+
+The full suite takes about 13 seconds, so CI runs everything on every PR.
+
+## checks-by-type
+
+`ci.yml` covers Python. `checks-by-type.yml` covers the other file types in the repository, plus
+the code `ci.yml` cannot reach because it installs only `.[dev]`. A first `changes` job lists what
+a push touched (`dorny/paths-filter`), and each job below runs only for its own type. Every job is
+warn-only for now: it reports on the PR but does not fail the run. Once a job has run clean for a
+week, remove its `continue-on-error: true` and add it to the ruleset (principle 11).
+
+| Job | Runs when these change | What it checks | Run it locally |
+|---|---|---|---|
+| `workflows` | `.github/workflows/**` | actionlint, including shellcheck on every `run:` block | `docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12` |
+| `config` | `*.yml`, `*.yaml`, `*.json`, `*.dvc`, `.dvc/` | yamllint with `.yamllint.yaml` (syntax fails, style is relaxed); every JSON file parses | `pip install yamllint==1.38.0 && yamllint .` |
+| `shell` | `*.sh`, `*.bash`, `.githooks/` | `shellcheck -S warning` | `shellcheck -S warning <files>` |
+| `hadolint` | a `Dockerfile` | hadolint; warnings are printed, errors fail | `docker run --rm -i hadolint/hadolint:v2.15.1 < <Dockerfile>` |
+| `docker-build` | a `Dockerfile`; every image when `pyproject.toml`, `requirements.txt` or `.dockerignore` changes | builds the image (never pushes) and checks `import primer` inside it | `docker build -f <Dockerfile> .` |
+| `compose` | `docker-compose*.y*ml`, `.env.example` | `docker compose config -q` for the Airflow stack (with and without the GCS override) and the nested stacks (`infra/mlflow`) | `docker compose --env-file .env.example -f docker-compose.yaml config -q` |
+| `dags` | `dags/`, `src/primer/data/`, `configs/`, `infra/airflow/`, `tests/dags/` | `pytest tests/dags` with `apache-airflow==3.3.2` on Python 3.12, as in `infra/airflow/Dockerfile`. `ci.yml` skips these tests because it does not install Airflow | `pip install "apache-airflow==3.3.2" -e ".[dev]" && pytest tests/dags` (Linux/macOS) |
+| `notebooks` | `*.ipynb` | committed without outputs (`nbstripout --verify`), so no child data or bucket listing lands in git | `nbstripout --verify <notebooks>` |
+| `model-extras` | `pyproject.toml`, `src/primer/{drawing,illustration,speech,story}/`, their tests | per extra (`drawing`, `sheet`, `consistency`, `illustration`, `story`, `speech`): installs it on CPU torch, imports every module of the area, runs the area's tests. `HF_HUB_OFFLINE=1`, so nothing downloads weights (KAN-106) | `pip install -e ".[dev,<extra>]" && pytest tests/<area>` |
+| `terraform` | `*.tf` | `terraform fmt -check` and `validate` with no backend; never plans or applies | `terraform fmt -check -recursive` |
+| `k8s` | `k8s/`, `infra/k8s/`, `*.k8s.yaml` | kubeconform, strict | `kubeconform -strict -summary <files>` |
+| `frontend` | `app/` | when `app/package.json` exists: install, then `lint`, `test` and `build` if those scripts are defined | `cd app && npm ci && npm test` |
+
+Terraform, Kubernetes and the frontend are not in the repository yet; their jobs check the first PR
+that adds them. There is no
 "only affected tests" selection and none is needed at this size.
 
 ## Where each rule is enforced
