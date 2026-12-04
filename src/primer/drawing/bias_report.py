@@ -736,8 +736,9 @@ def parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "the baseline's bias.json (the base tower's, or a promoted candidate's with "
-            "--baseline-candidate): hold this candidate's report to CARD.md's bar against it (S6d-2b). The verdict is reported (JSON `bar`, findings, Markdown) and a failing bar still "
-            "exits 0: a yardstick for a person, not a test that stops a run"
+            "--baseline-candidate): hold this candidate's report to CARD.md's bar against it "
+            "(S6d-2b). The verdict is reported (JSON `bar`, findings, Markdown) and a failing bar "
+            "still exits 0: a yardstick for a person, not a test that stops a run"
         ),
     )
     p.add_argument(

@@ -139,7 +139,10 @@ def decide(
     challenger = (candidate_metrics.get("candidate") or {}).get("weights_sha256")
     if baseline_bias is not None:
         check_baseline_identity(
-            "--baseline-bias", (baseline_bias.get("provenance") or {}).get("candidate"), baseline_candidate, challenger
+            "--baseline-bias",
+            (baseline_bias.get("provenance") or {}).get("candidate"),
+            baseline_candidate,
+            challenger,
         )
     if baseline_stability is not None:
         check_baseline_identity(

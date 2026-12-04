@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from primer.drawing import tracking
+from primer.drawing import bias_report, tracking
 from primer.drawing.bias_report import bar_lines, candidate_bar, check_comparable
 
 
@@ -238,3 +238,16 @@ def test_a_promoted_candidates_bias_report_is_a_baseline_when_named_by_its_weigh
         check_comparable(promoted, report(candidate=CAND), baseline_candidate="other")
     with pytest.raises(ValueError, match="a candidate's file"):
         check_comparable(promoted, report(candidate=CAND))
+
+
+FULL = "ab" * 32
+
+
+@pytest.mark.parametrize("value", ["old", FULL[:-1], FULL.upper(), FULL + "0"])
+def test_bias_reports_baseline_candidate_flag_must_be_a_full_sha256(value, capsys):
+    required = ["--metrics", "m.json", "--rows", "r.csv.gz", "--out", "o.json"]
+    with pytest.raises(SystemExit) as exit_info:
+        bias_report.parser().parse_args([*required, "--baseline-candidate", value])
+    assert exit_info.value.code == 2
+    assert "not a full sha256" in capsys.readouterr().err
+    assert bias_report.parser().parse_args([*required, "--baseline-candidate", FULL]).baseline_candidate == FULL

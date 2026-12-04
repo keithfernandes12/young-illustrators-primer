@@ -501,7 +501,9 @@ def promoted_baseline(args, identity=None):
     paths["--baseline-bias"].write_text(
         json.dumps({"rows_sha256": "r0", "provenance": {"candidate": held}}), encoding="utf-8"
     )
-    paths["--baseline-stability"].write_text(json.dumps(stability(0.18) | {"candidate": held}), encoding="utf-8")
+    paths["--baseline-stability"].write_text(
+        json.dumps(stability(0.18) | {"candidate": held}), encoding="utf-8"
+    )
     return paths
 
 

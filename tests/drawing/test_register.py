@@ -40,19 +40,38 @@ def write_json(path, data):
 
 def scored(config, candidate=None, top5=0.5):
     """An accuracy file in the fields S6i's check_scores reads."""
-    out = {"data_version": "v1.1", "split": "test", "limit": None, "encoder": config.encoder,
-           "encoder_revision": config.encoder_revision, "prompts_sha256": "p", "dtype": "bfloat16",
-           "device": "cuda", "overall": {"drawing_top5_acc": top5}}
+    out = {
+        "data_version": "v1.1",
+        "split": "test",
+        "limit": None,
+        "encoder": config.encoder,
+        "encoder_revision": config.encoder_revision,
+        "prompts_sha256": "p",
+        "dtype": "bfloat16",
+        "device": "cuda",
+        "overall": {"drawing_top5_acc": top5},
+    }
     return out | ({"candidate": candidate} if candidate else {})
 
 
 def biased(config, candidate=None):
     """A bias report in the fields bias_report's check_comparable reads."""
-    provenance = {"data_version": "v1.1", "split": "test", "encoder": config.encoder,
-                  "encoder_revision": config.encoder_revision, "prompt_template": "t", "dtype": "bfloat16",
-                  "candidate": candidate}
-    return {"provenance": provenance, "country": {"tests": []}, "alpha": 0.05, "small_slice": 100,
-            "rows_sha256": hashlib.sha256(json.dumps(candidate).encode()).hexdigest()}
+    provenance = {
+        "data_version": "v1.1",
+        "split": "test",
+        "encoder": config.encoder,
+        "encoder_revision": config.encoder_revision,
+        "prompt_template": "t",
+        "dtype": "bfloat16",
+        "candidate": candidate,
+    }
+    return {
+        "provenance": provenance,
+        "country": {"tests": []},
+        "alpha": 0.05,
+        "small_slice": 100,
+        "rows_sha256": hashlib.sha256(json.dumps(candidate).encode()).hexdigest(),
+    }
 
 
 def pretrained_reports(tmp_path, config):
@@ -61,7 +80,9 @@ def pretrained_reports(tmp_path, config):
     return {
         "metrics": write_json(folder / "baseline_test.json", scored(config)),
         "bias": write_json(folder / "baseline_bias.json", biased(config)),
-        "stability": write_json(folder / "base_stability.json", {"encoder_revision": config.encoder_revision}),
+        "stability": write_json(
+            folder / "base_stability.json", {"encoder_revision": config.encoder_revision}
+        ),
     }
 
 
@@ -74,8 +95,16 @@ def verdict_dir(tmp_path, config, sha, against, promote=True, baseline_candidate
     against) and the candidate's three reports."""
     folder = tmp_path / name
     identity = {"weights_sha256": sha}
-    write_json(folder / "verdict.json", {"promote": promote, "reason": "test", "candidate": identity,
-                                         "baseline_files": against, "baseline_candidate": baseline_candidate})
+    write_json(
+        folder / "verdict.json",
+        {
+            "promote": promote,
+            "reason": "test",
+            "candidate": identity,
+            "baseline_files": against,
+            "baseline_candidate": baseline_candidate,
+        },
+    )
     write_json(folder / "candidate_test.json", scored(config, identity, 0.9))
     write_json(folder / "candidate_bias.json", biased(config, identity))
     write_json(folder / "candidate_stability.json", {"candidate": identity})
@@ -97,8 +126,11 @@ def uploaded(store, tmp_path, config, name="cand", padding=0):
 
 def stored_hashes(store, model):
     reports = store.read_json(f"{register.MODELS}/{model}/record.json")["reports"]
-    return {role: hashlib.sha256(store.read_bytes(rel)).hexdigest()
-            for role, rel in reports.items() if role in register.REPORTS}
+    return {
+        role: hashlib.sha256(store.read_bytes(rel)).hexdigest()
+        for role, rel in reports.items()
+        if role in register.REPORTS
+    }
 
 
 def edited(path, **change):
@@ -111,8 +143,11 @@ def edited(path, **change):
 def test_the_bucket_must_be_named_and_is_never_the_data_bucket():
     with pytest.raises(ValueError, match="YIP_ARTIFACT_BUCKET"):
         register.artifact_uri(None, {})
-    for name in ("young-illustrators-primer-data", "gs://young-illustrators-primer-data/",
-                 "gs://young-illustrators-primer-data/models"):
+    for name in (
+        "young-illustrators-primer-data",
+        "gs://young-illustrators-primer-data/",
+        "gs://young-illustrators-primer-data/models",
+    ):
         with pytest.raises(ValueError, match="data bucket"):
             register.artifact_uri(None, {"YIP_ARTIFACT_BUCKET": name})
     with pytest.raises(ValueError, match="data bucket"):
@@ -124,11 +159,13 @@ def test_the_bucket_must_be_named_and_is_never_the_data_bucket():
 # ------------------------------------------------------------------------------------- upload
 
 
-def test_an_upload_names_the_folder_by_the_weights_hash_and_sets_the_challenger_alias(tmp_path, store, config):
+def test_an_upload_names_the_folder_by_the_weights_hash_and_sets_the_challenger_alias(
+    tmp_path, store, config
+):
     folder = candidate(tmp_path, config)
     result = register.upload(store, folder, config, "tester")
     sha = file_sha256(folder / "vision.safetensors")
-    assert result["model"] == sha[:register.ID_DIGITS]
+    assert result["model"] == sha[: register.ID_DIGITS]
     base = f"{register.MODELS}/{result['model']}"
     assert store.read_bytes(f"{base}/vision.safetensors") == (folder / "vision.safetensors").read_bytes()
     assert store.read_json(f"{base}/manifest.json")["encoder_revision"] == config.encoder_revision
@@ -241,8 +278,14 @@ def test_a_second_promotion_compares_against_the_first(tmp_path, store, config):
     first, first_sha = uploaded(store, tmp_path, config)
     register.promote(store, verdict_dir(tmp_path, config, first_sha, against), "tester")
     second, second_sha = uploaded(store, tmp_path, config, "cand2", padding=8)
-    out = verdict_dir(tmp_path, config, second_sha, stored_hashes(store, first),
-                      baseline_candidate=first_sha, name="compare2")
+    out = verdict_dir(
+        tmp_path,
+        config,
+        second_sha,
+        stored_hashes(store, first),
+        baseline_candidate=first_sha,
+        name="compare2",
+    )
     result = register.promote(store, out, "tester")
     assert result["aliases"] == {"challenger": None, "baseline": second, "previous-baseline": first}
 
@@ -252,11 +295,16 @@ def test_a_second_promotion_compares_against_the_first(tmp_path, store, config):
     [
         (lambda d: edited(d / "verdict.json", promote=False, reason="bias bar fails"), "does not promote"),
         (lambda d: edited(d / "verdict.json", candidate={"weights_sha256": "0" * 64}), "other weights"),
-        (lambda d: edited(d / "candidate_stability.json", candidate={"weights_sha256": "0" * 64}), "stability"),
+        (
+            lambda d: edited(d / "candidate_stability.json", candidate={"weights_sha256": "0" * 64}),
+            "stability",
+        ),
         (lambda d: (d / "candidate_bias.json").unlink(), "cannot be read"),
     ],
 )
-def test_promote_is_refused_unless_the_verdict_and_reports_are_this_candidates(tmp_path, store, config, spoil, named):
+def test_promote_is_refused_unless_the_verdict_and_reports_are_this_candidates(
+    tmp_path, store, config, spoil, named
+):
     against = seeded(store, tmp_path, config)
     _, sha = uploaded(store, tmp_path, config)
     out = verdict_dir(tmp_path, config, sha, against)
@@ -326,10 +374,18 @@ def test_rollback_to_a_model_with_no_record_is_refused(tmp_path, store, config):
     [
         ({"candidate": "x"}, "not a comparison-alias file"),
         ({"kind": register.FILE_KIND, "history": []}, "must name exactly"),
-        ({"kind": register.FILE_KIND, "aliases": {"challenger": None, "baseline": None}, "history": []},
-         "must name exactly"),
-        ({"kind": register.FILE_KIND, "aliases": dict.fromkeys(register.COMPARISON_ALIASES, 3), "history": []},
-         "neither a model id nor null"),
+        (
+            {"kind": register.FILE_KIND, "aliases": {"challenger": None, "baseline": None}, "history": []},
+            "must name exactly",
+        ),
+        (
+            {
+                "kind": register.FILE_KIND,
+                "aliases": dict.fromkeys(register.COMPARISON_ALIASES, 3),
+                "history": [],
+            },
+            "neither a model id nor null",
+        ),
         ({"kind": register.FILE_KIND, "aliases": dict.fromkeys(register.COMPARISON_ALIASES)}, "no history"),
     ],
 )

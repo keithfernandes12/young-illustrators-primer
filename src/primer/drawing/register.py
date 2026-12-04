@@ -38,7 +38,11 @@ ALIASES = f"{MODELS}/aliases.json"
 RECORD = "record.json"
 #: The reports S6i needs for a baseline (``--baseline-metrics/-bias/-stability``), by their names in
 #: the bucket, and the names S6i's ``--out-dir`` gives a candidate's own.
-REPORTS = {"metrics": "candidate_test.json", "bias": "candidate_bias.json", "stability": "candidate_stability.json"}
+REPORTS = {
+    "metrics": "candidate_test.json",
+    "bias": "candidate_bias.json",
+    "stability": "candidate_stability.json",
+}
 VERDICT = "verdict.json"
 COMPARISON_ALIASES = ("challenger", "baseline", "previous-baseline")
 FILE_KIND = "drawing-comparison-aliases"
@@ -90,8 +94,12 @@ def now() -> str:
 
 
 def empty_aliases() -> dict[str, Any]:
-    return {"kind": FILE_KIND, "note": NOT_THE_REGISTRY, "aliases": dict.fromkeys(COMPARISON_ALIASES),
-            "history": []}
+    return {
+        "kind": FILE_KIND,
+        "note": NOT_THE_REGISTRY,
+        "aliases": dict.fromkeys(COMPARISON_ALIASES),
+        "history": [],
+    }
 
 
 def read_aliases(store: Store) -> dict[str, Any]:
@@ -169,15 +177,24 @@ def upload(store: Store, folder: Path, config: DrawingConfig, by: str) -> dict[s
         # put_file streams the file: the weights are a third of a gigabyte.
         store.fs.put_file(str(folder / identity["weights"]), store.path(weights))
         store.write_bytes(f"{base}/{CANDIDATE_MANIFEST}", (folder / CANDIDATE_MANIFEST).read_bytes())
-        record = {"model": model, "pretrained": False, "candidate": identity, "uploaded_at": now(),
-                  "uploaded_by": by, "weights_uri": store.url(weights), "reports": {}}
+        record = {
+            "model": model,
+            "pretrained": False,
+            "candidate": identity,
+            "uploaded_at": now(),
+            "uploaded_by": by,
+            "weights_uri": store.url(weights),
+            "reports": {},
+        }
         store.write_json(f"{base}/{RECORD}", record)
     data = moved(read_aliases(store), {"challenger": model}, "upload", by)
     store.write_json(ALIASES, data)
     return {"model": model, "record": record, "aliases": data["aliases"]}
 
 
-def seed_baseline(store: Store, config: DrawingConfig, reports: Mapping[str, Path], by: str) -> dict[str, Any]:
+def seed_baseline(
+    store: Store, config: DrawingConfig, reports: Mapping[str, Path], by: str
+) -> dict[str, Any]:
     """Make the pretrained encoder the first ``baseline``, with its stored reports.
 
     Only into an empty alias file: after that, the baseline moves only by ``promote`` or
@@ -188,23 +205,38 @@ def seed_baseline(store: Store, config: DrawingConfig, reports: Mapping[str, Pat
     """
     data = read_aliases(store)
     if any(data["aliases"].values()):
-        raise ValueError(f"{store.url(ALIASES)} already has aliases; the baseline moves by promote or rollback")
+        raise ValueError(
+            f"{store.url(ALIASES)} already has aliases; the baseline moves by promote or rollback"
+        )
     loaded = {role: load_report(path) for role, path in reports.items()}
     for role, report in loaded.items():
         if report_candidate(report) is not None:
             raise ValueError(f"the {role} report scores a fine-tuned candidate, not the pretrained encoder")
         revision = report.get("encoder_revision") or (report.get("provenance") or {}).get("encoder_revision")
         if revision != config.encoder_revision:
-            raise ValueError(f"the {role} report is for revision {revision!r}, not {config.encoder_revision!r}")
+            raise ValueError(
+                f"the {role} report is for revision {revision!r}, not {config.encoder_revision!r}"
+            )
     metrics, bias = loaded.get("metrics", {}), loaded.get("bias", {})
     if metrics.get("split") != "test" or metrics.get("limit") is not None:
-        raise ValueError("the metrics report must score all of `test` (split test, no limit), as S6i requires")
+        raise ValueError(
+            "the metrics report must score all of `test` (split test, no limit), as S6i requires"
+        )
     if not bias.get("rows_sha256") or (bias.get("provenance") or {}).get("split") != "test":
-        raise ValueError("the bias report must be on `test` and record rows_sha256, which S6i ties the bar to")
+        raise ValueError(
+            "the bias report must be on `test` and record rows_sha256, which S6i ties the bar to"
+        )
     model = pretrained_id(config)
-    record = {"model": model, "pretrained": True, "encoder": config.encoder,
-              "encoder_revision": config.encoder_revision, "prompts_sha256": prompts_sha256(config.prompts()),
-              "uploaded_at": now(), "uploaded_by": by, "reports": put_reports(store, model, reports)}
+    record = {
+        "model": model,
+        "pretrained": True,
+        "encoder": config.encoder,
+        "encoder_revision": config.encoder_revision,
+        "prompts_sha256": prompts_sha256(config.prompts()),
+        "uploaded_at": now(),
+        "uploaded_by": by,
+        "reports": put_reports(store, model, reports),
+    }
     store.write_json(f"{MODELS}/{model}/{RECORD}", record)
     data = moved(data, {"baseline": model}, "seed-baseline", by)
     store.write_json(ALIASES, data)
@@ -238,8 +270,11 @@ def promote(store: Store, verdict_dir: Path, by: str) -> dict[str, Any]:
     for role, path in files.items():
         if report_candidate(load_report(path)) != sha:
             raise ValueError(f"{path} ({role}) does not score the candidate {model}")
-    record = record | {"reports": put_reports(store, model, files | {"verdict": verdict_dir / VERDICT}),
-                       "promoted_at": now(), "promoted_by": by}
+    record = record | {
+        "reports": put_reports(store, model, files | {"verdict": verdict_dir / VERDICT}),
+        "promoted_at": now(),
+        "promoted_by": by,
+    }
     store.write_json(f"{MODELS}/{model}/{RECORD}", record)
     old = data["aliases"]["baseline"]
     data = moved(data, {"baseline": model, "previous-baseline": old, "challenger": None}, "promote", by)
@@ -247,7 +282,9 @@ def promote(store: Store, verdict_dir: Path, by: str) -> dict[str, Any]:
     return {"model": model, "aliases": data["aliases"]}
 
 
-def check_against_baseline(store: Store, baseline: str | None, verdict: Mapping[str, Any], where: Path) -> None:
+def check_against_baseline(
+    store: Store, baseline: str | None, verdict: Mapping[str, Any], where: Path
+) -> None:
     """Refuse a verdict that was not compared against the baseline the alias names now.
 
     Otherwise a verdict for B scored against an older baseline would put B above the current one,
@@ -259,17 +296,24 @@ def check_against_baseline(store: Store, baseline: str | None, verdict: Mapping[
     record = read_record(store, baseline)
     if record is None:
         raise ValueError(f"the baseline alias names {baseline}, which has no {RECORD}")
-    stored = {role: hashlib.sha256(store.read_bytes(rel)).hexdigest()
-              for role, rel in record.get("reports", {}).items() if role in REPORTS}
+    stored = {
+        role: hashlib.sha256(store.read_bytes(rel)).hexdigest()
+        for role, rel in record.get("reports", {}).items()
+        if role in REPORTS
+    }
     compared = verdict.get("baseline_files") or {}
     if compared != stored:
         roles = sorted(role for role in set(stored) | set(compared) if stored.get(role) != compared.get(role))
-        raise ValueError(f"{where} was not compared against the current baseline {baseline}: "
-                         f"its {', '.join(roles)} file(s) differ from the baseline's stored reports")
+        raise ValueError(
+            f"{where} was not compared against the current baseline {baseline}: "
+            f"its {', '.join(roles)} file(s) differ from the baseline's stored reports"
+        )
     expected = None if record.get("pretrained") else record["candidate"]["weights_sha256"]
     if verdict.get("baseline_candidate") != expected:
-        raise ValueError(f"{where} names baseline weights {verdict.get('baseline_candidate')!r}, "
-                         f"but the baseline {baseline} is {expected!r}")
+        raise ValueError(
+            f"{where} names baseline weights {verdict.get('baseline_candidate')!r}, "
+            f"but the baseline {baseline} is {expected!r}"
+        )
 
 
 def rollback(store: Store, by: str) -> dict[str, Any]:
@@ -292,21 +336,32 @@ def rollback(store: Store, by: str) -> dict[str, Any]:
 
 def show(store: Store) -> dict[str, Any]:
     data = read_aliases(store)
-    return {"aliases": data["aliases"],
-            "records": {alias: read_record(store, model) for alias, model in data["aliases"].items() if model}}
+    return {
+        "aliases": data["aliases"],
+        "records": {alias: read_record(store, model) for alias, model in data["aliases"].items() if model},
+    }
 
 
 def comparison_main(argv: Sequence[str], environ: Mapping[str, str]) -> int:
-    parser = argparse.ArgumentParser(prog="python -m primer.drawing.register comparison", description=NOT_THE_REGISTRY)
-    parser.add_argument("--bucket", help="the artifact bucket (default: $YIP_ARTIFACT_BUCKET), never the data bucket")
-    parser.add_argument("--by", default=environ.get("USERNAME") or environ.get("USER") or "unknown",
-                        help="who made the change, for the alias history")
+    parser = argparse.ArgumentParser(
+        prog="python -m primer.drawing.register comparison", description=NOT_THE_REGISTRY
+    )
+    parser.add_argument(
+        "--bucket", help="the artifact bucket (default: $YIP_ARTIFACT_BUCKET), never the data bucket"
+    )
+    parser.add_argument(
+        "--by",
+        default=environ.get("USERNAME") or environ.get("USER") or "unknown",
+        help="who made the change, for the alias history",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     up = commands.add_parser("upload", help="upload an S6d candidate folder and set the challenger alias")
     up.add_argument("folder", type=Path)
     seed = commands.add_parser("seed-baseline", help="make the pretrained encoder the first baseline")
     for role in REPORTS:
-        seed.add_argument(f"--{role}", type=Path, required=True, help=f"the pretrained encoder's {role} report")
+        seed.add_argument(
+            f"--{role}", type=Path, required=True, help=f"the pretrained encoder's {role} report"
+        )
     pro = commands.add_parser("promote", help="promote the candidate on S6i's PROMOTE verdict")
     pro.add_argument("verdict_dir", type=Path, help="S6i's --out-dir")
     commands.add_parser("rollback", help="put the previous-baseline alias back as the baseline")
