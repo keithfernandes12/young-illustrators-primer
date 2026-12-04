@@ -58,8 +58,8 @@ likely score lower still. Quote 0.9249 only with its dataset.
 
 **How kiddraw's labels are scored.** kiddraw has 48 categories, and the model knows the 345 Quick,
 Draw! labels, so the kiddraw top-5 figures here are scored against **347 labels: the 345 plus
-`person` and `bowl`** (the one 48-label figure is marked as such), with each kiddraw category mapped to the label or labels that count as correct. A
-drawing is a top-5 hit when the best-ranked of its accepted labels is in the top 5.
+`person` and `bowl`** (the 48-label figure is marked as such), with each kiddraw category mapped
+to the label or labels that count as correct. A drawing is a top-5 hit when the best-ranked of its accepted labels is in the top 5.
 
 | kiddraw category | Counted correct if the model says | Held-out drawings |
 |---|---|---|
@@ -75,10 +75,9 @@ drawing is a top-5 hit when the best-ranked of its accepted labels is in the top
 | bowl | `bowl`, **added**: not one of the 345 | 82 |
 
 Read the number with three things in mind:
-- **Two labels are added at scoring time only.** No candidate was trained on `person` or `bowl`
-  (the vision tower is fine-tuned against the 345 labels' text), so it never trained against those
-  two labels' text.
-  Those 226 drawings are 3.2% of the 7,100.
+- **Two labels are added at scoring time only.** No candidate was trained on `person` or `bowl`:
+  the vision tower is fine-tuned against the 345 labels' text only. Those 226 drawings are 3.2% of
+  the 7,100.
 - **Two categories get more than one chance.** `phone` and `boat` accept two and four labels, so a
   hit is easier there (491 drawings, 6.9%).
 - **Two near matches are narrower than the category.** `bottle` and `lamp` count only as `wine
@@ -95,24 +94,26 @@ Top-5 cut by how a category is matched (measured 2026-12-03):
 
 The cuts compare different categories, so they cannot isolate what any one caveat does. What they
 show is how the fine-tune moved each: top-5 rose 15.8 points on the exact matches and 17.6 on the
-near matches, and fell 1.3 on the two added labels, whose top-1 dropped from 0.4336 to 0.2345 while
-the exact matches' rose from 0.2756 to 0.3699. That fits the first caveat: the gain did not carry to
-two labels the vision tower never trained against. No counterfactual was scored (`phone` and `boat`
+near matches, and was roughly flat on the two added labels (-1.3 on 226 drawings, no interval).
+Their top-1 did fall, from 0.4336 to 0.2345, while the exact matches' rose from 0.2756 to 0.3699.
+That is consistent with the first caveat (the gain did not carry to two labels the vision tower
+never trained against), not a measurement of it. No counterfactual was scored (`phone` and `boat`
 on their first label only, `bottle` and `lamp` with wider labels), so how much the near matches help
 or hurt is not measured.
 
 **Comparing kiddraw figures.** Figures scored with the 347-label mapping, the same prompt and the
-same split compare with each other. The 48-label figures (0.7349 for the candidate), a bare prompt
+same split compare with each other. The 48-label figure (0.7349 for the candidate), a bare prompt
 or another vocabulary do not compare with these. They are all scored in fp32 on cached features,
 so they are not what `primer.drawing.evaluate` would print: the base model's top-5 is 0.4123 in
-fp32 and 0.4110 in bf16, and ranks differ on 38.3% of drawings. The candidate's gap was not
+fp32 and 0.4110 in bf16, and the best accepted label's rank differs between the two on 38.3% of
+drawings. The candidate's gap was not
 measured.
 
 Where the mapping is: `SYNONYMS` and `ADDED` are in `code/r3_eval.py`, an artifact of every
 `r3-kiddraw/...` run in the `yip-drawing` MLflow experiment. The 347-label runs are named
 `r3-kiddraw/<model>/347/ours/test`, and the 0.5679 is `r3-kiddraw/candidate-s6d2b/347/ours/test`.
-The cut table and the fp32/bf16 figures are in the separate run `r3-kiddraw/supplement`. The script
-is not in this repository.
+The cut table is in the separate run `r3-kiddraw/supplement`, and the fp32/bf16 figures are in that
+run's `eval/r3_results.json` artifact, key `precision_check`. The script is not in this repository.
 
 kiddraw: Long, Fan, Huey, Chai & Frank, *Nature Communications* 15:1191 (2024),
 doi:10.1038/s41467-023-44529-9 (OSF `qymjr`). Used with the data owner's written permission for this

@@ -2961,7 +2961,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   |---|---|---|---|---|
   | Quick, Draw!, rendered | no — adults, 20s timer | drawn in a browser | all 345 | yes, and it is the gate's |
   | Amateur Drawings | yes | **uploads, mix unknown** | **none today** — human figures only | **only if the `humanoid` class above is accepted** |
-  | kiddraw (KAN-110) | yes, ages 2–10 | natively digital, museum kiosk | 44 of its 48 | yes, if the licence clears |
+  | kiddraw (KAN-110) | yes, ages 2–10 | natively digital, museum kiosk | 44 of its 48 (corrected below: 46) | yes, if the licence clears |
 
   The four kiddraw categories that fail to map are `bowl`, `person`, `lamp` and `bottle` — the
   output of the same check as the 44, recorded in the Verified fact above and in KAN-110. **`person`
