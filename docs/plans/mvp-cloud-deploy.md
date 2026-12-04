@@ -1160,6 +1160,12 @@ Vertex job (training ADR, clauses 1–2); CI only evaluates and promotes.
 - **Blocked by.** S1 (the artifact bucket, the shared project). The registry home: the MLflow server
   is reachable only through the IAP tunnel, and a CI or cloud job "has no path in" (the open
   question).
+- **Unblocked 2026-12-04.** A person created `gs://yip-models` (`$YIP_ARTIFACT_BUCKET`), in
+  us-central1 with uniform access and public access prevention; S1 should import it, not recreate
+  it. The KAN-38 owner chose the alias home: a JSON file, `models/drawing/aliases.json`, in that
+  bucket. Built as `register comparison {upload, seed-baseline, promote, rollback, show}`. Each
+  model's folder (`models/drawing/<first 16 hex of the weights' sha256>/`) also keeps the reports S6i
+  needs to compare against it. Every command but `show` writes to the bucket, so a person runs it.
 
 #### S6i · `primer.drawing.compare`: the comparison as one command
 
@@ -1337,7 +1343,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6f2 | merged | [#46](https://github.com/keithfernandes12/young-illustrators-primer/pull/46) | merged 2026-11-23 as `2d3f077`. `sensitivity --mlflow` through `tracking.py` as kind `sensitivity`, with the shared `--owner` and early refusals; metric names unchanged (98 = 98 on a real run, values identical). Round-tripped on the real server (run `8abefd45`; all 96 of `dfaee7e2`'s metrics reproduced exactly). KAN-38 |
 | S6g2 | merged | [#74](https://github.com/keithfernandes12/young-illustrators-primer/pull/74) (`3362438`), stacked on #45 | real round trip done, with the rows: run `f4dd9b8c` in `yip-drawing-scratch`, 3,825 metrics, `eval/rows.csv.gz` byte-identical. log S6g's bias report through `tracking.py` as a fourth kind (`bias`), and give `bias_report` the shared `--mlflow` / `--owner`. Stacked on #45 (S6g); S6f2 merged (#46). KAN-38 |
 | S6g3 | merged | [#77](https://github.com/keithfernandes12/young-illustrators-primer/pull/77), stacked on #76 | m/(m−1) variance, calibrated 4.3–5.2% at every simulated size; TH no longer named (8 of 54). calibrate the label-mix test's variance per label (KAN-135), re-derive the named countries and `CARD.md` from a GPU re-score at `bb15acc` (run `f4dd9b8c`'s rows file differed; see the 2026-12-03 Verified fact); stacked on #76, merges before S6d-2. Below the threshold: warn, not refuse (decided 2026-12-02). KAN-135 |
-| S6h | not started | | `register.py`: candidate weights and manifest to the artifact bucket; `candidate` / `baseline` / `rollback` aliases. Blocked by S1 and the MLflow-reachability decision. KAN-38 |
+| S6h | in progress | | `register.py`: candidate weights and manifest to `gs://yip-models`; `candidate` / `baseline` / `rollback` comparison aliases in `models/drawing/aliases.json`. Built and tested hermetically; the seed and first upload are a person's. KAN-38 |
 | S6i | in review | [#82](https://github.com/keithfernandes12/young-illustrators-primer/pull/82), stacked on #80 | verdict on the real candidate: PROMOTE (top-5 0.9249 vs 0.5436, bias bar passes; MLflow `555654bd`). `primer.drawing.compare`: test top-5 + stability + bias bar against the baseline, one verdict file, comparison plots, MLflow. Buildable now. KAN-38 |
 | S6j | not started | | CI workflow running S6i as a Cloud Run L4 job (about $0.35–0.47 a run, idle under $1 a month); promotes on a strictly higher top-5 and a passing bias bar, after owner approval. Blocked by S6h, S6i, CI credentials, GPU quota, the drawing container. KAN-38 |
 | S7a | in progress | branch `feat/KAN-42-controlnet-baseline` | pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
@@ -2711,7 +2717,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     "has no path in" (`docs/runbooks/mlflow-server.md`). *Options:* (a) a small JSON alias file in
     the artifact bucket, written by `register.py` and read by the job; (b) MLflow, reached some other
     way. *Recommendation:* (a). It needs no tunnel, S6i already writes a verdict file the
-    same way, and it keeps the names clear of the Model Registry's (S6h).
+    same way, and it keeps the names clear of the Model Registry's (S6h). **Decided 2026-12-04 by
+    the KAN-38 owner: (a).** The project half below stays open.
   - **The project.** `train-vertex` runs jobs in the member's own `$YIP_COMPUTE_PROJECT`, while S6j
     implies a shared CI identity. *Options:* the shared project, billed to the team; or a member's.
     *Recommendation:* the shared project, since the workflow runs under the repository's identity;
