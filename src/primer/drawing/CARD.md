@@ -1,8 +1,9 @@
 # Model card: drawing
 
-The pretrained zero-shot baseline (KAN-38, plan slice S6a). Nothing is registered yet: S6c measured
-`drawing_top5_acc` over S6b's rendered test split (below), and there is no trained checkpoint until
-S6d. Fill the remaining blanks in that slice rather than guessing them here.
+The pretrained zero-shot baseline (KAN-38, plan slice S6a), and the first fine-tuned candidate
+(S6d-2b, #80). **Nothing is registered:** the candidate is an agent's capped local run, which can
+motivate a registration but never be one (training ADR, clause 4). S6c measured the baseline's
+`drawing_top5_acc` over S6b's rendered test split, and S6d-2b the candidate's (below).
 
 | Field | Value |
 |---|---|
@@ -46,6 +47,18 @@ Gated keys this stage owns are listed in `evaluate.py` as `OWNED_METRICS`, taken
 | Key | Value | Baseline | Run |
 |---|---|---|---|
 | `drawing_top5_acc` | 0.5436 over all 63,310 test drawings (**fails** the 0.85 gate) | chance 0.0145 (5 of 345); target 0.85 | MLflow `b72bc442f32f43cba857e9127f2b6c6f`, experiment `yip-drawing` |
+| `drawing_top5_acc`, S6d-2b candidate | 0.9249 over the same 63,310 drawings (top-1 0.723) | the zero-shot 0.5436 above; target 0.85 | MLflow `bfc1d76de48144a48d144e6b6accf077`, experiment `yip-drawing-scratch` (not a registration) |
+
+**The candidate's 0.9249 is on rendered Quick, Draw!, the gate's data.** On the kiddraw children's
+drawings (7,100 held-out drawings, split by session; measured 2026-12-03, MLflow experiment
+`yip-drawing`, runs tagged `kind=r3-kiddraw-zeroshot`) the same candidate scores **0.5679**, and
+0.5475 on ages 3 to 8. That is above the base model's 0.4123 on the same drawings, so the fine-tune
+transfers, but it is far below 0.85, and kiddraw is clean tablet ink, so photographs of paper will
+likely score lower still. Quote 0.9249 only with its dataset.
+
+kiddraw: Long, Fan, Huey, Chai & Frank, *Nature Communications* 15:1191 (2024),
+doi:10.1038/s41467-023-44529-9 (OSF `qymjr`). Used with the data owner's written permission for this
+course project; the drawings are not redistributed.
 
 Measured on 2026-11-16 with `python -m primer.drawing.evaluate`: data version v1.1, RTX 4060, bf16,
 prompt template `a child's drawing of a {label}.`, commit `b749f34`. It is a number over **rendered
@@ -96,10 +109,26 @@ correction at a family-wise 5%.
 - **Why, is not measured here.** The likeliest cause is drawing style, since how people draw an
   object varies by country. The US and GB being *below* their label mix matters most: they are 52%
   of the split and the bulk of S6d's training data.
-- **Mitigation, proposed for S6d and not applied:** a zero-shot model has nothing to reweight.
-  - Cap any one country's share of the training sample with `capped_weights`, so a fine-tune on a
-    US-heavy split cannot buy US accuracy with the other countries'.
-  - Re-run this report on every candidate. The cap is a guard; this bar is the control. For a
+- **Mitigation, applied in S6d-2b (#80, 2026-12-03): re-sampling, then a bar.**
+  - **The cap (re-sampling).** Training sampled through `capped_weights` with `max_country_share`
+    0.25, so a fine-tune on a US-heavy split cannot buy US accuracy with the other countries'. It
+    held: the US supplied 0.25 of the drawings trained on (about 45% of `train`), then GB 0.098
+    (MLflow `c6e0226e035d47bebba65022c12aed2e`).
+  - **The result: the candidate passes the bar** (MLflow `4eb3c21c77e44413a9ab32e4f803ae79`, held
+    against `1a83b23d` above). Every country named below its label mix moved toward zero and was
+    held: US −2.5 → −0.5 (baseline half-width 0.67), GB −3.2 → −0.8 (1.29), RO −6.9 → −2.4 (4.0),
+    SA −6.4 → −4.0 (3.3). Only **SA** is still named (Holm p 0.0031), against eight before. The
+    gaps above the label mix shrank too: JP +11.7 → +1.8, IN +7.0 → +1.0, KR +5.9 → +0.7,
+    RU +4.6 → +1.1.
+  - **The trade-off: the gaps shrank in points, not in ratio.** Top-5 rose from 0.54 to 0.92, so
+    near the ceiling every absolute gap has less room, whether or not a country is treated more
+    fairly. Relative disparity, a country's miss rate over the miss rate its label mix predicts,
+    **did not improve**: US 1.056 → 1.067, GB 1.072 → 1.105, RO 1.151 → 1.345, SA 1.142 → 1.544.
+    The bar below is in absolute points and is passed; whether it is the right bar near the
+    ceiling is open for the KAN-38 owner.
+  - **The bar now gates promotion** (S6i, `python -m primer.drawing.compare`): a candidate is
+    promoted only on a strictly higher top-5 *and* a passing bar. The cap is a guard; this bar is
+    the control. For a
     country named below its label mix (in the baseline or the candidate), reject a candidate whose
     difference falls by more than the baseline's 95% half-width (from
     `difference_low` to `difference_high` in the report, not adjusted for the number of
@@ -107,9 +136,10 @@ correction at a family-wise 5%.
     yardstick, not a test: the candidate's and baseline's differences are two noisy estimates on
     the same drawings, so S6d may tighten it. A country named below its label mix in one report
     and missing from the other's tests has no half-width to be held to (the baseline could not
-    judge it, or the candidate has no row): it is `unmeasured` and fails. A
-    baseline that is itself a candidate's, or was scored on other drawings or with other settings,
-    is refused.
+    judge it, or the candidate has no row): it is `unmeasured` and fails. A baseline scored on
+    other drawings or with other settings is refused, and so is a candidate's report passed as the
+    baseline, unless it is a promoted baseline named by its weights hash (`--baseline-candidate`,
+    S6h).
 - **Read with three limits.** Drawings are treated as independent, and Quick, Draw! rows carry no
   drawer id, so a player who drew many items would make the p-values too small and this cannot be
   adjusted for. "Named" is statistical, not practical: at the US's size a gap of two or three
@@ -126,12 +156,29 @@ drawings each). Top-5 runs from 0.00 to 0.996.
 - **Hardest:** `garden` (0.00), `pool`, `postcard`, `beach`, `firetruck`, `pond` and `ocean`
   (0.02–0.04). These are scenes and near-synonyms the vocabulary also names.
 - **Easiest:** `line`, `triangle` and `zigzag` (0.99 and above).
-- **Mitigation, proposed for S6d:** report per-category accuracy for every candidate, and do not
-  accept a gain that comes only from categories already above the median.
+- **Mitigation, checked in S6d-2b:** report per-category accuracy for every candidate, and do not
+  accept a gain that comes only from categories already above the median. It does not: of the 172
+  categories below the baseline median (0.545), 171 improved, by +0.59 on average, against +0.18
+  for the 173 at or above it. The hardest, `garden`, went from 0.00 to 0.12. **But 11 categories
+  got worse**, most `squiggle` (0.94 → 0.75), then `stitches` (0.96 → 0.92) and `hexagon`
+  (0.95 → 0.92); the one below-median category that did not improve is `The Great Wall of China`
+  (0.156 → 0.123). This check is a reading of the two reports, not yet code that blocks.
 
 ## Mitigations and trade-offs
 
-- **Zero-shot on sketches is weak**, and knowingly so — see above. The mitigation is S6d.
+- **Zero-shot on sketches is weak**, and knowingly so — see above. S6d's fine-tune lifts top-5
+  from 0.5436 to 0.9249 on rendered Quick, Draw!, but only to 0.5679 on children's drawings (see
+  Metrics).
+- **The fine-tune concentrates answers on children's drawings.** On S6c2's 1,000 Amateur Drawings,
+  as published, the most common answer's share rose from 0.181 (`The Great Wall of China`) to
+  0.311 (`yoga`), and distinct top-1 labels fell from 159 to 100, while the median top-1
+  confidence fell (0.926 → 0.531), so it is not the collapse pattern (MLflow `6bbe8fa3` against
+  `b215c5e0`). Many of those drawings are people, which the 345 labels cannot name (KAN-111). The
+  vocabulary alone does not fix it: with a `person` label added, the candidate still says `yoga`
+  on 22.7% of kiddraw's 770 drawings of a person, against 32.1% without (MLflow, runs tagged
+  `r4-person-label`; the base model goes to 49.6% `person`), so closing KAN-111 for this
+  model needs a retrain. Reported, not judged; the collapse check is report-only (the KAN-38 owner,
+  2026-12-03).
 - **The prompt trades children's-drawing stability for the gate's number.** `a child's drawing of
   a {label}.` adds 4.8 top-5 points on rendered Quick, Draw!, but on S6c2's 1,000 children's
   drawings top-1 changes more often between preprocessing variants (34 / 66 / 50% against 25 / 50 /
@@ -198,8 +245,9 @@ interval. Baseline top-5 on the sample is 0.518.
 - **Uncorrected intervals.** About ten 95% intervals are reported with no multiplicity correction;
   the 7 px result is the one line-width interval that excludes zero, so treat it as suggestive
   given the uncorrected intervals.
-- **Not covered:** training hyperparameters (S6d), and children's drawings, for which see S6c2's
-  preprocessing stability.
+- **Not covered:** training hyperparameters (S6d-2b trained one configuration, cap 0.25 and 2,000
+  steps; no search has been run), and children's drawings, for which see S6c2's preprocessing
+  stability.
 - **History:** the first run (MLflow `d99d75b514934b18836e4ad94ddbc32f`, 2026-11-15) was under the
   old prompt and gave the same picture: -11.7 and -19.9 for strokes, no clear line-width change, and
   +4.3 for this prompt.
