@@ -298,3 +298,44 @@ def test_the_sweep_kind_names_every_trial_effect_and_the_spread(run):
     assert params["winner.learning_rate"] == "1e-05" and params["base.max_country_share"] == "0.25"
     assert params["effect.weight_decay"] == "within the seed spread"
     assert "sweep" in tracking.BUILDERS
+
+
+def test_a_trial_the_clock_stopped_is_run_again_on_resume(run):
+    """A laptop that sleeps counts against a trial's clock: resuming must not keep the short trial."""
+    go, out = run
+    go(FakeTrain(stopped_by="wall_clock"))
+    fake = FakeTrain()
+
+    assert go(fake) == 0
+
+    assert len([c for c in fake.calls if c[0][2] == 0]) == 9, "every clock-stopped grid trial runs again"
+    assert (out / "trials" / "lr3e-06-wd0-s0.stale-1" / "train.json").is_file(), (
+        "the short trial is kept aside"
+    )
+    result = json.loads((out / "sweep.json").read_text(encoding="utf-8"))
+    assert result["failed"] == []
+
+
+def test_effects_from_an_unbalanced_grid_are_flagged_not_read(run):
+    go, out = run
+    go(FakeTrain(fail={(1.0e-5, 0.0, 0)}))
+    result = json.loads((out / "sweep.json").read_text(encoding="utf-8"))
+    assert result["main_effects"]["weight_decay"]["balanced"] is False
+    assert result["noise_verdicts"]["weight_decay"].startswith("unbalanced")
+    assert result["noise_verdicts"]["learning_rate"].startswith("unbalanced")
+
+
+def test_a_winner_at_the_end_of_a_settings_range_is_flagged(run):
+    go, out = run
+    go(FakeTrain())
+    result = json.loads((out / "sweep.json").read_text(encoding="utf-8"))
+    assert result["winner_at_edge"] == {"learning_rate": False, "weight_decay": False}
+    edge = dict(SCORES)
+    edge[(3.0e-5, 0.1, 0)] = 0.99
+    go2, out2 = run
+    for trial in (out2 / "trials").iterdir():
+        (trial / "train.json").unlink()
+    go2(FakeTrain(scores=edge))
+    result = json.loads((out2 / "sweep.json").read_text(encoding="utf-8"))
+    assert result["winner"]["id"] == "lr3e-05-wd0.1-s0"
+    assert result["winner_at_edge"] == {"learning_rate": True, "weight_decay": True}

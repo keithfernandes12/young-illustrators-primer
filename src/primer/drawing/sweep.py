@@ -35,6 +35,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
+import math
 import statistics
 import subprocess
 import sys
@@ -186,9 +187,13 @@ def run_trial(
     folder, config_path = out / "trials" / trial.id, out / "configs" / f"{trial.id}.yaml"
     record_path = folder / RECORD
     record = json.loads(record_path.read_text(encoding="utf-8")) if record_path.is_file() else None
-    reused = record is not None and comparable_settings(
-        record.get("train_config", {})
-    ) == comparable_settings(trial.settings)
+    # Reused only if it ran these settings *and* trained every step: a trial the clock stopped (a
+    # laptop that slept counts against the clock) is run again, not kept as a shorter trial.
+    reused = (
+        record is not None
+        and comparable_settings(record.get("train_config", {})) == comparable_settings(trial.settings)
+        and record.get("stopped_by") == COMPLETE
+    )
     if not reused:
         if folder.exists():
             # A trial that stopped part-way, or ran with other settings: kept for a person to read,
@@ -260,9 +265,14 @@ def main_effects(rows: Sequence[Mapping[str, Any]], grid: Mapping[str, Sequence[
     """Per tunable setting: the mean ``val`` top-5 at each of its values over the complete grid trials.
 
     A value with no complete trial has no mean. ``range`` is the largest minus the smallest mean, the
-    size of the setting's effect, to be read against the seed spread.
+    size of the setting's effect, to be read against the seed spread. ``balanced`` is whether every
+    cell of the grid completed: with one missing, a value's mean averages over a different mix of the
+    other setting than its neighbours' do, and its effect is not comparable (`read_against_noise`
+    says so rather than reading it).
     """
     complete = [r for r in selectable(rows) if r["role"] == "grid"]
+    cells = {tuple(r[key] for key in grid) for r in complete}
+    balanced = len(cells) == math.prod(len(values) for values in grid.values())
     effects: dict[str, Any] = {}
     for key, values in grid.items():
         means: dict[str, float | None] = {}
@@ -270,7 +280,11 @@ def main_effects(rows: Sequence[Mapping[str, Any]], grid: Mapping[str, Sequence[
             scores = [r["val_top5_end"] for r in complete if r[key] == value]
             means[f"{value:g}"] = statistics.fmean(scores) if scores else None
         present = [m for m in means.values() if m is not None]
-        effects[key] = {"means": means, "range": (max(present) - min(present)) if len(present) > 1 else None}
+        effects[key] = {
+            "means": means,
+            "range": (max(present) - min(present)) if len(present) > 1 else None,
+            "balanced": balanced,
+        }
     return effects
 
 
@@ -280,7 +294,9 @@ def read_against_noise(effects: Mapping[str, Any], spread: Mapping[str, Any]) ->
     verdicts = {}
     for key, effect in effects.items():
         size = effect["range"]
-        if size is None or noise is None:
+        if not effect.get("balanced", True):
+            verdicts[key] = "unbalanced: a grid trial did not complete"
+        elif size is None or noise is None:
             verdicts[key] = "unknown"
         else:
             verdicts[key] = "larger than the seed spread" if size > noise else "within the seed spread"
@@ -415,6 +431,12 @@ def _write(
             "seed_spread": spread,
             "main_effects": effects,
             "noise_verdicts": read_against_noise(effects, spread),
+            # A winner at the end of a setting's range means the grid did not bracket the best value:
+            # the best may lie beyond it, and the next sweep should extend that way.
+            "winner_at_edge": {
+                key: len(values) > 1 and best[key] in (min(values), max(values))
+                for key, values in config.grid.items()
+            },
         }
     args.out.mkdir(parents=True, exist_ok=True)
     write_atomic(args.out / "sweep.json", json.dumps(result, indent=2, allow_nan=False) + "\n")
