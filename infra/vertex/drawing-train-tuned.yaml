@@ -1,0 +1,42 @@
+# Vertex AI CustomJob spec: the S6k winner trained in the drawing image (KAN-38, S6l).
+# A person launches it (training ADR, clause 1); `docs/runbooks/drawing-vertex-training.md` has the
+# steps. Replace the CAPITALISED placeholders, and check the field names against
+# `gcloud help ai custom-jobs create` first.
+#
+#   gcloud ai custom-jobs create --project=$YIP_COMPUTE_PROJECT --region=us-central1 \
+#     --display-name=drawing-train-tuned-GIT_SHA --config=infra/vertex/drawing-train-tuned.yaml
+workerPoolSpecs:
+  - machineSpec:
+      # One L4. The run must finish 2,000 steps inside train.py's 30-minute clock; it took 1,428 s on
+      # an RTX 4060 laptop GPU. A T4 is slower and would be stopped by the clock.
+      machineType: g2-standard-8
+      acceleratorType: NVIDIA_L4
+      acceleratorCount: 1
+    replicaCount: 1
+    diskSpec:
+      bootDiskType: pd-ssd
+      bootDiskSizeGb: 100
+    containerSpec:
+      imageUri: us-central1-docker.pkg.dev/young-illustrators-primer/yip/drawing:GIT_SHA
+      # The image's entrypoint is `python -m`; this names the module and its arguments.
+      args:
+        - primer.drawing.cloud_train
+        - run
+        - --train-config
+        - src/primer/drawing/configs/drawing_train_tuned.yaml
+        - --data-version
+        - v1.1
+        - --upload-to
+        - gs://yip-models/runs/drawing/RUN_NAME
+        - --device
+        - cuda
+      env:
+        # Stamped into train.json, so the run logs as where=vertex from any machine (clause 4).
+        - name: YIP_WHERE
+          value: vertex
+        - name: PRIMER_IMAGE_URI
+          value: us-central1-docker.pkg.dev/young-illustrators-primer/yip/drawing:GIT_SHA
+        - name: PRIMER_DATA_URI
+          value: gs://young-illustrators-primer-data
+# Reads the data bucket and writes gs://yip-models/runs/drawing/; nothing else.
+serviceAccount: TRAINING_SERVICE_ACCOUNT
