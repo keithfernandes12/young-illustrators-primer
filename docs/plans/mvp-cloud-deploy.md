@@ -1853,7 +1853,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   code measures ink from the alpha channel (`img[:,:,3]`), which only works when every stroke is one
   colour on a transparent ground. It is still the only source found with drawings by real children
   **and** category labels: 37,770 drawings, ages 2–10, 48 categories of which 44 map onto our 345
-  (39 exact, 5 by clear synonym), checked against the same categories file. It carries no licence
+  (39 exact, 5 by clear synonym; corrected 2026-12-04: 46 map, see the note under the S6 kiddraw
+  row), checked against the same categories file. It carries no licence
   file and so cannot be ingested as it stands — KAN-110. No PNG was opened; the colour finding is
   from source code.
 
