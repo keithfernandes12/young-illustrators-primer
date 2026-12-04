@@ -48,6 +48,7 @@ Gated keys this stage owns are listed in `evaluate.py` as `OWNED_METRICS`, taken
 |---|---|---|---|
 | `drawing_top5_acc` | 0.5436 over all 63,310 test drawings (**fails** the 0.85 gate) | chance 0.0145 (5 of 345); target 0.85 | MLflow `b72bc442f32f43cba857e9127f2b6c6f`, experiment `yip-drawing` |
 | `drawing_top5_acc`, S6d-2b candidate | 0.9249 over the same 63,310 drawings (top-1 0.723) | the zero-shot 0.5436 above; target 0.85 | MLflow `bfc1d76de48144a48d144e6b6accf077`, experiment `yip-drawing-scratch` (not a registration) |
+| `drawing_top5_acc`, S6k tuned candidate | 0.9440 over the same 63,310 drawings | S6d-2b's 0.9249 (same steps, cap and data); target 0.85 | MLflow `8eda2e7808314867b51ce0d641133a9b`, experiment `yip-drawing-scratch` (not a registration); kiddraw 0.5713 |
 
 **The candidate's 0.9249 is on rendered Quick, Draw!, the gate's data.** On the kiddraw children's
 drawings (7,100 held-out drawings, split by session; measured 2026-12-03, MLflow experiment
@@ -245,9 +246,30 @@ interval. Baseline top-5 on the sample is 0.518.
 - **Uncorrected intervals.** About ten 95% intervals are reported with no multiplicity correction;
   the 7 px result is the one line-width interval that excludes zero, so treat it as suggestive
   given the uncorrected intervals.
-- **Not covered:** training hyperparameters (S6d-2b trained one configuration, cap 0.25 and 2,000
-  steps; no search has been run), and children's drawings, for which see S6c2's preprocessing
-  stability.
+- **Not covered here:** children's drawings, for which see S6c2's preprocessing stability, and
+  training hyperparameters, which have their own section below.
+
+## Sensitivity to the training settings (S6k)
+
+A grid of learning rate {3e-6, 1e-5, 3e-5} × weight decay {0, 0.01, 0.1} (the KAN-38 owner,
+2026-12-04), each trial 1,000 steps of the S6d-2b settings with the country cap fixed at 0.25,
+scored on the same 5,000 `val` drawings and selected on them alone. MLflow sweep run
+`069489322738476c852f853f679608b0`; the full table is in the plan's Verified facts.
+
+- **Learning rate is the setting that matters.** Mean `val` top-5 is 0.836, 0.890 and 0.925 at the
+  three rates: 8.9 points, against a 0.96-point range for the winner across three seeds.
+- **Weight decay does not, at these values.** 0.8831, 0.8839 and 0.8840: 0.09 points, inside the
+  seed range.
+- **The best rate is the highest one tried,** so the grid did not find the peak; a higher rate may
+  do better and has not been tried.
+- **On children's drawings the effect is much smaller.** On kiddraw's held-out drawings the same
+  trials run from about 0.546 to 0.562 top-5, and 1e-5 against 3e-5 is within the seed range. The
+  tuned candidate retrained at 2,000 steps scores 0.9440 on Quick, Draw! `test` (S6d-2b: 0.9249) but
+  0.5713 on kiddraw (S6d-2b: 0.5679). Tuning on Quick, Draw! improved Quick, Draw!.
+- **What else moved with it** (S6i, MLflow `a273b92eac80475fa73f2bc8b0069365`): the bias bar still
+  passes, with only SA named (−2.9); relative disparity improved for the US (1.003) and RO (1.106)
+  where S6d-2b's had not; and on S6c2's children's drawings `yoga` rose to 36% of answers (S6d-2b
+  31%), 86 distinct answers against 100.
 - **History:** the first run (MLflow `d99d75b514934b18836e4ad94ddbc32f`, 2026-11-15) was under the
   old prompt and gave the same picture: -11.7 and -19.9 for strokes, no clear line-width change, and
   +4.3 for this prompt.
