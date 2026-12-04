@@ -7,6 +7,7 @@ are checked without torch, weights, the bucket or MLflow.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import xml.etree.ElementTree as ET
@@ -461,3 +462,105 @@ def test_compare_imports_no_plotting_or_tracking_library():
         (node.module or "").split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
     }
     assert not names & {"mlflow", "matplotlib"}
+
+
+# ------------------------------------------------- a promoted candidate as the baseline (S6h)
+
+PROMOTED = IDENTITY | {"weights_sha256": "old"}
+
+
+def test_a_promoted_candidates_scores_are_a_baseline_when_named_by_its_weights_hash():
+    compare.check_scores(metrics(0.9, PROMOTED), metrics(0.95, IDENTITY), baseline_candidate="old")
+
+
+@pytest.mark.parametrize(
+    ("baseline", "named", "message"),
+    [
+        (metrics(0.9, PROMOTED), None, "candidate's file"),
+        (metrics(0.9, PROMOTED), "other", "records weights 'old'"),
+        (metrics(0.5), "old", "records weights None"),
+        (metrics(0.9, IDENTITY), "abc", "the candidate itself"),
+    ],
+)
+def test_a_baseline_that_is_not_the_one_named_is_refused(baseline, named, message):
+    with pytest.raises(ValueError, match=message):
+        compare.check_scores(baseline, metrics(0.95, IDENTITY), baseline_candidate=named)
+
+
+# ---------------------------------------- the CLI with a promoted baseline (S6h, review F10–F13)
+
+OLD = "ab" * 32
+
+
+def promoted_baseline(args, identity=None):
+    """Rewrite the world's baseline files as a promoted candidate's own reports."""
+    held = {"weights_sha256": OLD} if identity is None else identity
+    paths = {flag: Path(args[args.index(flag) + 1]) for flag in
+             ("--baseline-metrics", "--baseline-bias", "--baseline-stability")}
+    paths["--baseline-metrics"].write_text(json.dumps(BASE | {"candidate": held}), encoding="utf-8")
+    paths["--baseline-bias"].write_text(
+        json.dumps({"rows_sha256": "r0", "provenance": {"candidate": held}}), encoding="utf-8"
+    )
+    paths["--baseline-stability"].write_text(
+        json.dumps(stability(0.18) | {"candidate": held}), encoding="utf-8"
+    )
+    return paths
+
+
+def test_the_cli_passes_the_promoted_baselines_hash_on_and_records_it(world, monkeypatch):
+    from primer.drawing import bias_report
+
+    _, args, out = world
+    paths = promoted_baseline(args)
+    seen = []
+    real_fake = bias_report.main
+    monkeypatch.setattr(bias_report, "main", lambda argv: seen.append(argv) or real_fake(argv))
+
+    assert compare.main([*args, "--baseline-candidate", OLD]) == 0
+
+    assert seen and seen[0][seen[0].index("--baseline-candidate") + 1] == OLD
+    verdict = json.loads((out / "verdict.json").read_text(encoding="utf-8"))
+    assert verdict["baseline_candidate"] == OLD
+    # What S6h's promote reads: the sha256 of each baseline file, by role.
+    assert verdict["baseline_files"] == {
+        role: hashlib.sha256(paths[flag].read_bytes()).hexdigest()
+        for role, flag in (("metrics", "--baseline-metrics"), ("bias", "--baseline-bias"),
+                           ("stability", "--baseline-stability"))
+    }
+
+
+def test_the_cli_refuses_a_promoted_baseline_without_its_hash(world):
+    _, args, out = world
+    promoted_baseline(args)
+    with pytest.raises(SystemExit, match="a candidate's file"):
+        compare.main(args)
+    assert not (out / "verdict.json").exists()
+
+
+@pytest.mark.parametrize("mixed", ["--baseline-bias", "--baseline-stability"])
+def test_a_mixed_baseline_is_refused_even_with_reuse(world, mixed):
+    """F11: the promoted candidate's metrics beside the base tower's bias or stability report."""
+    _, args, out = world
+    compare.main([*args])  # the outputs, for --reuse
+    paths = promoted_baseline(args)
+    base_tower = {"--baseline-bias": {"rows_sha256": "r0"}, "--baseline-stability": stability(0.18)}
+    paths[mixed].write_text(json.dumps(base_tower[mixed]), encoding="utf-8")
+    with pytest.raises(SystemExit, match=f"{mixed} records weights None"):
+        compare.main([*args, "--baseline-candidate", OLD, "--reuse"])
+    assert not (out / "verdict.json").exists()
+
+
+def test_a_recorded_candidate_without_a_hash_is_still_a_candidates_file():
+    """F12: any recorded candidate, not only one with weights_sha256, is refused without the flag."""
+    with pytest.raises(ValueError, match="a candidate's file"):
+        compare.check_scores(metrics(0.5, {"steps": 300}), metrics(0.9, IDENTITY))
+
+
+@pytest.mark.parametrize("value", ["old", OLD[:-1], OLD.upper(), OLD + "0"])
+def test_the_baseline_candidate_flag_must_be_a_full_sha256(world, value, capsys):
+    """F13: a short or malformed hash is an argparse error, not a silent mismatch later."""
+    _, args, _ = world
+    with pytest.raises(SystemExit) as exit_info:
+        compare.main([*args, "--baseline-candidate", value])
+    assert exit_info.value.code == 2
+    assert "not a full sha256" in capsys.readouterr().err
