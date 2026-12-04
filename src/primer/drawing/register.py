@@ -18,12 +18,15 @@ Every command except ``show`` writes to the bucket, so a person runs it; tests u
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import sys
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from primer.data.storage import DEFAULT_DATA_URI, Store
 from primer.drawing.model import CANDIDATE_MANIFEST, DrawingConfig, prompts_sha256, read_candidate
@@ -56,9 +59,18 @@ def artifact_uri(bucket: str | None, environ: Mapping[str, str]) -> str:
     if not name:
         raise ValueError("name the artifact bucket with --bucket or YIP_ARTIFACT_BUCKET (it is yip-models)")
     uri = name if "://" in name or Path(name).is_absolute() else f"gs://{name}"
-    if uri.rstrip("/") == DEFAULT_DATA_URI:
-        raise ValueError(f"{uri} is the data bucket; candidates go to the artifact bucket")
+    # By bucket name, not by string: a path inside the data bucket, or whatever PRIMER_DATA_URI
+    # points at, is the data bucket too.
+    data_buckets = {bucket_name(DEFAULT_DATA_URI), bucket_name(environ.get("PRIMER_DATA_URI") or "")} - {None}
+    if bucket_name(uri) in data_buckets:
+        raise ValueError(f"{uri} is in the data bucket; candidates go to the artifact bucket")
     return uri
+
+
+def bucket_name(uri: str) -> str | None:
+    """The bucket of a ``gs://`` URI, or None for a local folder or nothing."""
+    parsed = urlparse(uri)
+    return parsed.netloc or None if parsed.scheme == "gs" else None
 
 
 def artifact_store(bucket: str | None, environ: Mapping[str, str]) -> Store:
@@ -86,8 +98,16 @@ def read_aliases(store: Store) -> dict[str, Any]:
     data = store.read_json(ALIASES)
     if data is None:
         return empty_aliases()
+    where = store.url(ALIASES)
     if not isinstance(data, dict) or data.get("kind") != FILE_KIND:
-        raise ValueError(f"{store.url(ALIASES)} is not a comparison-alias file")
+        raise ValueError(f"{where} is not a comparison-alias file")
+    aliases = data.get("aliases")
+    if not isinstance(aliases, dict) or set(aliases) != set(COMPARISON_ALIASES):
+        raise ValueError(f"{where} must name exactly the aliases {', '.join(COMPARISON_ALIASES)}")
+    if not all(value is None or (isinstance(value, str) and value) for value in aliases.values()):
+        raise ValueError(f"{where} has an alias that is neither a model id nor null")
+    if not isinstance(data.get("history"), list):
+        raise ValueError(f"{where} has no history list")  # noqa: TRY004 -- the CLI refuses on ValueError
     return data
 
 
@@ -162,7 +182,9 @@ def seed_baseline(store: Store, config: DrawingConfig, reports: Mapping[str, Pat
 
     Only into an empty alias file: after that, the baseline moves only by ``promote`` or
     ``rollback``. Each report must be the pretrained encoder's (no candidate in it) at the config's
-    revision.
+    revision, and what S6i will accept as a baseline: the metrics on all of ``test`` with no
+    ``limit``, and a bias report with the ``rows_sha256`` the bar is tied to. Checking here, not at
+    the first comparison, keeps a bad seed from costing a GPU run.
     """
     data = read_aliases(store)
     if any(data["aliases"].values()):
@@ -174,6 +196,11 @@ def seed_baseline(store: Store, config: DrawingConfig, reports: Mapping[str, Pat
         revision = report.get("encoder_revision") or (report.get("provenance") or {}).get("encoder_revision")
         if revision != config.encoder_revision:
             raise ValueError(f"the {role} report is for revision {revision!r}, not {config.encoder_revision!r}")
+    metrics, bias = loaded.get("metrics", {}), loaded.get("bias", {})
+    if metrics.get("split") != "test" or metrics.get("limit") is not None:
+        raise ValueError("the metrics report must score all of `test` (split test, no limit), as S6i requires")
+    if not bias.get("rows_sha256") or (bias.get("provenance") or {}).get("split") != "test":
+        raise ValueError("the bias report must be on `test` and record rows_sha256, which S6i ties the bar to")
     model = pretrained_id(config)
     record = {"model": model, "pretrained": True, "encoder": config.encoder,
               "encoder_revision": config.encoder_revision, "prompts_sha256": prompts_sha256(config.prompts()),
@@ -188,8 +215,10 @@ def promote(store: Store, verdict_dir: Path, by: str) -> dict[str, Any]:
     """Move ``baseline`` to the candidate S6i promoted, and the old baseline to ``previous-baseline``.
 
     Refused unless ``verdict.json`` says promote, names the weights the ``challenger`` alias points
-    at, and its candidate reports are that candidate's: the stored reports become what the next
-    candidate is compared against. Only two verdict fields are read, so this does not import S6i.
+    at, was compared against the *current* baseline (the hash of each of its stored reports, and its
+    weights), and its candidate reports are that candidate's. The stored reports become what the
+    next candidate is compared against, with ``--baseline-candidate`` set to this candidate's
+    weights hash. Only verdict fields are read, so this does not import S6i.
     """
     data = read_aliases(store)
     model = data["aliases"]["challenger"]
@@ -204,6 +233,7 @@ def promote(store: Store, verdict_dir: Path, by: str) -> dict[str, Any]:
         raise ValueError(f"{verdict_dir / VERDICT} does not promote: {verdict.get('reason')!r}")
     if (verdict.get("candidate") or {}).get("weights_sha256") != sha:
         raise ValueError(f"{verdict_dir / VERDICT} is for other weights than the challenger alias's {model}")
+    check_against_baseline(store, data["aliases"]["baseline"], verdict, verdict_dir / VERDICT)
     files = {role: verdict_dir / name for role, name in REPORTS.items()}
     for role, path in files.items():
         if report_candidate(load_report(path)) != sha:
@@ -217,12 +247,44 @@ def promote(store: Store, verdict_dir: Path, by: str) -> dict[str, Any]:
     return {"model": model, "aliases": data["aliases"]}
 
 
+def check_against_baseline(store: Store, baseline: str | None, verdict: Mapping[str, Any], where: Path) -> None:
+    """Refuse a verdict that was not compared against the baseline the alias names now.
+
+    Otherwise a verdict for B scored against an older baseline would put B above the current one,
+    which it never met. S6i records the sha256 of each baseline file it read (``baseline_files``)
+    and the promoted baseline's weights hash it was told (``baseline_candidate``).
+    """
+    if not baseline:
+        raise ValueError("there is no baseline alias: seed the baseline first")
+    record = read_record(store, baseline)
+    if record is None:
+        raise ValueError(f"the baseline alias names {baseline}, which has no {RECORD}")
+    stored = {role: hashlib.sha256(store.read_bytes(rel)).hexdigest()
+              for role, rel in record.get("reports", {}).items() if role in REPORTS}
+    compared = verdict.get("baseline_files") or {}
+    if compared != stored:
+        roles = sorted(role for role in set(stored) | set(compared) if stored.get(role) != compared.get(role))
+        raise ValueError(f"{where} was not compared against the current baseline {baseline}: "
+                         f"its {', '.join(roles)} file(s) differ from the baseline's stored reports")
+    expected = None if record.get("pretrained") else record["candidate"]["weights_sha256"]
+    if verdict.get("baseline_candidate") != expected:
+        raise ValueError(f"{where} names baseline weights {verdict.get('baseline_candidate')!r}, "
+                         f"but the baseline {baseline} is {expected!r}")
+
+
 def rollback(store: Store, by: str) -> dict[str, Any]:
-    """Put ``previous-baseline`` back as ``baseline``: one alias move. The demoted baseline keeps its folder."""
+    """Put ``previous-baseline`` back as ``baseline``: one alias move.
+
+    One level only, on purpose: ``previous-baseline`` is cleared, and the demoted baseline is
+    reachable only through ``history`` and its folder, which is never deleted. Rolling back further
+    is a person reading ``history``, not a command.
+    """
     data = read_aliases(store)
     previous = data["aliases"]["previous-baseline"]
     if not previous:
         raise ValueError("no previous-baseline alias: there is nothing to roll back to")
+    if read_record(store, previous) is None:
+        raise ValueError(f"the previous-baseline alias names {previous}, which has no {RECORD}")
     data = moved(data, {"baseline": previous, "previous-baseline": None}, "rollback", by)
     store.write_json(ALIASES, data)
     return {"model": previous, "aliases": data["aliases"]}
@@ -273,8 +335,6 @@ def comparison_main(argv: Sequence[str], environ: Mapping[str, str]) -> int:
 def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["comparison"]:
-        import os
-
         return comparison_main(argv[1:], os.environ if environ is None else environ)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-id", required=True)
