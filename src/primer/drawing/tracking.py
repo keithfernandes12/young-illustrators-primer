@@ -1,6 +1,6 @@
-"""Log the drawing stage's evaluation and training files to the shared MLflow server (S6c3, S6f2, S6g2, S6d-1).
+"""Log the drawing stage's evaluation, training and comparison files to the shared MLflow server (S6c3, S6f2, S6g2, S6d-1, S6i).
 
-`evaluate.py`, `sensitivity.py`, `bias_report.py` and `train.py` call this with ``--mlflow`` after
+`evaluate.py`, `sensitivity.py`, `bias_report.py`, `train.py` and `compare.py` call this with ``--mlflow`` after
 their file is written, so a run is a copy of a file that already exists on disk, never the only record of a
 number. The names follow `docs/engineering/model-development.md` (Tracking conventions):
 experiment ``yip-drawing``, the seven comparison tags, params from the settings the file records, ``overall`` and ``baseline``
@@ -369,7 +369,7 @@ def log_run(
     ``SERIES[kind]``, when the kind has one, logs per-step points as metrics with a step: only
     ``train`` has one (its loss curve), and every other kind logs no points.
 
-    ``kind`` is ``accuracy``, ``stability``, ``sensitivity``, ``bias`` or ``train``. The experiment is
+    ``kind`` is ``accuracy``, ``stability``, ``sensitivity``, ``bias``, ``train`` or ``compare``. The experiment is
     ``MLFLOW_EXPERIMENT_NAME`` if set, else ``yip-drawing``; the server is ``MLFLOW_TRACKING_URI``,
     which for the shared server is the IAP tunnel (`docs/runbooks/mlflow-server.md`).
     """

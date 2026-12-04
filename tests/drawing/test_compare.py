@@ -32,6 +32,8 @@ SCORED = {
     "encoder": "e",
     "encoder_revision": "r",
     "prompts_sha256": "p",
+    "dtype": "bfloat16",
+    "device": "cuda",
 }
 
 
@@ -42,11 +44,16 @@ def metrics(top5, candidate=None, **overrides):
     return out
 
 
-def bias(passes=True, rejected=()):
+def bias(passes=True, rejected=(), against="r0"):
     checked = {"US": {"verdict": "held", "baseline": -0.025, "candidate": -0.005, "half_width": 0.007}}
     return {
         "provenance": {"candidate": IDENTITY},
-        "bar": {"passes": passes, "rejected": list(rejected), "checked": checked},
+        "bar": {
+            "passes": passes,
+            "rejected": list(rejected),
+            "checked": checked,
+            "baseline_rows_sha256": against,
+        },
     }
 
 
@@ -116,6 +123,8 @@ def test_the_target_is_read_from_the_gate_thresholds():
         (BASE, metrics(0.9, IDENTITY, encoder_revision="x"), "encoder_revision"),
         (BASE, metrics(0.9, IDENTITY, prompts_sha256="x"), "prompts_sha256"),
         (BASE, metrics(0.9, IDENTITY, data_version="v1.2"), "data_version"),
+        (BASE, metrics(0.9, IDENTITY, dtype="float32"), "dtype"),
+        (BASE, metrics(0.9, IDENTITY, device="cpu"), "device"),
         (metrics(0.5, split="val"), metrics(0.9, IDENTITY, split="val"), "all of `test`"),
         (BASE, metrics(0.9, IDENTITY, limit=100), "all of `test`"),
     ],
@@ -128,6 +137,15 @@ def test_a_comparison_on_anything_but_the_same_full_test_split_is_refused(baseli
 def test_a_bias_report_not_held_to_the_bar_is_refused():
     with pytest.raises(ValueError, match="--baseline"):
         decide(BASE, metrics(0.9, IDENTITY), {"provenance": {}})
+
+
+def test_a_bar_held_to_another_baseline_is_refused():
+    stale = bias(against="r-old")
+    current = {"rows_sha256": "r0"}
+
+    with pytest.raises(ValueError, match="different baseline"):
+        decide(BASE, metrics(0.9, IDENTITY), stale, baseline_bias=current)
+    assert decide(BASE, metrics(0.9, IDENTITY), bias(), baseline_bias=current)["promote"]
 
 
 # ------------------------------------------------------------------------------------- charts
@@ -161,6 +179,26 @@ def test_the_verdict_charts_cover_top5_the_bar_and_concentration():
 
     assert set(charts(verdict)) == {"top5.svg", "countries.svg", "concentration.svg"}
     assert set(charts(decide(BASE, metrics(0.92, IDENTITY), bias()))) == {"top5.svg", "countries.svg"}
+
+
+def test_a_missing_collapse_figure_is_skipped_not_fatal():
+    candidate = stability(0.31)
+    # `stability()` shares one dict between the variants, so give the second its own to edit.
+    candidate["variants"]["binarised"] = dict(candidate["variants"]["binarised"])
+    del candidate["variants"]["binarised"]["top1_label_share"]
+    verdict = decide(BASE, metrics(0.92, IDENTITY), bias(), stability(0.18), candidate)
+
+    drawn = charts(verdict)["concentration.svg"]
+    assert "as_published" in drawn and "binarised" not in drawn
+
+
+def test_the_countries_chart_names_the_unmeasured_countries_it_cannot_draw():
+    report = bias(passes=False, rejected=["SA"])
+    report["bar"]["checked"]["SA"] = {"verdict": "unmeasured", "baseline": None, "candidate": 0.01}
+    verdict = decide(BASE, metrics(0.92, IDENTITY), report)
+
+    svg = charts(verdict)["countries.svg"]
+    assert "unmeasured, not drawn: SA" in svg
 
 
 # ------------------------------------------------------------------------------------- logging
@@ -219,13 +257,19 @@ def world(tmp_path, monkeypatch):
     base["stability"].write_text(json.dumps(stability(0.18)), encoding="utf-8")
     monkeypatch.setattr(model, "read_candidate", lambda folder, config: IDENTITY)
     monkeypatch.setattr(compare, "git_state", lambda package: ("abc1234", False))
-    state = {"top5": 0.92, "passes": True, "calls": []}
+    state = {"top5": 0.92, "passes": True, "calls": [], "fail": None}
 
     def fake_evaluate(argv):
-        state["calls"].append("stability" if argv[0] == "stability" else "test")
+        step = "stability" if argv[0] == "stability" else "test"
+        state["calls"].append(step)
+        if state["fail"] == step:
+            return 1
         out = Path(argv[argv.index("--out") + 1])
         if argv[0] == "stability":
-            out.write_text(json.dumps(stability(0.31) | {"candidate": IDENTITY}), encoding="utf-8")
+            out.write_text(
+                json.dumps(stability(0.31) | {"candidate": IDENTITY, "data_version": "v1.1"}),
+                encoding="utf-8",
+            )
         else:
             out.write_text(json.dumps(metrics(state["top5"], IDENTITY)), encoding="utf-8")
             Path(argv[argv.index("--per-drawing") + 1]).write_bytes(b"rows")
@@ -233,8 +277,13 @@ def world(tmp_path, monkeypatch):
 
     def fake_bias(argv):
         state["calls"].append("bias")
+        # As the real report does: the bar records the hash of the baseline file it was given.
+        held_to = json.loads(Path(argv[argv.index("--baseline") + 1]).read_text(encoding="utf-8"))
         Path(argv[argv.index("--out") + 1]).write_text(
-            json.dumps(bias(state["passes"], [] if state["passes"] else ["SA"])), encoding="utf-8"
+            json.dumps(
+                bias(state["passes"], [] if state["passes"] else ["SA"], against=held_to["rows_sha256"])
+            ),
+            encoding="utf-8",
         )
         return 0
 
@@ -284,6 +333,84 @@ def test_reuse_skips_outputs_that_record_the_same_candidate(world):
 
     assert compare.main([*args, "--reuse"]) == 0
     assert state["calls"] == [], "every output already records these weights"
+
+
+def test_reuse_scores_again_when_the_outputs_are_another_candidates(world, monkeypatch):
+    from primer.drawing import model
+
+    state, args, _ = world
+    compare.main(args)
+    state["calls"].clear()
+    # Same folder path, different weights: a stale output must not stand in for this candidate.
+    monkeypatch.setattr(model, "read_candidate", lambda folder, config: IDENTITY | {"weights_sha256": "new"})
+
+    compare.main([*args, "--reuse"])
+
+    assert state["calls"] == ["test", "stability", "bias"]
+
+
+def test_reuse_scores_again_when_the_outputs_are_for_another_data_version(world):
+    state, args, out = world
+    compare.main(args)
+    state["calls"].clear()
+    scored = out / "candidate_test.json"
+    scored.write_text(
+        json.dumps(json.loads(scored.read_text(encoding="utf-8")) | {"data_version": "v1.0"}),
+        encoding="utf-8",
+    )
+
+    compare.main([*args, "--reuse"])
+
+    assert state["calls"] == ["test"]
+
+
+def test_reuse_runs_the_bias_report_again_when_the_baseline_has_moved(world):
+    state, args, _ = world
+    compare.main(args)
+    state["calls"].clear()
+    baseline_bias = Path(args[args.index("--baseline-bias") + 1])
+    baseline_bias.write_text(json.dumps({"rows_sha256": "r1"}), encoding="utf-8")
+
+    assert compare.main([*args, "--reuse"]) == 0
+
+    assert state["calls"] == ["bias"], "only the bar depends on the baseline's bias report"
+
+
+def test_a_failed_step_is_an_error_not_a_verdict(world):
+    state, args, out = world
+    state["fail"] = "stability"
+
+    with pytest.raises(SystemExit) as raised:
+        compare.main(args)
+
+    assert raised.value.code not in (0, compare.NOT_PROMOTED), "3 must mean only 'not promoted'"
+    assert not (out / "verdict.json").exists()
+
+
+def test_a_refused_comparison_is_an_error_not_a_verdict(world):
+    _, args, out = world
+    baseline = Path(args[args.index("--baseline-metrics") + 1])
+    baseline.write_text(json.dumps(metrics(0.5436, dtype="float32")), encoding="utf-8")
+
+    with pytest.raises(SystemExit) as raised:
+        compare.main(args)
+
+    assert "dtype" in str(raised.value) and raised.value.code not in (0, compare.NOT_PROMOTED)
+    assert not (out / "verdict.json").exists()
+
+
+def test_the_verdict_is_written_even_if_a_chart_fails(world, monkeypatch):
+    _, args, out = world
+
+    def broken(verdict):
+        raise TypeError("a chart")
+
+    monkeypatch.setattr(compare, "charts", broken)
+
+    with pytest.raises(TypeError):
+        compare.main(args)
+
+    assert json.loads((out / "verdict.json").read_text(encoding="utf-8"))["promote"]
 
 
 def test_the_cli_logs_one_compare_run_with_the_charts(world, monkeypatch):

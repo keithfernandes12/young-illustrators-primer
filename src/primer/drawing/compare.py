@@ -71,7 +71,9 @@ def check_scores(baseline: Mapping[str, Any], candidate: Mapping[str, Any]) -> N
         raise ValueError(
             "the candidate's accuracy file records no candidate: it was not scored with --candidate"
         )
-    for key in ("data_version", "split", "encoder", "encoder_revision", "prompts_sha256"):
+    # `dtype` and `device`: top-5 compares only at the same ones (`evaluate.py`), and with a strict
+    # `>` and no margin a bf16 GPU score against an fp32 CPU one could decide the verdict.
+    for key in ("data_version", "split", "encoder", "encoder_revision", "prompts_sha256", "dtype", "device"):
         if baseline.get(key) != candidate.get(key):
             raise ValueError(
                 f"the baseline has {key} {baseline.get(key)!r} and the candidate {candidate.get(key)!r}"
@@ -107,13 +109,23 @@ def decide(
     baseline_stability: Mapping[str, Any] | None = None,
     candidate_stability: Mapping[str, Any] | None = None,
     gate_target: float | None = None,
+    baseline_bias: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The verdict: promote when the top-5 is strictly higher **and** the bias bar passes."""
+    """The verdict: promote when the top-5 is strictly higher **and** the bias bar passes.
+
+    ``baseline_bias`` is the baseline's bias report the bar must have been held to; when given, a bar
+    computed against a different baseline is refused. `main` always gives it.
+    """
     check_scores(baseline_metrics, candidate_metrics)
     bar = candidate_bias.get("bar")
     if bar is None:
         raise ValueError(
             "the candidate's bias report was not held to the bar: run bias_report with --baseline"
+        )
+    if baseline_bias is not None and bar.get("baseline_rows_sha256") != baseline_bias.get("rows_sha256"):
+        raise ValueError(
+            "the bias bar was held to a different baseline than --baseline-bias: "
+            f"{bar.get('baseline_rows_sha256')!r} against {baseline_bias.get('rows_sha256')!r}"
         )
     base_top5 = float(baseline_metrics["overall"][GATED])
     cand_top5 = float(candidate_metrics["overall"][GATED])
@@ -243,17 +255,28 @@ def charts(verdict: Mapping[str, Any]) -> dict[str, str]:
     }
     checked = verdict["bias_bar"]["checked"]
     measured = [code for code in sorted(checked) if checked[code].get("baseline") is not None]
+    # A country with no baseline figure is "unmeasured" and fails the bar: it has no bar to draw, so
+    # the title names it rather than the chart silently omitting the very countries that failed.
+    unmeasured = sorted(set(checked) - set(measured))
     if measured:
         out["countries.svg"] = bar_chart(
-            "difference from label mix, countries the bar checks",
+            "difference from label mix, countries the bar checks"
+            + (f" (unmeasured, not drawn: {', '.join(unmeasured)})" if unmeasured else ""),
             measured,
             {
                 "baseline": [checked[c]["baseline"] for c in measured],
                 "candidate": [checked[c]["candidate"] for c in measured],
             },
         )
-    if verdict.get("collapse"):
-        variants = list(verdict["collapse"])
+    # Reported figures can be missing (a variant without `top1_label_share`): skip those variants
+    # rather than raise, since the verdict is already decided and written.
+    variants = [
+        v
+        for v, figures in (verdict.get("collapse") or {}).items()
+        if figures["top1_label_share"]["baseline"] is not None
+        and figures["top1_label_share"]["candidate"] is not None
+    ]
+    if variants:
         out["concentration.svg"] = bar_chart(
             "most common answer's share, children's drawings (reported)",
             variants,
@@ -292,13 +315,23 @@ def _load(path: Path) -> dict[str, Any]:
     return value
 
 
-def _records(path: Path, sha: str, key: str = "candidate") -> bool:
-    """Whether ``path`` exists and records the candidate whose weights hash to ``sha``."""
+def _records(path: Path, sha: str, key: str = "candidate", **expect: Any) -> bool:
+    """Whether ``path`` exists, records the candidate whose weights hash to ``sha``, and has every
+    ``expect`` value (the data version and split it was scored on), so ``--reuse`` never keeps a
+    file made for another version, split or baseline."""
     if not path.is_file():
         return False
     data = _load(path)
     holder = data.get("provenance", data) if key == "provenance" else data
-    return (holder.get("candidate") or {}).get("weights_sha256") == sha
+    return (holder.get("candidate") or {}).get("weights_sha256") == sha and all(
+        holder.get(name) == value for name, value in expect.items()
+    )
+
+
+def _bar_is_for(path: Path, baseline_bias: Mapping[str, Any]) -> bool:
+    """Whether the bias file's bar was held to this baseline's bias report (its rows hash)."""
+    bar = _load(path).get("bar") or {}
+    return bar.get("baseline_rows_sha256") == baseline_bias.get("rows_sha256")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -321,7 +354,8 @@ def main(argv: list[str] | None = None) -> int:
     test, rows = args.out_dir / "candidate_test.json", args.out_dir / "candidate_rows.csv.gz"
     stability, bias = args.out_dir / "candidate_stability.json", args.out_dir / "candidate_bias.json"
 
-    if not (args.reuse and _records(test, sha) and rows.is_file()):
+    scored = {"data_version": args.version}
+    if not (args.reuse and _records(test, sha, **scored, split="test") and rows.is_file()):
         code = evaluate.main(
             [
                 "--model",
@@ -342,7 +376,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         if code:
             raise SystemExit(f"scoring the candidate on test failed ({code})")
-    if baseline_stability is not None and not (args.reuse and _records(stability, sha)):
+    if baseline_stability is not None and not (args.reuse and _records(stability, sha, **scored)):
         code = evaluate.main(
             [
                 "stability",
@@ -358,7 +392,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         if code:
             raise SystemExit(f"the candidate's stability run failed ({code})")
-    if not (args.reuse and _records(bias, sha, key="provenance")):
+    if not (args.reuse and _records(bias, sha, key="provenance") and _bar_is_for(bias, baseline_bias)):
         code = bias_report.main(
             [
                 "--metrics",
@@ -383,6 +417,7 @@ def main(argv: list[str] | None = None) -> int:
             baseline_stability,
             _load(stability) if baseline_stability is not None else None,
             target(),
+            baseline_bias,
         )
     except (KeyError, ValueError, TypeError) as error:
         raise SystemExit(f"cannot compare: {error}") from error
@@ -401,12 +436,13 @@ def main(argv: list[str] | None = None) -> int:
         },
         "baseline_bias_rows_sha256": baseline_bias.get("rows_sha256"),
     }
+    # The verdict first: minutes of scoring must not end with charts that fail and no verdict.
+    out = args.out_dir / "verdict.json"
+    write_atomic(out, json.dumps(verdict, indent=2, allow_nan=False) + "\n")
     plots = []
     for name, svg in charts(verdict).items():
         write_atomic(args.out_dir / name, svg)
         plots.append(args.out_dir / name)
-    out = args.out_dir / "verdict.json"
-    write_atomic(out, json.dumps(verdict, indent=2, allow_nan=False) + "\n")
     print(
         f"{'PROMOTE' if verdict['promote'] else 'NOT PROMOTED'}: top-5 {verdict['candidate_top5']:.4f} against "
         f"{verdict['baseline_top5']:.4f}; bias bar {'passes' if verdict['bias_passes'] else 'fails'}. {verdict['reason']}."
