@@ -1853,7 +1853,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   code measures ink from the alpha channel (`img[:,:,3]`), which only works when every stroke is one
   colour on a transparent ground. It is still the only source found with drawings by real children
   **and** category labels: 37,770 drawings, ages 2–10, 48 categories of which 44 map onto our 345
-  (39 exact, 5 by clear synonym), checked against the same categories file. It carries no licence
+  (39 exact, 5 by clear synonym; corrected 2026-12-04: 46 map, see the note under the S6 kiddraw
+  row), checked against the same categories file. It carries no licence
   file and so cannot be ingested as it stands — KAN-110. No PNG was opened; the colour finding is
   from source code.
 
@@ -2790,7 +2791,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 - **Is Quick, Draw! `test` the right place to select on?** *Open.* "Beats" is decided on it alone,
   and the #80 candidate's 0.9249 top-5 scored 0.5679 on the kiddraw children's drawings (the `test`
   split by session, 7,100 drawings), measured 2026-12-03 in the `yip-drawing` MLflow experiment,
-  runs tagged `kind=r3-kiddraw-zeroshot`; that is not yet written up in this repo. S6i's verdict
+  runs tagged `kind=r3-kiddraw-zeroshot`; written up in `src/primer/drawing/CARD.md`. S6i's verdict
   file should carry a children's-drawing figure, reported only, once KAN-111's set exists. Tracked
   as KAN-157, which follows from KAN-111's outcome.
 - **~~S6g and S6d-1 (#75) both change `evaluate.py`'s write block and spell the hit rule.~~**
@@ -2960,13 +2961,17 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   |---|---|---|---|---|
   | Quick, Draw!, rendered | no — adults, 20s timer | drawn in a browser | all 345 | yes, and it is the gate's |
   | Amateur Drawings | yes | **uploads, mix unknown** | **none today** — human figures only | **only if the `humanoid` class above is accepted** |
-  | kiddraw (KAN-110) | yes, ages 2–10 | natively digital, museum kiosk | 44 of its 48 | yes, if the licence clears |
+  | kiddraw (KAN-110) | yes, ages 2–10 | natively digital, museum kiosk | 44 of its 48 (corrected below: 46) | yes, if the licence clears |
 
   The four kiddraw categories that fail to map are `bowl`, `person`, `lamp` and `bottle` — the
   output of the same check as the 44, recorded in the Verified fact above and in KAN-110. **`person`
   is one of them**, so kiddraw would answer the corpus problem and not this one: it supplies
   drawings by real children over subjects the vocabulary can name, and still cannot say what the
   recogniser should return for a child's drawing of a person.
+
+  *Corrected 2026-12-04 (KAN-38):* 46 of kiddraw's 48 categories map, not 44. `lamp` and `bottle`
+  map to narrower labels (`floor lamp`, `wine bottle`); only `person` and `bowl` have no label,
+  and the scoring adds them. The mapping and its counts are in `src/primer/drawing/CARD.md`.
 
   "Photographed" is not established for Amateur Drawings and this plan should stop implying it: the
   source docstring says Meta resized "the uploaded drawings" to 512 px, and `configs/sources.yaml`
