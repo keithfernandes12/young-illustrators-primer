@@ -40,6 +40,15 @@ ratio, so `2cm` becomes 76 px and is too small on every device in that table. Wr
 
 Leave at least 12 px between adjacent targets so a fist-grip tap cannot land on two.
 
+**One stated exception: words inside running story text.** They are tappable, so the floor applies
+to their *height* — but not to their width. Forcing every word to a 104 px square turns a sentence
+into a grid of tiles and wraps it mid-phrase, and word shape and phrase rhythm are precisely what
+an emerging reader is learning to see; a reading app that destroys them fails at the thing it
+exists to do. So a word gets the full 104 px of height, its own natural width plus padding (with a
+56 px minimum so "a" and "is" stay comfortable), and the usual 12 px between neighbours. This is
+the only place the floor is relaxed, it is relaxed in one dimension only, and it is written here
+rather than left as a quiet decision in a stylesheet.
+
 **Nothing on a child screen requires reading.** Navigation is icon and voice. Every control carries
 a picture that means something without its label, and every screen can be driven by someone who
 reads nothing. Text may be present — the whole point is learning to read — but it is never the

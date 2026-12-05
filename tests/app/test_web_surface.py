@@ -99,6 +99,25 @@ def test_no_child_control_is_sized_below_the_floor():
     )
 
 
+def test_story_words_keep_the_full_touch_height():
+    """The one place the floor is relaxed, and only in one dimension.
+
+    `kids-ux` allows a story word its natural width so the sentence still reads as a sentence,
+    but never its height: a short target is the one that gets missed. Pinned here so "relax the
+    width" cannot quietly become "relax the rule".
+    """
+    kid = read(APP / "css" / "kid.css")
+    rule = next(r for r in RULE.finditer(kid) if r.group("selector").strip().endswith(".word"))
+    body = rule.group("body")
+    assert "min-height: var(--tap-min)" in body, (
+        ".word must keep the full --tap-min height; only its width may be natural"
+    )
+    gap = re.search(r"\.page-text\s*\{[^}]*gap:\s*([^;]+);", kid, re.DOTALL)
+    assert gap and "--tap-gap" in gap.group(1), (
+        "words need --tap-gap between them so a fist-grip tap cannot land on two"
+    )
+
+
 # --- Accessibility -------------------------------------------------------------------------
 
 

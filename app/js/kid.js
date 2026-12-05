@@ -22,6 +22,8 @@ const state = {
   book: null,
   page: 0,
   clearArmed: false,
+  //: what the oops screen's Try again should re-run; set wherever a step fails.
+  retry: null,
 };
 
 /* Voice ------------------------------------------------------------------------------ */
@@ -46,12 +48,27 @@ function utter(text, rate = 0.9) {
 }
 
 /** Pip says the screen's prompt. Interrupts whatever was being said. */
+let pending = null;
+
 function say(text) {
   if (!text || !window.speechSynthesis) return;
   window.speechSynthesis.cancel();
   const utterance = utter(text);
-  if (utterance) window.speechSynthesis.speak(utterance);
+  if (utterance) {
+    window.speechSynthesis.speak(utterance);
+    return;
+  }
+  /* Voices load asynchronously: at module load getVoices() is usually still empty, which left
+   * the very first prompt silent. Hold it until the list arrives. */
+  pending = text;
 }
+
+window.speechSynthesis?.addEventListener?.("voiceschanged", () => {
+  if (!pending) return;
+  const text = pending;
+  pending = null;
+  say(text);
+});
 
 /* Steps ------------------------------------------------------------------------------ */
 
@@ -308,7 +325,7 @@ function addChip({ face, word, label, onPick }) {
   chips.append(chip);
 }
 
-goConfirm.addEventListener("click", async () => {
+async function lookAtDrawing() {
   state.drawing = canvas.toDataURL("image/png");
   document.getElementById("confirm-thumb").src = state.drawing;
   // The waiting line lives outside the chip group: a <p> inside role="group" is not a chip.
@@ -321,7 +338,11 @@ goConfirm.addEventListener("click", async () => {
   try {
     analysis = await analyse(state.drawing);
   } catch {
-    show("oops", { announcement: "Pip could not look at the drawing.", spoken: "Pip got stuck. Let's try again." });
+    state.retry = lookAtDrawing;
+    show("oops", {
+      announcement: "Pip could not look at the drawing.",
+      spoken: "Pip got stuck. Let’s try again.",
+    });
     return;
   }
 
@@ -331,6 +352,7 @@ goConfirm.addEventListener("click", async () => {
    * near-identical green animals is a worse question than one with four answers. */
   const candidates = (analysis.characters?.[0]?.candidates ?? []).slice(0, 4);
   if (candidates.length === 0) {
+    state.retry = startOver;
     show("oops", {
       announcement: "Pip could not tell what the drawing is.",
       spoken: "I cannot tell what that is. Let's draw a bit more!",
@@ -364,7 +386,9 @@ goConfirm.addEventListener("click", async () => {
 
   announce.textContent = `Pip has ${candidates.length} guesses. Pick one.`;
   say("Who is this? Pick one.");
-});
+}
+
+goConfirm.addEventListener("click", lookAtDrawing);
 
 document.getElementById("back-to-draw").addEventListener("click", () => {
   show("draw", { announcement: "Back to your drawing.", spoken: "Keep drawing!" });
@@ -387,7 +411,11 @@ async function makeStory() {
       avoid: settings.avoid,
     });
   } catch {
-    show("oops", { announcement: "The story could not be made.", spoken: "Pip got stuck. Let's try again." });
+    state.retry = makeStory;
+    show("oops", {
+      announcement: "The story could not be made.",
+      spoken: "Pip got stuck. Let’s try again.",
+    });
     return;
   }
 
@@ -412,7 +440,7 @@ async function makeStory() {
 }
 
 goMaking.addEventListener("click", makeStory);
-document.getElementById("oops-retry").addEventListener("click", makeStory);
+document.getElementById("oops-retry").addEventListener("click", () => (state.retry ?? makeStory)());
 
 function startOver() {
   window.speechSynthesis?.cancel();
@@ -447,8 +475,10 @@ function renderPage({ silent = false, from = 0 } = {}) {
   const targets = new Set((request.target_words ?? []).map((word) => word.toLowerCase()));
   const sight = new Set((request.sight_words ?? []).map((word) => word.toLowerCase()));
 
+  const sentence = state.book.story.pages[state.page];
+  holder.setAttribute("aria-label", sentence);
   holder.innerHTML = "";
-  for (const token of state.book.story.pages[state.page].split(/\s+/)) {
+  for (const token of sentence.split(/\s+/)) {
     const bare = token.replace(/[^\p{L}']/gu, "").toLowerCase();
     const word = document.createElement("button");
     word.type = "button";

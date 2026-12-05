@@ -148,9 +148,12 @@
 
         <div class="reader-bar">
           <!-- The way out of the book, on every page: a child who finishes must not be stranded. -->
+          <!-- A pencil, the same one the empty canvas shows, so "go and draw again" is
+               recognisable without reading it. An arrow or a house would not be. -->
           <button type="button" class="reader-home" id="read-home" aria-label="Draw a new hero">
-            <svg viewBox="0 0 24 24" width="40" height="40" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M4 20 L8 10 l5 5 L20 5" /><path d="M20 10V5h-5" />
+            <svg viewBox="0 0 120 120" width="52" height="52" aria-hidden="true" fill="none">
+              <path d="M22 86 L74 34 a10 10 0 0 1 14 14 L36 100 L18 104 Z" fill="var(--sun)" stroke="var(--ink)" stroke-width="7" stroke-linejoin="round" />
+              <path d="M74 34 L88 48" stroke="var(--ink)" stroke-width="7" />
             </svg>
           </button>
 
@@ -170,9 +173,6 @@
         </div>
 
         <p class="read-hint">Tap any word to hear it. Yellow words are new ones to learn.</p>
-        <p class="read-hint">
-          <span class="not-built">Reading voice is the browser’s own for now — ours is still being built</span>
-        </p>
       </section>
 
       <!-- Refusal: build_book returns a Book with safety.flagged, not an error. ------- -->
