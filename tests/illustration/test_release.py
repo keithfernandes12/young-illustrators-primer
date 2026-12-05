@@ -1,0 +1,125 @@
+"""Release evidence must identify the actual model and a persisted, conditioned page."""
+
+import pytest
+
+from primer.illustration.release import verify_page
+
+
+def test_smoke_requires_persistence_conditioning_and_selected_version():
+    ready = {"model": {"config_sha256": "selected"}}
+    page = {
+        "model": ready["model"],
+        "generate_ms": 1000,
+        "illustration": {"image_ref": "gs://pages/generated.png", "conditioned_on_sketch": True},
+    }
+    assert verify_page(ready, page, "selected")["result"] == "PASS"
+    with pytest.raises(ValueError, match="model"):
+        verify_page(ready, page, "another")
+    for change in ({"image_ref": "file:///tmp/page.png"}, {"conditioned_on_sketch": False}):
+        broken = {**page, "illustration": {**page["illustration"], **change}}
+        with pytest.raises(ValueError):
+            verify_page(ready, broken, "selected")
+
+
+def test_page_client_refreshes_token_and_checks_model_and_page():
+    import io
+    import json
+
+    from primer.illustration.client import PageClient
+
+    calls = []
+
+    def send(request, **kwargs):
+        calls.append(request)
+        payload = json.loads(request.data)
+        return io.BytesIO(
+            json.dumps(
+                {
+                    "model": {"config_sha256": "selected"},
+                    "illustration": {
+                        "page_index": payload["page_index"],
+                        "image_ref": "gs://pages/page.png",
+                        "alt_text": "A house",
+                        "conditioned_on_sketch": True,
+                    },
+                }
+            ).encode()
+        )
+
+    audiences = []
+
+    def token(url):
+        audiences.append(url)
+        return "synthetic-token"
+
+    client = PageClient("https://worker.example", "selected", token=token, transport=send)
+    page = client.illustrate(2, "A house", "crayon", drawing_ref="gs://drawings/synthetic.png")
+    assert page.page_index == 2
+    assert audiences == ["https://worker.example"]
+    assert calls[0].get_header("Authorization") == "Bearer synthetic-token"
+    client.config_sha256 = "different"
+    with pytest.raises(ValueError, match="version"):
+        client.illustrate(2, "A house", "crayon", drawing_ref="gs://drawings/synthetic.png")
+
+
+def test_monitor_distinguishes_insufficient_data_decay_and_positive_quality_change():
+    from primer.illustration.monitor import assess
+
+    base = [{"sketch_lift": 0.5, "stroke_share": 0.1, "bbox_share": 0.4}] * 3
+    policy = {"min_samples": 3, "mean_shift": dict.fromkeys(base[0], 0.1)}
+    assert assess(base, base[:1], **policy)["status"] == "INSUFFICIENT_DATA"
+    assert assess(base, base, **policy)["status"] == "PASS"
+    worse = [{**base[0], "sketch_lift": 0.2}] * 3
+    assert assess(base, worse, **policy)["retraining_requested"] is True
+    better = [{**base[0], "sketch_lift": 0.8}] * 3
+    assert assess(base, better, **policy)["status"] == "PASS"
+    shifted = [{**base[0], "stroke_share": 0.7}] * 3
+    assert "stroke_share" in assess(base, shifted, **policy)["shifts"]
+
+
+def test_quality_never_records_image_content():
+    from PIL import Image
+
+    from primer.illustration.quality import page_quality
+
+    control = Image.new("L", (64, 64), 0)
+    control.paste(255, (8, 8, 24, 24))
+    page = Image.new("RGB", (64, 64), "white")
+    page.paste("black", (8, 8, 24, 24))
+    quality = page_quality(control, page)
+    assert quality.sketch_lift > 0
+    assert set(quality.as_dict()) == {
+        "edge_recall",
+        "control_recall",
+        "sketch_lift",
+        "stroke_share",
+        "bbox_share",
+    }
+
+
+def test_service_template_pins_image_model_and_staging_limits(load_script):
+    import yaml
+
+    prepare = load_script("infra/illustration/prepare_service.py", "illustration_service_template")
+    image = "us-central1-docker.pkg.dev/team/yip/illustrate@sha256:" + "a" * 64
+    text = prepare.render(
+        image,
+        "b" * 64,
+        "worker@team.iam.gserviceaccount.com",
+        "models-bucket",
+        "models/illustration/" + "b" * 16,
+        "gs://pages-bucket/staging",
+    )
+    spec = yaml.safe_load(text)["spec"]["template"]
+    assert spec["metadata"]["annotations"]["autoscaling.knative.dev/maxScale"] == "1"
+    assert spec["spec"]["containers"][0]["image"] == image
+    assert spec["spec"]["volumes"][0]["csi"]["readOnly"] is True
+    with pytest.raises(ValueError, match="immutable"):
+        prepare.render(
+            "moving:latest",
+            "b" * 64,
+            "worker@team.iam.gserviceaccount.com",
+            "models-bucket",
+            "models/illustration/" + "b" * 16,
+            "gs://pages-bucket/staging",
+        )

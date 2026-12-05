@@ -45,6 +45,7 @@ from primer.illustration.model import (
     IllustratorModel,
     ModelVersion,
 )
+from primer.illustration.quality import page_quality
 
 ROUTE_ILLUSTRATE = "/v1/pages:illustrate"
 #: A page request is a few short strings; anything bigger is not one, and is refused before parsing.
@@ -227,7 +228,7 @@ class Worker:
         started = self._clock()
         try:
             with self._gpu:
-                page = self.model.illustrate(
+                rendered = self.model.render(
                     request.page_index,
                     request.page_text,
                     request.style,
@@ -242,10 +243,19 @@ class Worker:
             # CUDA out of memory is a RuntimeError; a failed write to the pages bucket is an OSError.
             # Generic outward, the type inward: an exception message can carry a path or a prompt.
             return Response(500, {"error": "the page could not be generated"}, type(error).__name__)
+        quality = page_quality(rendered.control_image, rendered.image).as_dict()
+        self._log(
+            {
+                "severity": "INFO",
+                "message": "page quality",
+                **quality,
+                "model_config": self.version.config_sha256,
+            }
+        )
         return Response(
             200,
             {
-                "illustration": asdict(page),
+                "illustration": asdict(rendered.illustration),
                 "model": asdict(self.version),
                 "generate_ms": round((self._clock() - started) * 1000),
             },

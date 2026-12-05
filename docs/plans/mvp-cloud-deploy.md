@@ -1452,7 +1452,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6j | not started | | CI workflow running S6i as a Cloud Run L4 job (about $0.35–0.47 a run, idle under $1 a month); promotes on a strictly higher top-5 and a passing bias bar, after owner approval. Blocked by S6h, S6i, CI credentials, GPU quota, the drawing container. KAN-38 |
 | S7a | merged | [#13](https://github.com/keithfernandes12/young-illustrators-primer/pull/13) | merged 2026-11-14 as `741d798`. pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b-1 | in review | [#95](https://github.com/keithfernandes12/young-illustrators-primer/pull/95) | the worker, its routes and the CUDA image, local only |
-| S7b-2 | in progress | branch `feat/KAN-42-registry-release` | offline package + registry evidence checks; publication awaits real evaluation |
+| S7b-2 | in progress | [#96](https://github.com/keithfernandes12/young-illustrators-primer/pull/96) | local immutable packaging and registry checks; cloud publication awaits real evaluation |
 | S7b-3 | not started | | needs the cloud prerequisites (Open questions, 2026-12-05) and KAN-94 |
 | S7b-4 | not started | | needs S7b-3, S9 (KAN-136) and KAN-105 |
 | S8 | not started | | |
@@ -3237,3 +3237,21 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 - Whisper read-aloud scoring: out of scope **for this plan**, not for the project — it shipped
   under KAN-95/96/97/100 and lives in `src/primer/speech/`.
 - Bias slicing and drift alerts: PRs #7 and #8.
+
+
+### Deployment preparation verified on 2026-12-05
+
+- Cloud Build `c8de09cf-ca6c-4364-b2b3-77f4960ef1c3` built the CUDA image and passed library/worker
+  imports. It built uncommitted snapshot `6c12f0672930`, not the final release branch. No GPU
+  inference or Cloud Run endpoint was verified by that build.
+- `illustration-deployment.md` is the runbook for packaging, candidate evidence checks, immutable
+  config selection, build, private canary, smoke, monitoring and person-run rollback.
+- This work prepares an authenticated page client; the serving owner still supplies asynchronous
+  job persistence and authorized browser image delivery. The frontend timeout remains an integration
+  decision until L4/full-book latency is measured.
+- Automated retraining/redeployment is not complete. Illustration's train/evaluate modules remain
+  stubs, and the approved consistency threshold is unset. The monitoring command emits a retraining
+  request; it does not mislabel settings tuning as training. KAN-94 and KAN-105 remain dependencies.
+- No runtime service account `yip-illustrate` existed when queried. Cloud IAM/bootstrap is a
+  person's operation under the deploy-cloud-run skill. The $5 budget authorized a bounded test,
+  not an always-on deployment or automatic future builds; the trigger template remains disabled.

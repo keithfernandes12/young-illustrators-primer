@@ -1,0 +1,16 @@
+# A person connects this repository to Cloud Build and creates this trigger after budget approval.
+# Remains disabled during the bounded US$5 test. Reuse the team's build identity and permissions.
+name: yip-illustration-main
+disabled: true
+github:
+  owner: keithfernandes12
+  name: young-illustrators-primer
+  push: {branch: '^main$'}
+includedFiles:
+  - src/primer/illustration/**
+  - infra/illustration/**
+  - pyproject.toml
+filename: infra/illustration/cloudbuild.yaml
+substitutions:
+  _IMAGE: us-central1-docker.pkg.dev/young-illustrators-primer/yip/yip-illustrate:$COMMIT_SHA
+  _GIT_SHA: $COMMIT_SHA

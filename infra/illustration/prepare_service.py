@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Render the private staging service after selecting an immutable image and model package."""
+
+from __future__ import annotations
+
+import argparse
+import re
+from pathlib import Path
+from urllib.parse import urlparse
+
+import yaml
+
+
+def render(
+    image: str,
+    config_sha256: str,
+    service_account: str,
+    model_bucket: str,
+    model_prefix: str,
+    output_uri: str,
+) -> str:
+    if not re.fullmatch(r"[a-z0-9.-]+-docker.pkg.dev/[a-z0-9_./-]+@sha256:[a-f0-9]{64}", image):
+        raise ValueError("select an Artifact Registry image by immutable SHA256 digest")
+    if not re.fullmatch(r"[a-f0-9]{64}", config_sha256):
+        raise ValueError("select the full model config SHA256")
+    if not re.fullmatch(r"[a-z0-9-]+@[a-z0-9-]+.iam.gserviceaccount.com", service_account):
+        raise ValueError("select a runtime service account")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]+", model_bucket):
+        raise ValueError("model bucket must be a bucket name")
+    if not re.fullmatch(r"models/illustration/[a-f0-9]{16,64}", model_prefix):
+        raise ValueError("model prefix must identify an immutable illustration package")
+    output = urlparse(output_uri)
+    if output.scheme != "gs" or not output.netloc or not output.path.strip("/"):
+        raise ValueError("output must be a gs:// bucket prefix")
+    text = Path(__file__).with_name("service.yaml").read_text()
+    for key, value in {
+        "IMAGE_BY_DIGEST": image,
+        "CONFIG_SHA256": config_sha256,
+        "RUNTIME_SERVICE_ACCOUNT": service_account,
+        "MODEL_BUCKET": model_bucket,
+        "MODEL_PREFIX": model_prefix,
+        "OUTPUT_GS_PREFIX": output_uri,
+    }.items():
+        text = text.replace(key, value)
+    return yaml.safe_dump(yaml.safe_load(text), sort_keys=False)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    for flag in ("image", "config-sha256", "service-account", "model-bucket", "model-prefix", "output-uri"):
+        parser.add_argument("--" + flag, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    text = render(
+        args.image,
+        args.config_sha256,
+        args.service_account,
+        args.model_bucket,
+        args.model_prefix,
+        args.output_uri,
+    )
+    with args.out.open("x") as handle:
+        handle.write(text)
+
+
+if __name__ == "__main__":
+    main()
