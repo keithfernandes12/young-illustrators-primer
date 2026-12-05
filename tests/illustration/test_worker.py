@@ -356,3 +356,43 @@ def test_the_http_server_serves_the_same_routes(ready, upload):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_a_value_error_from_the_model_is_a_server_error_not_the_callers(tmp_path, logs, upload):
+    """Only a bad drawing is a 422; a ValueError from diffusers must reach the 5xx error alert."""
+
+    class Refusing:
+        def __call__(self, request: GenerationRequest) -> Image.Image:
+            raise ValueError("Cannot generate: unet config is missing a key")
+
+    worker = _worker(tmp_path, logs, Refusing(), allowed_schemes=("gs", "file"))
+    worker.load()
+
+    status, body = _post(worker, _page(upload))
+
+    assert status == 500
+    assert body == {"error": "the page could not be generated"}
+    assert logs[-1]["severity"] == "ERROR"
+
+
+def test_a_caller_that_never_sends_its_body_is_cut_off(ready):
+    import socket
+    import time
+
+    server = make_server(ready, "127.0.0.1", 0, socket_timeout=0.5)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with socket.create_connection(server.server_address, timeout=5) as client:
+            client.sendall(
+                f"POST {ROUTE_ILLUSTRATE} HTTP/1.1\r\nHost: x\r\nContent-Length: {MAX_BODY_BYTES * 2}\r\n\r\n".encode()
+            )
+            started = time.monotonic()
+            try:
+                client.recv(1024)
+            except ConnectionResetError:
+                pass
+            assert time.monotonic() - started < 4, "the handler waited for a body that never came"
+    finally:
+        server.shutdown()
+        server.server_close()
