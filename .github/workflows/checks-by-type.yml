@@ -10,9 +10,12 @@ name: checks-by-type
 # own type. A scheduled run, a manual run (Actions -> checks-by-type -> Run workflow) and a change
 # to this file check everything, so a PR that edits this workflow runs every job it edits.
 #
-# Every job is warn-only for now (`continue-on-error: true`), per docs/engineering/ci.md, principle
-# 11: a new gate reports for at least a week, its findings are fixed, and then the line is removed
-# and the job is added to the ruleset. Local equivalents: docs/engineering/ci.md -> checks-by-type.
+# Every job except `changes` is warn-only on PRs and pushes, per docs/engineering/ci.md, principle 11:
+# a failure shows on the PR but does not fail the run. On the Monday run the same jobs fail the run,
+# so a failure there notifies instead of passing silently. These jobs are path-gated and some have
+# matrix names, so none can be a required check itself: they become blocking through the summary
+# job planned in ci-hardening S2 (principles 1 and 2). Local equivalents: docs/engineering/ci.md ->
+# checks-by-type.
 
 on:
   pull_request:
@@ -28,9 +31,12 @@ permissions:
 concurrency:
   # The event is part of the group so a push to main does not cancel the Monday full run.
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Only a PR's superseded runs are cancelled. On main, paths-filter compares one push's
+  # before..after, so a cancelled run would leave that push's file types unchecked.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Deliberately not warn-only: if it fails, every other job is skipped, and that must show as red.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -158,12 +164,12 @@ jobs:
     if: needs.changes.outputs.workflows == 'true' || needs.changes.outputs.all == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    continue-on-error: true   # warn-only (principle 11)
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # actionlint also runs shellcheck on every `run:` block.
       - name: actionlint
-        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
 
   # --- YAML, JSON and DVC pointers -------------------------------------------------------------
   config:
@@ -171,7 +177,7 @@ jobs:
     if: needs.changes.outputs.config == 'true' || needs.changes.outputs.all == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    continue-on-error: true   # warn-only (principle 11)
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -194,7 +200,7 @@ jobs:
     if: needs.changes.outputs.shell == 'true' || needs.changes.outputs.all == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    continue-on-error: true   # warn-only (principle 11)
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # shellcheck is preinstalled on ubuntu-latest. The .githooks entry is the POSIX sh launcher;
@@ -212,7 +218,7 @@ jobs:
     if: needs.changes.outputs.dockerfiles != '[]' && needs.changes.outputs.dockerfiles != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    continue-on-error: true   # warn-only (principle 11)
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # Warnings (e.g. DL3013, unpinned pip installs) are printed; only errors fail the job.
@@ -223,7 +229,7 @@ jobs:
           status=0
           for f in $(jq -r '.[]' <<< "$FILES"); do
             echo "::group::$f"
-            docker run --rm -i hadolint/hadolint:v2.15.1 hadolint --failure-threshold error - < "$f" || status=1
+            docker run --rm -i hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d hadolint --failure-threshold error - < "$f" || status=1
             echo "::endgroup::"
           done
           exit $status
@@ -233,7 +239,7 @@ jobs:
     if: needs.changes.outputs.dockerfiles != '[]' && needs.changes.outputs.dockerfiles != ''
     runs-on: ubuntu-latest
     timeout-minutes: 45   # the speech and Airflow images download torch / Airflow
-    continue-on-error: true   # warn-only (principle 11)
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
     strategy:
       fail-fast: false
       matrix:
@@ -251,17 +257,40 @@ jobs:
           load: true
           tags: primer-ci:latest
           cache-from: type=gha,scope=${{ matrix.dockerfile }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.dockerfile }}
-      # The image must contain an importable `primer` package (the failure the area Dockerfiles'
-      # comments describe). The MLflow server image does not install the package.
+          # PRs read the cache; only main and the Monday run write it. Eight images, several with
+          # torch, would otherwise fill the 10 GB Actions cache and evict ci.yml's pip cache.
+          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode=max,scope={0}', matrix.dockerfile) || '' }}
+      # An area image must be able to run its ENTRYPOINT (`python -m primer.<area>.train`). The area
+      # code imports torch lazily, so importing the module is not enough: the step also checks that
+      # every package the area's extra declares is installed. An image built from `.[dev]` alone
+      # fails here (KAN-106). An area with no extra (readability, safety) checks the import only.
       - name: Smoke test the image
         env:
           DOCKERFILE: ${{ matrix.dockerfile }}
+          AREA_CHECK: |
+            import importlib, importlib.metadata as md, os, re
+            area = os.environ["AREA"]
+            importlib.import_module(f"primer.{area}.train")
+            marker = re.compile(r"extra\s*==\s*[\"']" + re.escape(area) + r"[\"']")
+            wanted = [r for r in md.requires("young-illustrators-primer") or [] if marker.search(r)]
+            missing = []
+            for req in wanted:
+                name = re.match(r"[A-Za-z0-9._-]+", req).group(0)
+                try:
+                    md.version(name)
+                except md.PackageNotFoundError:
+                    missing.append(name)
+            if missing:
+                raise SystemExit(f"primer.{area}.train imports, but the image lacks the [{area}] extra: {missing}")
+            print(f"ok: primer.{area}.train imports; [{area}] extra: {len(wanted)} packages installed")
         run: |
           case "$DOCKERFILE" in
             infra/mlflow/*)  docker run --rm --entrypoint mlflow primer-ci:latest --version ;;
             infra/airflow/*) docker run --rm --entrypoint python primer-ci:latest -c "import airflow, primer; print('ok')" ;;
-            *)               docker run --rm --entrypoint python primer-ci:latest -c "import primer; print('ok')" ;;
+            src/primer/*/Dockerfile)
+              area=$(basename "$(dirname "$DOCKERFILE")")
+              docker run --rm -e AREA="$area" --entrypoint python primer-ci:latest -c "$AREA_CHECK" ;;
+            *) docker run --rm --entrypoint python primer-ci:latest -c "import primer; print('ok')" ;;
           esac
 
   compose:
@@ -269,7 +298,7 @@ jobs:
     if: needs.changes.outputs.compose == 'true' || needs.changes.outputs.all == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    continue-on-error: true   # warn-only (principle 11)
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # `config -q` parses and interpolates a compose file without building or starting anything.
@@ -293,14 +322,14 @@ jobs:
 
   # --- Airflow DAGs ----------------------------------------------------------------------------
   # tests/dags skips itself without Airflow, and ci.yml does not install it, so until this job the
-  # DAG tests ran only inside the docker-compose containers. Same Airflow and Python as
-  # infra/airflow/Dockerfile.
+  # DAG tests ran only inside the docker-compose containers. Same Airflow, Python and constrained
+  # dependencies as infra/airflow/Dockerfile.
   dags:
     needs: changes
     if: needs.changes.outputs.dags == 'true' || needs.changes.outputs.all == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    continue-on-error: true   # warn-only (principle 11)
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
     env:
       AIRFLOW_HOME: ${{ github.workspace }}/.airflow-ci
       AIRFLOW__CORE__LOAD_EXAMPLES: "false"
@@ -312,6 +341,9 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+      # Airflow's constraints first, as the apache/airflow base image has them; then the package,
+      # which keeps the constrained versions wherever they satisfy pyproject.toml (as the image does).
+      - run: pip install "apache-airflow==3.3.2" --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.3.2/constraints-3.12.txt"
       - run: pip install "apache-airflow==3.3.2" -e ".[dev]"
       - run: python -c "import airflow; print(airflow.__version__)"
       # Airflow 3's DagBag.get_dag reads the metadata database, which the compose stack creates and
@@ -328,7 +360,7 @@ jobs:
     if: needs.changes.outputs.notebooks == 'true' || needs.changes.outputs.all == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    continue-on-error: true   # warn-only (principle 11)
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -352,18 +384,20 @@ jobs:
     if: needs.changes.outputs.extras == 'true' || needs.changes.outputs.all == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    continue-on-error: true   # warn-only (principle 11)
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {extra: drawing, package: primer.drawing, tests: tests/drawing}
-          - {extra: sheet, package: primer.drawing.sheet, tests: tests/drawing/test_sheet.py}
+          # `torch` is what comes from the CPU index before the extra. Only `sheet` declares
+          # torchvision, so only its row gets it: an undeclared torchvision import elsewhere fails.
+          - {extra: drawing, package: primer.drawing, tests: tests/drawing, torch: torch}
+          - {extra: sheet, package: primer.drawing.sheet, tests: tests/drawing/test_sheet.py, torch: torch torchvision}
           # The consistency tests live in tests/models, not tests/illustration.
-          - {extra: consistency, package: primer.illustration.consistency, tests: tests/models/test_consistency.py}
-          - {extra: illustration, package: primer.illustration, tests: tests/illustration}
-          - {extra: story, package: primer.story, tests: tests/story}
-          - {extra: speech, package: primer.speech, tests: tests/speech}
+          - {extra: consistency, package: primer.illustration.consistency, tests: tests/models/test_consistency.py, torch: torch}
+          - {extra: illustration, package: primer.illustration, tests: tests/illustration, torch: torch}
+          - {extra: story, package: primer.story, tests: tests/story, torch: torch}
+          - {extra: speech, package: primer.speech, tests: tests/speech, torch: torch}
     env:
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
@@ -374,7 +408,12 @@ jobs:
           python-version: "3.11"
           cache: pip
       # CPU torch first: an extra cannot choose the build, and the default PyPI wheel pulls CUDA.
-      - run: pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
+      - name: CPU ${{ matrix.torch }}
+        env:
+          TORCH: ${{ matrix.torch }}
+        run: |
+          read -ra pkgs <<< "$TORCH"
+          pip install --index-url https://download.pytorch.org/whl/cpu "${pkgs[@]}"
       - name: Install .[dev,${{ matrix.extra }}]
         env:
           EXTRA: ${{ matrix.extra }}
@@ -400,10 +439,22 @@ jobs:
           print(f"imported {len(names) - len(failed)} of {len(names)} modules")
           raise SystemExit(1 if failed else 0)
           EOF
-      - name: Area tests with the real dependencies installed
+      # A skip fails the step: the area tests `importorskip` torch and transformers, so if the extra
+      # stopped installing them the tests would skip and the job would stay green (KAN-106).
+      - name: Area tests with the real dependencies installed, none skipped
         env:
           TESTS: ${{ matrix.tests }}
-        run: pytest "$TESTS" -q
+          EXTRA: ${{ matrix.extra }}
+        run: |
+          set +e
+          pytest "$TESTS" -q -rs | tee "$RUNNER_TEMP/pytest.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          if grep -qE '[0-9]+ skipped' "$RUNNER_TEMP/pytest.log"; then
+            echo "::error::tests skipped with the [$EXTRA] extra installed; see the SKIPPED lines above"
+            exit 1
+          fi
+          exit "$status"
 
   # --- Not in the repository yet: checked from the first PR that adds them -----------------------
   terraform:
@@ -411,7 +462,7 @@ jobs:
     if: needs.changes.outputs.terraform == 'true' || needs.changes.outputs.all == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    continue-on-error: true   # warn-only (principle 11)
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
@@ -433,14 +484,14 @@ jobs:
     if: needs.changes.outputs.k8s == 'true' || needs.changes.outputs.all == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    continue-on-error: true   # warn-only (principle 11)
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: kubeconform
         run: |
           mapfile -t files < <(git ls-files -- 'k8s/*.yaml' 'k8s/*.yml' 'infra/k8s/*.yaml' 'infra/k8s/*.yml' '*.k8s.yaml' '*.k8s.yml')
           if (( ${#files[@]} == 0 )); then echo "No Kubernetes manifests."; exit 0; fi
-          docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/yannh/kubeconform:v0.8.0 \
+          docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e \
             -strict -summary -ignore-missing-schemas "${files[@]}"
 
   frontend:
@@ -448,7 +499,7 @@ jobs:
     if: needs.changes.outputs.frontend == 'true' || needs.changes.outputs.all == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    continue-on-error: true   # warn-only (principle 11)
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
     defaults:
       run:
         working-directory: app
@@ -460,7 +511,7 @@ jobs:
       - if: steps.app.outputs.node == 'true'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "20"
+          node-version: "22"   # Node 20 reached end of life in April 2026
       - if: steps.app.outputs.node == 'true'
         run: if [ -f package-lock.json ]; then npm ci; else npm install; fi
       - if: steps.app.outputs.node == 'true'

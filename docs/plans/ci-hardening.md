@@ -14,7 +14,9 @@ related: [ci, ai-coding-framework]
 ## Where things stand
 
 CI is two jobs added by the AI coding framework (`docs/plans/ai-coding-framework.md`, S1): `test`
-(`ruff check .` → `mypy src` → `pytest`) and `pr-rules` (title, commits, Jira key). The suite runs in
+(`ruff check .` → `mypy src` → `pytest`) and `pr-rules` (title, commits, Jira key). A third
+workflow, `checks-by-type.yml` (KAN-153), adds warn-only, path-gated checks for the other file
+types and the model extras; `ci.md` → checks-by-type lists them. The suite runs in
 about 13 seconds. Neither job is required yet (framework S3). The principles this plan implements,
 and what each slice changes for developers, are in `docs/engineering/ci.md`; update that document's
 "Enforced / Planned" markers in the same PR as each slice.
@@ -64,7 +66,9 @@ cancel-in-progress: true}` to both workflows; pin ruff to a range (`ruff>=0.17,<
 Run `test` as a matrix on `ubuntu-latest` and `windows-latest` (shell: bash, so the hooks run the way
 they do for teammates). Add a `ci-pass` job with `needs: [test, pr-rules]`, `if: always()`, that fails
 unless every needed job's result is `success`. Ask the admin to require `ci-pass` (instead of `test`
-and `pr-rules`) in `protect-main`.
+and `pr-rules`) in `protect-main`. When `checks-by-type.yml` jobs are promoted into `ci-pass`, it must
+accept `skipped` for a job its path filter did not select, fail when `changes` itself failed, and
+need jobs by their job id, since matrix jobs have names that change with the files and extras.
 
 - **Why separate** — changes the required check name; needs an admin step.
 - **Touches** — `.github/workflows/ci.yml` (and `pr-rules` either moved into it or referenced via a

@@ -29,7 +29,10 @@ Each rule below is marked:
 | `pr-rules.yml` / `pr-rules` | PR opened, edited, new commits | PR title and every commit subject match `type(scope): summary (KAN-<n>)`; PR body has a Jira key. Commits from before the format existed (up to `6240f42`, see `PRE_FORMAT_TIP` in `scripts/check_pr.py`) are not checked | same |
 | `checks-by-type.yml` / one job per file type | PRs and pushes to `main` that touch that type; everything on Mondays, on a manual run and when `checks-by-type.yml` itself changes | see [checks-by-type](#checks-by-type) below | no: warn-only (`continue-on-error`) until its findings are fixed (principle 11) |
 
-The full suite takes about 13 seconds, so CI runs everything on every PR.
+The full suite takes about 13 seconds, so `ci.yml` runs everything on every PR; there is no
+"only affected tests" selection and none is needed at this size. Only the extra jobs in
+`checks-by-type.yml` are path-gated, because each needs a heavy install (Airflow, torch, Docker
+builds).
 
 ## checks-by-type
 
@@ -37,27 +40,33 @@ The full suite takes about 13 seconds, so CI runs everything on every PR.
 the code `ci.yml` cannot reach because it installs only `.[dev]`. A first `changes` job lists what
 a push touched (`dorny/paths-filter`), and each job below runs only for its own type. A change to
 `checks-by-type.yml` itself runs every job, so a PR that edits the workflow tests what it edits.
-Every job is warn-only for now: it reports on the PR but does not fail the run. Once a job has run clean for a
-week, remove its `continue-on-error: true` and add it to the ruleset (principle 11).
+Every job except `changes` is warn-only on PRs and pushes: it reports on the PR but does not fail
+the run. `changes` is not, because if it fails every other job is skipped. On the Monday run the
+same jobs do fail the run, so a scheduled failure notifies instead of passing silently.
+
+These jobs cannot be made required one by one: a job skipped by its path filter never reports
+(principle 2), and matrix job names change with the files and extras (principle 1). They become
+blocking through the `ci-pass` summary job of ci-hardening S2, which must treat "skipped by the
+filter" as passing and "skipped because `changes` failed" as failing. Once a job has run clean for
+a week, add it to `ci-pass`'s needs and remove its `continue-on-error` (principle 11).
 
 | Job | Runs when these change | What it checks | Run it locally |
 |---|---|---|---|
-| `workflows` | `.github/workflows/**` | actionlint, including shellcheck on every `run:` block | `docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12` |
-| `config` | `*.yml`, `*.yaml`, `*.json`, `*.dvc`, `.dvc/` | yamllint with `.yamllint.yaml` (syntax fails, style is relaxed); every JSON file parses | `pip install yamllint==1.38.0 && yamllint .` |
+| `workflows` | `.github/workflows/**` | actionlint, including shellcheck on every `run:` block | `docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12` (CI pins it by digest) |
+| `config` | `*.yml`, `*.yaml`, `*.json`, `*.dvc`, `.dvc/` | yamllint with `.yamllint.yaml` (syntax fails, style is relaxed); every JSON file parses | `pip install yamllint==1.38.0`, then `git ls-files -z -- '*.yml' '*.yaml' '*.dvc' ':!:.claude/**' \| xargs -0 yamllint` (not `yamllint .`, which also walks `.venv/`) |
 | `shell` | `*.sh`, `*.bash`, `.githooks/` | `shellcheck -S warning` | `shellcheck -S warning <files>` |
 | `hadolint` | a `Dockerfile` | hadolint; warnings are printed, errors fail | `docker run --rm -i hadolint/hadolint:v2.15.1 < <Dockerfile>` |
-| `docker-build` | a `Dockerfile`; every image when `pyproject.toml`, `requirements.txt` or `.dockerignore` changes | builds the image (never pushes) and checks `import primer` inside it | `docker build -f <Dockerfile> .` |
+| `docker-build` | a `Dockerfile`; every image when `pyproject.toml`, `requirements.txt` or `.dockerignore` changes | builds the image (never pushes). Area images: `primer.<area>.train` (the ENTRYPOINT) imports and every package of the area's extra is installed, so an image built from `.[dev]` alone fails (KAN-106). Airflow: `import airflow, primer`. MLflow: `mlflow --version`. PRs read the build cache; only `main` and the Monday run write it | `docker build -f <Dockerfile> .` |
 | `compose` | `docker-compose*.y*ml`, `.env.example` | `docker compose config -q` for the Airflow stack (with and without the GCS override) and the nested stacks (`infra/mlflow`) | `docker compose --env-file .env.example -f docker-compose.yaml config -q` |
-| `dags` | `dags/`, `src/primer/data/`, `configs/`, `infra/airflow/`, `tests/dags/`, `pyproject.toml` | `pytest tests/dags` with `apache-airflow==3.3.2` on Python 3.12, as in `infra/airflow/Dockerfile`. `ci.yml` skips these tests because it does not install Airflow | `pip install "apache-airflow==3.3.2" -e ".[dev]" && airflow db migrate && pytest tests/dags` (Linux/macOS; set `AIRFLOW_HOME` to a scratch folder) |
+| `dags` | `dags/`, `src/primer/data/`, `configs/`, `infra/airflow/`, `tests/dags/`, `pyproject.toml` | `pytest tests/dags` with `apache-airflow==3.3.2` and its constraints file on Python 3.12, the same dependency set as `infra/airflow/Dockerfile`. `ci.yml` skips these tests because it does not install Airflow | `pip install "apache-airflow==3.3.2" --constraint https://raw.githubusercontent.com/apache/airflow/constraints-3.3.2/constraints-3.12.txt`, then `pip install "apache-airflow==3.3.2" -e ".[dev]" && airflow db migrate && pytest tests/dags` (Linux/macOS; set `AIRFLOW_HOME` to a scratch folder) |
 | `notebooks` | `*.ipynb` | committed without outputs (`nbstripout --verify`), so no child data or bucket listing lands in git | `nbstripout --verify <notebooks>` |
-| `model-extras` | `pyproject.toml`, `src/primer/{drawing,illustration,speech,story}/`, the shared code they import (`primer.data`, `primer.evaluation`, `primer.safety`, `primer._git`), their tests and `tests/models/` | per extra (`drawing`, `sheet`, `consistency`, `illustration`, `story`, `speech`): installs it on CPU torch, imports every module of the area, runs the area's tests. `HF_HUB_OFFLINE=1`, so nothing downloads weights (KAN-106) | `pip install -e ".[dev,<extra>]" && pytest tests/<area>` (`consistency`: `tests/models/test_consistency.py`) |
+| `model-extras` | `pyproject.toml`, `src/primer/{drawing,illustration,speech,story}/`, the shared code they import (`primer.data`, `primer.evaluation`, `primer.safety`, `primer._git`), their tests and `tests/models/` | per extra (`drawing`, `sheet`, `consistency`, `illustration`, `story`, `speech`): installs it on CPU torch (plus torchvision for `sheet` only), imports every module of the area, runs the area's tests. A skipped test fails the job, because the tests `importorskip` the extra's packages. `HF_HUB_OFFLINE=1`, so nothing downloads weights (KAN-106) | `pip install --index-url https://download.pytorch.org/whl/cpu torch` (add `torchvision` for `sheet`), `pip install -e ".[dev,<extra>]"`, then `HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 pytest <tests> -rs` with `<tests>` `tests/drawing`, `tests/drawing/test_sheet.py`, `tests/models/test_consistency.py`, `tests/illustration`, `tests/story` or `tests/speech` |
 | `terraform` | `*.tf` | `terraform fmt -check` and `validate` with no backend; never plans or applies | `terraform fmt -check -recursive` |
 | `k8s` | `k8s/`, `infra/k8s/`, `*.k8s.yaml` | kubeconform, strict | `kubeconform -strict -summary <files>` |
 | `frontend` | `app/` | when `app/package.json` exists: install, then `lint`, `test` and `build` if those scripts are defined | `cd app && npm ci && npm test` |
 
 Terraform, Kubernetes and the frontend are not in the repository yet; their jobs check the first PR
-that adds them. There is no
-"only affected tests" selection and none is needed at this size.
+that adds them.
 
 ## Where each rule is enforced
 
@@ -105,7 +114,7 @@ hold at any size. Each says why, and how it applies here.
    Workflows read the repo and nothing more unless a job needs more. Third-party actions are pinned to
    a commit, so a hijacked tag cannot run new code in CI. `pull_request_target` is never used with the
    PR's own code.
-7. **Every job has a timeout.** *Enforced* (`timeout-minutes` on both jobs). A hang fails clearly.
+7. **Every job has a timeout.** *Enforced* (`timeout-minutes` on every job). A hang fails clearly.
 8. **Reproducible installs.** *Partly.* pip downloads are cached; ruff is planned to be pinned (S1) and
    all dependencies locked (S8). Without that, a new release of any tool can turn CI red on unchanged
    code.
@@ -183,6 +192,7 @@ Workflow changes affect everyone and are owned in `.github/CODEOWNERS`.
 ## Deliberately not adopted
 
 These are useful in large organisations and cost more than they return here: a merge queue;
-"affected-only" test selection; automatic bot approval; several ratchets with self-tests; separate
+"affected-only" test selection for the Python suite (`checks-by-type.yml` path-gates only its
+heavy installs); automatic bot approval; several ratchets with self-tests; separate
 quality platforms (Sonar, Codecov, CodeQL together); AI classifiers that skip CI; tiered end-to-end
 suites. Revisit if the suite takes more than about 10 minutes or the team grows.
