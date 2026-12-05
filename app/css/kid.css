@@ -881,33 +881,36 @@
    not scroll to find the button. */
 @media (max-width: 560px) {
   .kid-main {
+    padding-inline: var(--space-3);
     padding-bottom: calc(var(--tap-primary) + var(--space-5));
+  }
+
+  /* The second crayon row costs 116px, which pushed Undo and Again under the pinned action
+     and clipped their labels. The table gives the height back: it is still the largest thing
+     on the screen, and a half-hidden control is worse than a slightly smaller one. */
+  .step {
+    gap: var(--space-3);
+  }
+
+  .canvas-wrap {
+    min-height: 150px;
   }
 
   .grown-ups {
     padding-bottom: calc(var(--tap-primary) + var(--space-5));
   }
 
+  /* Two rows of three, not a swipe. A horizontal scroller hid four of the six colours behind
+     a gesture a three-year-old has no reason to try, and a fade on the edge is a cue for
+     someone who already knows scrollers exist. The whole paintbox is on screen. */
   .crayons {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scroll-snap-type: x mandatory;
-    padding-bottom: var(--space-2);
-    justify-content: flex-start;
-    /* Only three of six fit a phone. Fading the trailing edge is the cue that the rest are
-       there — a child will not find them otherwise, and it is their paintbox. */
-    mask-image: linear-gradient(to right, #000 82%, transparent 100%);
-  }
-
-  /* Once scrolled to the end there is nothing more to hint at. */
-  .crayons:not(:hover):active,
-  .crayons.is-ended {
-    mask-image: none;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    justify-content: stretch;
   }
 
   .crayon {
-    flex: none;
-    scroll-snap-align: center;
+    width: 100%;
   }
 
   /* Undo, Again and the primary action are 104 + 104 + a flexible button; on a 375px phone
