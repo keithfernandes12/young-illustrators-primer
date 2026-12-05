@@ -315,7 +315,7 @@ for (const crayon of document.querySelectorAll(".crayon")) {
     state.colour = colour;
     for (const other of document.querySelectorAll(".crayon")) {
       other.classList.toggle("is-on", other === crayon);
-      other.setAttribute("aria-pressed", String(other === crayon));
+      other.setAttribute("aria-checked", String(other === crayon));
     }
   });
 }

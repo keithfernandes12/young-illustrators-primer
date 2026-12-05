@@ -55,13 +55,13 @@
 
         <p class="keys-hint">Using a keyboard? Arrow keys move the pen, space draws.</p>
 
-        <div class="crayons" role="group" aria-label="Pick a crayon colour">
-          <button type="button" class="crayon is-on" data-token="crayon-ink" aria-label="Dark purple crayon" aria-pressed="true"></button>
-          <button type="button" class="crayon" data-token="crayon-red" aria-label="Red crayon" aria-pressed="false"></button>
-          <button type="button" class="crayon" data-token="crayon-sun" aria-label="Orange crayon" aria-pressed="false"></button>
-          <button type="button" class="crayon" data-token="crayon-leaf" aria-label="Green crayon" aria-pressed="false"></button>
-          <button type="button" class="crayon" data-token="crayon-sea" aria-label="Blue crayon" aria-pressed="false"></button>
-          <button type="button" class="crayon" data-token="crayon-grape" aria-label="Purple crayon" aria-pressed="false"></button>
+        <div class="crayons" role="radiogroup" aria-label="Pick a crayon colour">
+          <button type="button" class="crayon is-on" data-token="crayon-ink" aria-label="Dark purple crayon" role="radio" aria-checked="true"></button>
+          <button type="button" class="crayon" data-token="crayon-red" aria-label="Red crayon" role="radio" aria-checked="false"></button>
+          <button type="button" class="crayon" data-token="crayon-sun" aria-label="Orange crayon" role="radio" aria-checked="false"></button>
+          <button type="button" class="crayon" data-token="crayon-leaf" aria-label="Green crayon" role="radio" aria-checked="false"></button>
+          <button type="button" class="crayon" data-token="crayon-sea" aria-label="Blue crayon" role="radio" aria-checked="false"></button>
+          <button type="button" class="crayon" data-token="crayon-grape" aria-label="Purple crayon" role="radio" aria-checked="false"></button>
         </div>
 
         <div class="draw-actions">
