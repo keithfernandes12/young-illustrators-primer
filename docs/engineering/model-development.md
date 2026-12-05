@@ -382,6 +382,9 @@ everyday commands, because the project id is also the repository name.
 
 - Vertex AI custom training jobs, or Cloud Run GPU jobs, burning that member's own credits.
 - Nothing else. No second copy of the data, no second registry, no second tracking server.
+- Two exceptions, decided by the project owner on 2026-12-04, run in the shared project instead: the
+  drawing CI eval job (`yip-eval`) and the drawing model's registered Vertex run. See
+  `docs/runbooks/drawing-candidate-ci-setup.md`, step 1.
 
 **Every grant above is person-only.** Agents cannot make them: `gcloud projects
 add-iam-policy-binding` and service-account key creation are denied in `.claude/settings.json`,

@@ -1573,6 +1573,18 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   rows written by S6c's scoring pass, never a second loop, so it cannot drift from the gated
   number.
 
+- **2026-12-04 — The drawing model's registered run goes on Vertex AI in the shared project, not
+  in a member's compute project.** Decided by the project owner, at the request of the member who
+  launches it. Clause 4 of `bounded-local-training-for-agents` needs a Vertex run before a drawing
+  model is registered. That run is one hand-launched job of about 30 minutes on one L4, and its
+  image repository (`yip`) and output bucket (`gs://yip-models`) already live in the shared project.
+  This is the second exception to `train-vertex`'s compute-project rule; S6j's `yip-eval` was the
+  first. Everything else stays in `$YIP_COMPUTE_PROJECT`.
+  - It runs as `yip-trainer`.
+  - The setup and the grants (write on `gs://yip-models` only under `runs/drawing/`) are in
+    `drawing-candidate-ci-setup.md` step 4, "The training service account".
+  - The launch and the MLflow logging are in `drawing-vertex-training.md` (PR #91).
+
 ## Verified facts
 
 - **2026-11-13** — Local baseline on an Apple M4 (16 GB, MPS, fp16), SD 1.5 rev `451f4fe` +
@@ -3026,6 +3038,11 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   answer covers the drawing stage only. S7b and S5b still need quota, which stays a person-only
   step (S7a's Why-separate); `story-generation-llm`'s open question 5, "Where the GPU runs come
   from", is the story side of it and is not answered here.
+  **Answered 2026-12-04 for the drawing stage's registered run: `us-central1`, in the shared
+  project.** The Vertex AI quota "Custom model training Nvidia L4 GPUs per region" in
+  `us-central1` was requested from 0 to 1 and is pending. One L4, because `train.py`'s 30-minute
+  clock rules out a T4. See the 2026-12-04 decision on where that run happens.
+  S7b and S5b are still not answered here.
 - Does the course's GCP credit cover Claude models on Vertex AI? Recommended: check the billing account's
   credit scope before routing Claude Code through Vertex. Rishi checks. **Answered 2026-11-24: no.**
   The course credit does not cover Claude on Vertex AI, and each member uses a university-provided

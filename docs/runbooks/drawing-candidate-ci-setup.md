@@ -70,13 +70,25 @@ person has created it by hand (see below), and S1 must import it.
   2026-12-03 only the other two existed; PR #85 records that a person created `yip-models` on
   2026-12-04. If so, S1's Terraform must import it rather than create it, and the same holds for
   the other resources steps 2, 4 and 5 create by hand (Artifact Registry `yip`, the service
-  accounts, the Workload Identity pool). **Decided 2026-12-04 (KAN-38 owner): Keith owns the
+  accounts, the Workload Identity pool), and the training resources step 4 records under "The
+  training service account" (`yip-trainer`, its grants, and the enabled
+  `aiplatform.googleapis.com`). **Decided 2026-12-04 (KAN-38 owner): Keith owns the
   Terraform (S1).** So Keith imports these hand-created resources into S1 rather than recreating
   them; tell him what a person created, and do not apply Terraform over them without him.
 - **Project (decided 2026-12-04, KAN-38 owner): `yip-eval` lives in the shared project**,
   `young-illustrators-primer`, billed to the team, because the workflow runs under the repository's
   identity. This is an exception to `train-vertex`'s rule that jobs run in a member's
-  `$YIP_COMPUTE_PROJECT`, which stays the rule for Vertex training.
+  `$YIP_COMPUTE_PROJECT`. The drawing registration run below is the only other one.
+- **Project for the drawing registration run (decided 2026-12-04 by the project owner, at the
+  launching member's request): the shared project too.** This is the Vertex AI custom job that
+  `bounded-local-training-for-agents` clause 4 requires before a drawing model is registered: one
+  hand-launched job, nothing on a schedule. It writes to `gs://yip-models`, which is already here.
+  Every other Vertex training run still goes in a member's `$YIP_COMPUTE_PROJECT`. How to build
+  the image, launch the job and log it to MLflow is `docs/runbooks/drawing-vertex-training.md`
+  (PR #91, not merged yet); its job spec is about 30 minutes on one `g2-standard-8` with one L4.
+  The job's service account and its grants are under "The training service account" in step 4,
+  and its quota is in step 7. **One L4, not a T4:** `train.py` stops every run at 30 minutes, and
+  `drawing-vertex-training.md` says a T4 is too slow to finish inside that clock.
 - **This also unblocks S6h** (`register.py`), which the KAN-38 owner decided to build only once
   this bucket exists.
 
@@ -182,6 +194,61 @@ and not the project.
 
 **Undo:** `gcloud iam service-accounts delete <email> --project=$PROJECT`. Remove the bindings first.
 
+#### The training service account (the registration run, not CI)
+
+Step 1 puts the drawing registration run in this project. It runs as `yip-trainer`, which the
+Vertex job spec in `drawing-vertex-training.md` names as `TRAINING_SERVICE_ACCOUNT`. **A person runs
+all of this** (IAM writes; `guard_cloud.py` refuses them). Both blocks below were applied on
+2026-12-04.
+
+```bash
+gcloud services enable aiplatform.googleapis.com --project=$PROJECT
+gcloud iam service-accounts create yip-trainer --project=$PROJECT \
+  --display-name="Vertex AI training jobs"
+gcloud storage buckets add-iam-policy-binding gs://young-illustrators-primer-data \
+  --member=serviceAccount:yip-trainer@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectViewer
+gcloud projects add-iam-policy-binding $PROJECT \
+  --member=serviceAccount:yip-trainer@$PROJECT.iam.gserviceaccount.com --role=roles/logging.logWriter
+gcloud iam service-accounts add-iam-policy-binding yip-trainer@$PROJECT.iam.gserviceaccount.com \
+  --member=user:<launching member's Google account> --role=roles/iam.serviceAccountUser --project=$PROJECT
+# Applied 2026-12-04, and broader than the job needs; replaced by the next block:
+gcloud storage buckets add-iam-policy-binding gs://$ARTIFACT_BUCKET \
+  --member=serviceAccount:yip-trainer@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectAdmin
+```
+
+**Then narrow the `yip-models` grant (applied 2026-12-04).** `objectAdmin` on the whole bucket
+would let the training job overwrite `models/drawing/aliases.json`, a write this step withholds even
+from `yip-ci` ("Not granted here: promotion"). The job only writes `runs/drawing/<run>/`. Grant read
+on the bucket without a condition, because the upload checks whether a run's weights already exist
+first, and a missing object can make the client list the bucket, which a `resource.name` condition
+does not match (see above). Grant write only under the prefix. Then remove `objectAdmin`. Its removal
+passes `--condition=None`: once a policy holds a conditional binding, gcloud asks which binding a
+removal means, and stops for an answer.
+
+```bash
+gcloud storage buckets add-iam-policy-binding gs://$ARTIFACT_BUCKET \
+  --member=serviceAccount:yip-trainer@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectViewer
+gcloud storage buckets add-iam-policy-binding gs://$ARTIFACT_BUCKET \
+  --member=serviceAccount:yip-trainer@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectUser \
+  --condition="expression=resource.name.startsWith('projects/_/buckets/$ARTIFACT_BUCKET/objects/runs/drawing/'),title=write-drawing-runs"
+gcloud storage buckets remove-iam-policy-binding gs://$ARTIFACT_BUCKET \
+  --member=serviceAccount:yip-trainer@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectAdmin \
+  --condition=None
+```
+
+This has not been tested against a real upload. If the first job fails writing to `runs/drawing/`
+with a 403, read the error before widening the grant.
+
+- **Expect:** `gcloud storage buckets get-iam-policy gs://$ARTIFACT_BUCKET` lists `yip-trainer`
+  under `objectViewer`, and under `objectUser` with condition `write-drawing-runs`. It must not
+  list it under `objectAdmin`. `gcloud iam service-accounts keys list --iam-account=yip-trainer@$PROJECT.iam.gserviceaccount.com --managed-by=user`
+  prints nothing.
+- **Undo:** remove each binding above with `remove-iam-policy-binding`, using the same member and
+  role, and the same `--condition` where one was set (`--condition=None` for a binding without
+  one). Then
+  `gcloud iam service-accounts delete yip-trainer@$PROJECT.iam.gserviceaccount.com --project=$PROJECT`.
+  Leave the API on: other jobs may use it, and it costs nothing while idle.
+
 ### 5. GitHub → GCP without a key: Workload Identity Federation
 
 ```bash
@@ -283,6 +350,11 @@ below it:
   "subject to availability", and us-central1 "might require a quota increase request". One
   comparison needs 1.
 - **If it reads 0,** request an increase there.
+- **The registration run's quota is a different one.** Vertex AI custom training has its own
+  quota, separate from Cloud Run's: "Custom model training Nvidia L4 GPUs per region", region
+  `us-central1`. It was requested from 0 to 1 on 2026-12-04 and is pending. If it is refused, do
+  not switch to a T4 (step 1 says why). Ask again, or try another region where
+  `g2-standard-8` with an L4 is offered.
 
 ### 8. The job definition
 
