@@ -29,7 +29,15 @@
     radial-gradient(60% 45% at 95% 88%, rgb(57 199 224 / 10%), transparent 60%);
 }
 
-.kid-main,
+.kid-main {
+  position: relative;
+  /* Above .grown-ups, so the fixed bars inside this stacking context paint over the footer.
+     At z-index 1 they could not: a bar's own z-index only ranks it among its siblings here,
+     and the footer is a later sibling of main, not of the bar. That put a link to the
+     settings page over the centre of the read-aloud button on a phone. */
+  z-index: 2;
+}
+
 .grown-ups {
   position: relative;
   z-index: 1;
@@ -338,6 +346,7 @@
 }
 
 .go:hover:not(:disabled) {
+  transform: translateY(-3px);
   filter: brightness(1.06);
   box-shadow:
     0 0 0 1px rgb(255 221 138 / 70%),
@@ -494,7 +503,7 @@
   gap: var(--space-3);
 }
 
-.read-title {
+.kid h2.read-title {
   font-size: clamp(22px, 3vw, 30px);
   text-align: center;
   color: var(--room-text-soft);
@@ -576,6 +585,9 @@
 
 /* Story text, on the same lit surface so reading contrast is a non-issue. */
 .page-text {
+  /* flex: none, because as a shrinkable flex item the panel was being squeezed shorter than
+     the sentence it holds and the last row of words spilled out below it. */
+  flex: none;
   margin: 0;
   padding: var(--space-3) var(--space-3) var(--space-4);
   border-radius: 0 0 var(--radius-xl) var(--radius-xl);
@@ -708,6 +720,11 @@
     0 10px 0 #c98e1d,
     0 18px 40px rgb(255 194 71 / 36%);
   transition: transform var(--motion) var(--ease-lift);
+}
+
+.reader-play:hover {
+  transform: translateY(-3px);
+  filter: brightness(1.05);
 }
 
 .reader-play:active {
@@ -867,6 +884,10 @@
     padding-bottom: calc(var(--tap-primary) + var(--space-5));
   }
 
+  .grown-ups {
+    padding-bottom: calc(var(--tap-primary) + var(--space-5));
+  }
+
   .crayons {
     flex-wrap: nowrap;
     overflow-x: auto;
@@ -898,7 +919,7 @@
     justify-content: flex-start;
   }
 
-  .go {
+  .draw-actions .go {
     position: fixed;
     left: var(--space-3);
     right: var(--space-3);
@@ -906,6 +927,13 @@
     z-index: 5;
     flex: none;
     width: auto;
+    min-width: 0;
+    padding: 0 var(--space-3);
+  }
+
+  /* The confirm step keeps its action in the flow: the chips fit above it, and pinning it
+     there laid it over the Back button at scroll 0. */
+  .confirm-actions .go {
     min-width: 0;
     padding: 0 var(--space-3);
   }
@@ -954,16 +982,14 @@
 
   /* Hidden from the screen, not from the accessibility tree: it is the section's
      aria-labelledby target, and it is spoken on arrival. */
-  .read-title {
-    position: absolute;
-    width: 1px;
-    height: 1px;
+  /* Was visually hidden to save 104px. It is the book's own name, and the child asked for
+     it — shown small and tight instead, with the home button's corner kept clear. */
+  .kid h2.read-title {
+    font-size: 17px;
+    line-height: 1.15;
     min-height: 0;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+    padding: 0 0 0 calc(var(--tap-min) - var(--space-2));
+    text-align: left;
   }
 
   .stage {

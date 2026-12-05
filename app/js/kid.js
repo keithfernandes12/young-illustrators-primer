@@ -314,15 +314,30 @@ clearButton.addEventListener("click", () => {
 const palette = getComputedStyle(document.documentElement);
 const swatchOf = (token) => palette.getPropertyValue(`--${token}`).trim();
 
-for (const crayon of document.querySelectorAll(".crayon")) {
-  const colour = swatchOf(crayon.dataset.token);
-  crayon.style.setProperty("--swatch", colour);
-  crayon.addEventListener("click", () => {
-    state.colour = colour;
-    for (const other of document.querySelectorAll(".crayon")) {
-      other.classList.toggle("is-on", other === crayon);
-      other.setAttribute("aria-checked", String(other === crayon));
-    }
+const crayons = [...document.querySelectorAll(".crayon")];
+
+function pickCrayon(crayon, { focus = false } = {}) {
+  state.colour = swatchOf(crayon.dataset.token);
+  for (const other of crayons) {
+    const chosen = other === crayon;
+    other.classList.toggle("is-on", chosen);
+    other.setAttribute("aria-checked", String(chosen));
+    // Roving tabindex: the group is one tab stop, and the arrows move within it.
+    other.tabIndex = chosen ? 0 : -1;
+  }
+  if (focus) crayon.focus();
+}
+
+for (const crayon of crayons) {
+  crayon.style.setProperty("--swatch", swatchOf(crayon.dataset.token));
+  crayon.addEventListener("click", () => pickCrayon(crayon));
+  crayon.addEventListener("keydown", (event) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+    if (step === undefined) return;
+    event.preventDefault();
+    const at = crayons.indexOf(crayon);
+    // Wraps, so a child holding one arrow key never dead-ends.
+    pickCrayon(crayons[(at + step + crayons.length) % crayons.length], { focus: true });
   });
 }
 
@@ -496,8 +511,12 @@ function startOver() {
   state.strokes = [];
   state.subject = null;
   state.book = null;
-  repaint();
   show("draw", { announcement: "Draw a new hero.", spoken: "Draw your hero!" });
+  /* Only once the step is visible again. While it is hidden the canvas measures 0x0, so a
+   * repaint before this cleared nothing and sizeCanvas would have cached a zero box — the
+   * old drawing stayed on screen and the primary action never re-enabled. */
+  forgetRect();
+  sizeCanvas();
 }
 
 document.getElementById("refused-again").addEventListener("click", startOver);
@@ -672,7 +691,7 @@ window.addEventListener("resize", () => {
   clearTimeout(resizing);
   resizing = setTimeout(sizeCanvas, 120);
 });
-state.colour = swatchOf(document.querySelector(".crayon").dataset.token);
+pickCrayon(crayons[0]);
 sizeCanvas();
 show("draw", { announcement: "Draw your hero.", spoken: "Draw your hero!" });
 started = true;
