@@ -27,8 +27,7 @@ storage/logs; actual billing was inaccessible. The authorized test budget is $5 
 
 Use a clean clone and Python >=3.11. Install the package with `pip install -e '.[dev,illustration,consistency]'`.
 A person runs `gcloud auth login` and `gcloud auth application-default login`. No credential JSON keys.
-Cloud project `young-illustrators-primer` is linked to billing account ending `3EAE15`, not Adit's
-separately visible education account. Verify credits with its owner.
+Verify the shared project's billing credits and spending authorization with its owner before a paid run.
 
 Keith must confirm the region, output bucket with lifecycle, and runtime account, and grant scoped
 model/drawing reads and output creates. Project Editor does not prove access to the registry's
