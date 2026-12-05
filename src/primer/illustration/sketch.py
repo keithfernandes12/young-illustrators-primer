@@ -15,7 +15,8 @@ from __future__ import annotations
 import io
 from collections.abc import Callable
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 from PIL import Image, ImageOps, ImageStat, UnidentifiedImageError
 
@@ -44,7 +45,9 @@ def _read_file(ref: str) -> bytes:
     parsed = urlparse(ref)
     if parsed.netloc not in ("", "localhost"):
         raise ValueError(f"file:// drawing_ref must be a local absolute path, got host {parsed.netloc!r}")
-    path = Path(unquote(parsed.path))
+    # url2pathname, not the bare path: on Windows `file:///C:/x` has the path `/C:/x`, which is not
+    # absolute there. It also undoes percent-encoding.
+    path = Path(url2pathname(parsed.path))
     if not path.is_absolute():
         raise ValueError("file:// drawing_ref must be an absolute path")
     return path.read_bytes()  # an OSError here names the file; load_drawing strips it

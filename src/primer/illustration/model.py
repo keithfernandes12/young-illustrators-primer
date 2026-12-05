@@ -27,6 +27,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 import yaml
 from PIL import Image
@@ -217,7 +218,8 @@ class IllustratorModel:
         if scheme == "gs":
             self.output_prefix = str(output_dir).rstrip("/")
         elif scheme == "file":
-            self.output_dir = Path(urlparse(str(output_dir)).path)
+            # url2pathname: a Windows file URI's path is `/C:/...`, which Path does not read as a drive.
+            self.output_dir = Path(url2pathname(urlparse(str(output_dir)).path))
         elif scheme:
             raise ValueError(f"output scheme {scheme!r} is not writable; expected one of {WRITABLE_SCHEMES}")
         else:
