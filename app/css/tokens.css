@@ -1,0 +1,67 @@
+/* Design tokens. The single place colour, type and size are decided.
+ *
+ * Touch sizes come from .claude/skills/kids-ux/SKILL.md: Nielsen Norman Group measured a 2cm
+ * physical minimum for young children. CSS px per inch on a touch screen is the panel's ppi over
+ * its DPR -- 132 on a standard iPad -- so 2cm is about 104px there and about 128px on a dense
+ * tablet. Never express this as `2cm` in CSS: physical units resolve through the print ratio
+ * (1in = 96px) and would give 76px.
+ */
+
+:root {
+  /* Palette: the seven roles named on the Figma idea board. */
+  --paper: #fbf6ec;
+  --paper-raised: #ffffff;
+  --paper-sunk: #f3ecdd;
+  --ink: #241f4b;
+  --ink-soft: #5b5680;
+  --coral: #ef5e3c;
+  --coral-deep: #d04526;
+  --sun: #f7b32b;
+  --teal: #16a394;
+  --pip: #8577e8;
+  --leaf: #57b65c;
+
+  /* Dev surface: an ink ground, so it is never mistaken for the child's app. */
+  --dev-bg: #141233;
+  --dev-panel: #1e1b47;
+  --dev-line: #322e63;
+  --dev-text: #e8e5ff;
+  --dev-text-soft: #a09ac9;
+
+  /* Touch targets. --tap-min is the floor for anything a child touches. */
+  --tap-min: 104px;
+  --tap-primary: 120px;
+  --tap-gap: 12px;
+  /* Adult surfaces use ordinary sizing. */
+  --tap-adult: 44px;
+
+  --radius-sm: 10px;
+  --radius: 20px;
+  --radius-lg: 32px;
+  --radius-pill: 999px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 16px;
+  --space-4: 24px;
+  --space-5: 40px;
+  --space-6: 64px;
+
+  --font-kid: "Trebuchet MS", "Segoe UI Rounded", ui-rounded, system-ui, sans-serif;
+  --font-ui: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+
+  --shadow-soft: 0 2px 8px rgb(36 31 75 / 8%);
+  --shadow-lift: 0 6px 20px rgb(36 31 75 / 14%);
+
+  --motion-fast: 120ms;
+  --motion: 200ms;
+  --ease: cubic-bezier(0.2, 0, 0.2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 1ms;
+    --motion: 1ms;
+  }
+}

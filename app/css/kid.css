@@ -1,0 +1,648 @@
+/* The child's surface, ages 3-5.
+ *
+ * Every interactive size here is governed by .claude/skills/kids-ux/SKILL.md: primary controls at
+ * --tap-primary (120px), nothing a child touches below --tap-min (104px), --tap-gap between
+ * neighbours. Do not shrink these to make a layout fit; drop an element instead.
+ */
+
+.kid {
+  font-family: var(--font-kid);
+  background:
+    radial-gradient(circle at 18% 12%, rgb(133 119 232 / 7%), transparent 42%),
+    radial-gradient(circle at 86% 78%, rgb(247 179 43 / 9%), transparent 46%),
+    var(--paper);
+}
+
+.kid-main {
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: var(--space-4) var(--space-4) var(--space-6);
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  flex: 1;
+}
+
+.step[hidden] {
+  display: none;
+}
+
+.step--centre {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+/* .go sets flex:1 so it fills the action row. In a centred column that made it stretch to the
+   full height of the step -- a 239x670 coral monolith on the refusal screen. */
+.step--centre .go {
+  flex: none;
+  min-width: 300px;
+}
+
+/* Pip, and the one question on screen ------------------------------------------------ */
+
+.pip-says {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.pip-face {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  background: var(--paper-raised);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-soft);
+}
+
+.kid h2 {
+  font-size: clamp(30px, 5vw, 44px);
+  letter-spacing: -0.01em;
+}
+
+/* Canvas ----------------------------------------------------------------------------- */
+
+.canvas-wrap {
+  position: relative;
+  background: var(--paper-raised);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lift);
+  padding: var(--space-3);
+  flex: 1;
+  min-height: 240px;
+  display: flex;
+}
+
+/* An empty white rectangle invites nothing. This says "draw here" without a word, and goes away
+   on the first stroke. pointer-events:none so it never swallows that stroke. */
+.canvas-hint {
+  position: absolute;
+  inset: var(--space-3);
+  display: grid;
+  place-items: center;
+  gap: var(--space-2);
+  border: 5px dashed var(--paper-sunk);
+  border-radius: var(--radius);
+  pointer-events: none;
+  transition: opacity var(--motion) var(--ease);
+}
+
+.canvas-hint[hidden] {
+  display: none;
+}
+
+.canvas-hint svg {
+  opacity: 0.5;
+  animation: wiggle 2.4s ease-in-out infinite;
+}
+
+@keyframes wiggle {
+  0%,
+  100% {
+    transform: translate(0, 0) rotate(-6deg);
+  }
+  50% {
+    transform: translate(16px, -10px) rotate(6deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .canvas-hint svg {
+    animation: none;
+  }
+}
+
+#canvas {
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  border-radius: var(--radius);
+  background: var(--paper-raised);
+  touch-action: none; /* the canvas owns the gesture; the page must not pan under a stroke */
+  user-select: none; /* a drag must not select the text around the canvas mid-stroke */
+  cursor: crosshair;
+}
+
+/* The keyboard pen. Drawing is a path gesture, and the guidelines require a keyboard
+   alternative; this is where that pen currently is. Hidden until a key is used, so it never
+   clutters the touch path. */
+.pen {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  border: 3px solid var(--ink);
+  border-radius: var(--radius-pill);
+  pointer-events: none;
+  transition:
+    left var(--motion-fast) linear,
+    top var(--motion-fast) linear;
+}
+
+.pen[hidden] {
+  display: none;
+}
+
+.pen.is-down {
+  background: var(--sun);
+  box-shadow: 0 0 0 4px var(--ink);
+}
+
+.keys-hint {
+  text-align: center;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  color: var(--ink-soft);
+  margin-top: var(--space-1);
+}
+
+/* Crayons ---------------------------------------------------------------------------- */
+
+.crayons {
+  display: flex;
+  gap: var(--tap-gap);
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.crayon {
+  width: var(--tap-min);
+  height: var(--tap-min);
+  border-radius: var(--radius);
+  background: var(--swatch, var(--ink));
+  box-shadow: var(--shadow-soft);
+  border: 5px solid transparent;
+  transition:
+    transform var(--motion) var(--ease),
+    border-color var(--motion) var(--ease);
+}
+
+/* The ring is paper then ink, so it reads against every swatch -- including the dark blue one,
+   where an ink border was invisible and the starting colour looked unselected. */
+.crayon.is-on {
+  border-color: var(--paper-raised);
+  box-shadow: 0 0 0 5px var(--ink);
+  transform: translateY(-6px);
+}
+
+/* Actions ---------------------------------------------------------------------------- */
+
+.draw-actions,
+.confirm-actions {
+  display: flex;
+  gap: var(--tap-gap);
+  align-items: stretch;
+}
+
+.tool,
+.back {
+  min-width: var(--tap-min);
+  min-height: var(--tap-primary);
+  padding: var(--space-2) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  background: var(--paper-raised);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-soft);
+  color: var(--ink);
+  transition: transform var(--motion-fast) var(--ease);
+}
+
+.tool-word {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.tool:active,
+.back:active {
+  transform: scale(0.96);
+}
+
+/* "Again" asks before it wipes the drawing; this is the asking state. */
+.tool.is-armed {
+  background: var(--sun);
+  color: var(--ink);
+  box-shadow: 0 0 0 4px var(--ink) inset;
+}
+
+/* The one primary action. Always coral, always the biggest thing on the screen. */
+.go {
+  flex: 1;
+  min-height: var(--tap-primary);
+  padding: 0 var(--space-5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  background: var(--coral);
+  color: #fff;
+  font-family: var(--font-kid);
+  font-size: clamp(22px, 3.4vw, 30px);
+  font-weight: 700;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 6px 0 var(--coral-deep);
+  transition:
+    transform var(--motion-fast) var(--ease),
+    box-shadow var(--motion-fast) var(--ease),
+    background-color var(--motion-fast) var(--ease);
+}
+
+.go:hover:not(:disabled) {
+  background: var(--coral-deep);
+}
+
+.go:active:not(:disabled) {
+  transform: translateY(4px);
+  box-shadow: 0 2px 0 var(--coral-deep);
+}
+
+.go:disabled {
+  background: var(--paper-sunk);
+  color: var(--ink-soft);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.go-spark {
+  font-size: 0.8em;
+}
+
+/* Confirm ---------------------------------------------------------------------------- */
+
+.confirm-thumb {
+  width: 100%;
+  max-height: 34dvh;
+  object-fit: contain;
+  background: var(--paper-raised);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-soft);
+  padding: var(--space-2);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tap-gap);
+  justify-content: center;
+}
+
+.chip {
+  min-height: var(--tap-min);
+  padding: 0 var(--space-5);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  background: var(--paper-raised);
+  border: 4px solid transparent;
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-soft);
+  font-family: var(--font-kid);
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--ink);
+  transition:
+    border-color var(--motion) var(--ease),
+    transform var(--motion-fast) var(--ease);
+}
+
+.chip[aria-pressed="true"] {
+  border-color: var(--teal);
+  background: #eafaf7;
+  transform: translateY(-4px);
+}
+
+.chip-emoji {
+  font-size: 30px;
+}
+
+/* Making ----------------------------------------------------------------------------- */
+
+.making-art {
+  display: flex;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.making-dot {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-pill);
+  background: var(--pip);
+  animation: bounce 1.1s infinite ease-in-out;
+}
+
+.making-dot:nth-child(2) {
+  background: var(--sun);
+  animation-delay: 0.16s;
+}
+
+.making-dot:nth-child(3) {
+  background: var(--teal);
+  animation-delay: 0.32s;
+}
+
+@keyframes bounce {
+  0%,
+  70%,
+  100% {
+    transform: translateY(0);
+  }
+  35% {
+    transform: translateY(-20px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .making-dot {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
+.making-sub {
+  color: var(--ink-soft);
+  font-size: 20px;
+}
+
+/* Reader ----------------------------------------------------------------------------- */
+
+.step--read {
+  gap: var(--space-3);
+}
+
+.read-title {
+  font-size: clamp(24px, 3.4vw, 32px);
+  text-align: center;
+  color: var(--ink-soft);
+}
+
+.page-art {
+  margin: 0;
+  background: var(--paper-raised);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lift);
+  padding: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.page-art img {
+  width: 100%;
+  max-height: 38dvh;
+  object-fit: contain;
+}
+
+.page-art figcaption {
+  margin-bottom: var(--space-1);
+}
+
+/* Story text. 32px floor, per the design plan; target words never set smaller. */
+.page-text {
+  font-size: clamp(28px, 4.4vw, 38px);
+  line-height: 1.2;
+  text-align: center;
+  font-weight: 700;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tap-gap);
+  justify-content: center;
+}
+
+/* Every word is its own button: tapping one speaks it. kids-ux calls this "the product's
+   teaching mechanism", so it is held to the touch floor like any other control -- a word small
+   enough to miss teaches nothing. The size comes from padding, never from shrinking the type. */
+.word {
+  font: inherit;
+  min-height: var(--tap-min);
+  min-width: var(--tap-min);
+  padding: 0 var(--space-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius);
+  color: var(--ink);
+  transition: background-color var(--motion-fast) var(--ease);
+}
+
+.word--target {
+  background: var(--sun);
+}
+
+/* The sole cue marking a sight word; at 45% alpha it composited to 1.64:1 and was not a cue
+   at all. Full-strength teal, and the accessible name says so too (see kid.js). */
+.word--sight {
+  box-shadow: inset 0 -6px 0 var(--teal);
+}
+
+.word.is-speaking {
+  background: var(--pip);
+  color: #fff;
+}
+
+/* Pushed to the bottom of the step: on a held tablet the thumbs are low, and the controls were
+   sitting mid-screen with 280px of dead paper beneath them. */
+.reader-bar {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 0 var(--space-2);
+}
+
+/* Always available, on every page: the way out of the book. */
+.reader-home {
+  width: var(--tap-min);
+  height: var(--tap-min);
+  display: grid;
+  place-items: center;
+  background: var(--paper-raised);
+  border: 4px solid var(--pip);
+  border-radius: var(--radius-pill);
+  color: var(--pip);
+  box-shadow: var(--shadow-soft);
+}
+
+.reader-turn {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.reader-btn {
+  width: var(--tap-min);
+  height: var(--tap-min);
+  display: grid;
+  place-items: center;
+  background: var(--paper-raised);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-soft);
+  color: var(--ink);
+}
+
+.reader-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.reader-play {
+  width: var(--tap-primary);
+  height: var(--tap-primary);
+  display: grid;
+  place-items: center;
+  background: var(--coral);
+  color: #fff;
+  border-radius: var(--radius-pill);
+  box-shadow: 0 6px 0 var(--coral-deep);
+  transition: transform var(--motion-fast) var(--ease);
+}
+
+.reader-play:active {
+  transform: translateY(4px);
+  box-shadow: 0 2px 0 var(--coral-deep);
+}
+
+.page-dots {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: center;
+  margin: 0;
+}
+
+/* Big enough that a page turn is visible from a tablet's reading distance. */
+.dot {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+  background: var(--paper-sunk);
+  transition: background-color var(--motion) var(--ease);
+}
+
+.dot.is-on {
+  background: var(--pip);
+  transform: scale(1.25);
+}
+
+/* A page turn has to be visible to someone who cannot read the words that changed. */
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--from, 24px));
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.page-text.is-turning,
+.page-art.is-turning {
+  animation: page-in 260ms var(--ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-text.is-turning,
+  .page-art.is-turning {
+    animation: none;
+  }
+}
+
+/* The band changes colour with the page, so something visibly moves on every turn. */
+.page-band {
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--pip);
+  transition: background-color var(--motion) var(--ease);
+}
+
+.read-hint {
+  text-align: center;
+  color: var(--ink-soft);
+  font-size: 15px;
+  font-family: var(--font-ui);
+}
+
+/* Grown-ups: small and plain, so a child does not land here by accident. */
+.grown-ups {
+  text-align: center;
+  padding: var(--space-3) 0 var(--space-4);
+}
+
+.grown-ups a {
+  display: inline-block;
+  min-height: var(--tap-adult);
+  padding: var(--space-2) var(--space-4);
+  color: var(--ink-soft);
+  font-family: var(--font-ui);
+  font-size: 14px;
+}
+
+.refused-face {
+  margin-bottom: var(--space-3);
+}
+
+/* Narrow screens. The failure to avoid here is the primary action falling below the fold: a
+   three-year-old does not scroll to find the button. So the crayons scroll sideways instead of
+   wrapping into a block, and the action row is pinned to the bottom of the viewport. */
+@media (max-width: 560px) {
+  .kid-main {
+    padding-bottom: calc(var(--tap-primary) + var(--space-5));
+  }
+
+  .crayons {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    padding-bottom: var(--space-2);
+    justify-content: flex-start;
+  }
+
+  .crayon {
+    flex: none;
+    scroll-snap-align: center;
+  }
+
+  .draw-actions,
+  .confirm-actions {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 5;
+    padding: var(--space-2) var(--space-3) calc(var(--space-3) + env(safe-area-inset-bottom));
+    background: var(--paper);
+    box-shadow: 0 -4px 16px rgb(36 31 75 / 10%);
+  }
+
+  .page-text {
+    font-size: 28px;
+  }
+}
+
+/* Short screens: give the canvas back the height the chrome takes. */
+@media (max-height: 640px) {
+  .canvas-wrap {
+    min-height: 160px;
+  }
+}
+
+/* The play button doubles as stop once it is reading. */
+.reader-play.is-reading {
+  background: var(--pip);
+  box-shadow: 0 6px 0 #5f51c0;
+}

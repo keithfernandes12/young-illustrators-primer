@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#fbf6ec" />
+    <title>Young Illustrator's Primer</title>
+    <link rel="stylesheet" href="css/tokens.css" />
+    <link rel="stylesheet" href="css/app.css" />
+    <link rel="stylesheet" href="css/kid.css" />
+  </head>
+  <body class="kid">
+    <a class="skip-link" href="#main">Skip to the app</a>
+
+    <!-- Step announcements for screen readers; the visual change is the step itself. -->
+    <p class="sr-only" role="status" aria-live="polite" id="announce"></p>
+
+    <main class="kid-main" id="main" tabindex="-1">
+      <h1 class="sr-only">Young Illustrator's Primer</h1>
+      <!-- 1 · Draw ------------------------------------------------------------------ -->
+      <section class="step" id="step-draw" data-step="draw" aria-labelledby="draw-title">
+        <div class="pip-says">
+          <span class="pip-face" aria-hidden="true">
+            <svg viewBox="0 0 64 64" width="56" height="56" aria-hidden="true">
+              <circle cx="32" cy="32" r="30" fill="var(--pip)" />
+              <circle cx="22" cy="28" r="9" fill="#fff" />
+              <circle cx="42" cy="28" r="9" fill="#fff" />
+              <circle cx="22" cy="29" r="4" fill="var(--ink)" />
+              <circle cx="42" cy="29" r="4" fill="var(--ink)" />
+              <path d="M26 42 L32 47 L38 42 Z" fill="var(--sun)" />
+            </svg>
+          </span>
+          <h2 id="draw-title">Draw your hero!</h2>
+        </div>
+
+        <div class="canvas-wrap">
+          <!-- Focusable, because drawing is a path gesture and the keyboard needs a way in:
+               arrows move the pen, space puts it down. See the pen handling in js/kid.js. -->
+          <canvas
+            id="canvas"
+            width="900"
+            height="620"
+            tabindex="0"
+            role="application"
+            aria-label="Drawing canvas. Press the arrow keys to move the pen and the space bar to draw."
+          ></canvas>
+          <span class="pen" id="pen" hidden aria-hidden="true"></span>
+          <div class="canvas-hint" id="canvas-hint" aria-hidden="true">
+            <svg viewBox="0 0 120 120" width="110" height="110" aria-hidden="true" fill="none">
+              <path d="M22 86 L74 34 a10 10 0 0 1 14 14 L36 100 L18 104 Z" fill="var(--sun)" stroke="var(--ink)" stroke-width="5" stroke-linejoin="round" />
+              <path d="M74 34 L88 48" stroke="var(--ink)" stroke-width="5" />
+            </svg>
+          </div>
+        </div>
+
+        <p class="keys-hint">Using a keyboard? Arrow keys move the pen, space draws.</p>
+
+        <div class="crayons" role="group" aria-label="Pick a crayon colour">
+          <button type="button" class="crayon is-on" data-colour="#241f4b" aria-label="Dark blue crayon" aria-pressed="true"></button>
+          <button type="button" class="crayon" data-colour="#ef5e3c" aria-label="Red crayon" aria-pressed="false"></button>
+          <button type="button" class="crayon" data-colour="#f7b32b" aria-label="Yellow crayon" aria-pressed="false"></button>
+          <button type="button" class="crayon" data-colour="#57b65c" aria-label="Green crayon" aria-pressed="false"></button>
+          <button type="button" class="crayon" data-colour="#16a394" aria-label="Teal crayon" aria-pressed="false"></button>
+          <button type="button" class="crayon" data-colour="#8577e8" aria-label="Purple crayon" aria-pressed="false"></button>
+        </div>
+
+        <div class="draw-actions">
+          <button type="button" class="tool" id="undo" aria-label="Undo the last line">
+            <svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 10h11a5 5 0 0 1 0 10h-4" /><path d="M3 10l5-5" /><path d="M3 10l5 5" />
+            </svg>
+            <span class="tool-word">Undo</span>
+          </button>
+          <button type="button" class="tool" id="clear" aria-label="Start the drawing again">
+            <svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 7h14" /><path d="M9 7V5h6v2" /><path d="M7 7l1 13h8l1-13" />
+            </svg>
+            <span class="tool-word">Again</span>
+          </button>
+          <button type="button" class="go" id="to-confirm" disabled>
+            <span class="go-spark" aria-hidden="true">✦</span>
+            Make my story
+          </button>
+        </div>
+      </section>
+
+      <!-- 2 · Confirm --------------------------------------------------------------- -->
+      <section class="step" id="step-confirm" data-step="confirm" hidden aria-labelledby="confirm-title">
+        <div class="pip-says">
+          <span class="pip-face" aria-hidden="true">
+            <svg viewBox="0 0 64 64" width="56" height="56" aria-hidden="true">
+              <circle cx="32" cy="32" r="30" fill="var(--pip)" />
+              <circle cx="22" cy="28" r="9" fill="#fff" /><circle cx="42" cy="28" r="9" fill="#fff" />
+              <circle cx="24" cy="29" r="4" fill="var(--ink)" /><circle cx="44" cy="29" r="4" fill="var(--ink)" />
+              <path d="M26 42 L32 47 L38 42 Z" fill="var(--sun)" />
+            </svg>
+          </span>
+          <h2 id="confirm-title">Who is this?</h2>
+        </div>
+
+        <img id="confirm-thumb" class="confirm-thumb" width="900" height="620" alt="The drawing you made" />
+
+        <div class="chips" role="group" aria-label="Pick what you drew" id="chips"></div>
+
+        <div class="confirm-actions">
+          <button type="button" class="back" id="back-to-draw" aria-label="Go back to drawing">
+            <svg viewBox="0 0 24 24" width="34" height="34" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M19 12H5" /><path d="M12 19l-7-7 7-7" />
+            </svg>
+            <span class="tool-word">Back</span>
+          </button>
+          <button type="button" class="go" id="to-making" disabled>
+            <span class="go-spark" aria-hidden="true">✦</span>
+            That's it!
+          </button>
+        </div>
+      </section>
+
+      <!-- 3 · Making ---------------------------------------------------------------- -->
+      <section class="step step--centre" id="step-making" data-step="making" hidden aria-labelledby="making-title">
+        <div class="making-art" aria-hidden="true">
+          <span class="making-dot"></span><span class="making-dot"></span><span class="making-dot"></span>
+        </div>
+        <h2 id="making-title">Pip is writing your story…</h2>
+        <p class="making-sub">Hold on tight.</p>
+      </section>
+
+      <!-- 4 · Read ------------------------------------------------------------------ -->
+      <section class="step step--read" id="step-read" data-step="read" hidden aria-labelledby="read-title">
+        <h2 id="read-title" class="read-title"></h2>
+
+        <!-- Changes colour with the page: something visible moves on every turn, for a reader
+             who cannot tell that the words changed. -->
+        <p class="page-band" aria-hidden="true"></p>
+
+        <figure class="page-art">
+          <img id="page-art" width="900" height="620" alt="Your drawing, in the story" />
+          <figcaption class="not-built">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9" /><path d="M12 8v5" /><path d="M12 16h.01" /></svg>
+            Your own drawing for now — painted pictures are still being built
+          </figcaption>
+        </figure>
+
+        <p class="page-text" id="page-text"></p>
+
+        <p class="page-dots" id="page-dots" aria-hidden="true"></p>
+
+        <div class="reader-bar">
+          <!-- The way out of the book, on every page: a child who finishes must not be stranded. -->
+          <button type="button" class="reader-home" id="read-home" aria-label="Draw a new hero">
+            <svg viewBox="0 0 24 24" width="40" height="40" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 20 L8 10 l5 5 L20 5" /><path d="M20 10V5h-5" />
+            </svg>
+          </button>
+
+          <div class="reader-turn">
+            <button type="button" class="reader-btn" id="prev-page" aria-label="Previous page">
+              <svg viewBox="0 0 24 24" width="40" height="40" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 19l-7-7 7-7" /></svg>
+            </button>
+
+            <button type="button" class="reader-play" id="play" aria-label="Read this page to me">
+              <svg viewBox="0 0 24 24" width="52" height="52" aria-hidden="true" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+            </button>
+
+            <button type="button" class="reader-btn" id="next-page" aria-label="Next page">
+              <svg viewBox="0 0 24 24" width="40" height="40" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7" /></svg>
+            </button>
+          </div>
+        </div>
+
+        <p class="read-hint">Tap any word to hear it. Yellow words are new ones to learn.</p>
+      </section>
+
+      <!-- Refusal: build_book returns a Book with safety.flagged, not an error. ------- -->
+      <section class="step step--centre" id="step-refused" data-step="refused" hidden aria-labelledby="refused-title">
+        <div class="refused-face" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="96" height="96" aria-hidden="true">
+            <circle cx="32" cy="32" r="30" fill="var(--pip)" opacity="0.35" />
+            <circle cx="22" cy="30" r="5" fill="var(--ink)" /><circle cx="42" cy="30" r="5" fill="var(--ink)" />
+            <path d="M22 46 Q32 40 42 46" stroke="var(--ink)" stroke-width="4" fill="none" stroke-linecap="round" />
+          </svg>
+        </div>
+        <h2 id="refused-title">Let's draw something else</h2>
+        <p class="making-sub">Pip can't make that story. Try another hero!</p>
+        <button type="button" class="go" id="refused-again">
+          <span class="go-spark" aria-hidden="true">✦</span>
+          Draw again
+        </button>
+      </section>
+
+      <!-- Something broke. A child cannot read an error, so this is a picture, a voice line and
+           one button -- never a stack trace, never a dead spinner. -->
+      <section class="step step--centre" id="step-oops" data-step="oops" hidden aria-labelledby="oops-title">
+        <div class="refused-face" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="96" height="96" aria-hidden="true">
+            <circle cx="32" cy="32" r="30" fill="var(--sun)" opacity="0.35" />
+            <circle cx="22" cy="30" r="5" fill="var(--ink)" /><circle cx="42" cy="30" r="5" fill="var(--ink)" />
+            <path d="M24 46 Q32 52 40 46" stroke="var(--ink)" stroke-width="4" fill="none" stroke-linecap="round" />
+          </svg>
+        </div>
+        <h2 id="oops-title">Pip got stuck</h2>
+        <p class="making-sub">Let's try that again.</p>
+        <button type="button" class="go" id="oops-retry">
+          <span class="go-spark" aria-hidden="true">✦</span>
+          Try again
+        </button>
+      </section>
+    </main>
+
+    <footer class="grown-ups">
+      <a href="parent.html">For grown-ups</a>
+    </footer>
+
+    <script type="module" src="js/kid.js"></script>
+  </body>
+</html>

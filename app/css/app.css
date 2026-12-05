@@ -1,0 +1,97 @@
+/* Base styles shared by all three surfaces. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  /* The guidelines forbid disabling zoom; this only stops the double-tap delay. */
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
+  /* Set deliberately: the default grey flash fights the press states, and on the child surface
+     the button's own translate is the feedback. */
+  -webkit-tap-highlight-color: transparent;
+  /* Anchors and the skip target must not land under a sticky bar. */
+  scroll-padding-top: 72px;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  line-height: 1.5;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  text-wrap: balance;
+  line-height: 1.2;
+}
+
+p {
+  margin: 0;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+/* One focus treatment everywhere. Never removed: the guidelines forbid outline:none without a
+   replacement, and this UI is almost entirely icon buttons. */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 4px solid var(--pip);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
+}
+
+/* Visible to screen readers, not on screen. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip-link {
+  position: absolute;
+  left: var(--space-3);
+  top: -100px;
+  z-index: 100;
+  padding: var(--space-3) var(--space-4);
+  background: var(--ink);
+  color: var(--paper);
+  border-radius: var(--radius-sm);
+  transition: top var(--motion) var(--ease);
+}
+
+.skip-link:focus {
+  top: var(--space-3);
+}
+
+/* A stage the team has not built yet. Shown, never faked. */
+.not-built {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border: 1px dashed currentcolor;
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+  font-family: var(--font-ui);
+  color: var(--ink-soft);
+}

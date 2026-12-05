@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#141233" />
+    <title>Model &amp; pipeline health · Primer Ops</title>
+    <link rel="stylesheet" href="css/tokens.css" />
+    <link rel="stylesheet" href="css/app.css" />
+    <link rel="stylesheet" href="css/dev.css" />
+  </head>
+  <body class="dev">
+    <a class="skip-link" href="#main">Skip to the stages</a>
+    <p class="sr-only" role="status" aria-live="polite" id="announce"></p>
+
+    <header class="dev-bar">
+      <div class="dev-brand">
+        <span class="dev-mark" aria-hidden="true"></span>
+        <div>
+          <h1>Primer Ops</h1>
+          <p class="dev-sub" id="dev-sub">Model &amp; pipeline health</p>
+        </div>
+      </div>
+      <nav class="dev-nav" aria-label="Other views">
+        <a href="index.html">Child app</a>
+        <a href="parent.html">Parent panel</a>
+      </nav>
+    </header>
+
+    <main id="main" class="dev-main" tabindex="-1">
+      <!-- Honest provenance, stated before any number. -->
+      <p class="dev-provenance">
+        Every figure below was measured and is quoted from a committed <code>CARD.md</code> or plan
+        row, each naming its source. Nothing here is estimated. There is no live traffic to report:
+        the serving API (S9) and the deploy (S10) have not been built, so this page reads committed
+        files rather than MLflow.
+      </p>
+
+      <section aria-labelledby="summary-title">
+        <h2 id="summary-title" class="dev-h2">Where the project stands</h2>
+        <ul class="tiles" id="tiles"></ul>
+      </section>
+
+      <section aria-labelledby="stages-title">
+        <h2 id="stages-title" class="dev-h2">Stages</h2>
+        <p class="dev-note">
+          Lifecycle steps are the six in <code>docs/engineering/model-development.md</code>:
+          baseline, harness, bias, sensitivity, train/tune, register.
+        </p>
+        <div class="stage-grid" id="stage-grid"></div>
+      </section>
+
+      <section aria-labelledby="live-title">
+        <h2 id="live-title" class="dev-h2">Live service</h2>
+        <div class="dev-empty">
+          <p><strong>Nothing deployed.</strong></p>
+          <p>
+            Request rate, latency and error budget appear here once a service exists to measure.
+            S1 (GCP foundation), S9 (serving API), S10 (canary deploy) and S12 (alerts) are all
+            not started — so this panel stays empty rather than showing a number we made up.
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="js/dev.js"></script>
+  </body>
+</html>

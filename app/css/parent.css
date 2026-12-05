@@ -1,0 +1,370 @@
+/* The parent's surface. An adult reads this, so ordinary sizing and conventions apply;
+   it borrows the palette so it still feels like the same product. */
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--paper-raised);
+  border-bottom: 1px solid var(--paper-sunk);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.bar a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--tap-adult);
+  padding: 0 var(--space-2);
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.bar a:hover {
+  text-decoration: underline;
+}
+
+.bar-nav a {
+  color: var(--ink-soft);
+}
+
+.sheet {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-4) var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.sheet h1 {
+  font-size: 34px;
+}
+
+.lede {
+  color: var(--ink-soft);
+  margin-top: calc(var(--space-2) * -1);
+}
+
+.card {
+  background: var(--paper-raised);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-soft);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.card h2 {
+  font-size: 19px;
+}
+
+.card--privacy {
+  border: 2px solid var(--teal);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+
+.field > label,
+.field legend,
+.label-ish {
+  font-weight: 600;
+  font-size: 15px;
+  padding: 0;
+}
+
+.field-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.field-row input[type="range"] {
+  flex: 1;
+  min-height: var(--tap-adult);
+  accent-color: var(--coral);
+}
+
+.field-value {
+  min-width: 2.5ch;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 20px;
+}
+
+.radios {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.radio {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  padding: var(--space-3);
+  border: 2px solid var(--paper-sunk);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  min-height: var(--tap-adult);
+}
+
+.radio:has(input:checked) {
+  border-color: var(--coral);
+  background: #fff6f3;
+}
+
+.radio input {
+  margin-top: 3px;
+  width: 20px;
+  height: 20px;
+  accent-color: var(--coral);
+}
+
+.radio span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.radio small {
+  color: var(--ink-soft);
+}
+
+.radio.is-disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+.hint {
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.empty {
+  background: var(--paper-sunk);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+  color: var(--ink-soft);
+  font-size: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.empty strong {
+  color: var(--ink);
+}
+
+/* Tags ------------------------------------------------------------------------------- */
+
+.tags {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: #fff3f0;
+  border: 1px solid #f6cfc4;
+  border-radius: var(--radius-pill);
+  font-size: 14px;
+}
+
+.tag button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-pill);
+  color: var(--coral-deep);
+}
+
+.tag button:hover {
+  background: #f8ded6;
+}
+
+.add-row {
+  display: flex;
+  gap: var(--space-2);
+}
+
+/* The only text field on the page had a 1.18:1 border: no perceivable boundary. */
+.add-row input {
+  flex: 1;
+  min-height: var(--tap-adult);
+  padding: 0 var(--space-3);
+  border: 2px solid var(--ink-soft);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.btn {
+  min-height: var(--tap-adult);
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 600;
+  font-size: 15px;
+  transition: background-color var(--motion-fast) var(--ease);
+}
+
+.btn:hover {
+  background: #37316e;
+}
+
+.btn--danger {
+  background: var(--paper-raised);
+  color: var(--coral-deep);
+  border: 2px solid var(--coral);
+}
+
+/* Hover must be MORE contrasty than rest, not less: the old pair was 4.07:1. */
+.btn--danger:hover {
+  background: #fbe2da;
+  color: #a83016;
+}
+
+.button-row {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+/* Switch ----------------------------------------------------------------------------- */
+
+.switch {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  cursor: pointer;
+  min-height: var(--tap-adult);
+}
+
+.switch input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+/* The off state was 1.65:1 against the card -- effectively invisible. A border carries the
+   boundary, so off/on does not rest on colour perception alone. */
+.switch-track {
+  flex: none;
+  width: 52px;
+  height: 30px;
+  border-radius: var(--radius-pill);
+  background: #9c9484;
+  border: 2px solid var(--ink-soft);
+  padding: 2px;
+  transition: background-color var(--motion) var(--ease);
+}
+
+.switch-dot {
+  display: block;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  background: #fff;
+  transition: transform var(--motion) var(--ease);
+}
+
+.switch input:checked + .switch-track {
+  background: var(--teal);
+}
+
+.switch input:checked + .switch-track .switch-dot {
+  transform: translateX(22px);
+}
+
+.switch input:focus-visible + .switch-track {
+  outline: 4px solid var(--pip);
+  outline-offset: 3px;
+}
+
+.switch-label {
+  font-weight: 600;
+  font-size: 15px;
+}
+
+/* Ticks ------------------------------------------------------------------------------ */
+
+.ticks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  font-size: 15px;
+}
+
+.ticks li {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+
+.ticks li::before {
+  content: "";
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--teal);
+  /* A tick, drawn with a mask so it needs no icon file. */
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M20 6L9 17l-5-5' fill='none' stroke='%23000' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / 15px no-repeat;
+  background-color: var(--teal);
+}
+
+.sub-head {
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--ink-soft);
+  margin: var(--space-2) 0 calc(var(--space-2) * -1);
+}
+
+/* Commitments, not facts: dashed so they never read as the ticked list above them. */
+.ticks--todo li::before {
+  background-color: var(--ink-soft);
+  opacity: 0.45;
+}
+
+.ticks--todo li {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* The sticky bar must not cover a focused heading or the skip target. */
+#main,
+.card h2 {
+  scroll-margin-top: 80px;
+}

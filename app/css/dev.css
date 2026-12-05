@@ -1,0 +1,311 @@
+/* The developer surface. An ink ground, so it is never mistaken for the child's app. */
+
+/* Tells the browser this page is dark, so scrollbars and native controls follow. Without it
+   they render light against the ink ground. */
+html:has(.dev) {
+  color-scheme: dark;
+}
+
+.dev {
+  background: var(--dev-bg);
+  color: var(--dev-text);
+  font-family: var(--font-ui);
+}
+
+.dev-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--dev-line);
+  background: var(--dev-panel);
+}
+
+.dev-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.dev-mark {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(140deg, var(--pip), var(--teal));
+}
+
+.dev h1 {
+  font-size: 20px;
+}
+
+.dev-sub {
+  color: var(--dev-text-soft);
+  font-size: 13px;
+  font-family: var(--font-mono);
+}
+
+.dev-nav {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.dev-nav a {
+  min-height: var(--tap-adult);
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--dev-line);
+  border-radius: var(--radius-sm);
+  color: var(--dev-text);
+  text-decoration: none;
+  font-size: 14px;
+}
+
+.dev-nav a:hover {
+  background: var(--dev-line);
+}
+
+.dev-main {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: var(--space-4) var(--space-4) var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.dev-provenance {
+  background: rgb(133 119 232 / 12%);
+  border-left: 3px solid var(--pip);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  padding: var(--space-3);
+  font-size: 14px;
+  color: var(--dev-text);
+  max-width: 76ch;
+}
+
+.dev code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  background: rgb(255 255 255 / 8%);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.dev-h2 {
+  font-size: 15px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--dev-text-soft);
+  margin-bottom: var(--space-3);
+}
+
+.dev-note {
+  color: var(--dev-text-soft);
+  font-size: 13px;
+  margin-top: calc(var(--space-2) * -1);
+  margin-bottom: var(--space-3);
+}
+
+/* Tiles ------------------------------------------------------------------------------ */
+
+.tiles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-3);
+}
+
+.tile {
+  background: var(--dev-panel);
+  border: 1px solid var(--dev-line);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+}
+
+.tile-label {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--dev-text-soft);
+}
+
+.tile-value {
+  font-size: 32px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  margin-top: var(--space-1);
+}
+
+.tile-foot {
+  font-size: 13px;
+  color: var(--dev-text-soft);
+  margin-top: var(--space-1);
+}
+
+/* Stage cards ------------------------------------------------------------------------ */
+
+.stage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+  gap: var(--space-3);
+}
+
+.stage {
+  background: var(--dev-panel);
+  border: 1px solid var(--dev-line);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.stage-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.stage-name {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.stage-owner {
+  font-size: 12px;
+  color: var(--dev-text-soft);
+  font-family: var(--font-mono);
+}
+
+.badge {
+  flex: none;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+}
+
+.badge--healthy { background: rgb(87 182 92 / 20%); color: #8fe095; }
+.badge--candidate { background: rgb(247 179 43 / 20%); color: #f7c766; }
+.badge--pretrained { background: rgb(133 119 232 / 22%); color: #b6abff; }
+.badge--fake { background: rgb(255 255 255 / 10%); color: var(--dev-text-soft); }
+.badge--absent,
+.badge--notwired { background: rgb(239 94 60 / 18%); color: #ff9d82; }
+
+/* Lifecycle: six steps, filled to steps_done. */
+.steps {
+  display: flex;
+  gap: 4px;
+}
+
+.steps-cell {
+  flex: 1;
+  height: 7px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 9%);
+}
+
+.steps-cell.is-done {
+  background: var(--teal);
+}
+
+.steps-legend {
+  font-size: 12px;
+  color: var(--dev-text-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Metric bar: value against target, with the baseline marked. */
+.metric-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: 13px;
+  color: var(--dev-text-soft);
+}
+
+.metric-value {
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--dev-text);
+}
+
+.metric-value.is-pass { color: #8fe095; }
+.metric-value.is-fail { color: #ff9d82; }
+
+.bar {
+  position: relative;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: rgb(255 255 255 / 9%);
+  overflow: hidden;
+}
+
+.bar-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--teal);
+}
+
+.bar-fill.is-fail {
+  background: var(--coral);
+}
+
+.bar-marks {
+  position: relative;
+  height: 14px;
+  font-size: 11px;
+  color: var(--dev-text-soft);
+}
+
+.bar-mark {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.stage-caveat {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--dev-text-soft);
+  border-top: 1px solid var(--dev-line);
+  padding-top: var(--space-2);
+}
+
+.stage-source {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  /* Lightened from #6f69a0, which was 3.23:1 on the panel -- under AA for 11px text. */
+  color: #9a94c8;
+  word-break: break-word;
+}
+
+.dev-empty {
+  background: var(--dev-panel);
+  border: 1px dashed var(--dev-line);
+  border-radius: var(--radius-sm);
+  padding: var(--space-4);
+  color: var(--dev-text-soft);
+  font-size: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 76ch;
+}
+
+.dev-empty strong {
+  color: var(--dev-text);
+}

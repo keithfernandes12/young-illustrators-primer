@@ -1,0 +1,41 @@
+server {
+    listen       ${PORT};
+    server_name  _;
+    root         /usr/share/nginx/html;
+    index        index.html;
+
+    # Do not advertise the version.
+    server_tokens off;
+
+    # The privacy rule enforced at runtime, not only by review: this app may talk to its own
+    # origin and nowhere else. A font CDN, an analytics beacon or an image hotlink added by
+    # accident fails here rather than silently sending a child's data somewhere.
+    #   img-src data: is needed because the child's drawing is a canvas data URL.
+    add_header Content-Security-Policy "default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; connect-src 'self'; font-src 'self'; media-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "no-referrer" always;
+    # Nothing here needs a camera, a microphone or a location. The microphone line is deliberate:
+    # read-aloud is not built, and until it is, the browser should refuse it outright.
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), interest-cohort=()" always;
+
+    # Cloud Run's health check.
+    location = /healthz {
+        access_log off;
+        add_header Content-Type text/plain;
+        return 200 'ok';
+    }
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    # Fixtures and code change together with a deploy; the tag in the image URL is the version.
+    location ~* \.(css|js|json)$ {
+        expires 1h;
+        add_header Cache-Control "public, max-age=3600";
+    }
+
+    gzip              on;
+    gzip_types        text/css application/javascript application/json image/svg+xml;
+    gzip_min_length   512;
+}

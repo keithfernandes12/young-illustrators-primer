@@ -1,0 +1,148 @@
+/* Model and pipeline health.
+ *
+ * Reads fixtures/stages.json, where every number is quoted from a committed CARD.md or plan row
+ * with its source named. Where a stage has no measured number, this page shows the gap rather
+ * than a placeholder figure -- which is the one thing the Figma ops mockup does not do, since its
+ * dashboard is labelled "mock numbers".
+ */
+
+import { stages as loadStages } from "./api.js";
+
+const BADGE = {
+  healthy: ["healthy", "badge--healthy"],
+  candidate: ["candidate", "badge--candidate"],
+  pretrained: ["pretrained", "badge--pretrained"],
+  fake: ["fake in path", "badge--fake"],
+  "not wired": ["not wired", "badge--notwired"],
+  absent: ["absent", "badge--absent"],
+};
+
+const data = await loadStages();
+const stages = data.stages;
+
+document.getElementById("dev-sub").textContent =
+  `committed sources · as of ${data._as_of} · no live traffic`;
+
+/* Summary tiles ---------------------------------------------------------------------- */
+
+const gatesPassing = stages.filter((stage) => stage.gate === "pass").length;
+const gatesMeasured = stages.filter((stage) => stage.gate !== "none").length;
+const unowned = stages.filter((stage) => !stage.owner);
+const inPath = stages.filter((stage) => ["fake", "absent", "not wired"].includes(stage.serving));
+
+const tiles = [
+  {
+    label: "Stages with a gate result",
+    value: `${gatesPassing}/${gatesMeasured}`,
+    foot: `${stages.length} stages tracked in total`,
+  },
+  {
+    label: "Stages with no owner",
+    value: String(unowned.length),
+    foot: unowned.map((stage) => stage.name).join(", ") || "none",
+  },
+  {
+    label: "Not real in the book path",
+    value: String(inPath.length),
+    foot: "a Fake, a stand-in or nothing at all",
+  },
+  {
+    label: "Data version",
+    value: "v1.1",
+    foot: "frozen, DVC pointers committed",
+  },
+];
+
+document.getElementById("tiles").innerHTML = tiles
+  .map(
+    (tile) => `
+    <li class="tile">
+      <p class="tile-label">${tile.label}</p>
+      <p class="tile-value">${tile.value}</p>
+      <p class="tile-foot">${tile.foot}</p>
+    </li>`,
+  )
+  .join("");
+
+/* Stage cards ------------------------------------------------------------------------ */
+
+const text = (value) => String(value).replace(/[<>&]/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** Where a value sits on a 0..scale bar, as a percentage. */
+function position(value, scale) {
+  return Math.max(0, Math.min(100, (value / scale) * 100));
+}
+
+function metricBlock(stage) {
+  if (stage.value === null || stage.value === undefined) {
+    return `<p class="stage-caveat" style="border:0;padding:0">
+      <strong>${stage.metric ? text(stage.metric) : "No metric"}:</strong> not measured.
+    </p>`;
+  }
+
+  // WER-style metrics are better when lower; accuracy-style when higher.
+  const lowerIsBetter = stage.id === "speech" || stage.id === "illustration";
+  const pass = stage.target === null
+    ? null
+    : lowerIsBetter
+      ? stage.value <= stage.target
+      : stage.value >= stage.target;
+
+  const scale = Math.max(stage.value, stage.target ?? 0, stage.baseline ?? 0) * 1.15;
+  const marks = [];
+  if (stage.baseline !== null && stage.baseline !== undefined) {
+    marks.push(
+      `<span class="bar-mark" style="left:${position(stage.baseline, scale)}%">base ${stage.baseline}</span>`,
+    );
+  }
+  if (stage.target !== null && stage.target !== undefined) {
+    marks.push(
+      `<span class="bar-mark" style="left:${position(stage.target, scale)}%">target ${stage.target}</span>`,
+    );
+  }
+
+  return `
+    <div>
+      <div class="metric-top">
+        <span>${text(stage.metric)}</span>
+        <span class="metric-value ${pass === null ? "" : pass ? "is-pass" : "is-fail"}">${stage.value}</span>
+      </div>
+      <div class="bar">
+        <div class="bar-fill ${pass === false ? "is-fail" : ""}" style="width:${position(stage.value, scale)}%"></div>
+      </div>
+      <div class="bar-marks">${marks.join("")}</div>
+    </div>`;
+}
+
+document.getElementById("stage-grid").innerHTML = stages
+  .map((stage) => {
+    const [badgeWord, badgeClass] = BADGE[stage.serving] ?? ["unknown", "badge--fake"];
+    const cells = Array.from({ length: 6 }, (_, index) =>
+      `<span class="steps-cell ${index < stage.steps_done ? "is-done" : ""}"></span>`,
+    ).join("");
+
+    return `
+      <article class="stage">
+        <div class="stage-head">
+          <div>
+            <p class="stage-name">${text(stage.name)}</p>
+            <p class="stage-owner">${stage.owner ? text(stage.owner) : "no owner"}</p>
+          </div>
+          <span class="badge ${badgeClass}">${badgeWord}</span>
+        </div>
+
+        <div>
+          <div class="steps" role="img" aria-label="${stage.steps_done} of 6 lifecycle steps done">${cells}</div>
+          <p class="steps-legend">${stage.steps_done} of 6 lifecycle steps</p>
+        </div>
+
+        ${metricBlock(stage)}
+
+        <p class="stage-caveat">${text(stage.caveat)}</p>
+        <p class="stage-source">${text(stage.source)}</p>
+      </article>`;
+  })
+  .join("");
+
+document.getElementById("announce").textContent =
+  `${stages.length} stages loaded from committed sources.`;

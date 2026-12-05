@@ -1,0 +1,542 @@
+/* The child's flow: draw -> confirm -> making -> read, plus the refusal and error screens.
+ *
+ * State lives in this module only. Nothing about the child goes into the URL: `Character` and
+ * `StoryRequest` both say their fields are child data, and the URL is the one place a value
+ * survives into history, referrers and server logs. That is why there is no router.
+ *
+ * The user cannot read. Every screen therefore says its prompt out loud as it appears, through
+ * the same local-voice path the tappable words use -- see `speak()` for why only local voices
+ * are allowed. Text on screen is the thing being taught, never the only way to know what to do.
+ */
+
+import { analyse, buildBook, loadSettings } from "./api.js";
+
+const steps = ["draw", "confirm", "making", "read", "refused", "oops"];
+const announce = document.getElementById("announce");
+
+const state = {
+  colour: "#241f4b",
+  strokes: [], // each stroke is {colour, points:[{x,y}]} so Undo can drop the last one
+  drawing: null, // data URL, this tab only, never persisted
+  subject: null,
+  book: null,
+  page: 0,
+  clearArmed: false,
+};
+
+/* Voice ------------------------------------------------------------------------------ */
+
+/* Stage 7 (TTS) has no owner (KAN-43), so this is a labelled stand-in on the browser's own
+ * synthesiser. Only voices with localService === true are used: the network-backed voices
+ * (Chrome's "Google" set) would send the utterance to a server, and the utterance is the child's
+ * story text. If no local voice exists, everything still works -- it is just silent. */
+function localVoice() {
+  const voices = window.speechSynthesis?.getVoices?.() ?? [];
+  return voices.find((voice) => voice.localService && voice.lang.startsWith("en")) ?? null;
+}
+
+function utter(text, rate = 0.9) {
+  if (!window.speechSynthesis) return null;
+  const voice = localVoice();
+  if (!voice) return null;
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.voice = voice;
+  utterance.rate = rate;
+  return utterance;
+}
+
+/** Pip says the screen's prompt. Interrupts whatever was being said. */
+function say(text) {
+  if (!text || !window.speechSynthesis) return;
+  window.speechSynthesis.cancel();
+  const utterance = utter(text);
+  if (utterance) window.speechSynthesis.speak(utterance);
+}
+
+/* Steps ------------------------------------------------------------------------------ */
+
+function show(step, { announcement, spoken } = {}) {
+  for (const name of steps) {
+    document.getElementById(`step-${name}`).hidden = name !== step;
+  }
+  if (announcement) announce.textContent = announcement;
+  window.scrollTo({ top: 0, behavior: "instant" });
+
+  /* Hiding the section that held focus drops it to <body>, which strands keyboard and switch
+   * users at the top of the document on every step. Move it into the new step instead. */
+  const section = document.getElementById(`step-${step}`);
+  section.setAttribute("tabindex", "-1");
+  section.focus({ preventScroll: true });
+
+  say(spoken ?? announcement);
+}
+
+/* 1 · Drawing ------------------------------------------------------------------------ */
+
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const hint = document.getElementById("canvas-hint");
+const goConfirm = document.getElementById("to-confirm");
+let drawingNow = null;
+
+function sizeCanvas() {
+  const rect = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  repaint();
+}
+
+function repaint() {
+  const rect = canvas.getBoundingClientRect();
+  ctx.clearRect(0, 0, rect.width, rect.height);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 12;
+  for (const stroke of state.strokes) {
+    ctx.strokeStyle = stroke.colour;
+    ctx.beginPath();
+    stroke.points.forEach((point, index) => {
+      if (index === 0) ctx.moveTo(point.x, point.y);
+      else ctx.lineTo(point.x, point.y);
+    });
+    // A single tap should still leave a mark.
+    if (stroke.points.length === 1) ctx.lineTo(stroke.points[0].x + 0.1, stroke.points[0].y);
+    ctx.stroke();
+  }
+  const empty = state.strokes.length === 0;
+  goConfirm.disabled = empty;
+  hint.hidden = !empty;
+}
+
+function pointFrom(event) {
+  const rect = canvas.getBoundingClientRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+}
+
+canvas.addEventListener("pointerdown", (event) => {
+  canvas.setPointerCapture(event.pointerId);
+  drawingNow = { colour: state.colour, points: [pointFrom(event)] };
+  state.strokes.push(drawingNow);
+  disarmClear();
+  repaint();
+});
+
+canvas.addEventListener("pointermove", (event) => {
+  if (!drawingNow) return;
+  drawingNow.points.push(pointFrom(event));
+  repaint();
+});
+
+for (const end of ["pointerup", "pointercancel", "pointerleave"]) {
+  canvas.addEventListener(end, () => {
+    drawingNow = null;
+  });
+}
+
+/* The keyboard pen.
+ *
+ * Drawing is a path gesture, and the Web Interface Guidelines require every such gesture to have
+ * a keyboard alternative. Without this the child flow could not be started at all without a
+ * pointer: the primary button stays disabled until a stroke exists, so there was no way past
+ * step one for a keyboard or switch user.
+ *
+ * Arrows move the pen, space or enter puts it down and lifts it again.
+ */
+const pen = document.getElementById("pen");
+const penAt = { x: 0, y: 0, down: false, used: false };
+const STEP_COARSE = 24;
+const STEP_FINE = 6;
+
+function showPen() {
+  const rect = canvas.getBoundingClientRect();
+  const wrap = canvas.parentElement.getBoundingClientRect();
+  pen.hidden = false;
+  pen.style.left = `${rect.left - wrap.left + penAt.x}px`;
+  pen.style.top = `${rect.top - wrap.top + penAt.y}px`;
+  pen.classList.toggle("is-down", penAt.down);
+}
+
+canvas.addEventListener("keydown", (event) => {
+  const rect = canvas.getBoundingClientRect();
+  if (!penAt.used) {
+    penAt.x = rect.width / 2;
+    penAt.y = rect.height / 2;
+    penAt.used = true;
+  }
+
+  const moves = {
+    ArrowLeft: [-1, 0],
+    ArrowRight: [1, 0],
+    ArrowUp: [0, -1],
+    ArrowDown: [0, 1],
+  };
+
+  if (moves[event.key]) {
+    event.preventDefault();
+    const distance = event.shiftKey ? STEP_FINE : STEP_COARSE;
+    const [dx, dy] = moves[event.key];
+    penAt.x = Math.max(0, Math.min(rect.width, penAt.x + dx * distance));
+    penAt.y = Math.max(0, Math.min(rect.height, penAt.y + dy * distance));
+    if (penAt.down && drawingNow) {
+      drawingNow.points.push({ x: penAt.x, y: penAt.y });
+      repaint();
+    }
+    showPen();
+    return;
+  }
+
+  if (event.key === " " || event.key === "Enter") {
+    event.preventDefault();
+    penAt.down = !penAt.down;
+    if (penAt.down) {
+      drawingNow = { colour: state.colour, points: [{ x: penAt.x, y: penAt.y }] };
+      state.strokes.push(drawingNow);
+      disarmClear();
+      announce.textContent = "Pen down. Arrow keys draw.";
+    } else {
+      drawingNow = null;
+      announce.textContent = "Pen up.";
+    }
+    repaint();
+    showPen();
+  }
+});
+
+canvas.addEventListener("blur", () => {
+  penAt.down = false;
+  drawingNow = null;
+  pen.hidden = true;
+});
+
+document.getElementById("undo").addEventListener("click", () => {
+  state.strokes.pop();
+  disarmClear();
+  repaint();
+  announce.textContent = "Took the last line away.";
+});
+
+/* "Again" wipes the drawing and Undo cannot bring it back, so it asks first. kids-ux keeps
+ * unconfirmed destructive controls off a child's screen, and this one sits 12px from Undo. */
+const clearButton = document.getElementById("clear");
+const clearWord = clearButton.querySelector(".tool-word");
+
+function disarmClear() {
+  if (!state.clearArmed) return;
+  state.clearArmed = false;
+  clearButton.classList.remove("is-armed");
+  clearWord.textContent = "Again";
+  clearButton.setAttribute("aria-label", "Start the drawing again");
+}
+
+clearButton.addEventListener("click", () => {
+  if (!state.clearArmed) {
+    if (state.strokes.length === 0) return;
+    state.clearArmed = true;
+    clearButton.classList.add("is-armed");
+    clearWord.textContent = "Sure?";
+    clearButton.setAttribute("aria-label", "Tap again to clear the whole drawing");
+    say("Clear it all? Press again.");
+    return;
+  }
+  state.strokes = [];
+  disarmClear();
+  repaint();
+  announce.textContent = "The page is empty again.";
+  say("All gone. Draw your hero!");
+});
+
+for (const crayon of document.querySelectorAll(".crayon")) {
+  crayon.style.setProperty("--swatch", crayon.dataset.colour);
+  crayon.addEventListener("click", () => {
+    state.colour = crayon.dataset.colour;
+    for (const other of document.querySelectorAll(".crayon")) {
+      other.classList.toggle("is-on", other === crayon);
+      other.setAttribute("aria-pressed", String(other === crayon));
+    }
+  });
+}
+
+/* 2 · Confirm ------------------------------------------------------------------------ */
+
+const chips = document.getElementById("chips");
+const goMaking = document.getElementById("to-making");
+
+/* A picture for a label, so the chip reads without reading. */
+const FACES = {
+  dragon: "🐲", dinosaur: "🦕", frog: "🐸", turtle: "🐢", bird: "🐦",
+  cat: "🐱", dog: "🐶", robot: "🤖", fish: "🐠", rabbit: "🐰",
+  horse: "🐴", bear: "🐻", lion: "🦁", monkey: "🐵", owl: "🦉",
+};
+
+function addChip({ face, word, label, onPick }) {
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.className = "chip";
+  chip.setAttribute("aria-pressed", "false");
+  chip.setAttribute("aria-label", label ?? word);
+  /* Built as nodes, not markup: `word` is a model output, and once S9 supplies it an
+   * innerHTML interpolation here would be an injection point. */
+  const picture = document.createElement("span");
+  picture.className = "chip-emoji";
+  picture.setAttribute("aria-hidden", "true");
+  picture.textContent = face;
+  const caption = document.createElement("span");
+  caption.textContent = word;
+  chip.append(picture, caption);
+  chip.addEventListener("click", () => {
+    onPick();
+    for (const other of chips.querySelectorAll(".chip")) {
+      other.setAttribute("aria-pressed", String(other === chip));
+    }
+    goMaking.disabled = false;
+    say(word);
+  });
+  chips.append(chip);
+}
+
+goConfirm.addEventListener("click", async () => {
+  state.drawing = canvas.toDataURL("image/png");
+  document.getElementById("confirm-thumb").src = state.drawing;
+  chips.innerHTML = '<p class="making-sub">Pip is looking…</p>';
+  goMaking.disabled = true;
+  show("confirm", { announcement: "Pip is looking at your drawing.", spoken: "Let me look!" });
+
+  let analysis;
+  try {
+    analysis = await analyse(state.drawing);
+  } catch {
+    show("oops", { announcement: "Pip could not look at the drawing.", spoken: "Pip got stuck. Let's try again." });
+    return;
+  }
+
+  const candidates = analysis.characters[0].candidates.slice(0, 4);
+  chips.innerHTML = "";
+  for (const candidate of candidates) {
+    addChip({
+      face: FACES[candidate.label] ?? "✏️",
+      word: candidate.label,
+      onPick: () => {
+        state.subject = candidate.label;
+      },
+    });
+  }
+
+  /* The recogniser scores 0.5679 top-5 on real children's drawings, so a child will often see
+   * four wrong guesses. Without this chip their only move is to redraw, which reads as being
+   * told they drew it wrong. */
+  addChip({
+    face: "✨",
+    word: "something else",
+    label: "None of these. It is my own thing.",
+    onPick: () => {
+      state.subject = analysis.description;
+    },
+  });
+
+  announce.textContent = `Pip has ${candidates.length} guesses. Pick one.`;
+  say("Who is this? Pick one.");
+});
+
+document.getElementById("back-to-draw").addEventListener("click", () => {
+  show("draw", { announcement: "Back to your drawing.", spoken: "Keep drawing!" });
+});
+
+/* 3 · Making, then 4 · Read ---------------------------------------------------------- */
+
+async function makeStory() {
+  show("making", { announcement: "Pip is writing your story.", spoken: "I am writing your story!" });
+  const settings = loadSettings();
+
+  let book;
+  try {
+    book = await buildBook({
+      subject: state.subject,
+      characterName: "",
+      likes: [],
+      ageMode: settings.ageMode,
+      pages: settings.pages,
+      avoid: settings.avoid,
+    });
+  } catch {
+    show("oops", { announcement: "The story could not be made.", spoken: "Pip got stuck. Let's try again." });
+    return;
+  }
+
+  // A refused request comes back as a Book, not an error. Render it as its own calm screen.
+  if (book.safety?.flagged) {
+    show("refused", {
+      announcement: "Pip cannot make that story.",
+      spoken: "Let's draw something else instead!",
+    });
+    return;
+  }
+
+  state.book = book;
+  state.page = 0;
+  document.getElementById("read-title").textContent = book.story.title;
+  document.getElementById("page-art").src = state.drawing;
+  renderPage({ silent: true });
+  show("read", {
+    announcement: `Your story is ready. ${book.story.pages.length} pages.`,
+    spoken: book.story.title,
+  });
+}
+
+goMaking.addEventListener("click", makeStory);
+document.getElementById("oops-retry").addEventListener("click", makeStory);
+
+function startOver() {
+  window.speechSynthesis?.cancel();
+  state.strokes = [];
+  state.subject = null;
+  state.book = null;
+  repaint();
+  show("draw", { announcement: "Draw a new hero.", spoken: "Draw your hero!" });
+}
+
+document.getElementById("refused-again").addEventListener("click", startOver);
+document.getElementById("read-home").addEventListener("click", startOver);
+
+/* Reader ----------------------------------------------------------------------------- */
+
+const BANDS = ["var(--pip)", "var(--teal)", "var(--sun)", "var(--coral)", "var(--leaf)"];
+
+function drawDots() {
+  const dots = document.getElementById("page-dots");
+  dots.innerHTML = "";
+  state.book.story.pages.forEach((_, index) => {
+    const dot = document.createElement("span");
+    dot.className = index === state.page ? "dot is-on" : "dot";
+    dots.append(dot);
+  });
+}
+
+function renderPage({ silent = false, from = 0 } = {}) {
+  const holder = document.getElementById("page-text");
+  const art = document.getElementById("page-art");
+  const request = state.book._request_side ?? {};
+  const targets = new Set((request.target_words ?? []).map((word) => word.toLowerCase()));
+  const sight = new Set((request.sight_words ?? []).map((word) => word.toLowerCase()));
+
+  holder.innerHTML = "";
+  for (const token of state.book.story.pages[state.page].split(/\s+/)) {
+    const bare = token.replace(/[^\p{L}']/gu, "").toLowerCase();
+    const word = document.createElement("button");
+    word.type = "button";
+    word.className = "word";
+    if (targets.has(bare)) word.classList.add("word--target");
+    else if (sight.has(bare)) word.classList.add("word--sight");
+    word.textContent = token;
+    /* The yellow fill and the teal underline are the only cues marking these words. Colour
+       alone is never the signal, so the name carries it too. */
+    const kind = targets.has(bare) ? " (a new word)" : sight.has(bare) ? " (a sight word)" : "";
+    word.setAttribute("aria-label", `Say the word ${bare}${kind}`);
+    word.addEventListener("click", () => speakWord(bare, word));
+    holder.append(word);
+  }
+
+  // A page turn has to be visible to someone who cannot read what changed.
+  if (!silent) {
+    holder.style.setProperty("--from", `${from}px`);
+    for (const node of [holder, art.parentElement]) {
+      node.classList.remove("is-turning");
+      void node.offsetWidth; // restart the animation
+      node.classList.add("is-turning");
+    }
+  }
+  document.querySelector(".page-band").style.background = BANDS[state.page % BANDS.length];
+
+  document.getElementById("prev-page").disabled = state.page === 0;
+  document.getElementById("next-page").disabled =
+    state.page === state.book.story.pages.length - 1;
+  drawDots();
+}
+
+function turn(by) {
+  const last = state.book.story.pages.length - 1;
+  const next = Math.min(last, Math.max(0, state.page + by));
+  if (next === state.page) return;
+  stopReading(); // or the old page keeps reading over the new one
+  state.page = next;
+  renderPage({ from: by > 0 ? 28 : -28 });
+  announce.textContent = `Page ${state.page + 1} of ${last + 1}.`;
+  speakPage();
+}
+
+document.getElementById("prev-page").addEventListener("click", () => turn(-1));
+document.getElementById("next-page").addEventListener("click", () => turn(1));
+document.getElementById("play").addEventListener("click", speakPage);
+
+function speakWord(text, element) {
+  window.speechSynthesis?.cancel();
+  element.classList.add("is-speaking");
+  const done = () => element.classList.remove("is-speaking");
+  const utterance = utter(text, 0.8);
+  if (!utterance) {
+    setTimeout(done, 420);
+    return;
+  }
+  utterance.onend = done;
+  utterance.onerror = done;
+  window.speechSynthesis.speak(utterance);
+}
+
+/** Read the page word by word, highlighting as it goes. Pressing again stops it. */
+let reading = false;
+
+function stopReading() {
+  reading = false;
+  window.speechSynthesis?.cancel();
+  for (const word of document.querySelectorAll("#page-text .word.is-speaking")) {
+    word.classList.remove("is-speaking");
+  }
+  const play = document.getElementById("play");
+  play.setAttribute("aria-label", "Read this page to me");
+  play.classList.remove("is-reading");
+}
+
+function speakPage() {
+  // Media controls have to be interruptible: a second press stops rather than restarting.
+  if (reading) {
+    stopReading();
+    return;
+  }
+  reading = true;
+  const play = document.getElementById("play");
+  play.setAttribute("aria-label", "Stop reading");
+  play.classList.add("is-reading");
+
+  const words = [...document.querySelectorAll("#page-text .word")];
+  window.speechSynthesis?.cancel();
+  let index = 0;
+  const next = () => {
+    if (index > 0) words[index - 1].classList.remove("is-speaking");
+    if (!reading) return;
+    if (index >= words.length) {
+      stopReading();
+      return;
+    }
+    const word = words[index];
+    word.classList.add("is-speaking");
+    index += 1;
+    const utterance = utter(word.textContent, 0.8);
+    if (!utterance) {
+      setTimeout(next, 380);
+      return;
+    }
+    utterance.onend = next;
+    utterance.onerror = next;
+    window.speechSynthesis.speak(utterance);
+  };
+  next();
+}
+
+/* Start ------------------------------------------------------------------------------ */
+
+window.addEventListener("resize", sizeCanvas);
+// Voices load asynchronously in most browsers; the first prompt may be silent without this.
+window.speechSynthesis?.addEventListener?.("voiceschanged", () => {});
+sizeCanvas();
+show("draw", { announcement: "Draw your hero.", spoken: "Draw your hero!" });
