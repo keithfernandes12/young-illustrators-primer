@@ -1321,7 +1321,7 @@ is marked person-only until the owner answers.
   finished trial is not re-run, and one the clock stopped is; the selection and its tie-break; the
   main effects and the seed spread on known numbers, and unknown (not zero) with one seed; the
   `unbalanced` and `winner_at_edge` flags; a failed trial is reported, not selected; typos, a
-  `seed` or a fixed setting in an override are refused, and so is an `--out` inside the repository;
+  `seed` or a fixed setting in an override, or a bad or empty `replicate_seeds`, are refused, and so is an `--out` inside the repository;
   the `sweep` kind's metric and param names.
 - **Blocked by.** Nothing.
 

@@ -115,6 +115,10 @@ def test_the_shipped_sweep_config_is_the_owners_grid():
         ({"trial": {"seed": 1}}, "trial may not set seed"),
         ({"winner": {"seed": 3}}, "winner may not set seed"),
         ({"trial": {"name": "mine"}}, "trial may not set name"),
+        ({"replicate_seeds": [-1]}, "whole numbers of at least 0, not -1"),
+        ({"replicate_seeds": [True]}, "whole numbers of at least 0, not True"),
+        ({"replicate_seeds": ["1"]}, "whole numbers of at least 0, not '1'"),
+        ({"replicate_seeds": []}, "at least one seed"),
     ],
 )
 def test_a_sweep_that_would_not_compare_or_would_tune_the_cap_is_refused(overrides, message):
@@ -442,6 +446,54 @@ def test_an_out_inside_the_repository_is_refused_before_any_trial(tmp_path, monk
 
     assert stop.value.code == 2 and fake.calls == []
     assert not inside.exists()
+
+
+def test_a_bad_replicate_seed_stops_the_command_before_any_trial(tmp_path):
+    path = tmp_path / "sweep.yaml"
+    path.write_text(yaml.safe_dump(config().__dict__ | {"replicate_seeds": [-1]}), encoding="utf-8")
+    fake = FakeTrain()
+
+    with pytest.raises(SystemExit) as stop:
+        sweep.main(
+            ["--sweep-config", str(path), "--data-version", "v1.1", "--out", str(tmp_path / "out")],
+            runner=fake,
+        )
+
+    assert stop.value.code == 2 and fake.calls == []
+
+
+def test_the_command_says_how_long_it_may_take_before_the_first_trial(run, capsys):
+    go, _ = run
+    go(FakeTrain())
+    err = capsys.readouterr().err
+    assert "11 trials x 30 min wall-clock cap = 5.5 h at most (9 grid, 2 replicate)" in err
+
+
+def test_the_worst_case_follows_the_config_not_a_constant(run, capsys, monkeypatch):
+    go, _ = run
+    original = SweepConfig.base_settings
+    monkeypatch.setattr(
+        SweepConfig, "base_settings", lambda self: original(self) | {"wall_clock_minutes": 12}
+    )
+    go(FakeTrain())
+    assert "11 trials x 12 min wall-clock cap = 2.2 h at most" in capsys.readouterr().err
+
+
+def test_effects_from_an_unbalanced_grid_are_not_logged_as_metrics(run):
+    go, out = run
+    go(FakeTrain(fail={(1.0e-5, 0.0, 0)}))
+    result = json.loads((out / "sweep.json").read_text(encoding="utf-8"))
+    metrics = tracking.sweep_metrics(result)
+    assert not [name for name in metrics if name.startswith("effect/")]
+    assert metrics["trial/lr3e-06-wd0-s0/val_top5_end"] == 0.880, "the trials themselves still are"
+    assert tracking.sweep_params(result)["balanced"] == "false"
+
+
+def test_a_balanced_grid_logs_its_effects(run):
+    go, out = run
+    go(FakeTrain())
+    metrics = tracking.sweep_metrics(json.loads((out / "sweep.json").read_text(encoding="utf-8")))
+    assert metrics["effect/learning_rate/range"] == pytest.approx(0.040)
 
 
 def test_an_existing_out_folder_is_accepted_so_a_sweep_resumes(run):

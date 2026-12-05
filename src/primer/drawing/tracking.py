@@ -25,6 +25,9 @@ from typing import Any
 
 EXPERIMENT = "yip-drawing"
 STAGE = "drawing"
+#: A sweep trial's ``status`` when it trained every step it was given (`sweep.py` writes it; defined
+#: here because `sweep` imports `evaluate`, which imports this module).
+TRIAL_COMPLETE = "complete"
 CARD_PATH = Path(__file__).resolve().parent / "CARD.md"
 #: MLflow's own limit on a metric or param name's characters, applied to the parts this module
 #: does not choose (a slice value, a variant name). Anything else becomes ``_``.
@@ -459,9 +462,10 @@ def sweep_metrics(result: Mapping[str, Any]) -> dict[str, float]:
     metrics: dict[str, float] = {}
     for trial in result["trials"]:
         # Only a complete trial's ``val`` top-5 is comparable: one the clock stopped trained fewer steps.
-        # (Not `sweep.selectable`: `sweep` imports `evaluate`, which imports this module.)
         keys = (
-            ("val_top5_end", "val_top5_start", "seconds") if trial["status"] == "complete" else ("seconds",)
+            ("val_top5_end", "val_top5_start", "seconds")
+            if trial["status"] == TRIAL_COMPLETE
+            else ("seconds",)
         )
         for key in keys:
             value = trial.get(key)
@@ -475,6 +479,10 @@ def sweep_metrics(result: Mapping[str, Any]) -> dict[str, float]:
             if value is not None:
                 _put(metrics, f"seed_spread/{key}", float(value))
         for setting, effect in result["main_effects"].items():
+            # An effect from a grid with a missing cell is not comparable (`sweep.read_against_noise`
+            # does not read it), so it is not logged as a measurement either; `balanced` is the param.
+            if not effect.get("balanced", True):
+                continue
             for level, mean in effect["means"].items():
                 if mean is not None:
                     _put(metrics, f"effect/{metric_part(setting)}/{metric_part(level)}", float(mean))

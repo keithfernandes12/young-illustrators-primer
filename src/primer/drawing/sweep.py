@@ -65,6 +65,7 @@ from primer.drawing.evaluate import (
     log_to_mlflow,
     write_atomic,
 )
+from primer.drawing.tracking import TRIAL_COMPLETE
 from primer.drawing.train import RECORD, TrainConfig, check_out
 
 SWEEP_CONFIG_PATH = PACKAGE / "configs" / "drawing_sweep.yaml"
@@ -125,6 +126,13 @@ class SweepConfig:
             tuned = sorted(set(overrides) & set(self.grid))
             if tuned:
                 raise ValueError(f"{group} sets {', '.join(tuned)}, which the grid varies")
+        # Checked here, not left to `TrainConfig` when the replicates are built, which is after the
+        # grid's hours; and an empty list would pass silently and leave every effect "unknown".
+        if not isinstance(self.replicate_seeds, list) or not self.replicate_seeds:
+            raise ValueError(f"replicate_seeds needs at least one seed, not {self.replicate_seeds!r}")
+        for seed in self.replicate_seeds:
+            if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+                raise ValueError(f"replicate_seeds must be whole numbers of at least 0, not {seed!r}")
         if len(set(self.replicate_seeds)) != len(self.replicate_seeds):
             raise ValueError(f"replicate_seeds must be distinct, not {self.replicate_seeds!r}")
 
@@ -223,7 +231,7 @@ def run_trial(
         and comparable_settings(existing.get("train_config", {})) == comparable_settings(trial.settings)
         and existing.get("stopped_by") == COMPLETE
     ):
-        return row(trial, existing, "complete")
+        return row(trial, existing, TRIAL_COMPLETE)
     if folder.exists():
         # A trial that stopped part-way, or ran with other settings: kept for a person to read,
         # renamed rather than deleted, so its weights cannot be mistaken for this trial's.
@@ -247,7 +255,9 @@ def run_trial(
     record = read_record(record_path)
     if code != 0 or record is None:
         return row(trial, None, f"failed (exit {code})")
-    status = "complete" if record.get("stopped_by") == COMPLETE else f"stopped by {record.get('stopped_by')}"
+    status = (
+        TRIAL_COMPLETE if record.get("stopped_by") == COMPLETE else f"stopped by {record.get('stopped_by')}"
+    )
     return row(trial, record, status)
 
 
@@ -272,7 +282,7 @@ def row(trial: Trial, record: Mapping[str, Any] | None, status: str) -> dict[str
 
 
 def selectable(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    return [r for r in rows if r["status"] == "complete" and r.get("val_top5_end") is not None]
+    return [r for r in rows if r["status"] == TRIAL_COMPLETE and r.get("val_top5_end") is not None]
 
 
 def select(rows: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
@@ -388,6 +398,8 @@ def main(argv: list[str] | None = None, runner: Runner = subprocess_runner) -> i
         trials = grid_trials(config, base)
         # The retrain's settings, checked now so a bad `winner` block fails before hours of trials.
         settings_for(base, config.winner)
+        # And the replicates' (any winner has the same fixed settings), for the same reason.
+        replicate_trials(config, trials[0])
         # The check `train.py` applies to its own `--out`, here once for the whole sweep: an `--out` inside
         # the repository but outside `.local-data/` would make every trial exit 2 and report "no winner".
         check_out(args.out)
@@ -397,6 +409,14 @@ def main(argv: list[str] | None = None, runner: Runner = subprocess_runner) -> i
     if args.mlflow:
         passthrough += ["--mlflow", "--owner", args.owner]
 
+    # What a person (or an agent) is starting: every trial may use its whole clock (clause 2).
+    count = len(trials) + len(config.replicate_seeds)
+    minutes = base["wall_clock_minutes"]
+    print(
+        f"{count} trials x {minutes:g} min wall-clock cap = {count * minutes / 60:.1f} h at most "
+        f"({len(trials)} grid, {len(config.replicate_seeds)} replicate); a trial already run is not repeated",
+        file=sys.stderr,
+    )
     rows = [
         run_trial(t, args.out, data_version=args.data_version, runner=runner, passthrough=passthrough)
         for t in trials
@@ -420,7 +440,7 @@ def main(argv: list[str] | None = None, runner: Runner = subprocess_runner) -> i
     expected = 1 + len(config.replicate_seeds)
     if spread["n"] < expected:
         # Exit stays 0, as for a failed grid trial: `sweep.json` records the gap (`failed`, `seed_spread.n`).
-        failed = [r["id"] for r in replicates if r["status"] != "complete"]
+        failed = [r["id"] for r in replicates if r["status"] != TRIAL_COMPLETE]
         print(
             f"warning: the seed spread rests on {spread['n']} of {expected} seeds (not complete: "
             f"{', '.join(failed)}); with fewer than two it is unknown and no effect is read against it",
@@ -470,7 +490,7 @@ def _write(
         "base": dict(base),
         "val_size": config.trial.get("val_size", base.get("val_size")),
         "trials": list(rows),
-        "failed": [r["id"] for r in rows if r["status"] != "complete"],
+        "failed": [r["id"] for r in rows if r["status"] != TRIAL_COMPLETE],
     }
     if winner is not None:
         best = next(r for r in rows if r["id"] == winner.id)
