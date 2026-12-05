@@ -139,5 +139,6 @@ def test_prepared_runtime_can_list_fuse_mount_without_unscoped_object_reads():
     ]
     roles = {args[args.index("--role") + 1]: args for args in grants}
     assert "roles/storage.legacyBucketReader" in roles
+    assert "--condition=None" in roles["roles/storage.legacyBucketReader"]
     assert "--condition" in roles["roles/storage.objectViewer"]
     assert "--condition" in roles["roles/storage.objectCreator"]

@@ -33,7 +33,7 @@ Keith must confirm the region, output bucket with lifecycle, and runtime account
 model/drawing reads and output creates. Project Editor does not prove access to the registry's
 MLflow server behind IAP or permission to impersonate every runtime account. For the synthetic staging test, the owner can review and run
 `DEPLOYER_MEMBER=user:YOUR_EMAIL bash infra/illustration/bootstrap-runtime.sh`. It creates the dedicated account and scopes reads
-and creates to model, synthetic input and staging-page prefixes in `yip-models`. The staging
+and creates to model, synthetic input and staging-page prefixes in `yip-models`. Adit and Diya are both authorized deployers for this runtime account. The staging
 output is `gs://yip-models/illustration-staging/pages/`; real uploads still need their separately
 approved bucket and retention. The worker service must require IAM authentication; grant the gateway identity `roles/run.invoker` on that service.
 The artifact model bucket exists as `gs://yip-models`; use only its synthetic staging prefixes for the bounded test.

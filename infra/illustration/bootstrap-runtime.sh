@@ -11,7 +11,7 @@ if [[ -z "$EXISTING" ]]; then
 fi
 # FUSE needs bucket metadata and listing; the prefix-conditioned object reader cannot grant list.
 gcloud storage buckets add-iam-policy-binding gs://yip-models \
-  --member "serviceAccount:$SA" --role roles/storage.legacyBucketReader
+  --member "serviceAccount:$SA" --role roles/storage.legacyBucketReader --condition=None
 gcloud storage buckets add-iam-policy-binding gs://yip-models \
   --member "serviceAccount:$SA" --role roles/storage.objectViewer \
   --condition 'expression=resource.name.startsWith("projects/_/buckets/yip-models/objects/models/illustration/") || resource.name.startsWith("projects/_/buckets/yip-models/objects/illustration-staging/input/"),title=illustration-model-and-synthetic-input'
