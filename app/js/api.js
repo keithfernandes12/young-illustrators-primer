@@ -74,9 +74,10 @@ export async function buildBook(request) {
   book.story.pages = book.story.pages.map((page) =>
     page.replaceAll("{name}", request.characterName || "Ziggy"),
   );
-  // The parent's page count is honoured as far as a fixture can: the real writer is given it as
-  // StoryRequest.pages and composes to length. Trimming here at least makes the setting visible
-  // rather than silently ignored.
+  /* The parent's page count, honoured as far as a fixture can. Note there is no
+   * `StoryRequest.pages` to pass it through -- `pages` on `Story` is the page *texts*, not a
+   * count -- so S9 has to add a real field for this. Trimming here keeps the setting visible
+   * instead of silently ignored, and the slider is capped at the age mode's own maximum. */
   if (request.pages) {
     book.story.pages = book.story.pages.slice(0, Math.max(2, request.pages));
   }

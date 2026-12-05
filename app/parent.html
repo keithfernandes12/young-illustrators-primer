@@ -40,7 +40,11 @@
         <div class="field">
           <label for="pages">Pages per story</label>
           <div class="field-row">
-            <input type="range" id="pages" name="pages" min="4" max="10" step="1" autocomplete="off" />
+            <!-- 4-6 because that is what the age mode allows: presets.py's LEARN_TO_READ sets
+                 min_pages 4 and max_pages 6, and it is the only mode built. Offering 10 let a
+                 parent ask for ten pages and silently receive six. The range belongs to the
+                 mode, so when grow_vocabulary lands this should come from the API, not here. -->
+            <input type="range" id="pages" name="pages" min="4" max="6" step="1" autocomplete="off" />
             <output for="pages" id="pages-out" class="field-value">6</output>
           </div>
         </div>
