@@ -261,6 +261,22 @@ class Worker:
         )
 
 
+def hash_checked(weights_dir: Path, load: Callable[[], None]) -> Callable[[], None]:
+    """``load``, after checking every file of the package against its manifest's SHA-256.
+
+    It runs in ``Worker.load``, on the background thread, so ``/healthz`` answers while the weights are
+    read, and a mismatch (a ``ValueError``) fails the instance instead of loading the wrong weights.
+    """
+
+    def checked() -> None:
+        from primer.illustration.artifact import open_model
+
+        open_model(weights_dir, check_hashes=True)
+        load()
+
+    return checked
+
+
 def make_server(worker: Worker, host: str, port: int) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         def _send(self, response: Response) -> None:
@@ -324,17 +340,21 @@ def main(argv: list[str] | None = None) -> int:
     if args.config_sha256 and version.config_sha256 != args.config_sha256:
         parser.error("config hash does not match selected release")
     config = IllustrationConfig.from_yaml(args.config)
+    pipeline = DiffusersPipeline(config, weights_dir=args.weights_dir)
+    load: Callable[[], None] = pipeline.load
     if args.weights_dir:
         from primer.illustration.artifact import open_model
 
-        _, packaged_version = open_model(args.weights_dir, check_hashes=True)
+        # The cheap checks (manifest, config, file sizes) refuse the wrong package before the server
+        # starts. Hashing every file reads all of the weights, so it runs in the background load step.
+        _, packaged_version = open_model(args.weights_dir, check_hashes=False)
         if packaged_version.config_sha256 != version.config_sha256:
             parser.error("weights package does not match the selected config")
-    pipeline = DiffusersPipeline(config, weights_dir=args.weights_dir)
+        load = hash_checked(args.weights_dir, pipeline.load)
     worker = Worker(
         IllustratorModel(args.output_uri, config, pipeline=pipeline),
         version,
-        pipeline.load,
+        load,
         allowed_schemes=("gs", "file") if args.allow_file_refs else ("gs",),
     )
     server = make_server(worker, args.host, args.port)

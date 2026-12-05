@@ -51,6 +51,7 @@ def test_model_package_refuses_missing_inference_weights(tmp_path):
 
     with pytest.raises(FileNotFoundError):
         package(tmp_path, incomplete)
+    assert list(tmp_path.iterdir()) == [], "a failed package leaves no staging folder behind"
 
 
 def test_worker_cannot_start_with_unverified_external_config(tmp_path):
@@ -135,4 +136,30 @@ def test_worker_refuses_weights_for_a_different_release(monkeypatch, tmp_path):
     with pytest.raises(SystemExit) as error:
         worker.main(["--weights-dir", str(tmp_path), "--output-uri", "gs://pages/generated"])
     assert error.value.code == 2
-    assert calls == [(tmp_path, True)]
+    assert calls == [(tmp_path, False)], "startup checks sizes only; hashing is the background load's"
+
+
+def test_the_background_load_hashes_the_package_before_loading_it(tmp_path, monkeypatch):
+    from primer.illustration import artifact
+    from primer.illustration.model import IllustratorModel
+    from primer.illustration.worker import Worker, hash_checked
+
+    order = []
+
+    def opened(folder, *, check_hashes):
+        order.append(("open", check_hashes))
+        raise ValueError("unet/diffusion_pytorch_model.fp16.safetensors does not match its SHA-256")
+
+    monkeypatch.setattr(artifact, "open_model", opened)
+    logs: list[dict] = []
+    worker = Worker(
+        IllustratorModel(tmp_path / "pages", pipeline=lambda request: None),
+        ModelVersion.from_yaml(),
+        hash_checked(tmp_path, lambda: order.append(("load", None))),
+        log=logs.append,
+    )
+    worker.load()
+
+    assert order == [("open", True)], "a package that fails its hashes is never loaded"
+    assert worker.state == "failed"
+    assert worker.handle("GET", "/healthz").status == 503
