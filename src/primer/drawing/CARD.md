@@ -35,10 +35,11 @@ Loaded and counted, not estimated (2026-11-14):
 | Vision tower (what S6d fine-tunes) | 92,884,224 | 0.346 GB | 0.173 GB |
 | Text tower | 282,303,744 | 1.052 GB | 0.526 GB |
 
-**VRAM has not been measured.** The run that produced these numbers was on CPU — PyPI's Windows
-`torch` wheel is CPU-only — so `smoke.py`'s `peak_vram_gb` returned `null`. AGENTS.md asks for a
-measured VRAM figure before a candidate is trusted on the 8 GB machine; producing it needs a CUDA
-build and belongs to S6d, which is also the slice where it actually binds.
+**VRAM, measured (2026-12-04):** the S6k tuned candidate's fine-tune peaked at 5,269,107,712 B
+(5.27 GB, `max_memory_allocated`) at batch 32 in bf16 on the local GPU (an RTX 4060 Laptop, 8 GB,
+per the plan; `train.json` records the device as `cuda`), so it fits the 8 GB machine; see the
+plan's Verified fact for S6k-2. The sizes above were counted earlier on CPU, where `smoke.py`'s
+`peak_vram_gb` was `null`.
 
 ## Metrics
 
@@ -175,7 +176,8 @@ drawings each). Top-5 runs from 0.00 to 0.996.
 - **The fine-tune concentrates answers on children's drawings.** On S6c2's 1,000 Amateur Drawings,
   as published, the most common answer's share rose from 0.181 (`The Great Wall of China`) to
   0.311 (`yoga`), and distinct top-1 labels fell from 159 to 100, while the median top-1
-  confidence fell (0.926 → 0.531), so it is not the collapse pattern (MLflow `6bbe8fa3` against
+  confidence fell (0.926 → 0.531), so the stability-rising-with-confidence signature is absent,
+  which does not clear it (MLflow `6bbe8fa3` against
   `b215c5e0`). Many of those drawings are people, which the 345 labels cannot name (KAN-111). The
   vocabulary alone does not fix it: with a `person` label added, the candidate still says `yoga`
   on 22.7% of kiddraw's 770 drawings of a person, against 32.1% without (MLflow, runs tagged
@@ -284,8 +286,9 @@ Verified facts.
   against 3e-5 (0.19 points) is within it. The tuned candidate retrained at 2,000 steps scores
   0.9440 on Quick, Draw! `test` (S6d-2b: 0.9249) but 0.5713 on kiddraw [0.5522, 0.5908] (S6d-2b:
   0.5679 [0.5498, 0.5866]; 7,100 drawings, experiment `yip-drawing-scratch`, runs tagged
-  `kind=s6k-kiddraw`, 26 runs): within the seed range, intervals overlapping. Tuning on Quick,
-  Draw! improved Quick, Draw!.
+  `kind=s6k-kiddraw`, 26 runs; the scoring script is not in the repository, each run logs it as the
+  artifact `code/r5_sweep_kiddraw.py`): within the seed range, intervals overlapping. Tuning on
+  Quick, Draw! improved Quick, Draw!.
 - **What else moved with it** (S6i, MLflow `a273b92eac80475fa73f2bc8b0069365`). S6i's PROMOTE is
   **against the zero-shot baseline** (`verdict.json`: baseline top-5 0.5436, `baseline_candidate`
   null). S6i was not run with `--baseline-candidate` against S6d-2b's reports, so the bias bar
@@ -295,8 +298,12 @@ Verified facts.
     −0.5, SA −6.4 → −4.0 → −2.9.
   - Relative disparity (miss rate over the label mix's), zero-shot → S6d-2b → tuned: US 1.056 →
     1.067 → 1.003, GB 1.072 → 1.105 → 1.102, RO 1.151 → 1.345 → 1.106, SA 1.142 → 1.544 → 1.527.
-    Against zero-shot, US and RO improved and GB and SA worsened. The US and RO moves are
-    single-seed, and the tuned gaps' 95% intervals include zero (RO −0.0055, [−0.026, +0.015], on
-    452 drawings; US −0.0001, [−0.0038, +0.0035]).
+    Against zero-shot, US and RO improved and GB and SA worsened, but the ratio rises mechanically
+    as the miss rate falls (the label mix's expected miss rate fell from about 0.45 to about 0.055
+    as accuracy rose from 0.54 to 0.94), so GB and SA must be read with the point gaps, which both
+    shrank (SA −6.4 → −2.9, GB −3.2 → −0.6). The US and RO moves are single-seed. US's, GB's and
+    RO's tuned 95% intervals include zero (RO −0.0055, [−0.026, +0.015], on 452 drawings; US
+    −0.0001, [−0.0038, +0.0035]; GB −0.0057, [−0.0125, +0.0011]); SA's, [−0.0464, −0.0120], is the
+    one named.
   - On S6c2's children's drawings `yoga` rose to 36% of answers (S6d-2b 31%), 86 distinct answers
     against 100.

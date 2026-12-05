@@ -2907,8 +2907,13 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
       disparity (miss rate over the label mix's), zero-shot → S6d-2b → tuned: US 1.056 → 1.067 →
       1.003, GB 1.072 → 1.105 → 1.102, RO 1.151 → 1.345 → 1.106, SA 1.142 → 1.544 → 1.527. S6d-2b
       worsened all four; the tuned candidate is better than zero-shot for US and RO and worse for
-      GB and SA, and about S6d-2b's for GB and SA. The US and RO moves are single-seed, and the
-      tuned gaps' intervals include zero (RO −0.0055, 95% [−0.026, +0.015], on 452 drawings).
+      GB and SA, and about S6d-2b's for GB and SA. The ratio rises mechanically as the miss rate
+      falls (the label mix's expected miss rate fell from about 0.45 to about 0.055 as accuracy
+      rose from 0.54 to 0.94), so GB and SA must be read with the point gaps, which both shrank
+      (SA −6.4 → −2.9, GB −3.2 → −0.6). The US and RO moves are single-seed. US's, GB's and RO's
+      tuned 95% intervals include zero (RO −0.0055, [−0.026, +0.015], on 452 drawings; US −0.0001,
+      [−0.0038, +0.0035]; GB −0.0057, [−0.0125, +0.0011]); SA's, [−0.0464, −0.0120], is the one
+      named.
     - **Concentration on S6c2's children's drawings rose again** (reported, not judged): `yoga`
       is 36% of top answers (S6d-2b 31%, base 18%), 86 distinct answers (100, 159), and the median
       top-1 confidence fell to 0.377 (0.531, 0.926). As for S6d-2b, the acceptance's rule only
