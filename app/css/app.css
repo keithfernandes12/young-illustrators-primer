@@ -76,11 +76,14 @@ button {
   background: var(--ink);
   color: var(--paper);
   border-radius: var(--radius-sm);
-  transition: top var(--motion) var(--ease);
+  /* transform, not top: the guidelines ask for compositor-friendly properties only. */
+  top: var(--space-3);
+  transform: translateY(-200%);
+  transition: transform var(--motion) var(--ease);
 }
 
 .skip-link:focus {
-  top: var(--space-3);
+  transform: translateY(0);
 }
 
 /* A stage the team has not built yet. Shown, never faked. */

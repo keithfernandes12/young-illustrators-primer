@@ -183,7 +183,7 @@
   box-shadow: var(--shadow-soft);
   border: 5px solid transparent;
   transition:
-    transform var(--motion) var(--ease),
+    box-shadow var(--motion) var(--ease),
     border-color var(--motion) var(--ease);
 }
 
@@ -192,7 +192,6 @@
 .crayon.is-on {
   border-color: var(--paper-raised);
   box-shadow: 0 0 0 5px var(--ink);
-  transform: translateY(-6px);
 }
 
 /* Actions ---------------------------------------------------------------------------- */
@@ -313,9 +312,15 @@
   font-size: 26px;
   font-weight: 700;
   color: var(--ink);
+  max-width: 100%;
   transition:
     border-color var(--motion) var(--ease),
     transform var(--motion-fast) var(--ease);
+}
+
+.chip > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .chip[aria-pressed="true"] {
@@ -324,8 +329,10 @@
   transform: translateY(-4px);
 }
 
+/* The picture is the label for a child who cannot read the word beside it, so it leads. */
 .chip-emoji {
-  font-size: 30px;
+  font-size: 46px;
+  line-height: 1;
 }
 
 /* Making ----------------------------------------------------------------------------- */
@@ -495,8 +502,13 @@
   color: var(--ink);
 }
 
+/* Was opacity .35, which took the icon to 2.11:1. A flat, clearly-off treatment instead, with a
+   dashed edge so "cannot go that way" is not carried by contrast alone. */
 .reader-btn:disabled {
-  opacity: 0.35;
+  color: var(--ink-soft);
+  background: var(--paper-sunk);
+  border: 3px dashed #b9b1a0;
+  box-shadow: none;
   cursor: not-allowed;
 }
 
@@ -529,7 +541,8 @@
   width: 20px;
   height: 20px;
   border-radius: var(--radius-pill);
-  background: var(--paper-sunk);
+  background: transparent;
+  border: 3px solid var(--ink-soft);
   transition: background-color var(--motion) var(--ease);
 }
 

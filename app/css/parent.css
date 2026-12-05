@@ -66,8 +66,9 @@
   font-size: 19px;
 }
 
+/* 2.91:1 as a hairline; a thicker, darker edge carries the emphasis instead. */
 .card--privacy {
-  border: 2px solid var(--teal);
+  border: 3px solid #0f7c71;
 }
 
 .field {
@@ -145,9 +146,15 @@
   color: var(--ink-soft);
 }
 
+/* The explanation inside is the thing a parent most needs to read, so it is not dimmed; the
+   control is, which is what 'disabled' has to convey. */
 .radio.is-disabled {
-  opacity: 0.72;
+  background: var(--paper-sunk);
   cursor: not-allowed;
+}
+
+.radio.is-disabled input {
+  opacity: 0.5;
 }
 
 .hint {
@@ -202,7 +209,8 @@
 }
 
 .tag button:hover {
-  background: #f8ded6;
+  background: #f6d2c6;
+  color: #8e2810;
 }
 
 .add-row {
@@ -222,6 +230,12 @@
   color: var(--ink);
 }
 
+/* The default placeholder grey came out at 4.28:1 on the field fill. */
+.add-row input::placeholder {
+  color: #5f5a52;
+  opacity: 1;
+}
+
 .btn {
   min-height: var(--tap-adult);
   padding: 0 var(--space-4);
@@ -233,8 +247,9 @@
   transition: background-color var(--motion-fast) var(--ease);
 }
 
+/* Hover must raise contrast, not lower it. */
 .btn:hover {
-  background: #37316e;
+  background: #15113c;
 }
 
 .btn--danger {
@@ -367,4 +382,15 @@
 #main,
 .card h2 {
   scroll-margin-top: 80px;
+}
+
+/* Inline, beside the field it belongs to -- the guidelines ask for errors next to the control. */
+.field-error {
+  color: #a8301a;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.field-error[hidden] {
+  display: none;
 }

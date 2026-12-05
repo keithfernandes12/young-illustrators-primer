@@ -275,6 +275,18 @@ html:has(.dev) {
   transform: translateX(-50%);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+  background: var(--dev-panel);
+  padding: 0 3px;
+}
+
+/* When baseline and target sit close together the labels collided; stagger the second onto its
+   own line rather than letting them overprint. */
+.bar-mark:nth-child(2) {
+  top: 13px;
+}
+
+.bar-marks {
+  height: 28px;
 }
 
 .stage-caveat {

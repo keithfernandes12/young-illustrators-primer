@@ -21,6 +21,20 @@ const BASE = null; // set to the yip-api origin once S9 exists; null means fixtu
 /** Fixtures keep the UI honest about latency: the real path is not instant. */
 const think = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/* A child watching a spinner has no way to tell "slow" from "never". Every call here resolves
+ * or rejects within a bounded time, so the UI always reaches a screen with a way out of it.
+ * Generous, because the real path is a GPU queue: illustration alone measures 39-44s a page. */
+const LIMIT_MS = 90_000;
+
+function withinTime(work) {
+  return Promise.race([
+    work,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error("the request took too long")), LIMIT_MS),
+    ),
+  ]);
+}
+
 async function fixture(name) {
   const response = await fetch(`fixtures/${name}.json`);
   if (!response.ok) throw new Error(`fixture ${name} is missing`);
@@ -38,8 +52,7 @@ async function fixture(name) {
  */
 export async function analyse(_drawing) {
   if (BASE) throw new Error("not wired yet");
-  await think(900);
-  return fixture("analysis");
+  return withinTime(think(900).then(() => fixture("analysis")));
 }
 
 /**
@@ -54,8 +67,7 @@ export async function analyse(_drawing) {
  */
 export async function buildBook(request) {
   if (BASE) throw new Error("not wired yet");
-  await think(2200);
-  const book = await fixture("book");
+  const book = await withinTime(think(2200).then(() => fixture("book")));
   // The writer is told what the child drew and what they named it; both stay in this tab.
   book.subject = { ...book.subject, label: request.subject };
   book.story.title = book.story.title.replaceAll("{name}", request.characterName || "Ziggy");

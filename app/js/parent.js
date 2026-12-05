@@ -69,6 +69,10 @@ function drawAvoid() {
       saveSettings(settings);
       drawAvoid();
       announce.textContent = `Removed ${item}.`;
+      /* The button that was focused has just been destroyed, so focus would fall to <body>.
+       * Move it somewhere sensible: the next remove button, or the field that adds more. */
+      const next = list.querySelector(".tag button") ?? document.getElementById("avoid-input");
+      next.focus();
     });
 
     tag.append(text, remove);
@@ -76,11 +80,28 @@ function drawAvoid() {
   }
 }
 
+const avoidError = document.getElementById("avoid-error");
+
+function complain(message) {
+  // Inline, beside the field, and focus goes to the thing that needs fixing.
+  avoidError.textContent = message;
+  avoidError.hidden = false;
+  document.getElementById("avoid-input").focus();
+}
+
 document.getElementById("avoid-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const input = document.getElementById("avoid-input");
   const value = input.value.trim();
-  if (!value || settings.avoid.includes(value)) return;
+  if (!value) {
+    complain("Type something to avoid first, for example “loud storms”.");
+    return;
+  }
+  if (settings.avoid.includes(value)) {
+    complain(`“${value}” is already on the list.`);
+    return;
+  }
+  avoidError.hidden = true;
   settings.avoid = [...settings.avoid, value];
   saveSettings(settings);
   input.value = "";

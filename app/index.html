@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#fbf6ec" />
-    <title>Young Illustrator's Primer</title>
+    <title>Young Illustrator’s Primer</title>
     <link rel="stylesheet" href="css/tokens.css" />
     <link rel="stylesheet" href="css/app.css" />
     <link rel="stylesheet" href="css/kid.css" />
@@ -16,7 +16,7 @@
     <p class="sr-only" role="status" aria-live="polite" id="announce"></p>
 
     <main class="kid-main" id="main" tabindex="-1">
-      <h1 class="sr-only">Young Illustrator's Primer</h1>
+      <h1 class="sr-only">Young Illustrator’s Primer</h1>
       <!-- 1 · Draw ------------------------------------------------------------------ -->
       <section class="step" id="step-draw" data-step="draw" aria-labelledby="draw-title">
         <div class="pip-says">
@@ -100,7 +100,8 @@
 
         <img id="confirm-thumb" class="confirm-thumb" width="900" height="620" alt="The drawing you made" />
 
-        <div class="chips" role="group" aria-label="Pick what you drew" id="chips"></div>
+        <p class="making-sub" id="looking" hidden>Pip is looking…</p>
+        <div class="chips" role="radiogroup" aria-label="Pick what you drew" id="chips"></div>
 
         <div class="confirm-actions">
           <button type="button" class="back" id="back-to-draw" aria-label="Go back to drawing">
@@ -111,7 +112,7 @@
           </button>
           <button type="button" class="go" id="to-making" disabled>
             <span class="go-spark" aria-hidden="true">✦</span>
-            That's it!
+            That’s it!
           </button>
         </div>
       </section>
@@ -169,6 +170,9 @@
         </div>
 
         <p class="read-hint">Tap any word to hear it. Yellow words are new ones to learn.</p>
+        <p class="read-hint">
+          <span class="not-built">Reading voice is the browser’s own for now — ours is still being built</span>
+        </p>
       </section>
 
       <!-- Refusal: build_book returns a Book with safety.flagged, not an error. ------- -->
@@ -180,7 +184,7 @@
             <path d="M22 46 Q32 40 42 46" stroke="var(--ink)" stroke-width="4" fill="none" stroke-linecap="round" />
           </svg>
         </div>
-        <h2 id="refused-title">Let's draw something else</h2>
+        <h2 id="refused-title">Let’s draw something else</h2>
         <p class="making-sub">Pip can't make that story. Try another hero!</p>
         <button type="button" class="go" id="refused-again">
           <span class="go-spark" aria-hidden="true">✦</span>
@@ -199,7 +203,7 @@
           </svg>
         </div>
         <h2 id="oops-title">Pip got stuck</h2>
-        <p class="making-sub">Let's try that again.</p>
+        <p class="making-sub">Let’s try that again.</p>
         <button type="button" class="go" id="oops-retry">
           <span class="go-spark" aria-hidden="true">✦</span>
           Try again

@@ -17,11 +17,30 @@ const BADGE = {
   absent: ["absent", "badge--absent"],
 };
 
-const data = await loadStages();
+/* A page whose whole claim is "these numbers are real" must not fail to a blank screen. */
+let data;
+try {
+  data = await loadStages();
+} catch {
+  document.getElementById("main").innerHTML = "";
+  const failed = document.createElement("p");
+  failed.className = "dev-provenance";
+  failed.textContent =
+    "The stage data could not be read, so nothing is shown. Rather than render an empty " +
+    "dashboard that looks like good news, this page shows nothing at all.";
+  document.getElementById("main").append(failed);
+  throw new Error("stages.json unavailable");
+}
 const stages = data.stages;
 
+const asOf = new Intl.DateTimeFormat(navigator.language || "en", {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+}).format(new Date(`${data._as_of}T00:00:00`));
+
 document.getElementById("dev-sub").textContent =
-  `committed sources · as of ${data._as_of} · no live traffic`;
+  `committed sources · as of ${asOf} · no live traffic`;
 
 /* Summary tiles ---------------------------------------------------------------------- */
 
@@ -53,20 +72,32 @@ const tiles = [
   },
 ];
 
-document.getElementById("tiles").innerHTML = tiles
-  .map(
-    (tile) => `
-    <li class="tile">
-      <p class="tile-label">${tile.label}</p>
-      <p class="tile-value">${tile.value}</p>
-      <p class="tile-foot">${tile.foot}</p>
-    </li>`,
-  )
-  .join("");
+/* Built as nodes: tile.foot carries stage names straight out of the fixture, and the fixture
+ * becomes an API response at S9. */
+const tileList = document.getElementById("tiles");
+for (const tile of tiles) {
+  const item = document.createElement("li");
+  item.className = "tile";
+  for (const [cls, value] of [
+    ["tile-label", tile.label],
+    ["tile-value", tile.value],
+    ["tile-foot", tile.foot],
+  ]) {
+    const line = document.createElement("p");
+    line.className = cls;
+    line.textContent = value;
+    item.append(line);
+  }
+  tileList.append(item);
+}
 
 /* Stage cards ------------------------------------------------------------------------ */
 
 const text = (value) => String(value).replace(/[<>&]/g, (c) => `&#${c.charCodeAt(0)};`);
+
+const NUMBER = new Intl.NumberFormat(navigator.language || "en", {
+  maximumFractionDigits: 4,
+});
 
 /** Where a value sits on a 0..scale bar, as a percentage. */
 function position(value, scale) {
@@ -92,12 +123,12 @@ function metricBlock(stage) {
   const marks = [];
   if (stage.baseline !== null && stage.baseline !== undefined) {
     marks.push(
-      `<span class="bar-mark" style="left:${position(stage.baseline, scale)}%">base ${stage.baseline}</span>`,
+      `<span class="bar-mark" style="left:${position(stage.baseline, scale)}%">base ${NUMBER.format(stage.baseline)}</span>`,
     );
   }
   if (stage.target !== null && stage.target !== undefined) {
     marks.push(
-      `<span class="bar-mark" style="left:${position(stage.target, scale)}%">target ${stage.target}</span>`,
+      `<span class="bar-mark" style="left:${position(stage.target, scale)}%">target ${NUMBER.format(stage.target)}</span>`,
     );
   }
 
@@ -105,7 +136,7 @@ function metricBlock(stage) {
     <div>
       <div class="metric-top">
         <span>${text(stage.metric)}</span>
-        <span class="metric-value ${pass === null ? "" : pass ? "is-pass" : "is-fail"}">${stage.value}</span>
+        <span class="metric-value ${pass === null ? "" : pass ? "is-pass" : "is-fail"}">${NUMBER.format(stage.value)}</span>
       </div>
       <div class="bar">
         <div class="bar-fill ${pass === false ? "is-fail" : ""}" style="width:${position(stage.value, scale)}%"></div>

@@ -80,17 +80,18 @@ const goConfirm = document.getElementById("to-confirm");
 let drawingNow = null;
 
 function sizeCanvas() {
-  const rect = canvas.getBoundingClientRect();
+  canvasRect = null;
+  const box = rect();
   const dpr = window.devicePixelRatio || 1;
-  canvas.width = Math.round(rect.width * dpr);
-  canvas.height = Math.round(rect.height * dpr);
+  canvas.width = Math.round(box.width * dpr);
+  canvas.height = Math.round(box.height * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   repaint();
 }
 
 function repaint() {
-  const rect = canvas.getBoundingClientRect();
-  ctx.clearRect(0, 0, rect.width, rect.height);
+  const box = rect();
+  ctx.clearRect(0, 0, box.width, box.height);
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.lineWidth = 12;
@@ -110,9 +111,18 @@ function repaint() {
   hint.hidden = !empty;
 }
 
+/* getBoundingClientRect is a layout read; it was running twice per pointermove. The canvas
+ * cannot move or resize mid-stroke, so one read per stroke is enough. */
+let canvasRect = null;
+
+function rect() {
+  if (!canvasRect) canvasRect = canvas.getBoundingClientRect();
+  return canvasRect;
+}
+
 function pointFrom(event) {
-  const rect = canvas.getBoundingClientRect();
-  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  const box = rect();
+  return { x: event.clientX - box.left, y: event.clientY - box.top };
 }
 
 canvas.addEventListener("pointerdown", (event) => {
@@ -150,19 +160,19 @@ const STEP_COARSE = 24;
 const STEP_FINE = 6;
 
 function showPen() {
-  const rect = canvas.getBoundingClientRect();
+  const box = rect();
   const wrap = canvas.parentElement.getBoundingClientRect();
   pen.hidden = false;
-  pen.style.left = `${rect.left - wrap.left + penAt.x}px`;
-  pen.style.top = `${rect.top - wrap.top + penAt.y}px`;
+  pen.style.left = `${box.left - wrap.left + penAt.x}px`;
+  pen.style.top = `${box.top - wrap.top + penAt.y}px`;
   pen.classList.toggle("is-down", penAt.down);
 }
 
 canvas.addEventListener("keydown", (event) => {
-  const rect = canvas.getBoundingClientRect();
+  const box = rect();
   if (!penAt.used) {
-    penAt.x = rect.width / 2;
-    penAt.y = rect.height / 2;
+    penAt.x = box.width / 2;
+    penAt.y = box.height / 2;
     penAt.used = true;
   }
 
@@ -177,8 +187,8 @@ canvas.addEventListener("keydown", (event) => {
     event.preventDefault();
     const distance = event.shiftKey ? STEP_FINE : STEP_COARSE;
     const [dx, dy] = moves[event.key];
-    penAt.x = Math.max(0, Math.min(rect.width, penAt.x + dx * distance));
-    penAt.y = Math.max(0, Math.min(rect.height, penAt.y + dy * distance));
+    penAt.x = Math.max(0, Math.min(box.width, penAt.x + dx * distance));
+    penAt.y = Math.max(0, Math.min(box.height, penAt.y + dy * distance));
     if (penAt.down && drawingNow) {
       drawingNow.points.push({ x: penAt.x, y: penAt.y });
       repaint();
@@ -261,6 +271,7 @@ for (const crayon of document.querySelectorAll(".crayon")) {
 /* 2 · Confirm ------------------------------------------------------------------------ */
 
 const chips = document.getElementById("chips");
+const looking = document.getElementById("looking");
 const goMaking = document.getElementById("to-making");
 
 /* A picture for a label, so the chip reads without reading. */
@@ -274,7 +285,8 @@ function addChip({ face, word, label, onPick }) {
   const chip = document.createElement("button");
   chip.type = "button";
   chip.className = "chip";
-  chip.setAttribute("aria-pressed", "false");
+  chip.setAttribute("role", "radio");
+  chip.setAttribute("aria-checked", "false");
   chip.setAttribute("aria-label", label ?? word);
   /* Built as nodes, not markup: `word` is a model output, and once S9 supplies it an
    * innerHTML interpolation here would be an injection point. */
@@ -288,7 +300,7 @@ function addChip({ face, word, label, onPick }) {
   chip.addEventListener("click", () => {
     onPick();
     for (const other of chips.querySelectorAll(".chip")) {
-      other.setAttribute("aria-pressed", String(other === chip));
+      other.setAttribute("aria-checked", String(other === chip));
     }
     goMaking.disabled = false;
     say(word);
@@ -299,7 +311,9 @@ function addChip({ face, word, label, onPick }) {
 goConfirm.addEventListener("click", async () => {
   state.drawing = canvas.toDataURL("image/png");
   document.getElementById("confirm-thumb").src = state.drawing;
-  chips.innerHTML = '<p class="making-sub">Pip is looking…</p>';
+  // The waiting line lives outside the chip group: a <p> inside role="group" is not a chip.
+  chips.textContent = "";
+  looking.hidden = false;
   goMaking.disabled = true;
   show("confirm", { announcement: "Pip is looking at your drawing.", spoken: "Let me look!" });
 
@@ -311,8 +325,21 @@ goConfirm.addEventListener("click", async () => {
     return;
   }
 
-  const candidates = analysis.characters[0].candidates.slice(0, 4);
-  chips.innerHTML = "";
+  /* `build_book` raises when the recogniser returns no characters, and a real recogniser on a
+   * sparse drawing can. Without this the child sits on "Pip is looking…" forever. */
+  /* Four at most. The recogniser ranks far more, but a 3-5 year old choosing between six
+   * near-identical green animals is a worse question than one with four answers. */
+  const candidates = (analysis.characters?.[0]?.candidates ?? []).slice(0, 4);
+  if (candidates.length === 0) {
+    show("oops", {
+      announcement: "Pip could not tell what the drawing is.",
+      spoken: "I cannot tell what that is. Let's draw a bit more!",
+    });
+    return;
+  }
+
+  looking.hidden = true;
+  chips.textContent = "";
   for (const candidate of candidates) {
     addChip({
       face: FACES[candidate.label] ?? "✏️",
@@ -448,9 +475,13 @@ function renderPage({ silent = false, from = 0 } = {}) {
   }
   document.querySelector(".page-band").style.background = BANDS[state.page % BANDS.length];
 
-  document.getElementById("prev-page").disabled = state.page === 0;
-  document.getElementById("next-page").disabled =
-    state.page === state.book.story.pages.length - 1;
+  const prev = document.getElementById("prev-page");
+  const forward = document.getElementById("next-page");
+  const losing = [prev, forward].find((button) => button === document.activeElement);
+  prev.disabled = state.page === 0;
+  forward.disabled = state.page === state.book.story.pages.length - 1;
+  // Focus would fall to <body> if the button holding it just became disabled.
+  if (losing?.disabled) document.getElementById("play").focus();
   drawDots();
 }
 
@@ -535,8 +566,11 @@ function speakPage() {
 
 /* Start ------------------------------------------------------------------------------ */
 
-window.addEventListener("resize", sizeCanvas);
-// Voices load asynchronously in most browsers; the first prompt may be silent without this.
-window.speechSynthesis?.addEventListener?.("voiceschanged", () => {});
+let resizing = 0;
+window.addEventListener("resize", () => {
+  canvasRect = null;
+  clearTimeout(resizing);
+  resizing = setTimeout(sizeCanvas, 120);
+});
 sizeCanvas();
 show("draw", { announcement: "Draw your hero.", spoken: "Draw your hero!" });
