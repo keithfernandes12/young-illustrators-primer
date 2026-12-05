@@ -29,10 +29,12 @@ permissions:
   contents: read
 
 concurrency:
-  # The event is part of the group so a push to main does not cancel the Monday full run.
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  # Only a PR's superseded runs are cancelled. On main, paths-filter compares one push's
-  # before..after, so a cancelled run would leave that push's file types unchecked.
+  # A PR's runs share one group, so a new commit cancels the superseded run. Every other run gets
+  # its own group (by commit): on main, paths-filter compares one push's before..after, so a
+  # cancelled run would leave that push's file types unchecked. `cancel-in-progress: false` alone is
+  # not enough: a group holds one running and one pending run, and a newly queued run still cancels
+  # the pending one, so with three quick merges the middle push would never be checked.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -46,6 +48,7 @@ jobs:
     outputs:
       all: ${{ steps.mode.outputs.all }}
       dockerfiles: ${{ steps.docker.outputs.dockerfiles }}
+      known_red: ${{ steps.docker.outputs.known_red }}
       compose: ${{ steps.filter.outputs.compose }}
       shell: ${{ steps.filter.outputs.shell }}
       config: ${{ steps.filter.outputs.config }}
@@ -157,6 +160,12 @@ jobs:
           fi
           echo "dockerfiles=$list" >> "$GITHUB_OUTPUT"
           echo "Dockerfiles to build: $list"
+          # Known red: these images install only `.[dev]`, so their smoke test fails until each ticket
+          # lands: drawing KAN-106 (PR #91), illustration KAN-143, story KAN-146. docker-build keeps
+          # them warn-only on the Monday run too, so a new failure is not lost among them. CI changes
+          # go in their own PR (AGENTS.md), so after a Dockerfile fix merges, a CI-only PR removes its
+          # path here; until then the smoke test warns that a listed image passes.
+          echo 'known_red=["src/primer/drawing/Dockerfile", "src/primer/illustration/Dockerfile", "src/primer/story/Dockerfile"]' >> "$GITHUB_OUTPUT"
 
   # --- Workflows -------------------------------------------------------------------------------
   workflows:
@@ -239,13 +248,10 @@ jobs:
     if: needs.changes.outputs.dockerfiles != '[]' && needs.changes.outputs.dockerfiles != ''
     runs-on: ubuntu-latest
     timeout-minutes: 45   # the speech and Airflow images download torch / Airflow
-    # Warn-only (principle 11). Known red: these images install only `.[dev]`, so the smoke test
-    # fails until each ticket lands: drawing KAN-106 (PR #91), illustration KAN-143, story KAN-146.
-    # They stay warn-only on the Monday run too, so a new failure there is not lost among them.
-    # Remove a path from the list in the PR that fixes its Dockerfile.
+    # Warn-only (principle 11); the known-red images stay warn-only on the Monday run too (the list
+    # and its rule are in the `changes` job's docker step).
     continue-on-error: >-
-      ${{ github.event_name != 'schedule' || contains(fromJSON('["src/primer/drawing/Dockerfile",
-      "src/primer/illustration/Dockerfile", "src/primer/story/Dockerfile"]'), matrix.dockerfile) }}
+      ${{ github.event_name != 'schedule' || contains(fromJSON(needs.changes.outputs.known_red), matrix.dockerfile) }}
     strategy:
       fail-fast: false
       matrix:
@@ -263,9 +269,10 @@ jobs:
           load: true
           tags: primer-ci:latest
           cache-from: type=gha,scope=${{ matrix.dockerfile }}
-          # PRs read the cache; only main and the Monday run write it. Eight images, several with
-          # torch, would otherwise fill the 10 GB Actions cache and evict ci.yml's pip cache.
-          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode=max,scope={0}', matrix.dockerfile) || '' }}
+          # Every run reads the cache; only runs on main (pushes, the Monday run, a manual run from
+          # main) write it. Eight images, several with torch, would otherwise fill the 10 GB Actions
+          # cache and evict ci.yml's pip cache. A manual run from a branch reads but does not write.
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope={0}', matrix.dockerfile) || '' }}
       # An area image must be able to run its ENTRYPOINT (`python -m primer.<area>.train`). The area
       # code imports torch lazily, so importing the module is not enough: the step also checks that
       # every package the area's extra declares is installed. An image built from `.[dev]` alone
@@ -273,6 +280,7 @@ jobs:
       - name: Smoke test the image
         env:
           DOCKERFILE: ${{ matrix.dockerfile }}
+          KNOWN_RED: ${{ needs.changes.outputs.known_red }}
           AREA_CHECK: |
             import importlib, importlib.metadata as md, os, re
             area = os.environ["AREA"]
@@ -298,6 +306,10 @@ jobs:
               docker run --rm -e AREA="$area" --entrypoint python primer-ci:latest -c "$AREA_CHECK" ;;
             *) docker run --rm --entrypoint python primer-ci:latest -c "import primer; print('ok')" ;;
           esac
+          # Reached only when the smoke test passed: a listed image that passes is a stale entry.
+          if jq -e --arg f "$DOCKERFILE" 'any(.[]; . == $f)' <<< "$KNOWN_RED" > /dev/null; then
+            echo "::warning file=$DOCKERFILE::$DOCKERFILE passes the smoke test but is on the known-red list in checks-by-type.yml; remove it in a CI-only PR"
+          fi
 
   compose:
     needs: changes
@@ -347,9 +359,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      # Airflow's constraints first, as the apache/airflow base image has them; then the package,
-      # which keeps the constrained versions wherever they satisfy pyproject.toml (as the image does).
-      - run: pip install "apache-airflow==3.3.2" --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.3.2/constraints-3.12.txt"
+      # The package's runtime dependencies under Airflow's constraints, so pandas, fsspec, grpcio and
+      # the rest resolve to the versions the apache/airflow base image ships (infra/airflow/Dockerfile
+      # installs `-e .` on top of that constrained set). Then the dev tools, which the image does
+      # not have; pip keeps the installed versions wherever they satisfy them.
+      - run: pip install "apache-airflow==3.3.2" -e . --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.3.2/constraints-3.12.txt"
       - run: pip install "apache-airflow==3.3.2" -e ".[dev]"
       - run: python -c "import airflow; print(airflow.__version__)"
       # Airflow 3's DagBag.get_dag reads the metadata database, which the compose stack creates and

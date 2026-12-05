@@ -40,7 +40,7 @@ illustration = [
 # The drawing recogniser's weights. Deliberately not in `dependencies`: ci.yml's test job never
 # installs torch, and `tests/drawing/` runs against a fake encoder there; checks-by-type.yml
 # installs this extra on CPU torch and runs the tests with it. requirements.txt does not pin these --
-# tests/test_requirements.py covers the dependencies, dev and dvc sets, which CI installs.
+# tests/test_requirements.py covers the dependencies, dev and dvc sets (ci.yml installs the first two).
 # 5.x is the `transformers` API the encoder was written and run against: it returns a
 # `BaseModelOutputWithPooling` from `get_text_features`, where the model card's 4.x example shows a
 # bare tensor. `model.pooled` handles both, but only the 5.x path has been exercised.
