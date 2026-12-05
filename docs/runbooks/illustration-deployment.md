@@ -92,7 +92,9 @@ Use synthetic sketches until generated-image safety is wired under KAN-94.
    model bucket/prefix, output prefix and runtime account. Search for all remaining uppercase
    placeholders before applying. The template uses 4 vCPU/16GiB, one L4, concurrency 1, min 0/max 1,
    instance billing, read-only model mount and startup/liveness probes. Region and limits require
-   confirmation. The startup probe gives loading up to 240 seconds. It does not expose file refs.
+   confirmation. The startup probe allows 240 seconds for the worker to check every weight file's SHA-256
+   and then load them, both over the read-only mount; measure the two on the L4 and raise
+   `failureThreshold` if they need longer. The template never passes `--allow-file-refs`.
    A person bootstraps the first revision with `gcloud run services replace /tmp/illustration-service.yaml --project young-illustrators-primer --region us-central1` after reviewing it.
    Subsequent canaries use the existing `deploy_canary.sh` script with `--no-traffic --tag`, preserving
    all service settings. First deployment starts serving traffic and is person-only under the repo's
