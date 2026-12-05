@@ -116,6 +116,32 @@ def test_weights_that_fail_to_load_fail_liveness_so_cloud_run_replaces_the_insta
     assert [record["error"] for record in logs] == ["OSError"], "logged once, not on every probe"
 
 
+def test_any_load_failure_fails_liveness_even_off_the_main_thread(tmp_path, logs):
+    """diffusers raises ValueError for missing fp16 files; that must not leave the worker 'loading'."""
+
+    def incomplete() -> None:
+        raise ValueError("no fp16 variant files in /models/base/unet")
+
+    worker = _worker(tmp_path, logs, load=incomplete)
+    worker.start().join(timeout=5)
+
+    assert worker.state == "failed"
+    assert worker.handle("GET", "/healthz").status == 503
+    assert [record["error"] for record in logs] == ["ValueError"]
+
+
+def test_a_bug_in_loading_is_raised_but_still_fails_liveness(tmp_path, logs):
+    def buggy() -> None:
+        raise KeyError("unet")
+
+    worker = _worker(tmp_path, logs, load=buggy)
+    with pytest.raises(KeyError):
+        worker.load()
+
+    assert worker.handle("GET", "/healthz").status == 503
+    assert [record["error"] for record in logs] == ["KeyError"]
+
+
 def test_start_loads_in_the_background(tmp_path, logs):
     loaded = threading.Event()
     worker = _worker(tmp_path, logs, load=loaded.set)
@@ -186,6 +212,23 @@ def test_a_generation_failure_is_a_generic_500_and_logs_only_the_type(tmp_path, 
     assert body == {"error": "the page could not be generated"}
     assert logs[-1]["error"] == "RuntimeError"
     assert logs[-1]["severity"] == "ERROR"
+
+
+class SurprisingPipeline:
+    def __call__(self, request: GenerationRequest) -> Image.Image:
+        raise KeyError(f"unexpected failure while drawing {request.prompt}")
+
+
+def test_an_unexpected_failure_is_still_a_generic_500_that_hides_the_prompt(tmp_path, logs, upload):
+    worker = _worker(tmp_path, logs, SurprisingPipeline(), allowed_schemes=("gs", "file"))
+    worker.load()
+
+    status, body = _post(worker, _page(upload))
+
+    assert status == 500
+    assert body == {"error": "the page could not be generated"}
+    assert logs[-1]["error"] == "KeyError"
+    assert PAGE_TEXT not in json.dumps(logs)
 
 
 # --- refusals --------------------------------------------------------------------------------------

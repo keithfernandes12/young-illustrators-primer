@@ -100,6 +100,19 @@ def package(out_root: Path, download: Downloader, config_path: Path = CONFIG_PAT
         raise FileExistsError(f"{folder} exists; a model folder is written once")
     out_root.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".{model_id(version)}-", dir=out_root))
+    try:
+        _fill(staging, version, config, config_path, download)
+    except BaseException:
+        # The staging folder is this call's own; a failed package leaves nothing behind.
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    staging.rename(folder)
+    return folder
+
+
+def _fill(
+    staging: Path, version: ModelVersion, config: IllustrationConfig, config_path: Path, download: Downloader
+) -> None:
     shutil.copyfile(config_path, staging / CONFIG)
     download(config.base_model, config.base_revision, BASE_FILES, staging / "base")
     download(config.controlnet, config.controlnet_revision, CONTROLNET_FILES, staging / "controlnet")
@@ -108,7 +121,8 @@ def package(out_root: Path, download: Downloader, config_path: Path = CONFIG_PAT
         shutil.rmtree(staging / subfolder / ".cache", ignore_errors=True)
 
     files = {
-        str(path.relative_to(staging)): {"bytes": path.stat().st_size, "sha256": _sha256(path)}
+        # as_posix: the manifest names files the same way on every OS, and REQUIRED_FILES uses `/`.
+        path.relative_to(staging).as_posix(): {"bytes": path.stat().st_size, "sha256": _sha256(path)}
         for path in sorted(staging.rglob("*"))
         if path.is_file()
     }
@@ -122,15 +136,14 @@ def package(out_root: Path, download: Downloader, config_path: Path = CONFIG_PAT
         "files": files,
     }
     (staging / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    staging.rename(folder)
-    return folder
 
 
 def open_model(folder: Path, *, check_hashes: bool = False) -> tuple[IllustrationConfig, ModelVersion]:
     """The config and version a model folder holds, after checking the folder is the one it claims.
 
-    Sizes are always checked; hashes only on request, because reading 2.8 GB on every cold start is
-    the slowest part of one. ``validate`` and the CI build check hashes.
+    Sizes are always checked; hashes only on request, because reading 2.8 GB is the slowest part of a
+    cold start. ``main`` checks hashes after packaging, and the worker checks them in its background
+    load step (``worker.hash_checked``), after a size-only check has refused a wrong package at startup.
     """
     manifest = json.loads((folder / MANIFEST).read_text(encoding="utf-8"))
     version = ModelVersion.from_yaml(folder / CONFIG)
