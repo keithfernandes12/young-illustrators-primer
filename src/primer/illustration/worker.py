@@ -153,14 +153,18 @@ class Worker:
         started = self._clock()
         try:
             self._load()
-        # A snapshot missing from the cache (OSError), no usable GPU (RuntimeError), or an image built
-        # without the illustration extra (ImportError): this instance can never serve.
-        except (OSError, RuntimeError, ImportError) as error:
-            self.state = "failed"
-            self._log(
-                {"severity": "ERROR", "message": "weights failed to load", "error": type(error).__name__}
-            )
+        # A snapshot missing from the cache (OSError), no usable GPU (RuntimeError), an image built
+        # without the illustration extra (ImportError), or diffusers refusing incomplete weights
+        # (ValueError): this instance can never serve.
+        except (OSError, RuntimeError, ImportError, ValueError) as error:
+            self._failed(error)
             return
+        # Anything else is a bug, so it is re-raised, but only after marking the worker failed. The load
+        # runs on a background thread, and an exception left alone would end it silently, leave the
+        # worker "loading" with /healthz at 200, and wait for the startup probe to give up.
+        except Exception as error:
+            self._failed(error)
+            raise
         self.state = "ready"
         self._log(
             {
@@ -170,6 +174,10 @@ class Worker:
                 "model_config": self.version.config_sha256[:12],
             }
         )
+
+    def _failed(self, error: Exception) -> None:
+        self.state = "failed"
+        self._log({"severity": "ERROR", "message": "weights failed to load", "error": type(error).__name__})
 
     def start(self) -> threading.Thread:
         thread = threading.Thread(target=self.load, name="load-weights", daemon=True)
@@ -238,9 +246,10 @@ class Worker:
             # load_drawing and prepare_sketch raise ValueError for an unreadable or unusable drawing,
             # with messages written to be shown (they never contain the drawing or its reference).
             return Response(422, {"error": str(error)})
-        except (RuntimeError, OSError) as error:
+        except Exception as error:  # noqa: BLE001 -- a re-raise would print the prompt in a traceback
             # CUDA out of memory is a RuntimeError; a failed write to the pages bucket is an OSError.
-            # Generic outward, the type inward: an exception message can carry a path or a prompt.
+            # Anything else is caught too: left to the HTTP server, it would drop the connection and
+            # print a traceback whose message can hold the prompt. Generic outward, the type inward.
             return Response(500, {"error": "the page could not be generated"}, type(error).__name__)
         return Response(
             200,
