@@ -29,11 +29,16 @@ server {
         try_files $uri $uri/ =404;
     }
 
-    # Fixtures and code change together with a deploy; the tag in the image URL is the version.
-    location ~* \.(css|js|json)$ {
-        expires 1h;
-        add_header Cache-Control "public, max-age=3600";
-    }
+    # Caching is set at this level on purpose, with `expires` rather than a per-location
+    # `add_header`: in nginx, an add_header in a location discards every header inherited from
+    # the server block, which would have quietly dropped the CSP above from exactly the HTML
+    # responses that need it. `expires` sets Cache-Control without touching that inheritance.
+    #
+    # -1 means "no-cache": the browser may keep a copy but must revalidate before using it, so
+    # nginx's ETag answers 304 when nothing changed and sends new bytes when something did.
+    # Without a build step, asset names are not content-hashed -- `kid.js` is `kid.js` in every
+    # revision -- so any max-age would let a browser pair new HTML with an old module.
+    expires -1;
 
     gzip              on;
     gzip_types        text/css application/javascript application/json image/svg+xml;
