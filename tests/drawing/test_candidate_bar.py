@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from primer.drawing import tracking
+from primer.drawing import bias_report, tracking
 from primer.drawing.bias_report import bar_lines, candidate_bar, check_comparable
 
 
@@ -121,7 +121,7 @@ def test_a_country_named_below_in_the_baseline_but_missing_from_the_candidate_is
 @pytest.mark.parametrize(
     "baseline, candidate, message",
     [
-        (report(candidate=CAND), report(candidate=CAND), "itself a candidate"),
+        (report(candidate=CAND), report(candidate=CAND), "a candidate's file"),
         (report(), report(), "base tower's"),
     ],
 )
@@ -229,3 +229,25 @@ def test_a_baseline_that_names_no_country_below_is_not_a_vacuous_pass():
 
     assert len(lines) == 1
     assert "with nothing to hold it to" in lines[0] and "0 countries" not in lines[0]
+
+
+def test_a_promoted_candidates_bias_report_is_a_baseline_when_named_by_its_weights_hash():
+    promoted = report(candidate={"weights_sha256": "old"})
+    check_comparable(promoted, report(candidate=CAND), baseline_candidate="old")
+    with pytest.raises(ValueError, match="records weights 'old'"):
+        check_comparable(promoted, report(candidate=CAND), baseline_candidate="other")
+    with pytest.raises(ValueError, match="a candidate's file"):
+        check_comparable(promoted, report(candidate=CAND))
+
+
+FULL = "ab" * 32
+
+
+@pytest.mark.parametrize("value", ["old", FULL[:-1], FULL.upper(), FULL + "0"])
+def test_bias_reports_baseline_candidate_flag_must_be_a_full_sha256(value, capsys):
+    required = ["--metrics", "m.json", "--rows", "r.csv.gz", "--out", "o.json"]
+    with pytest.raises(SystemExit) as exit_info:
+        bias_report.parser().parse_args([*required, "--baseline-candidate", value])
+    assert exit_info.value.code == 2
+    assert "not a full sha256" in capsys.readouterr().err
+    assert bias_report.parser().parse_args([*required, "--baseline-candidate", FULL]).baseline_candidate == FULL

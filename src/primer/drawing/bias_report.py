@@ -75,6 +75,7 @@ from primer.drawing.evaluate import (
     log_to_mlflow,
     write_atomic,
 )
+from primer.drawing.model import check_baseline_identity, full_sha256
 from primer.drawing.slices import SMALL_SLICE
 from primer.drawing.tracking import bias_result
 
@@ -691,11 +692,18 @@ def bar_lines(bar: Mapping[str, Any]) -> list[str]:
     return lines
 
 
-def check_comparable(baseline: Mapping[str, Any], candidate: Mapping[str, Any]) -> None:
-    """Refuse a comparison that is not a candidate against the base tower on the same drawings."""
+def check_comparable(
+    baseline: Mapping[str, Any], candidate: Mapping[str, Any], baseline_candidate: str | None = None
+) -> None:
+    """Refuse a comparison that is not a candidate against the baseline on the same drawings.
+
+    The baseline is the base tower, or the promoted candidate whose weights hash ``baseline_candidate``
+    names (S6h).
+    """
     b, c = baseline.get("provenance") or {}, candidate.get("provenance") or {}
-    if b.get("candidate"):
-        raise ValueError("--baseline is itself a candidate's report; the bar is held against the base tower")
+    check_baseline_identity(
+        "--baseline", b.get("candidate"), baseline_candidate, (c.get("candidate") or {}).get("weights_sha256")
+    )
     if not c.get("candidate"):
         raise ValueError(
             "these metrics are the base tower's, not a candidate's: there is nothing to hold to the bar"
@@ -727,10 +735,17 @@ def parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help=(
-            "the base tower's bias.json: hold this candidate's report to CARD.md's bar against it "
-            "(S6d-2b). The verdict is reported (JSON `bar`, findings, Markdown) and a failing bar still "
-            "exits 0: a yardstick for a person, not a test that stops a run"
+            "the baseline's bias.json (the base tower's, or a promoted candidate's with "
+            "--baseline-candidate): hold this candidate's report to CARD.md's bar against it "
+            "(S6d-2b). The verdict is reported (JSON `bar`, findings, Markdown) and a failing bar "
+            "still exits 0: a yardstick for a person, not a test that stops a run"
         ),
+    )
+    p.add_argument(
+        "--baseline-candidate",
+        type=full_sha256,
+        default=None,
+        help="the full weights sha256 of a promoted baseline (S6h); omit when --baseline is the base tower's",
     )
     p.add_argument("--metrics", required=True, type=Path, help="the metrics file evaluate wrote")
     p.add_argument("--rows", required=True, type=Path, help="the rows evaluate --per-drawing wrote")
@@ -792,7 +807,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.baseline is not None:
         try:
             baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
-            check_comparable(baseline, written)
+            check_comparable(baseline, written, args.baseline_candidate)
             bar = candidate_bar(baseline, written)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             # KeyError, TypeError and AttributeError: JSON that parses but is not a bias report.
