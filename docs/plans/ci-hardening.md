@@ -72,9 +72,14 @@ unless every needed job's result is `success`. Ask the admin to require `ci-pass
 and `pr-rules`) in `protect-main`. When `checks-by-type.yml` jobs are promoted into `ci-pass`, it must
 accept `skipped` for a job its path filter did not select, fail when `changes` itself failed, and
 need jobs by their job id, since matrix jobs have names that change with the files and extras.
-`needs` only names jobs in the same workflow, so `checks-by-type.yml` has the same problem as
-`pr-rules`: S2 must either call it from `ci.yml` as a reusable workflow (`workflow_call`) or merge it
-in, before any of its jobs can be added to `ci-pass`'s needs.
+`needs` only names jobs in the same workflow, so this holds only if `checks-by-type.yml`'s jobs are
+merged into `ci.yml`. If S2 instead calls it from `ci.yml` as a reusable workflow (`workflow_call`),
+`ci-pass` can need only the one calling job, whose result is the called run's overall result (a
+`continue-on-error` job or a filter skip does not fail it; a failed `changes` does). Then each job
+is promoted by removing its `continue-on-error`; the calling job must grant `pull-requests: read`,
+because a called workflow cannot have more permissions than its caller; `checks-by-type.yml` keeps
+only `schedule`, `workflow_dispatch` and `workflow_call` as triggers, or every job runs twice; and
+its concurrency group, which reads `github.workflow`, gets the caller's name.
 
 - **Why separate** — changes the required check name; needs an admin step.
 - **Touches** — `.github/workflows/ci.yml` (and `pr-rules` and `checks-by-type.yml` each either

@@ -52,8 +52,10 @@ a warning that a listed image passes.
 These jobs cannot be made required one by one: a job skipped by its path filter never reports
 (principle 2), and matrix job names change with the files and extras (principle 1). They become
 blocking through the `ci-pass` summary job of ci-hardening S2, which must treat "skipped by the
-filter" as passing and "skipped because `changes` failed" as failing. Once a job has run clean for
-a week, add it to `ci-pass`'s needs and remove its `continue-on-error` (principle 11).
+filter" as passing and "skipped because `changes` failed" as failing. Once a job has run clean for a
+week, remove its `continue-on-error` and, if S2 merges `checks-by-type.yml` into `ci.yml`, add it to
+`ci-pass`'s needs; if `ci.yml` calls it as a reusable workflow instead, `ci-pass` needs the one
+calling job and removing `continue-on-error` is enough (principle 11).
 
 | Job | Runs when these change | What it checks | Run it locally |
 |---|---|---|---|
@@ -131,9 +133,10 @@ hold at any size. Each says why, and how it applies here.
     `continue-on-error: true` (or a report-only script) for at least a week, fix what it finds, then
     remove it and make the check required. Until `ci-pass` is required in `protect-main`
     (ci-hardening S2), a job that always runs goes into the ruleset; after that, every job,
-    path-gated or not, is made required by adding it to `ci-pass`'s needs, with no ruleset change. A
-    path-gated job (as in `checks-by-type.yml`) can only go that way, because a job its filter skips
-    never reports (principles 1 and 2).
+    path-gated or not, is made required through `ci-pass`, with no ruleset change: by adding it to
+    `ci-pass`'s needs or, for a job in a workflow that `ci.yml` calls, by removing its
+    `continue-on-error` (ci-hardening S2). A path-gated job (as in `checks-by-type.yml`) can only go
+    that way, because a job its filter skips never reports (principles 1 and 2).
 12. **Flaky tests are fixed or quarantined, never retried away.** *Convention.* A test that sometimes
     fails teaches everyone to ignore red builds.
 
