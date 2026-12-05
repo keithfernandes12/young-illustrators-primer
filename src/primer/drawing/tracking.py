@@ -88,7 +88,9 @@ def run_tags(result: Mapping[str, Any], *, owner: str, kind: str) -> dict[str, s
         "git_sha": str(result.get("git_sha") or "unknown"),
         "base_model": str(result["encoder"]),
         "gate_group": STAGE,
-        "where": os.environ.get("YIP_WHERE", "local"),
+        # A cloud run records where it ran in its own file (`cloud_train`), because it is logged later
+        # from a machine whose environment says local; the file wins over the logger's environment.
+        "where": str(result.get("where") or os.environ.get("YIP_WHERE", "local")),
         "kind": kind,
         # Whether the code differed from `git_sha` when the run started: a sha alone over-claims.
         # `None` is what the CLIs write when git failed or timed out; it must read "unknown", not "none".
