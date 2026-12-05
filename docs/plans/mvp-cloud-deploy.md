@@ -1581,7 +1581,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   This is the second exception to `train-vertex`'s compute-project rule; S6j's `yip-eval` was the
   first. Everything else stays in `$YIP_COMPUTE_PROJECT`.
   - It runs as `yip-trainer`.
-  - The setup, the grants, and the one grant still to narrow are in
+  - The setup and the grants (write on `gs://yip-models` only under `runs/drawing/`) are in
     `drawing-candidate-ci-setup.md` step 4, "The training service account".
   - The launch and the MLflow logging are in `drawing-vertex-training.md` (PR #91).
 

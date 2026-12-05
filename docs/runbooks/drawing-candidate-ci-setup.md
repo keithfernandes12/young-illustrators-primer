@@ -198,8 +198,8 @@ and not the project.
 
 Step 1 puts the drawing registration run in this project. It runs as `yip-trainer`, which the
 Vertex job spec in `drawing-vertex-training.md` names as `TRAINING_SERVICE_ACCOUNT`. **A person runs
-all of this** (IAM writes; `guard_cloud.py` refuses them). As of 2026-12-04, everything up to the
-`objectAdmin` grant below has been applied.
+all of this** (IAM writes; `guard_cloud.py` refuses them). Both blocks below were applied on
+2026-12-04.
 
 ```bash
 gcloud services enable aiplatform.googleapis.com --project=$PROJECT
@@ -216,12 +216,14 @@ gcloud storage buckets add-iam-policy-binding gs://$ARTIFACT_BUCKET \
   --member=serviceAccount:yip-trainer@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectAdmin
 ```
 
-**Not applied yet: narrow the `yip-models` grant.** `objectAdmin` on the whole bucket would let the
-training job overwrite `models/drawing/aliases.json`, a write this step withholds even from
-`yip-ci` ("Not granted here: promotion"). The job only writes `runs/drawing/<run>/`. Grant read on the bucket without a condition,
-because the upload checks whether a run's weights already exist first, and a missing object can
-make the client list the bucket, which a `resource.name` condition does not match (see above).
-Grant write only under the prefix. Then remove `objectAdmin`:
+**Then narrow the `yip-models` grant (applied 2026-12-04).** `objectAdmin` on the whole bucket
+would let the training job overwrite `models/drawing/aliases.json`, a write this step withholds even
+from `yip-ci` ("Not granted here: promotion"). The job only writes `runs/drawing/<run>/`. Grant read
+on the bucket without a condition, because the upload checks whether a run's weights already exist
+first, and a missing object can make the client list the bucket, which a `resource.name` condition
+does not match (see above). Grant write only under the prefix. Then remove `objectAdmin`. Its removal
+passes `--condition=None`: once a policy holds a conditional binding, gcloud asks which binding a
+removal means, and stops for an answer.
 
 ```bash
 gcloud storage buckets add-iam-policy-binding gs://$ARTIFACT_BUCKET \
@@ -230,7 +232,8 @@ gcloud storage buckets add-iam-policy-binding gs://$ARTIFACT_BUCKET \
   --member=serviceAccount:yip-trainer@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectUser \
   --condition="expression=resource.name.startsWith('projects/_/buckets/$ARTIFACT_BUCKET/objects/runs/drawing/'),title=write-drawing-runs"
 gcloud storage buckets remove-iam-policy-binding gs://$ARTIFACT_BUCKET \
-  --member=serviceAccount:yip-trainer@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectAdmin
+  --member=serviceAccount:yip-trainer@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectAdmin \
+  --condition=None
 ```
 
 This has not been tested against a real upload. If the first job fails writing to `runs/drawing/`
@@ -241,7 +244,8 @@ with a 403, read the error before widening the grant.
   list it under `objectAdmin`. `gcloud iam service-accounts keys list --iam-account=yip-trainer@$PROJECT.iam.gserviceaccount.com --managed-by=user`
   prints nothing.
 - **Undo:** remove each binding above with `remove-iam-policy-binding`, using the same member and
-  role, and the same `--condition` where one was set. Then
+  role, and the same `--condition` where one was set (`--condition=None` for a binding without
+  one). Then
   `gcloud iam service-accounts delete yip-trainer@$PROJECT.iam.gserviceaccount.com --project=$PROJECT`.
   Leave the API on: other jobs may use it, and it costs nothing while idle.
 
