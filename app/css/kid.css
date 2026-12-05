@@ -9,6 +9,10 @@
   font-family: var(--font-kid);
   background: var(--grad-page);
   background-attachment: fixed;
+  /* A drag that starts or ends off the canvas was selecting the button labels and leaving them
+     highlighted in blue. Nothing on a child's screen is there to be selected. */
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 /* A trace of grain over the whole page, so the largest flat area is not perfectly flat. */

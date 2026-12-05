@@ -97,7 +97,7 @@ const goConfirm = document.getElementById("to-confirm");
 let drawingNow = null;
 
 function sizeCanvas() {
-  canvasRect = null;
+  forgetRect();
   const box = rect();
   const dpr = window.devicePixelRatio || 1;
   canvas.width = Math.round(box.width * dpr);
@@ -128,14 +128,29 @@ function repaint() {
   hint.hidden = !empty;
 }
 
-/* getBoundingClientRect is a layout read; it was running twice per pointermove. The canvas
- * cannot move or resize mid-stroke, so one read per stroke is enough. */
+/* getBoundingClientRect is a layout read, and it was running twice per pointermove, so the
+ * result is cached. The cache is only safe for the length of one stroke.
+ *
+ * getBoundingClientRect is viewport-relative, so the canvas's top moves whenever the page
+ * scrolls. A cache that outlived a scroll made every later stroke land by the scroll distance
+ * too high -- and past a screenful, off the canvas entirely, so the child drew and nothing
+ * appeared. The canvas cannot move *during* a stroke (touch-action: none plus pointer capture
+ * mean the page cannot scroll under a finger), so the stroke is the right lifetime: re-read on
+ * pointerdown, and throw the cache away on anything that can move the canvas.
+ */
 let canvasRect = null;
 
 function rect() {
   if (!canvasRect) canvasRect = canvas.getBoundingClientRect();
   return canvasRect;
 }
+
+function forgetRect() {
+  canvasRect = null;
+}
+
+// Capture, so a scroll in any ancestor counts, not just the window's own.
+window.addEventListener("scroll", forgetRect, { passive: true, capture: true });
 
 function pointFrom(event) {
   const box = rect();
@@ -144,6 +159,8 @@ function pointFrom(event) {
 
 canvas.addEventListener("pointerdown", (event) => {
   canvas.setPointerCapture(event.pointerId);
+  // Fresh for this stroke: where the canvas sits now is the only thing that maps the pointer.
+  forgetRect();
   drawingNow = { colour: state.colour, points: [pointFrom(event)] };
   state.strokes.push(drawingNow);
   disarmClear();
@@ -230,6 +247,8 @@ canvas.addEventListener("keydown", (event) => {
     showPen();
   }
 });
+
+canvas.addEventListener("focus", forgetRect);
 
 canvas.addEventListener("blur", () => {
   penAt.down = false;
@@ -598,7 +617,7 @@ function speakPage() {
 
 let resizing = 0;
 window.addEventListener("resize", () => {
-  canvasRect = null;
+  forgetRect();
   clearTimeout(resizing);
   resizing = setTimeout(sizeCanvas, 120);
 });
