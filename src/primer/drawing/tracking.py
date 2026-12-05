@@ -369,9 +369,10 @@ def log_run(
     ``SERIES[kind]``, when the kind has one, logs per-step points as metrics with a step: only
     ``train`` has one (its loss curve), and every other kind logs no points.
 
-    ``kind`` is ``accuracy``, ``stability``, ``sensitivity``, ``bias``, ``train``, ``compare`` or ``sweep``. The experiment is
-    ``MLFLOW_EXPERIMENT_NAME`` if set, else ``yip-drawing``; the server is ``MLFLOW_TRACKING_URI``,
-    which for the shared server is the IAP tunnel (`docs/runbooks/mlflow-server.md`).
+    ``kind`` is ``accuracy``, ``stability``, ``sensitivity``, ``bias``, ``train``, ``compare`` or
+    ``sweep``. The experiment is ``MLFLOW_EXPERIMENT_NAME`` if set, else ``yip-drawing``; the server
+    is ``MLFLOW_TRACKING_URI``, which for the shared server is the IAP tunnel
+    (`docs/runbooks/mlflow-server.md`).
     """
     if kind not in BUILDERS:
         raise ValueError(f"kind must be one of {sorted(BUILDERS)}, not {kind!r}")
@@ -457,7 +458,12 @@ def sweep_metrics(result: Mapping[str, Any]) -> dict[str, float]:
     """S6k's ``sweep.json``: each trial's ``val`` top-5, the winner's, the seed spread, the main effects."""
     metrics: dict[str, float] = {}
     for trial in result["trials"]:
-        for key in ("val_top5_end", "val_top5_start", "seconds"):
+        # Only a complete trial's ``val`` top-5 is comparable: one the clock stopped trained fewer steps.
+        # (Not `sweep.selectable`: `sweep` imports `evaluate`, which imports this module.)
+        keys = (
+            ("val_top5_end", "val_top5_start", "seconds") if trial["status"] == "complete" else ("seconds",)
+        )
+        for key in keys:
             value = trial.get(key)
             if isinstance(value, int | float) and not isinstance(value, bool):
                 _put(metrics, f"trial/{metric_part(trial['id'])}/{key}", float(value))
@@ -482,6 +488,7 @@ def sweep_params(result: Mapping[str, Any]) -> dict[str, str]:
     """The search space, the fixed settings, the winner's settings and how each effect reads against noise."""
     config = result["sweep_config"]
     params = {
+        "sweep_name": str(config["name"]),
         "grid": json.dumps(config["grid"], sort_keys=True),
         "trial_overrides": json.dumps(config["trial"], sort_keys=True),
         "replicate_seeds": json.dumps(config["replicate_seeds"]),
@@ -498,6 +505,13 @@ def sweep_params(result: Mapping[str, Any]) -> dict[str, str]:
             params[f"winner.{key}"] = str(winner[key])
         for setting, verdict in result["noise_verdicts"].items():
             params[f"effect.{metric_part(setting)}"] = verdict
+        # Decisions are params as a lowercase boolean (`compare_params`): whether every grid cell
+        # completed, and per setting whether the best value may lie beyond the grid.
+        params["balanced"] = str(
+            all(e.get("balanced", True) for e in result["main_effects"].values())
+        ).lower()
+        for setting, flag in (result.get("winner_at_edge") or {}).items():
+            params[f"winner_at_edge.{metric_part(setting)}"] = str(bool(flag)).lower()
     return params
 
 

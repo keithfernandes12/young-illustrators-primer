@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from primer.drawing import sweep, tracking
+from primer.drawing import sweep, tracking, train
 from primer.drawing.sweep import SweepConfig
 
 LRS, WDS = [3.0e-6, 1.0e-5, 3.0e-5], [0.0, 0.01, 0.1]
@@ -41,8 +41,10 @@ def config(**overrides):
 class FakeTrain:
     """Stands in for ``python -m primer.drawing.train``: records each call, writes ``train.json``."""
 
-    def __init__(self, scores=SCORES, fail=(), stopped_by="max_steps"):
+    def __init__(self, scores=SCORES, fail=(), stopped_by="max_steps", clock_stopped=()):
         self.scores, self.fail, self.stopped_by, self.calls = scores, set(fail), stopped_by, []
+        # These (lr, wd, seed) stop by the clock; the rest by `stopped_by`.
+        self.clock_stopped = set(clock_stopped)
 
     def __call__(self, argv):
         settings = yaml.safe_load(Path(argv[argv.index("--train-config") + 1]).read_text(encoding="utf-8"))
@@ -55,7 +57,7 @@ class FakeTrain:
         (out / "vision.safetensors").write_bytes(b"w")
         record = {
             "train_config": settings,
-            "stopped_by": self.stopped_by,
+            "stopped_by": "wall_clock" if key in self.clock_stopped else self.stopped_by,
             "steps": settings["max_steps"],
             "seconds": 600.0,
             "val_top5_start": 0.55,
@@ -108,6 +110,11 @@ def test_the_shipped_sweep_config_is_the_owners_grid():
         ({"grid": {"learning_rate": [1e-5, 1e-5]}}, "distinct values"),
         ({"grid": {}}, "empty"),
         ({"replicate_seeds": [1, 1]}, "distinct"),
+        ({"trial": {"warmup_step": 50}}, "trial sets warmup_step, which is not a training setting"),
+        ({"winner": {"max_step": 2000}}, "winner sets max_step, which is not a training setting"),
+        ({"trial": {"seed": 1}}, "trial may not set seed"),
+        ({"winner": {"seed": 3}}, "winner may not set seed"),
+        ({"trial": {"name": "mine"}}, "trial may not set name"),
     ],
 )
 def test_a_sweep_that_would_not_compare_or_would_tune_the_cap_is_refused(overrides, message):
@@ -325,17 +332,138 @@ def test_effects_from_an_unbalanced_grid_are_flagged_not_read(run):
     assert result["noise_verdicts"]["learning_rate"].startswith("unbalanced")
 
 
-def test_a_winner_at_the_end_of_a_settings_range_is_flagged(run):
+def test_a_winner_inside_each_settings_range_is_not_flagged_as_at_the_edge(run, capsys):
     go, out = run
     go(FakeTrain())
     result = json.loads((out / "sweep.json").read_text(encoding="utf-8"))
     assert result["winner_at_edge"] == {"learning_rate": False, "weight_decay": False}
-    edge = dict(SCORES)
-    edge[(3.0e-5, 0.1, 0)] = 0.99
-    go2, out2 = run
-    for trial in (out2 / "trials").iterdir():
-        (trial / "train.json").unlink()
-    go2(FakeTrain(scores=edge))
-    result = json.loads((out2 / "sweep.json").read_text(encoding="utf-8"))
+    assert "winner at the edge of the grid: no setting" in capsys.readouterr().out
+    params = tracking.sweep_params(result)
+    assert params["winner_at_edge.learning_rate"] == "false" and params["balanced"] == "true"
+
+
+def test_a_winner_at_the_end_of_a_settings_range_is_flagged(run, capsys):
+    go, out = run  # a fresh folder: nothing from another sweep is reused
+    go(FakeTrain(scores=SCORES | {(3.0e-5, 0.1, 0): 0.99}))
+    result = json.loads((out / "sweep.json").read_text(encoding="utf-8"))
     assert result["winner"]["id"] == "lr3e-05-wd0.1-s0"
     assert result["winner_at_edge"] == {"learning_rate": True, "weight_decay": True}
+    assert "winner at the edge of the grid: learning_rate, weight_decay" in capsys.readouterr().out
+    params = tracking.sweep_params(result)
+    assert params["winner_at_edge.learning_rate"] == "true"
+    assert params["winner_at_edge.weight_decay"] == "true"
+
+
+# ------------------------------------------------------------------- review of #88 (F1-F9)
+
+
+def test_with_both_replicates_failed_the_seed_spread_is_unknown_not_zero(run, capsys):
+    go, out = run
+    go(FakeTrain(fail={(1.0e-5, 0.01, 1), (1.0e-5, 0.01, 2)}))
+    result = json.loads((out / "sweep.json").read_text(encoding="utf-8"))
+    assert result["seed_spread"]["n"] == 1 and "range" not in result["seed_spread"]
+    assert result["seed_spread"]["sd"] is None
+    assert result["noise_verdicts"] == {"learning_rate": "unknown", "weight_decay": "unknown"}
+    assert "seed range unknown" in (out / "trials.svg").read_text(encoding="utf-8")
+    assert "seed_spread/range" not in tracking.sweep_metrics(result), "a 0.0 would be logged as a measurement"
+    assert "rests on 1 of 3 seeds" in capsys.readouterr().err
+
+
+def test_with_one_replicate_failed_the_spread_is_over_two_seeds_and_the_gap_is_warned(run, capsys):
+    go, out = run
+    go(FakeTrain(fail={(1.0e-5, 0.01, 2)}))
+    result = json.loads((out / "sweep.json").read_text(encoding="utf-8"))
+    assert result["seed_spread"]["n"] == 2
+    assert result["seed_spread"]["range"] == pytest.approx(0.002)
+    assert result["noise_verdicts"]["learning_rate"] == "larger than the seed spread"
+    assert result["failed"] == ["lr1e-05-wd0.01-s2"]
+    assert "rests on 2 of 3 seeds (not complete: lr1e-05-wd0.01-s2)" in capsys.readouterr().err
+
+
+def test_a_complete_sweep_prints_no_seed_warning(run, capsys):
+    go, _ = run
+    go(FakeTrain())
+    assert "warning" not in capsys.readouterr().err
+
+
+def test_the_sweep_yaml_may_not_carry_a_key_it_does_not_read(tmp_path):
+    raw = yaml.safe_load(Path(sweep.SWEEP_CONFIG_PATH).read_text(encoding="utf-8"))
+    path = tmp_path / "sweep.yaml"
+    path.write_text(yaml.safe_dump(raw | {"replicate_seed": [1, 2]}), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"has \['replicate_seed'\]"):
+        SweepConfig.from_yaml(path)
+
+
+def test_every_trial_has_its_own_name_and_the_winners_retrain_keeps_its_own():
+    cfg = config()
+    trials = sweep.grid_trials(cfg, cfg.base_settings())
+    winner = trials[4]
+    trials += sweep.replicate_trials(cfg, winner)
+    names = [t.settings["name"] for t in trials]
+    assert len(set(names)) == 11 and names[0] == "t-lr3e-06-wd0-s0"
+    assert names[-1] == f"t-{trials[-1].id}" and trials[-1].id.endswith("-s2")
+
+
+def test_each_trial_runs_under_its_own_name_and_the_sweep_logs_its_own(run):
+    go, out = run
+    go(FakeTrain())
+    for config_file in (out / "configs").iterdir():
+        assert yaml.safe_load(config_file.read_text(encoding="utf-8"))["name"] == f"t-{config_file.stem}"
+    retrain = yaml.safe_load((out / "winner.yaml").read_text(encoding="utf-8"))
+    assert retrain["name"] == "t-winner"
+    params = tracking.sweep_params(json.loads((out / "sweep.json").read_text(encoding="utf-8")))
+    assert params["sweep_name"] == "t" and params["winner"] == "lr1e-05-wd0.01-s0"
+
+
+def test_a_trial_run_under_the_old_name_is_still_reused(run):
+    go, out = run
+    go(FakeTrain())
+    for record_path in (out / "trials").glob("*/train.json"):
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        record["train_config"]["name"] = "drawing-train-candidate"
+        record_path.write_text(json.dumps(record), encoding="utf-8")
+    fake = FakeTrain()
+
+    assert go(fake) == 0
+
+    assert fake.calls == [], "the name is not a setting that changes a number"
+    assert not list((out / "trials").glob("*.stale-*"))
+
+
+def test_an_out_inside_the_repository_is_refused_before_any_trial(tmp_path, monkeypatch):
+    monkeypatch.setattr(sweep, "git_state", lambda package: ("abc1234", False))
+    path = tmp_path / "sweep.yaml"
+    path.write_text(yaml.safe_dump(config().__dict__), encoding="utf-8")
+    inside = train.ROOT / "sweep-out-that-must-not-be-made"
+    fake = FakeTrain()
+
+    with pytest.raises(SystemExit) as stop:
+        sweep.main(["--sweep-config", str(path), "--data-version", "v1.1", "--out", str(inside)], runner=fake)
+
+    assert stop.value.code == 2 and fake.calls == []
+    assert not inside.exists()
+
+
+def test_an_existing_out_folder_is_accepted_so_a_sweep_resumes(run):
+    go, _ = run
+    go(FakeTrain())
+    assert go(FakeTrain()) == 0
+
+
+def test_a_trial_the_clock_stopped_is_not_charted_or_logged_as_comparable(run):
+    go, out = run
+    stopped = (3.0e-5, 0.1, 0)
+    # Its score would be the best of the grid, if it were compared.
+    go(FakeTrain(scores=SCORES | {stopped: 0.99}, clock_stopped={stopped}))
+    result = json.loads((out / "sweep.json").read_text(encoding="utf-8"))
+    row = next(r for r in result["trials"] if r["id"] == "lr3e-05-wd0.1-s0")
+    assert row["status"] == "stopped by wall_clock" and row["val_top5_end"] == 0.99
+    assert result["winner"]["id"] == "lr1e-05-wd0.01-s0"
+    assert "lr3e-05-wd0.1-s0" not in (out / "trials.svg").read_text(encoding="utf-8")
+    assert "lr1e-05-wd0.01-s0" in (out / "trials.svg").read_text(encoding="utf-8")
+    metrics = tracking.sweep_metrics(result)
+    assert "trial/lr3e-05-wd0.1-s0/val_top5_end" not in metrics
+    assert "trial/lr3e-05-wd0.1-s0/val_top5_start" not in metrics
+    assert metrics["trial/lr3e-05-wd0.1-s0/seconds"] == 600.0
+    assert metrics["trial/lr1e-05-wd0.01-s0/val_top5_end"] == 0.921
+    assert result["failed"] == ["lr3e-05-wd0.1-s0"]
