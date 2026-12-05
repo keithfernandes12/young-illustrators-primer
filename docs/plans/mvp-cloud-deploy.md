@@ -1273,6 +1273,16 @@ weight decay 0.01), and `CARD.md` says no search has been run.
 clock), started as its own process so each gets its own clock. At about 0.6 s a step on the RTX
 4060, plus two 5,000-drawing `val` checks, a 1,000-step trial is about 13 minutes: 11 trials are
 about 2.4 GPU-hours, and the winner's retrain and comparison about 50 minutes more. No cloud spend.
+**The worst case is longer:** each of the 11 trials may use its whole 30-minute clock, so the
+sweep can run 11 × 30 minutes = **5.5 hours**, against the 2.4-hour estimate.
+
+**OPEN (for the KAN-38 owner): may an agent start the full sweep, or only a person, or a member's
+own-machine run under the ADR's clause 3?** Clause 2 caps each *trial*, and the sweep chains 11 of
+them as separate processes, so no single run exceeds the cap while the whole is hours long. Nothing
+in the Decisions of 2026-12-04 says an agent may start a multi-hour sweep, and S6b4 is a precedent
+the other way: it says an agent must not start a 28–80 minute embedding sweep. This slice builds
+the command and decides nothing about who starts it; no `--max-trials` option is added and nothing
+is marked person-only until the owner answers.
 
 #### S6k-1 · `primer.drawing.sweep`: run the grid and read it
 
@@ -1282,23 +1292,37 @@ about 2.4 GPU-hours, and the winner's retrain and comparison about 50 minutes mo
     beside each trial's output, so each trial's exact settings are on disk;
   - runs each trial as `python -m primer.drawing.train` in its own process, with `--mlflow` passed
     through, so every trial is a logged `train` run;
-  - skips a trial whose `train.json` already records the same settings, so a stopped sweep
-    resumes;
+  - skips a trial whose `train.json` records the same settings (its `name` aside) *and*
+    `stopped_by: max_steps`, so a stopped sweep resumes; a trial the clock stopped (a laptop that
+    slept counts against it) is run again, its short folder kept aside as `.stale-N`;
+  - names each trial's `name` setting after the sweep and the trial, so the logged `train` runs
+    (param `train.name`) can be told apart;
   - picks the best by `val_top5_end`, ties to the smaller learning rate, then the smaller weight
     decay;
   - trains the best at the replicate seeds, and reports their spread;
   - writes `sweep.json`: every trial's settings and `val` top-5, the winner, the seed spread, and
     the **main effect** of each setting (its mean `val` top-5 at each value, averaged over the
-    other), each read against the seed spread;
+    other), each read against the seed spread. Two flags travel with it: `balanced` (every grid
+    cell completed; if not, the effects are marked "unbalanced" and not read, since a missing cell
+    gives a value's mean a different mix of the other setting) and `winner_at_edge` (per setting,
+    whether the winner is the smallest or largest value tried, so the best may lie beyond the
+    grid). With fewer than two seeds the spread is unknown, not zero, and the sweep warns;
   - writes the winner's config at the winning steps (2,000) for the retrain, and SVG charts (each
     trial's `val` top-5 against the best; each setting's main effect);
   - logs the sweep as a new `tracking.py` kind, `sweep`.
 - **Not doing.** Random or Bayesian search; tuning the cap, steps or batch size; any cloud job
   (clause 1: Vertex hyperparameter-tuning jobs stay a person's); selecting on `test`.
+  **Why a grid and not Optuna,** which `docs/engineering/model-development.md` names for
+  hyperparameter tuning (sections 5 and 8): the space is a 3 × 3 grid, which needs no sampler, and
+  each trial must be its own process under clause 2's caps, which Optuna's default in-process
+  loop does not do without wrapping. `src/primer/story/CARD.md` ("Optuna arrives with QLoRA") is
+  precedent that a grid first is accepted.
 - **Proof.** Hermetic tests with a fake trial runner: the grid expands to the right configs; a
-  finished trial is not re-run; the selection and its tie-break; the main effects and the seed
-  spread on known numbers; a failed trial is reported, not selected; the `sweep` kind's metric
-  names.
+  finished trial is not re-run, and one the clock stopped is; the selection and its tie-break; the
+  main effects and the seed spread on known numbers, and unknown (not zero) with one seed; the
+  `unbalanced` and `winner_at_edge` flags; a failed trial is reported, not selected; typos, a
+  `seed` or a fixed setting in an override, or a bad or empty `replicate_seeds`, are refused, and so is an `--out` inside the repository;
+  the `sweep` kind's metric and param names.
 - **Blocked by.** Nothing.
 
 #### S6k-2 · Run the sweep, retrain the winner, record it

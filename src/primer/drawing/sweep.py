@@ -27,7 +27,17 @@ values; its range is compared with the seed spread.
 **Outputs**, in ``--out``: ``sweep.json`` (every trial, the winner, the seed spread, the main
 effects), ``winner.yaml`` (the winner's settings at the ``winner`` steps, for the retrain, which
 this command does not run), and three SVG charts. A stopped sweep resumes: a trial whose
-``train.json`` records the same settings is read, not re-run.
+``train.json`` records the same settings (``name`` aside) *and* stopped by ``max_steps`` is read, not
+re-run: a trial the clock stopped is run again, and its short folder kept aside as ``.stale-N``.
+Besides the winner, ``sweep.json`` says whether the grid was ``balanced`` (every cell completed; if not,
+the main effects are not read) and, per setting, whether the winner sits at the edge of its range
+(``winner_at_edge``: the best value may lie beyond the grid).
+
+**Cost, and who may start it.** Each of the 11 trials (9 grid, 2 replicates) is capped by the
+training ADR's clause 2 at ``max_steps`` and a 30-minute clock, so the worst case is 11 x 30 minutes =
+**5.5 hours**; the plan estimates about 13 minutes a trial, **about 2.4 GPU-hours** in all. Whether an
+agent may start the whole sweep is an open question for the KAN-38 owner (plan, S6k, Cost); this
+command does not decide it.
 """
 
 from __future__ import annotations
@@ -40,7 +50,7 @@ import statistics
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +65,8 @@ from primer.drawing.evaluate import (
     log_to_mlflow,
     write_atomic,
 )
-from primer.drawing.train import RECORD, TrainConfig
+from primer.drawing.tracking import TRIAL_COMPLETE
+from primer.drawing.train import RECORD, TrainConfig, check_out
 
 SWEEP_CONFIG_PATH = PACKAGE / "configs" / "drawing_sweep.yaml"
 #: The settings the grid may vary. The cap is the bias mitigation and stays fixed (the KAN-38 owner,
@@ -64,6 +75,8 @@ TUNABLE = ("learning_rate", "weight_decay")
 #: Settings no sweep may change, in the grid or in an override: the trials would stop being
 #: comparable, or the bias mitigation would be traded for accuracy.
 FIXED = ("max_country_share", "val_seed", "wall_clock_minutes")
+#: Settings the sweep sets itself, per trial: the seed (the base's, or a replicate's) and the name.
+SWEEP_OWNED = ("seed", "name")
 #: The only way a trial can stop and still be compared: it trained every step it was given.
 COMPLETE = "max_steps"
 #: How a trial is started: the arguments after ``python -m primer.drawing.train``; returns its exit code.
@@ -98,26 +111,42 @@ class SweepConfig:
             if not values or len(set(values)) != len(values):
                 raise ValueError(f"{key} needs distinct values, not {values!r}")
         for group, overrides in (("trial", self.trial), ("winner", self.winner)):
+            # A typo would be ignored by `TrainConfig.from_yaml` yet logged as applied.
+            unknown = sorted(set(overrides) - set(TrainConfig.__dataclass_fields__))
+            if unknown:
+                raise ValueError(f"{group} sets {', '.join(unknown)}, which is not a training setting")
+            # The sweep owns these: a `seed` could equal a replicate's (its id would then count twice in
+            # the noise floor), and a `name` would be replaced by the trial's own.
+            owned = sorted(set(overrides) & set(SWEEP_OWNED))
+            if owned:
+                raise ValueError(f"{group} may not set {', '.join(owned)}: the sweep sets it for each trial")
             fixed = sorted(set(overrides) & set(FIXED))
             if fixed:
                 raise ValueError(f"{group} may not change {', '.join(fixed)}: the trials would not compare")
             tuned = sorted(set(overrides) & set(self.grid))
             if tuned:
                 raise ValueError(f"{group} sets {', '.join(tuned)}, which the grid varies")
+        # Checked here, not left to `TrainConfig` when the replicates are built, which is after the
+        # grid's hours; and an empty list would pass silently and leave every effect "unknown".
+        if not isinstance(self.replicate_seeds, list) or not self.replicate_seeds:
+            raise ValueError(f"replicate_seeds needs at least one seed, not {self.replicate_seeds!r}")
+        for seed in self.replicate_seeds:
+            if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+                raise ValueError(f"replicate_seeds must be whole numbers of at least 0, not {seed!r}")
         if len(set(self.replicate_seeds)) != len(self.replicate_seeds):
             raise ValueError(f"replicate_seeds must be distinct, not {self.replicate_seeds!r}")
 
     @classmethod
     def from_yaml(cls, path: Path = SWEEP_CONFIG_PATH) -> SweepConfig:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        missing = [
-            name for name in ("name", "base", "grid", "trial", "replicate_seeds", "winner") if name not in raw
-        ]
+        known = [f.name for f in fields(cls)]
+        missing = [name for name in known if name not in raw]
         if missing:
             raise ValueError(f"{path} lacks {missing}")
-        return cls(
-            **{name: raw[name] for name in ("name", "base", "grid", "trial", "replicate_seeds", "winner")}
-        )
+        unknown = sorted(set(raw) - set(known))
+        if unknown:
+            raise ValueError(f"{path} has {unknown}, which the sweep does not read")
+        return cls(**{name: raw[name] for name in known})
 
     def base_settings(self) -> dict[str, Any]:
         path = PACKAGE / "configs" / self.base
@@ -154,7 +183,7 @@ def grid_trials(config: SweepConfig, base: Mapping[str, Any]) -> list[Trial]:
     trials = []
     for values in itertools.product(*(config.grid[key] for key in keys)):
         settings = settings_for(base, config.trial, dict(zip(keys, values, strict=True)))
-        trials.append(Trial(trial_id(settings), settings, "grid"))
+        trials.append(named(config, Trial(trial_id(settings), settings, "grid")))
     return trials
 
 
@@ -162,8 +191,16 @@ def replicate_trials(config: SweepConfig, winner: Trial) -> list[Trial]:
     out = []
     for seed in config.replicate_seeds:
         settings = settings_for(winner.settings, {"seed": seed})
-        out.append(Trial(trial_id(settings), settings, "replicate"))
+        out.append(named(config, Trial(trial_id(settings), settings, "replicate")))
     return out
+
+
+def named(config: SweepConfig, trial: Trial) -> Trial:
+    """The trial with its own ``name`` setting, so each logged ``train`` run (param ``train.name``) is distinct.
+
+    ``comparable_settings`` ignores ``name``, so a trial folder already run under another name is reused.
+    """
+    return Trial(trial.id, {**trial.settings, "name": f"{config.name}-{trial.id}"}, trial.role)
 
 
 def comparable_settings(settings: Mapping[str, Any]) -> dict[str, Any]:
@@ -186,42 +223,46 @@ def run_trial(
     """Run one trial, or read it back if it already ran with these settings. Returns its row."""
     folder, config_path = out / "trials" / trial.id, out / "configs" / f"{trial.id}.yaml"
     record_path = folder / RECORD
-    record = json.loads(record_path.read_text(encoding="utf-8")) if record_path.is_file() else None
+    existing = read_record(record_path)
     # Reused only if it ran these settings *and* trained every step: a trial the clock stopped (a
     # laptop that slept counts against the clock) is run again, not kept as a shorter trial.
-    reused = (
-        record is not None
-        and comparable_settings(record.get("train_config", {})) == comparable_settings(trial.settings)
-        and record.get("stopped_by") == COMPLETE
+    if (
+        existing is not None
+        and comparable_settings(existing.get("train_config", {})) == comparable_settings(trial.settings)
+        and existing.get("stopped_by") == COMPLETE
+    ):
+        return row(trial, existing, TRIAL_COMPLETE)
+    if folder.exists():
+        # A trial that stopped part-way, or ran with other settings: kept for a person to read,
+        # renamed rather than deleted, so its weights cannot be mistaken for this trial's.
+        attempt = 1
+        while folder.with_name(f"{trial.id}.stale-{attempt}").exists():
+            attempt += 1
+        folder.rename(folder.with_name(f"{trial.id}.stale-{attempt}"))
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(yaml.safe_dump(trial.settings, sort_keys=False), encoding="utf-8")
+    code = runner(
+        [
+            "--train-config",
+            str(config_path),
+            "--data-version",
+            data_version,
+            "--out",
+            str(folder),
+            *passthrough,
+        ]
     )
-    if not reused:
-        if folder.exists():
-            # A trial that stopped part-way, or ran with other settings: kept for a person to read,
-            # renamed rather than deleted, so its weights cannot be mistaken for this trial's.
-            attempt = 1
-            while folder.with_name(f"{trial.id}.stale-{attempt}").exists():
-                attempt += 1
-            folder.rename(folder.with_name(f"{trial.id}.stale-{attempt}"))
-        config_path.parent.mkdir(parents=True, exist_ok=True)
-        config_path.write_text(yaml.safe_dump(trial.settings, sort_keys=False), encoding="utf-8")
-        code = runner(
-            [
-                "--train-config",
-                str(config_path),
-                "--data-version",
-                data_version,
-                "--out",
-                str(folder),
-                *passthrough,
-            ]
-        )
-        record = json.loads(record_path.read_text(encoding="utf-8")) if record_path.is_file() else None
-        if code != 0 or record is None:
-            return row(trial, None, f"failed (exit {code})")
-    if record is None:  # unreachable: a reused trial has a record; kept for the type checker
-        return row(trial, None, "failed (no record)")
-    status = "complete" if record.get("stopped_by") == COMPLETE else f"stopped by {record.get('stopped_by')}"
+    record = read_record(record_path)
+    if code != 0 or record is None:
+        return row(trial, None, f"failed (exit {code})")
+    status = (
+        TRIAL_COMPLETE if record.get("stopped_by") == COMPLETE else f"stopped by {record.get('stopped_by')}"
+    )
     return row(trial, record, status)
+
+
+def read_record(path: Path) -> dict[str, Any] | None:
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
 
 
 def row(trial: Trial, record: Mapping[str, Any] | None, status: str) -> dict[str, Any]:
@@ -241,7 +282,7 @@ def row(trial: Trial, record: Mapping[str, Any] | None, status: str) -> dict[str
 
 
 def selectable(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
-    return [r for r in rows if r["status"] == "complete" and r.get("val_top5_end") is not None]
+    return [r for r in rows if r["status"] == TRIAL_COMPLETE and r.get("val_top5_end") is not None]
 
 
 def select(rows: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
@@ -253,9 +294,13 @@ def select(rows: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
 
 
 def seed_spread(values: Sequence[float]) -> dict[str, Any]:
-    """The winner's ``val`` top-5 across seeds: its range and sample standard deviation."""
+    """The winner's ``val`` top-5 across seeds: its range and sample standard deviation.
+
+    One value has no spread, not a spread of zero: ``range`` is absent then (as ``sd`` is None), so
+    `read_against_noise` says "unknown" rather than calling every effect larger than nothing.
+    """
     out: dict[str, Any] = {"n": len(values), "values": list(values)}
-    if values:
+    if len(values) >= 2:
         out["range"] = max(values) - min(values)
     out["sd"] = statistics.stdev(values) if len(values) > 1 else None
     return out
@@ -305,8 +350,10 @@ def read_against_noise(effects: Mapping[str, Any], spread: Mapping[str, Any]) ->
 
 def charts(result: Mapping[str, Any]) -> dict[str, str]:
     """``trials.svg`` (each grid trial against the best, in points), and one main-effect chart per setting."""
-    grid_rows = [r for r in result["trials"] if r["role"] == "grid" and r.get("val_top5_end") is not None]
+    # Complete trials only, as selection: one the clock stopped trained fewer steps, so is not comparable.
+    grid_rows = [r for r in selectable(result["trials"]) if r["role"] == "grid"]
     best = result["winner"]["val_top5_end"]
+    spread = result["seed_spread"].get("range")
     out = {
         "trials.svg": bar_chart(
             "val top-5 of each trial, points behind the best",
@@ -314,7 +361,7 @@ def charts(result: Mapping[str, Any]) -> dict[str, str]:
             {"behind the best": [100 * (r["val_top5_end"] - best) for r in grid_rows]},
             width=max(640, 72 * len(grid_rows)),
             note=f"best {best:.4f} on {result['val_size']} val drawings; seed range "
-            f"{100 * (result['seed_spread'].get('range') or 0):.2f} points",
+            + ("unknown" if spread is None else f"{100 * spread:.2f} points"),
         )
     }
     for key, effect in result["main_effects"].items():
@@ -351,12 +398,25 @@ def main(argv: list[str] | None = None, runner: Runner = subprocess_runner) -> i
         trials = grid_trials(config, base)
         # The retrain's settings, checked now so a bad `winner` block fails before hours of trials.
         settings_for(base, config.winner)
+        # And the replicates' (any winner has the same fixed settings), for the same reason.
+        replicate_trials(config, trials[0])
+        # The check `train.py` applies to its own `--out`, here once for the whole sweep: an `--out` inside
+        # the repository but outside `.local-data/` would make every trial exit 2 and report "no winner".
+        check_out(args.out)
     except (OSError, ValueError, TypeError, KeyError) as error:
         cli.error(str(error))
     passthrough = [*(["--device", args.device] if args.device else [])]
     if args.mlflow:
         passthrough += ["--mlflow", "--owner", args.owner]
 
+    # What a person (or an agent) is starting: every trial may use its whole clock (clause 2).
+    count = len(trials) + len(config.replicate_seeds)
+    minutes = base["wall_clock_minutes"]
+    print(
+        f"{count} trials x {minutes:g} min wall-clock cap = {count * minutes / 60:.1f} h at most "
+        f"({len(trials)} grid, {len(config.replicate_seeds)} replicate); a trial already run is not repeated",
+        file=sys.stderr,
+    )
     rows = [
         run_trial(t, args.out, data_version=args.data_version, runner=runner, passthrough=passthrough)
         for t in trials
@@ -376,10 +436,21 @@ def main(argv: list[str] | None = None, runner: Runner = subprocess_runner) -> i
     result = _write(args, config, base, rows, winner, replicates)
     retrain = settings_for(winner.settings, config.winner, {"name": f"{config.name}-winner"})
     write_atomic(args.out / "winner.yaml", yaml.safe_dump(retrain, sort_keys=False))
+    spread = result["seed_spread"]
+    expected = 1 + len(config.replicate_seeds)
+    if spread["n"] < expected:
+        # Exit stays 0, as for a failed grid trial: `sweep.json` records the gap (`failed`, `seed_spread.n`).
+        failed = [r["id"] for r in replicates if r["status"] != TRIAL_COMPLETE]
+        print(
+            f"warning: the seed spread rests on {spread['n']} of {expected} seeds (not complete: "
+            f"{', '.join(failed)}); with fewer than two it is unknown and no effect is read against it",
+            file=sys.stderr,
+        )
+    at_edge = [key for key, flag in result["winner_at_edge"].items() if flag]
     print(
         f"winner {winner.id}: val top-5 {best['val_top5_end']:.4f} on {result['val_size']} drawings; seed range "
-        f"{result['seed_spread'].get('range')}; effects {result['noise_verdicts']}. Retrain with "
-        f"--train-config {args.out / 'winner.yaml'}"
+        f"{spread.get('range')}; effects {result['noise_verdicts']}; winner at the edge of the grid: "
+        f"{', '.join(at_edge) or 'no setting'}. Retrain with --train-config {args.out / 'winner.yaml'}"
     )
     if args.mlflow:
         log_to_mlflow(
@@ -419,7 +490,7 @@ def _write(
         "base": dict(base),
         "val_size": config.trial.get("val_size", base.get("val_size")),
         "trials": list(rows),
-        "failed": [r["id"] for r in rows if r["status"] != "complete"],
+        "failed": [r["id"] for r in rows if r["status"] != TRIAL_COMPLETE],
     }
     if winner is not None:
         best = next(r for r in rows if r["id"] == winner.id)
