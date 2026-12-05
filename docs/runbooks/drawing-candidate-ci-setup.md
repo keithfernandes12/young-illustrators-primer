@@ -198,8 +198,8 @@ and not the project.
 
 Step 1 puts the drawing registration run in this project. It runs as `yip-trainer`, which the
 Vertex job spec in `drawing-vertex-training.md` names as `TRAINING_SERVICE_ACCOUNT`. **A person runs
-all of this** (IAM writes; `guard_cloud.py` refuses them). Both blocks below were applied on
-2026-12-04.
+all of this** (IAM writes; `guard_cloud.py` refuses them). The first two blocks below were applied
+on 2026-12-04.
 
 ```bash
 gcloud services enable aiplatform.googleapis.com --project=$PROJECT
@@ -211,19 +211,15 @@ gcloud projects add-iam-policy-binding $PROJECT \
   --member=serviceAccount:yip-trainer@$PROJECT.iam.gserviceaccount.com --role=roles/logging.logWriter
 gcloud iam service-accounts add-iam-policy-binding yip-trainer@$PROJECT.iam.gserviceaccount.com \
   --member=user:<launching member's Google account> --role=roles/iam.serviceAccountUser --project=$PROJECT
-# Applied 2026-12-04, and broader than the job needs; replaced by the next block:
-gcloud storage buckets add-iam-policy-binding gs://$ARTIFACT_BUCKET \
-  --member=serviceAccount:yip-trainer@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectAdmin
 ```
 
-**Then narrow the `yip-models` grant (applied 2026-12-04).** `objectAdmin` on the whole bucket
-would let the training job overwrite `models/drawing/aliases.json`, a write this step withholds even
-from `yip-ci` ("Not granted here: promotion"). The job only writes `runs/drawing/<run>/`. Grant read
-on the bucket without a condition, because the upload checks whether a run's weights already exist
-first, and a missing object can make the client list the bucket, which a `resource.name` condition
-does not match (see above). Grant write only under the prefix. Then remove `objectAdmin`. Its removal
-passes `--condition=None`: once a policy holds a conditional binding, gcloud asks which binding a
-removal means, and stops for an answer.
+**Then the `yip-models` grants (applied 2026-12-04).** The job only writes `runs/drawing/<run>/`.
+Grant read on the bucket without a condition, because the upload checks whether a run's weights
+already exist first, and a missing object can make the client list the bucket, which a
+`resource.name` condition does not match (see above). Grant write only under the prefix. Never grant
+`objectAdmin` on the whole bucket: it would let the training job overwrite
+`models/drawing/aliases.json`, a write this step withholds even from `yip-ci` ("Not granted here:
+promotion").
 
 ```bash
 gcloud storage buckets add-iam-policy-binding gs://$ARTIFACT_BUCKET \
@@ -231,13 +227,23 @@ gcloud storage buckets add-iam-policy-binding gs://$ARTIFACT_BUCKET \
 gcloud storage buckets add-iam-policy-binding gs://$ARTIFACT_BUCKET \
   --member=serviceAccount:yip-trainer@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectUser \
   --condition="expression=resource.name.startsWith('projects/_/buckets/$ARTIFACT_BUCKET/objects/runs/drawing/'),title=write-drawing-runs"
-gcloud storage buckets remove-iam-policy-binding gs://$ARTIFACT_BUCKET \
-  --member=serviceAccount:yip-trainer@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectAdmin \
-  --condition=None
 ```
 
 This has not been tested against a real upload. If the first job fails writing to `runs/drawing/`
 with a 403, read the error before widening the grant.
+
+**History, not a step to repeat.** On 2026-12-04 the account was first given `objectAdmin` on the
+whole of `gs://yip-models`, and the same day the two grants above replaced it. The command below
+removed it; run it only if `get-iam-policy` still lists `yip-trainer` under `objectAdmin`, because
+on a project that never had the grant it fails with "binding not found". It passes
+`--condition=None`: once a policy holds a conditional binding, gcloud asks which binding a removal
+means, and stops for an answer.
+
+```bash
+gcloud storage buckets remove-iam-policy-binding gs://$ARTIFACT_BUCKET \
+  --member=serviceAccount:yip-trainer@$PROJECT.iam.gserviceaccount.com --role=roles/storage.objectAdmin \
+  --condition=None
+```
 
 - **Expect:** `gcloud storage buckets get-iam-policy gs://$ARTIFACT_BUCKET` lists `yip-trainer`
   under `objectViewer`, and under `objectUser` with condition `write-drawing-runs`. It must not

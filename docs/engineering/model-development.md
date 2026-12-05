@@ -2,7 +2,7 @@
 title: How six people build six models at once
 type: engineering
 created: 2026-11-12
-updated: 2026-11-14
+updated: 2026-12-05
 status: active
 author: rishiparekh
 jira: [KAN-93]

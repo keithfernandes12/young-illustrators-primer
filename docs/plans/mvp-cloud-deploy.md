@@ -2,7 +2,7 @@
 title: MVP on Google Cloud — models v0, serving, deploy, gates and monitoring
 type: plan
 created: 2026-11-07
-updated: 2026-12-03
+updated: 2026-12-05
 status: active
 author: rishiparekh
 tags: [mvp, gcp, serving, models, deploy, loops]
