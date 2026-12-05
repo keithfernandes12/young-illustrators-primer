@@ -34,6 +34,7 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -156,7 +157,9 @@ class Worker:
         # without the illustration extra (ImportError): this instance can never serve.
         except (OSError, RuntimeError, ImportError) as error:
             self.state = "failed"
-            self._log({"severity": "ERROR", "message": "weights failed to load", "error": type(error).__name__})
+            self._log(
+                {"severity": "ERROR", "message": "weights failed to load", "error": type(error).__name__}
+            )
             return
         self.state = "ready"
         self._log(
@@ -286,6 +289,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
+    parser.add_argument("--weights-dir", type=Path, help="read-only base/ and controlnet/ snapshots")
+    parser.add_argument("--config", type=Path, default=CONFIG_PATH)
+    parser.add_argument("--config-sha256", help="required hash of an externally selected config")
     parser.add_argument("--host", default="0.0.0.0")
     # Cloud Run sets PORT.
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8080")))
@@ -303,11 +309,22 @@ def main(argv: list[str] | None = None) -> int:
     if not args.output_uri:
         parser.error("--output-uri (or ILLUSTRATION_OUTPUT_URI) is required")
 
-    config = IllustrationConfig.from_yaml(CONFIG_PATH)
-    pipeline = DiffusersPipeline(config)
+    version = ModelVersion.from_yaml(args.config)
+    if args.config != CONFIG_PATH and not args.config_sha256:
+        parser.error("an external config requires --config-sha256")
+    if args.config_sha256 and version.config_sha256 != args.config_sha256:
+        parser.error("config hash does not match selected release")
+    config = IllustrationConfig.from_yaml(args.config)
+    if args.weights_dir:
+        from primer.illustration.artifact import open_model
+
+        _, packaged_version = open_model(args.weights_dir, check_hashes=True)
+        if packaged_version.config_sha256 != version.config_sha256:
+            parser.error("weights package does not match the selected config")
+    pipeline = DiffusersPipeline(config, weights_dir=args.weights_dir)
     worker = Worker(
         IllustratorModel(args.output_uri, config, pipeline=pipeline),
-        ModelVersion.from_yaml(CONFIG_PATH),
+        version,
         pipeline.load,
         allowed_schemes=("gs", "file") if args.allow_file_refs else ("gs",),
     )

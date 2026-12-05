@@ -123,9 +123,14 @@ class Pipeline(Protocol):
 class DiffusersPipeline:
     """SD 1.5 + ControlNet-Scribble through diffusers, loaded on the first call."""
 
-    def __init__(self, config: IllustrationConfig, device: str | None = None) -> None:
+    def __init__(
+        self, config: IllustrationConfig, device: str | None = None, weights_dir: Path | None = None
+    ) -> None:
         self.config = config
         self.device = device
+        #: A versioned model directory: ``base/`` and ``controlnet/`` hold the pinned
+        #: snapshots, so loading never reaches the Hub. None reads the Hugging Face cache instead.
+        self.weights_dir = weights_dir
         self._pipe: Any = None
 
     def load(self) -> None:
@@ -143,15 +148,29 @@ class DiffusersPipeline:
         # because fp16 arithmetic on CPU is slow or unsupported.
         dtype = torch.float32 if self.device == "cpu" else torch.float16
         variant = "fp16"
+        if self.weights_dir is None:
+            sources: dict[str, Any] = {
+                "controlnet": (self.config.controlnet, {"revision": self.config.controlnet_revision}),
+                "base": (self.config.base_model, {"revision": self.config.base_revision}),
+            }
+        else:
+            # Plain folders: no revision lookup, no lock files, so a read-only mount works.
+            local = {"local_files_only": True}
+            sources = {
+                "controlnet": (str(self.weights_dir / "controlnet"), local),
+                "base": (str(self.weights_dir / "base"), local),
+            }
+        controlnet_source, controlnet_options = sources["controlnet"]
+        base_source, base_options = sources["base"]
         controlnet = ControlNetModel.from_pretrained(
-            self.config.controlnet,
-            revision=self.config.controlnet_revision,
+            controlnet_source,
             variant=variant,
             torch_dtype=dtype,
+            **controlnet_options,
         )
         pipe = StableDiffusionControlNetPipeline.from_pretrained(
-            self.config.base_model,
-            revision=self.config.base_revision,
+            base_source,
+            **base_options,
             variant=variant,
             controlnet=controlnet,
             torch_dtype=dtype,
@@ -183,6 +202,15 @@ class DiffusersPipeline:
         )
         image: Image.Image = result.images[0]
         return image
+
+
+@dataclass(frozen=True)
+class RenderedPage:
+    """A page plus what it was conditioned on, for the worker's quality signals. Never persisted."""
+
+    illustration: Illustration
+    control_image: Image.Image
+    image: Image.Image
 
 
 class IllustratorModel:
@@ -252,6 +280,19 @@ class IllustratorModel:
         characters: tuple[Character, ...] = (),
     ) -> Illustration:
         """One page, conditioned on the sketch. ``characters`` is unused until IP-Adapter lands."""
+        return self.render(page_index, page_text, style, subject, drawing_ref, sketch, characters).illustration
+
+    def render(
+        self,
+        page_index: int,
+        page_text: str,
+        style: str,
+        subject: str | None = None,
+        drawing_ref: str | None = None,
+        sketch: bytes | None = None,
+        characters: tuple[Character, ...] = (),
+    ) -> RenderedPage:
+        """``illustrate()``, also returning the control image and the page, both in memory only."""
         if sketch is None:
             if not drawing_ref:
                 raise ValueError("illustrate() needs the sketch, or a drawing_ref to read it from")
@@ -269,7 +310,7 @@ class IllustratorModel:
         )
         image = self.pipeline()(request)
 
-        return Illustration(
+        illustration = Illustration(
             page_index=page_index,
             image_ref=self._write(image, f"page-{page_index:03d}-{self._new_id()}.png"),
             alt_text=page_text.strip(),
@@ -277,6 +318,7 @@ class IllustratorModel:
             conditioned_on_sketch=True,
             identity=None,  # no IP-Adapter yet, so no page is conditioned on a character identity
         )
+        return RenderedPage(illustration, request.control_image, image)
 
     def _write(self, image: Image.Image, name: str) -> str:
         if self.output_prefix is not None:

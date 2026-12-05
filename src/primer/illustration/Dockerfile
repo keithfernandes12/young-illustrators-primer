@@ -29,11 +29,13 @@ RUN pip install --no-cache-dir torch==2.14.1 --index-url https://download.pytorc
 # afterwards produced an image with no `primer` package in it.
 COPY pyproject.toml README.md ./
 COPY src ./src
+COPY infra/illustration/constraints.txt /tmp/illustration-constraints.txt
 
 # The diffusion stack, plus stage 6's scorer, which `consistency()` will call (KAN-105). torch is
 # already satisfied above, so pip keeps the CUDA build. No `|| true`: a failed install must stop the
 # build rather than leave an image that looks fine and has nothing installed.
-RUN pip install --no-cache-dir -e ".[illustration,consistency]"
+RUN pip install --no-cache-dir -c /tmp/illustration-constraints.txt -e ".[illustration,consistency]"
+RUN pip check
 
 ARG GIT_SHA=unknown
 ENV PRIMER_GIT_SHA=${GIT_SHA} \
