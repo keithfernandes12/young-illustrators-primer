@@ -141,10 +141,15 @@
         <p class="page-band" aria-hidden="true"></p>
 
         <figure class="page-art">
-          <img id="page-art" width="900" height="620" alt="Your drawing, in the story" />
+          <!-- The stage: our backdrop, the child's drawing laid over it like a cel on a
+               light table. js/scenes.js writes the backdrop; the drawing is never altered. -->
+          <div class="stage">
+            <div class="scene-layer" id="scene" aria-hidden="true"></div>
+            <img class="hero" id="page-art" width="900" height="620" alt="Your drawing, in the story" />
+          </div>
           <figcaption class="not-built">
             <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9" /><path d="M12 8v5" /><path d="M12 16h.01" /></svg>
-            Your own drawing for now — painted pictures are still being built
+            The scene is ours, the character is yours — painted illustrations are still being built
           </figcaption>
         </figure>
 

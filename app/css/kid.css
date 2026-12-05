@@ -506,10 +506,49 @@
   gap: var(--space-1);
 }
 
-.page-art img {
+/* The stage holds a backdrop and the child's cel over it. A fixed ratio so the composition
+   is the same shape everywhere; the height cap keeps the reader on one screen. */
+.stage {
+  position: relative;
   width: 100%;
+  aspect-ratio: 5 / 3;
   max-height: max(120px, calc(100dvh - 520px));
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: #cdeeff;
+}
+
+.scene-layer,
+.scene-layer .scene {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* The drawing, placed in the scene. Position and size come from scenes.js as percentages,
+   so the staging holds at any size. Never restyled, never redrawn — their line, their colour. */
+.page-art .hero {
+  position: absolute;
+  left: var(--hx, 50%);
+  top: var(--hy, 50%);
+  width: var(--hw, 36%);
+  height: auto;
+  max-height: none;
   object-fit: contain;
+  transform: translate(-50%, -50%) scaleX(var(--hflip, 1));
+  transition:
+    left var(--motion-slow) var(--ease),
+    top var(--motion-slow) var(--ease),
+    width var(--motion-slow) var(--ease);
+  /* It is a drawing on paper laid over a painted board; a soft drop separates the two. */
+  filter: drop-shadow(0 6px 10px rgb(0 0 0 / 28%));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-art .hero {
+    transition: none;
+  }
 }
 
 .page-art figcaption {
@@ -859,6 +898,9 @@
   }
 
   .step--read {
+    /* Clear the home button, which is pinned to the top-left corner on phones and was
+       sitting over the scene. */
+    padding-top: calc(var(--tap-min) - var(--space-3));
     padding-bottom: calc(var(--tap-primary) + var(--space-4));
   }
 
@@ -898,7 +940,7 @@
     white-space: nowrap;
   }
 
-  .page-art img {
+  .stage {
     max-height: 15dvh;
   }
 

@@ -10,6 +10,7 @@
  */
 
 import { analyse, buildBook, loadSettings } from "./api.js";
+import { sceneFor } from "./scenes.js";
 
 const steps = ["draw", "confirm", "making", "read", "refused", "oops"];
 /* False until the first screen has been painted, so the opening view leaves focus at the
@@ -548,6 +549,17 @@ function renderPage({ silent = false, from = 0 } = {}) {
     word.addEventListener("click", () => speakWord(bare, word));
     holder.append(word);
   }
+
+  /* Stage this page. The backdrop is ours and changes per beat of the story; the drawing is
+   * the child's and is only ever moved and scaled, never altered. */
+  const scene = sceneFor(state.page, state.book.story.pages.length);
+  document.getElementById("scene").innerHTML = scene.backdrop;
+  const hero = document.getElementById("page-art");
+  hero.style.setProperty("--hx", `${scene.hero.x}%`);
+  hero.style.setProperty("--hy", `${scene.hero.y}%`);
+  hero.style.setProperty("--hw", `${scene.hero.w}%`);
+  hero.style.setProperty("--hflip", scene.hero.flip ? "-1" : "1");
+  hero.alt = scene.alt;
 
   // A page turn has to be visible to someone who cannot read what changed.
   if (!silent) {
