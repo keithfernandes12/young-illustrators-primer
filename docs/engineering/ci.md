@@ -42,7 +42,10 @@ a push touched (`dorny/paths-filter`), and each job below runs only for its own 
 `checks-by-type.yml` itself runs every job, so a PR that edits the workflow tests what it edits.
 Every job except `changes` is warn-only on PRs and pushes: it reports on the PR but does not fail
 the run. `changes` is not, because if it fails every other job is skipped. On the Monday run the
-same jobs do fail the run, so a scheduled failure notifies instead of passing silently.
+same jobs do fail the run, so a scheduled failure notifies instead of passing silently. The one
+exception is a known-red list in `docker-build`: the drawing, illustration and story images install
+only `.[dev]` and fail the smoke test until KAN-106, KAN-143 and KAN-146 land, so they stay warn-only
+on Mondays too. The PR that fixes each Dockerfile removes it from the list.
 
 These jobs cannot be made required one by one: a job skipped by its path filter never reports
 (principle 2), and matrix job names change with the files and extras (principle 1). They become

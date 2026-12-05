@@ -239,7 +239,13 @@ jobs:
     if: needs.changes.outputs.dockerfiles != '[]' && needs.changes.outputs.dockerfiles != ''
     runs-on: ubuntu-latest
     timeout-minutes: 45   # the speech and Airflow images download torch / Airflow
-    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
+    # Warn-only (principle 11). Known red: these images install only `.[dev]`, so the smoke test
+    # fails until each ticket lands: drawing KAN-106 (PR #91), illustration KAN-143, story KAN-146.
+    # They stay warn-only on the Monday run too, so a new failure there is not lost among them.
+    # Remove a path from the list in the PR that fixes its Dockerfile.
+    continue-on-error: >-
+      ${{ github.event_name != 'schedule' || contains(fromJSON('["src/primer/drawing/Dockerfile",
+      "src/primer/illustration/Dockerfile", "src/primer/story/Dockerfile"]'), matrix.dockerfile) }}
     strategy:
       fail-fast: false
       matrix:

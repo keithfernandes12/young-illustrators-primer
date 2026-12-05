@@ -35,10 +35,13 @@ and what each slice changes for developers, are in `docs/engineering/ci.md`; upd
   superseded runs), runs on Linux and Windows, exposes one required check (`ci-pass`), and adds
   test-quality gates (changed-line coverage, "fix needs a test", no network in tests) after a
   warn-only period.
-- **Not doing** — merge queue, affected-only selection, auto-approval, Sonar/Codecov.
+- **Not doing** — merge queue, affected-only selection for the Python suite (`checks-by-type.yml`
+  path-gates only its heavy installs), auto-approval, Sonar/Codecov.
 - **Patterns to follow** — gates as small Python scripts under `scripts/` with tests in `tests/`, as
   `scripts/check_pr.py` is.
-- **Boundaries** — CI runs the same commands as `AGENTS.md` → Commands; no CI-only behaviour.
+- **Boundaries** — `ci.yml` runs the same commands as `AGENTS.md` → Commands; no CI-only behaviour.
+  `checks-by-type.yml` adds warn-only checks for other file types and the model extras; each has a
+  local command in `ci.md` → checks-by-type.
 - **Test plan** — script logic is unit-tested; workflow behaviour is proven on a throwaway PR (a
   deliberately failing commit must turn `ci-pass` red), recorded under Verified facts.
 
