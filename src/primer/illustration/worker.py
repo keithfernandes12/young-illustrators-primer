@@ -48,6 +48,8 @@ from primer.illustration.model import (
 ROUTE_ILLUSTRATE = "/v1/pages:illustrate"
 #: A page request is a few short strings; anything bigger is not one, and is refused before parsing.
 MAX_BODY_BYTES = 16 * 1024
+#: How much of a refused body is read and discarded before the 413, so the caller sees the answer.
+MAX_DRAIN_BYTES = 1024 * 1024
 MAX_PAGE_INDEX = 31
 MAX_TEXT_CHARS = 1000
 MAX_LABEL_CHARS = 64
@@ -270,6 +272,13 @@ def make_server(worker: Worker, host: str, port: int) -> ThreadingHTTPServer:
             self.end_headers()
             self.wfile.write(payload)
 
+        def _discard(self, remaining: int) -> None:
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 64 * 1024))
+                if not chunk:
+                    return
+                remaining -= len(chunk)
+
         def do_GET(self) -> None:
             self._send(worker.handle("GET", self.path))
 
@@ -281,8 +290,12 @@ def make_server(worker: Worker, host: str, port: int) -> ThreadingHTTPServer:
             if length < 0:
                 self._send(Response(400, {"error": "Content-Length must be a byte count"}))
             elif length > MAX_BODY_BYTES:
-                # Refused before reading, so an oversized body is never held in memory.
+                # Refused by its declared length, so an oversized body is never held in memory. Up to
+                # MAX_DRAIN_BYTES of it is read and thrown away first, in chunks: closing a socket with
+                # unread data resets the connection, and the caller would see the reset, not the 413.
+                self._discard(min(length, MAX_DRAIN_BYTES))
                 self._send(worker.handle("POST", self.path, length=length))
+                self.close_connection = True
             else:
                 self._send(worker.handle("POST", self.path, self.rfile.read(length)))
 
