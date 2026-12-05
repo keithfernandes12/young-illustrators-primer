@@ -43,7 +43,10 @@ actually needs from them is inlined:
 Jobs run in **your own** project, `$YIP_COMPUTE_PROJECT`, burning your own credits. Everything
 durable -- the data bucket, Artifact Registry, the models bucket and MLflow -- is in the shared
 team project, `$YIP_SHARED_PROJECT` (`docs/engineering/model-development.md` section 6). Keeping
-compute personal is what makes consolidation a one-line change later.
+compute personal is what makes consolidation a one-line change later. The project owner has made two
+exceptions, both of which run in the shared project: the drawing CI eval job (`yip-eval`), and the
+drawing model's registered Vertex run (as `yip-trainer`). Both are recorded in
+`docs/runbooks/drawing-candidate-ci-setup.md`, step 1. Make no other exception without the owner.
 
 ## Option A: Vertex AI custom job (preferred for training)
 
