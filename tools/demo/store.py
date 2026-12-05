@@ -476,14 +476,63 @@ class Store:
     def delete_child(self, child_id: str) -> None:
         """The erasure walk, in miniature.
 
-        Drawings are ledgered before the cascade removes them, because the ledger is the only
-        place where keeping data *is* the privacy measure -- it is what excludes those bytes from
-        future dataset versions. The consent records are left alone on purpose: they sit outside
-        the parent subtree exactly so that deleting a child does not destroy the proof.
+        **The objects go first, and that ordering is the point.** `objects` has no foreign key to
+        anything -- it stands in for a bucket, and a bucket is not in the database -- so the
+        cascade below would delete every row that *refers* to a drawing and leave the bytes
+        sitting there. A deletion that leaves the picture behind is the failure this whole design
+        is about, and it would be invisible from the UI.
+
+        Drawings are ledgered before they go, because the ledger is the only place where keeping
+        data *is* the privacy measure: it is what excludes those bytes from future dataset
+        versions. The consent records are left alone on purpose -- they sit outside the parent
+        subtree exactly so that deleting a child does not destroy the proof.
         """
         for drawing in self.all("SELECT * FROM drawings WHERE child_id = ?", (child_id,)):
             self.ledger(drawing["drawing_id"], drawing["content_hash"], "parent_delete")
+        self.drop_objects(self.objects_of(child_id))
         self.run("DELETE FROM children WHERE child_id = ?", (child_id,))
+
+    def objects_of(self, child_id: str) -> list[str]:
+        """Every object name this child's rows point at: drawings, covers, thumbs, page art."""
+        names: list[str] = []
+        for row in self.all("SELECT image_object FROM drawings WHERE child_id = ?", (child_id,)):
+            names.append(row["image_object"])
+        for row in self.all(
+            "SELECT cover_object, thumb_object FROM books WHERE child_id = ?", (child_id,)
+        ):
+            names.extend(filter(None, (row["cover_object"], row["thumb_object"])))
+        for row in self.all(
+            "SELECT p.illustration_object AS name FROM pages p JOIN books b"
+            " ON b.book_id = p.book_id WHERE b.child_id = ?",
+            (child_id,),
+        ):
+            if row["name"]:
+                names.append(row["name"])
+        return names
+
+    def drop_objects(self, names: Iterable[str]) -> None:
+        for name in names:
+            self.run("DELETE FROM objects WHERE name = ?", (name,))
+
+    def delete_drawing(self, drawing_id: str, reason: str) -> None:
+        """Ledger it, delete the bytes, delete the row, and orphan the books that point at it.
+
+        Orphaning rather than cascading is the brief's Option C: a book survives the deletion of
+        the drawing it was made from. It just cannot be rebuilt, and `drawing_id` being null is
+        how the rest of the system knows that.
+        """
+        drawing = self.drawing(drawing_id)
+        if drawing is None:
+            return
+        self.ledger(drawing_id, drawing["content_hash"], reason)
+        self.drop_objects([drawing["image_object"]])
+        self.run("UPDATE books SET drawing_id = NULL WHERE drawing_id = ?", (drawing_id,))
+        self.run("DELETE FROM drawings WHERE drawing_id = ?", (drawing_id,))
+
+    def delete_drawings_of(self, child_id: str, reason: str) -> None:
+        """What withdrawing `store_drawings` has to actually do."""
+        for row in self.all("SELECT drawing_id FROM drawings WHERE child_id = ?", (child_id,)):
+            self.delete_drawing(row["drawing_id"], reason)
 
     def set_consent_state(self, child_id: str, state: str) -> None:
         self.run("UPDATE children SET consent_state = ? WHERE child_id = ?", (state, child_id))
@@ -735,6 +784,20 @@ class Store:
         )
 
     def delete_book(self, book_id: str) -> None:
+        """The book, its pages, its cover and thumbnail objects, and the drawing it came from.
+
+        The drawing goes because the parent's confirmation says it does. The objects go because
+        nothing else would ever delete them: `objects` stands in for a bucket and has no foreign
+        key, so the row cascade alone would leave the pictures behind.
+        """
+        book = self.book(book_id)
+        if book is None:
+            return
+        names = [name for name in (book["cover_object"], book["thumb_object"]) if name]
+        names += [p["illustration_object"] for p in book["pages"] if p["illustration_object"]]
+        self.drop_objects(names)
+        if book["drawing_id"]:
+            self.delete_drawing(book["drawing_id"], "parent_delete")
         self.run("DELETE FROM books WHERE book_id = ?", (book_id,))
 
     def reviews_for(self, uid: str) -> list[dict[str, Any]]:

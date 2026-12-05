@@ -18,7 +18,6 @@ import {
   closeGate,
   currentChildId,
   rememberChild,
-  settings as readSettings,
 } from "./api.js";
 import { sceneFor } from "./scenes.js";
 
@@ -480,12 +479,13 @@ document.getElementById("back-to-draw").addEventListener("click", () => {
 async function makeStory() {
   show("making", { announcement: "Pip is writing your story.", spoken: "I am writing your story!" });
 
-  const settings = await readSettings(state.childId).catch(() => ({ pages: 6 }));
+  /* The page count is not read here. It lives in the settings, the settings are behind the
+   * parent gate because `avoid` is in them, and `POST /v1/books` reads them server-side anyway.
+   * A child surface asking for a parent's settings would be a request that has to be refused. */
   try {
     await buildBook(state.childId, {
       drawing_id: state.drawingId,
       subject: state.subject,
-      pages: settings.pages,
     });
   } catch (error) {
     state.retry = makeStory;

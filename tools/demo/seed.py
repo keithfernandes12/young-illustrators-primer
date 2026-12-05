@@ -67,7 +67,7 @@ def png(width: int, height: int, strokes: list[tuple[int, int, int, tuple[int, i
 
 #: Three distinct scribbles. Deliberately crude: these stand in for a four-year-old's crayon.
 SCRIBBLES = {
-    "pip": [(60, 70, 34, (76, 150, 90)), (92, 52, 12, (76, 150, 90)), (42, 104, 9, (40, 40, 60))],
+    "wren": [(60, 70, 34, (76, 150, 90)), (92, 52, 12, (76, 150, 90)), (42, 104, 9, (40, 40, 60))],
     "bramble": [(64, 64, 40, (210, 120, 60)), (46, 52, 7, (30, 30, 40)), (82, 52, 7, (30, 30, 40))],
     "sprig": [(50, 90, 26, (90, 120, 200)), (78, 56, 20, (90, 120, 200))],
 }
@@ -103,23 +103,23 @@ def seed(reset: bool) -> None:
     store.mark_verified(uid)
     print("parent account created")
 
-    # --- Pip: consented, a shelf with history ------------------------------------------------
-    pip = store.create_child(uid, "Pip", "otter", "moonrise", 5, "learn_to_read")
+    # --- Wren: consented, a shelf with history ------------------------------------------------
+    wren = store.create_child(uid, "Wren", "otter", "moonrise", 5, "learn_to_read")
     store.record_consent(
-        uid, pip, mocks_scopes(), "granted", "demo_checkbox_not_verifiable", "demo-2026-12-05"
+        uid, wren, mocks_scopes(), "granted", "demo_checkbox_not_verifiable", "demo-2026-12-05"
     )
-    store.save_settings(pip, {"pages": 6, "target_words": ["enormous", "share"]})
+    store.save_settings(wren, {"pages": 6, "target_words": ["enormous", "share"]})
 
-    first = make_book(uid, pip, "pip", "Ziggy", pages=6)
+    first = make_book(uid, wren, "wren", "Ziggy", pages=6)
     store.approve_book(first)
     store.rate_book(first, 5)
 
-    second = make_book(uid, pip, "pip", "Thimble", pages=4)
+    second = make_book(uid, wren, "wren", "Thimble", pages=4)
     store.approve_book(second)
     store.archive_book(second, True)
 
     # Waiting for the parent: the child sees a pending tile, the dashboard sees a queue of one.
-    make_book(uid, pip, "pip", "Marmalade", pages=5)
+    make_book(uid, wren, "wren", "Marmalade", pages=5)
 
     # --- Bramble: older, mid-revision ---------------------------------------------------------
     bramble = store.create_child(uid, "Bramble", "fox", "reef", 8, "grow_vocabulary")
@@ -141,7 +141,7 @@ def seed(reset: bool) -> None:
 
     # --- Sprig: added but not yet consented ---------------------------------------------------
     sprig = store.create_child(uid, "Sprig", "moth", "fernback", 4, "learn_to_read")
-    print(f"children: Pip {pip[:8]}, Bramble {bramble[:8]}, Sprig {sprig[:8]} (pending consent)")
+    print(f"children: Wren {wren[:8]}, Bramble {bramble[:8]}, Sprig {sprig[:8]} (pending consent)")
 
     # The address and the password are in `tools/demo/README.md` rather than printed here.
     # `privacy_lint` flags a print that carries an address, and it is right to: the rule is about

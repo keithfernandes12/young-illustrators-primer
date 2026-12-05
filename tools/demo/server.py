@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import os
 import re
 import secrets
 import threading
@@ -52,6 +53,11 @@ POLICY_VERSION = "demo-2026-12-05"
 CODE_TTL_S = 600
 CODE_ATTEMPTS = 5
 CODE_SENDS = 5
+
+#: How long the fake pipeline pretends to take, as a multiplier. The waiting states are the
+#: reason it is not zero by default: a UI whose spinner nobody has watched is a UI whose spinner
+#: does not work. Tests set `PRIMER_DEMO_PACE=0` -- they are checking the rules, not the wait.
+PACE = float(os.environ.get("PRIMER_DEMO_PACE", "1"))
 
 AUTH_COOKIE = "yip_auth"
 GATE_COOKIE = "yip_gate"
@@ -413,13 +419,27 @@ async def withdraw_consent(child_id: str, request: Request) -> Response:
         method="parent_request",
         policy_version=POLICY_VERSION,
     )
+    # Withdrawal never silently keeps working on "data we already have": the drawings go now,
+    # each one ledgered so those bytes are excluded from any future dataset version, and the
+    # books are orphaned rather than destroyed (the brief's Option C). This is what the
+    # consent screen's "you can take that back, and it takes the drawings with it" means.
+    store.delete_drawings_of(child_id, "consent_withdrawn")
     return JSONResponse({"ok": True, "consent_state": "withdrawn"})
 
 
 @app.get("/v1/children/{child_id}/settings")
 async def read_settings(child_id: str, request: Request) -> Response:
-    parent = signed_in(request)
-    if parent is None or child_of(parent, child_id) is None:
+    """Behind the gate, because `avoid` is in it.
+
+    "No stories about hospitals" is a parent's free text and can be about the child, which is why
+    the brief treats `avoid` as child data. A child surface has no reason to read any of this --
+    `POST /v1/books` reads the settings server-side.
+    """
+    parent, refusal = parent_only(request)
+    if refusal is not None:
+        return refusal
+    assert parent is not None
+    if child_of(parent, child_id) is None:
         return fail(404, "no_child", "No such profile.")
     return JSONResponse(store.settings(child_id))
 
@@ -498,14 +518,27 @@ async def library(child_id: str, request: Request) -> Response:
 
 @app.get("/v1/books/{book_id}")
 async def read_book(book_id: str, request: Request) -> Response:
-    """The `Book` shape `api.js` already mirrors, plus the two axes the reader polls."""
+    """The `Book` shape `api.js` already mirrors, plus the two axes the reader polls.
+
+    **An approved book is readable signed in; anything else needs the gate.** The child's surface
+    is handed `book_id`s for its pending tiles, so without this the only thing keeping unreviewed
+    generated text away from a child is a check in the client -- which is the "gate protects a
+    route, not an endpoint" failure the brief's section 7 is about. The parent's own feedback is
+    stripped on the same test: it is their free text about their child's story, not the child's
+    to read.
+    """
     parent = signed_in(request)
     if parent is None:
         return fail(401, "not_signed_in", "Sign in to continue.")
     book = store.book(book_id)
     if book is None or child_of(parent, book["child_id"]) is None:
         return fail(404, "no_book", "No such book.")
-    return JSONResponse(book_view(book))
+    if book["review_state"] != "approved" and not gate_open(request):
+        return fail(403, "gate_closed", "A grown-up is still reading this one.")
+    view = book_view(book)
+    if not gate_open(request):
+        view["feedback"] = None
+    return JSONResponse(view)
 
 
 def book_view(book: dict[str, Any]) -> dict[str, Any]:
@@ -570,7 +603,7 @@ async def analyse(request: Request) -> Response:
     # The recogniser is fast, but it is not instant. `asyncio.sleep`, not `time.sleep`:
     # this is an async handler, and blocking here would stall every other request --
     # including the library polling that is waiting for a build to finish.
-    await asyncio.sleep(0.6)
+    await asyncio.sleep(0.6 * PACE)
     return JSONResponse({"drawing_id": drawing_id, **analysis})
 
 
@@ -628,7 +661,7 @@ def build(book_id: str, uid: str) -> None:
         return
     snapshot = book["request_snapshot"]
     drawing = store.drawing(book["drawing_id"]) if book["drawing_id"] else None
-    time.sleep(1.4)
+    time.sleep(1.4 * PACE)
 
     verdict = mocks.safety_verdict(
         label=snapshot["subject"],
@@ -683,7 +716,7 @@ def build(book_id: str, uid: str) -> None:
     if png:
         svg, _ = mocks.illustrate(drawing_png=png, page_index=0, text=story["pages"][0])
         thumb = store.put_object("thumbs", "image/svg+xml", svg.encode())
-    time.sleep(0.5 * len(pages))
+    time.sleep(0.5 * PACE * len(pages))
 
     store.finish_book(
         book_id,
@@ -825,13 +858,11 @@ async def rate(book_id: str, request: Request) -> Response:
 
 @app.delete("/v1/books/{book_id}")
 async def remove_book(book_id: str, request: Request) -> Response:
-    book, refusal = _owned_book(request, book_id)
+    _, refusal = _owned_book(request, book_id)
     if refusal is not None:
         return refusal
-    assert book is not None
-    drawing = store.drawing(book["drawing_id"]) if book["drawing_id"] else None
-    if drawing:
-        store.ledger(drawing["drawing_id"], drawing["content_hash"], "parent_delete")
+    # `delete_book` ledgers the drawing, deletes every object the book points at, and takes the
+    # drawing with it -- which is what the parent's confirmation says will happen.
     store.delete_book(book_id)
     return JSONResponse({"ok": True})
 

@@ -4,9 +4,13 @@ Three surfaces, one static site. No build step, no dependencies, no Node.
 
 | Page | Who | What |
 |---|---|---|
-| `index.html` | a child, 3–5 | draw a hero → confirm what it is → wait → read the story |
-| `parent.html` | a parent | story settings, what to avoid, read-aloud, privacy and deletion |
+| `account.html` | a parent | create an account, prove the address with a one-time code, sign in |
+| `dashboard.html` | a parent | the review queue, the child profiles, consent, themes |
+| `parent.html` | a parent | one child's learning plan: length, reading level, what to avoid, deletion |
+| `library.html` | a child | their bookshelf, and the button that starts a new one |
+| `index.html` | a child, 3–5 | draw a hero → confirm what it is → wait → the story goes for review |
 | `dev.html` | the team | per-stage model health, from committed sources |
+| `mailbox.html` | — | demo only: the mail the product would have sent |
 
 ## Why there is no framework
 
@@ -18,11 +22,28 @@ children's product is a privacy property, not just a preference.
 
 ## Run it
 
+**These files no longer work on their own.** `js/api.js` now calls `/v1/...` on its own origin,
+so every page needs something answering those routes: the whole product — accounts, children,
+consent, review — is server state, and there is no honest way to fake it in a browser tab. Until
+`yip-api` exists (S9 / KAN-136), the thing that answers is the demo harness:
+
 ```bash
-python -m http.server 5173 --directory app
+.venv/Scripts/python.exe -m tools.demo.seed --reset
+.venv/Scripts/python.exe -m uvicorn tools.demo.server:app --port 8099
 ```
 
-Then open <http://localhost:5173>. `.claude/launch.json` has the same thing as a preview target.
+Then open <http://127.0.0.1:8099/account.html>. `tools/demo/README.md` has the sign-in details
+and the list of everything it fakes. `.claude/launch.json` has it as the `demo` preview target.
+
+**What this costs, said plainly:** the `Dockerfile` and `nginx.conf.template` here still build and
+serve these files, and that image now serves a site whose every page stops at "we could not reach
+the Primer". The static deploy was only ever useful while the app answered from fixtures. Point it
+at `yip-api` when there is one, or deploy the harness alongside it if a hosted demo is wanted
+sooner — but the harness is not production code and `tools/demo/README.md` says why.
+
+The old `python -m http.server 5173 --directory app` (and the `app` entry in `launch.json`) now
+serve the same dead site. They are kept because they are still the fastest way to check markup and
+styling, which is all they were ever load-bearing for.
 
 ## Test it
 

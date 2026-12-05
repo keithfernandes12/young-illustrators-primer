@@ -280,3 +280,101 @@ def test_every_dev_number_names_its_source():
             assert any(
                 mark in stage["source"] for mark in ("CARD.md", "docs/", "src/", "PR #")
             ), f"stage {stage['id']} quotes a number but not a committed file"
+
+
+# --- Themes --------------------------------------------------------------------------------
+#
+# A theme redecorates the room and never touches the table. Both halves of that sentence are
+# checked here rather than by eye, because a theme is the easiest thing in this codebase to add
+# in a hurry and the failure -- a crayon that stops reading on the panel a child draws on -- is
+# invisible until somebody looks at a drawing in that theme.
+
+THEMES_CSS = APP / "css" / "themes.css"
+
+#: `app/DESIGN.md` records the base palette at these ratios, and the database brief says a theme
+#: that does not clear them does not ship.
+GLOW_ON_GROUND = 11.6
+INK_ON_GLOW = 11.4
+
+#: The light table and what is tuned against it. A theme that moves any of these breaks every
+#: crayon at once: `tokens.css` says the crayon hues are measured against that exact near-white.
+LOCKED = re.compile(r"--(table|table-warm|table-edge|ink|ink-soft|crayon-[a-z]+|tap-[a-z]+)\s*:")
+
+THEME_BLOCK = re.compile(r'\[data-theme="([a-z]+)"\]\s*\{([^}]*)\}', re.DOTALL)
+DECLARATION = re.compile(r"(--[a-z-]+)\s*:\s*([^;]+);")
+
+
+def _luminance(hex_colour: str) -> float:
+    hex_colour = hex_colour.lstrip("#")
+    channels = (int(hex_colour[i : i + 2], 16) / 255 for i in (0, 2, 4))
+    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def contrast(one: str, other: str) -> float:
+    a, b = _luminance(one), _luminance(other)
+    return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+
+
+def theme_blocks() -> dict[str, dict[str, str]]:
+    text = read(THEMES_CSS)
+    return {
+        name: dict(DECLARATION.findall(body)) for name, body in THEME_BLOCK.findall(text)
+    }
+
+
+def test_the_five_themes_are_all_there():
+    assert set(theme_blocks()) == {"moonrise", "reef", "fernback", "thistle", "lanternwood"}
+
+
+@pytest.mark.parametrize("name", sorted(theme_blocks()))
+def test_a_theme_clears_the_contrast_floors(name: str):
+    """The lamp may shift -- cooler for Moonrise, warmer for Lanternwood -- but not this far."""
+    block = theme_blocks()[name]
+    ground, glow = block["--ground"].strip(), block["--glow"].strip()
+    ink = "#1b1024"  # --ink, which no theme may move; the next test is what holds that
+    assert contrast(glow, ground) >= GLOW_ON_GROUND, (
+        f"{name}: --glow on --ground is {contrast(glow, ground):.2f}:1, under {GLOW_ON_GROUND}"
+    )
+    assert contrast(ink, glow) >= INK_ON_GLOW, (
+        f"{name}: --ink on --glow is {contrast(ink, glow):.2f}:1, under {INK_ON_GLOW}"
+    )
+
+
+@pytest.mark.parametrize("name", sorted(theme_blocks()))
+def test_a_theme_never_touches_the_light_table(name: str):
+    """The room is the theme's; the table is the child's work and is not up for redecoration."""
+    body = theme_blocks()[name]
+    offenders = [key for key in body if LOCKED.match(f"{key}:")]
+    assert not offenders, f"{name} overrides {offenders}, which belong to the table, not the room"
+
+
+@pytest.mark.parametrize("name", sorted(theme_blocks()))
+def test_a_theme_ships_the_scene_it_names(name: str):
+    """A missing file is a silent fallback to the gradient, which looks fine and is wrong."""
+    scene = theme_blocks()[name].get("--scene", "")
+    match = re.search(r'url\("([^"]+)"\)', scene)
+    assert match, f"{name} has no --scene"
+    path = (APP / "css" / match.group(1)).resolve()
+    assert path.is_file(), f"{name} points at {match.group(1)}, which is not there"
+    assert 'aria-label="' in path.read_text(encoding="utf-8"), (
+        f"{path.name} has no aria-label; a backdrop still has to say what it is"
+    )
+
+
+#: The two places a theme slug may be written in script. `api.js` holds `applyTheme`, which sets
+#: an attribute and has the fallback; `dashboard.js` holds the parent's picker, which lists them.
+#: Anywhere else -- and especially anything shaped like a request to a model -- is the leak the
+#: brief's section 9 exists to refuse: a decoration silently steering what a child reads.
+THEME_AWARE = {"api.js", "dashboard.js"}
+
+
+def test_no_theme_slug_reaches_anything_that_generates():
+    for path in SCRIPTS:
+        text = read(path)
+        for slug in ("moonrise", "reef", "fernback", "thistle", "lanternwood"):
+            if slug not in text:
+                continue
+            assert path.name in THEME_AWARE, (
+                f"{path.name} names the theme {slug!r}; only {sorted(THEME_AWARE)} may"
+            )

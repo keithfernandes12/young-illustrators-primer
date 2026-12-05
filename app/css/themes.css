@@ -19,9 +19,21 @@
  *   MAY NOT  --ink, --crayon-*. Same reason.
  *   MAY NOT  any touch size, which belongs to the child's hands and not to a mood.
  *
- * Contrast: each theme's --glow on its own --ground, and --room-text on --ground, is checked by
- * `tests/app/test_web_surface.py` rather than by eye. DESIGN.md records the base pair at 11.6:1
- * and the floors the project holds itself to.
+ * Contrast: each theme's --glow on its own --ground, and --ink on its --glow, is checked by
+ * `tests/app/test_web_surface.py` rather than by eye -- it parses the blocks below and does the
+ * arithmetic. DESIGN.md records the base pair at 11.6:1 and --ink on --glow at 11.4:1, and the
+ * brief says a theme that does not clear those does not ship. The same test asserts the MAY NOT
+ * list above, so a theme cannot quietly tint the table.
+ *
+ * The scenery: one SVG apiece in `app/themes/`, served from our own origin like every other
+ * asset, drawn from the brief's own descriptions. It sits behind everything at low contrast,
+ * because the child's drawing is the art direction and a backdrop that competes with it is a
+ * backdrop that has misunderstood the product.
+ *
+ * The brief allows a theme "at most one display font". None of these ships one: every face has
+ * to be self-hosted (a CDN would be a request to another origin from a child's screen), and
+ * four more licensed subsets is four more files for a difference a four-year-old reads as
+ * "the letters look funny". Each theme varies the weight and tracking of Baloo 2 instead.
  */
 
 /* Moonrise Observatory — space, without the vacuum. Twilight blue, never black: a sky a
@@ -37,6 +49,9 @@
   --panel-lit: linear-gradient(168deg, #232c55, #171e3c);
   --panel-edge: #35406f;
   --backdrop: radial-gradient(120% 90% at 50% 110%, #2b3566 0%, #141a33 62%);
+  --scene: url("../themes/moonrise.svg");
+  --display-weight: 800;
+  --display-track: -0.03em;
 }
 
 /* Shallow Reef — the sunlit-from-above layer, not the deep. Teal-dark, warm rather than green. */
@@ -51,6 +66,9 @@
   --panel-lit: linear-gradient(168deg, #18454f, #102f38);
   --panel-edge: #255b68;
   --backdrop: radial-gradient(130% 80% at 50% -10%, #245a66 0%, #0b2229 58%);
+  --scene: url("../themes/reef.svg");
+  --display-weight: 700;
+  --display-track: -0.01em;
 }
 
 /* Fernback Valley — dinosaurs. Mossy near-black with a brown cast, lit by a far volcano. */
@@ -65,6 +83,9 @@
   --panel-lit: linear-gradient(168deg, #2a3824, #1b2419);
   --panel-edge: #41532f;
   --backdrop: radial-gradient(140% 85% at 80% 105%, #3e3119 0%, #141b13 55%);
+  --scene: url("../themes/fernback.svg");
+  --display-weight: 800;
+  --display-track: -0.02em;
 }
 
 /* Thistle Keep — the fairy-tale castle, and the theme closest to the base palette. */
@@ -79,6 +100,9 @@
   --panel-lit: linear-gradient(168deg, #2e1e3f, #1f142c);
   --panel-edge: #4a3465;
   --backdrop: radial-gradient(120% 95% at 50% 115%, #3d2552 0%, #1c1226 60%);
+  --scene: url("../themes/thistle.svg");
+  --display-weight: 700;
+  --display-track: -0.02em;
 }
 
 /* Lanternwood — jungle and animals. Deep leaf-dark under hanging lanterns. */
@@ -93,11 +117,33 @@
   --panel-lit: linear-gradient(168deg, #1d4034, #122a22);
   --panel-edge: #2c5345;
   --backdrop: radial-gradient(135% 85% at 25% 100%, #355033 0%, #0f221c 58%);
+  --scene: url("../themes/lanternwood.svg");
+  --display-weight: 800;
+  --display-track: 0em;
 }
 
-/* The backdrop is a gradient rather than an image on purpose: a photograph behind a child's
-   drawing competes with it, and an image file is one more thing to ship and to cache. */
+/* Loaded AFTER app.css, which is load-bearing: app.css sets `body { background: var(--ground) }`
+   and a shorthand resets background-image, so themes.css before it meant the scenery was written
+   and then thrown away. Every page that uses a theme links them in that order.
+
+   The scene sits over the gradient, not instead of it: the gradient is what the page falls back
+   to while the SVG loads and if a theme is ever retired, and it is what keeps the top of a tall
+   page in the theme's colour once the scene has scrolled past. `background-attachment: fixed` so
+   the scenery stays put while the shelf scrolls over it -- the room does not move. */
 body {
-  background-image: var(--backdrop, none);
-  background-attachment: fixed;
+  background-image: var(--scene, none), var(--backdrop, none);
+  background-position: bottom center, center;
+  background-size: cover, cover;
+  background-repeat: no-repeat, no-repeat;
+  background-attachment: fixed, fixed;
+}
+
+/* The one typographic difference a theme makes. Varying the weight and tracking of the single
+   self-hosted face, never swapping the face: see the note at the top of this file. */
+.shelf-hello h1,
+.tile-title,
+.tile-new,
+.read-title {
+  font-weight: var(--display-weight, 800);
+  letter-spacing: var(--display-track, -0.02em);
 }
