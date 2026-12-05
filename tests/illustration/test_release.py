@@ -1,5 +1,7 @@
 """Release evidence must identify the actual model and a persisted, conditioned page."""
 
+from pathlib import Path
+
 import pytest
 
 from primer.illustration.release import verify_page
@@ -123,3 +125,19 @@ def test_service_template_pins_image_model_and_staging_limits(load_script):
             "models/illustration/" + "b" * 16,
             "gs://pages-bucket/staging",
         )
+
+
+def test_prepared_runtime_can_list_fuse_mount_without_unscoped_object_reads():
+    import shlex
+
+    root = Path(__file__).resolve().parents[2]
+    script = (root / "infra/illustration/bootstrap-runtime.sh").read_text().replace("\\\n", " ")
+    grants = [
+        shlex.split(line)
+        for line in script.splitlines()
+        if line.startswith("gcloud storage buckets add-iam-policy-binding")
+    ]
+    roles = {args[args.index("--role") + 1]: args for args in grants}
+    assert "roles/storage.legacyBucketReader" in roles
+    assert "--condition" in roles["roles/storage.objectViewer"]
+    assert "--condition" in roles["roles/storage.objectCreator"]
