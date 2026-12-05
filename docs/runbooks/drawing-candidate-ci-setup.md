@@ -77,6 +77,20 @@ person has created it by hand (see below), and S1 must import it.
   `young-illustrators-primer`, billed to the team, because the workflow runs under the repository's
   identity. This is an exception to `train-vertex`'s rule that jobs run in a member's
   `$YIP_COMPUTE_PROJECT`, which stays the rule for Vertex training.
+- **Second exception (decided 2026-12-04, Keith): the drawing model's registration run** (the
+  Vertex AI custom job that `bounded-local-training-for-agents` clause 4 requires) also runs in the
+  shared project, billed to the team. It is one hand-launched job of about 25 minutes on one GPU
+  (roughly $0.30–0.50), with nothing on a schedule, and the image (`yip`) and output bucket
+  (`gs://yip-models`) are already there. It runs as service account
+  `yip-trainer@young-illustrators-primer.iam.gserviceaccount.com`: `storage.objectViewer` on the
+  data bucket, `storage.objectAdmin` on `yip-models`, `logging.logWriter`, and no keys. The
+  member who launches it gets `iam.serviceAccountUser` on that account. Done 2026-12-04:
+  `aiplatform.googleapis.com` enabled, the account and its grants created, and the Vertex AI quota
+  "Custom model training Nvidia L4 GPUs per region" in `us-central1` requested from 0 to 1, pending
+  (T4 is the fallback if refused, which needs a T4 machine type in the job). Other areas' Vertex
+  training still goes in each member's `$YIP_COMPUTE_PROJECT`. **Still open:** a Vertex job cannot
+  reach MLflow yet (`mlflow-server.md`, "Cloud jobs"), and clause 4 requires the run to be logged
+  there.
 - **This also unblocks S6h** (`register.py`), which the KAN-38 owner decided to build only once
   this bucket exists.
 
