@@ -129,11 +129,11 @@ hold at any size. Each says why, and how it applies here.
 10. **A fix comes with a test that fails without it.** *Convention; planned check (S6).*
 11. **Roll out a new gate in warn-only mode first, then make it required.** *Convention.* Use
     `continue-on-error: true` (or a report-only script) for at least a week, fix what it finds, then
-    remove it and make the check required. Until `ci-pass` exists (ci-hardening S2), a job that
-    always runs goes into the ruleset; after that, every job, path-gated or not, is made required by
-    adding it to `ci-pass`'s needs, with no ruleset change. A path-gated job (as in
-    `checks-by-type.yml`) can only go that way, because a job its filter skips never reports
-    (principles 1 and 2).
+    remove it and make the check required. Until `ci-pass` is required in `protect-main`
+    (ci-hardening S2), a job that always runs goes into the ruleset; after that, every job,
+    path-gated or not, is made required by adding it to `ci-pass`'s needs, with no ruleset change. A
+    path-gated job (as in `checks-by-type.yml`) can only go that way, because a job its filter skips
+    never reports (principles 1 and 2).
 12. **Flaky tests are fixed or quarantined, never retried away.** *Convention.* A test that sometimes
     fails teaches everyone to ignore red builds.
 

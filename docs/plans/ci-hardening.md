@@ -72,10 +72,14 @@ unless every needed job's result is `success`. Ask the admin to require `ci-pass
 and `pr-rules`) in `protect-main`. When `checks-by-type.yml` jobs are promoted into `ci-pass`, it must
 accept `skipped` for a job its path filter did not select, fail when `changes` itself failed, and
 need jobs by their job id, since matrix jobs have names that change with the files and extras.
+`needs` only names jobs in the same workflow, so `checks-by-type.yml` has the same problem as
+`pr-rules`: S2 must either call it from `ci.yml` as a reusable workflow (`workflow_call`) or merge it
+in, before any of its jobs can be added to `ci-pass`'s needs.
 
 - **Why separate** — changes the required check name; needs an admin step.
-- **Touches** — `.github/workflows/ci.yml` (and `pr-rules` either moved into it or referenced via a
-  reusable workflow — required checks across workflows need care; prefer one workflow file).
+- **Touches** — `.github/workflows/ci.yml` (and `pr-rules` and `checks-by-type.yml` each either
+  moved into it or referenced via a reusable workflow — required checks across workflows need care;
+  prefer one workflow file).
 - **Acceptance** — on a scratch PR: a failing test on Windows only turns `ci-pass` red; all green turns
   it green. The Windows run executes `tests/agent_hooks/` (the POSIX-only launcher tests skip;
   everything else runs). Closes open question 2 of the framework plan for CI.
