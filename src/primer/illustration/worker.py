@@ -48,12 +48,15 @@ from primer.illustration.model import (
     ModelVersion,
 )
 from primer.illustration.quality import page_quality
+from primer.illustration.sketch import DrawingError
 
 ROUTE_ILLUSTRATE = "/v1/pages:illustrate"
 #: A page request is a few short strings; anything bigger is not one, and is refused before parsing.
 MAX_BODY_BYTES = 16 * 1024
 #: How much of a refused body is read and discarded before the 413, so the caller sees the answer.
 MAX_DRAIN_BYTES = 1024 * 1024
+#: Seconds a socket read may wait (see ``make_server``).
+SOCKET_TIMEOUT_S = 60.0
 MAX_PAGE_INDEX = 31
 MAX_TEXT_CHARS = 1000
 MAX_LABEL_CHARS = 64
@@ -267,9 +270,10 @@ class Worker:
                     request.subject,
                     drawing_ref=request.drawing_ref,
                 )
-        except ValueError as error:
-            # load_drawing and prepare_sketch raise ValueError for an unreadable or unusable drawing,
-            # with messages written to be shown (they never contain the drawing or its reference).
+        except DrawingError as error:
+            # load_drawing and prepare_sketch raise it for an unreadable or unusable drawing, with
+            # messages written to be shown (they never contain the drawing or its reference). Any other
+            # ValueError, from diffusers say, is the server's and falls through to the 500 below.
             return Response(422, {"error": str(error)})
         except Exception as error:  # noqa: BLE001 -- a re-raise would print the prompt in a traceback
             # CUDA out of memory is a RuntimeError; a failed write to the pages bucket is an OSError.
@@ -303,8 +307,15 @@ def hash_checked(weights_dir: Path, load: Callable[[], None]) -> Callable[[], No
     return checked
 
 
-def make_server(worker: Worker, host: str, port: int) -> ThreadingHTTPServer:
+def make_server(
+    worker: Worker, host: str, port: int, *, socket_timeout: float = SOCKET_TIMEOUT_S
+) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
+        # A read that waits longer than this gives up and closes the connection, so a caller that
+        # declares a body and never sends it cannot hold a handler thread forever. Page generation is
+        # not socket I/O, so a long page is unaffected.
+        timeout = socket_timeout
+
         def _send(self, response: Response) -> None:
             payload = json.dumps(response.body).encode("utf-8")
             self.send_response(response.status)
