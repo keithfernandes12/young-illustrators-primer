@@ -7,9 +7,9 @@
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
-  background: rgb(255 255 255 / 78%);
+  background: rgb(30 22 48 / 82%);
   backdrop-filter: blur(14px);
-  border-bottom: 1px solid var(--paper-deep);
+  border-bottom: 1px solid var(--panel-edge);
   position: sticky;
   top: 0;
   z-index: 10;
@@ -21,7 +21,7 @@
   gap: var(--space-2);
   min-height: var(--tap-adult);
   padding: 0 var(--space-2);
-  color: var(--ink);
+  color: var(--panel-text);
   text-decoration: none;
   font-size: 15px;
   font-weight: 600;
@@ -32,11 +32,11 @@
 }
 
 .bar-nav a {
-  color: var(--ink-soft);
+  color: var(--panel-text-soft);
 }
 
 body:has(.sheet) {
-  background: var(--grad-page);
+  background: var(--ground);
   background-attachment: fixed;
 }
 
@@ -55,14 +55,14 @@ body:has(.sheet) {
 }
 
 .lede {
-  color: var(--ink-soft);
+  color: var(--panel-text-soft);
   margin-top: calc(var(--space-2) * -1);
 }
 
 .card {
-  background: var(--grad-card);
+  background: var(--panel-lit);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lift), var(--edge-lit);
+  box-shadow: var(--panel-shadow);
   padding: var(--space-5) var(--space-4);
   display: flex;
   flex-direction: column;
@@ -73,12 +73,12 @@ body:has(.sheet) {
   font-size: 13px;
   text-transform: uppercase;
   letter-spacing: var(--track-caps);
-  color: var(--ink-soft);
+  color: var(--panel-text-soft);
 }
 
 /* 2.91:1 as a hairline; a thicker, darker edge carries the emphasis instead. */
 .card--privacy {
-  border: 3px solid #0f7c71;
+  border: 2px solid var(--crayon-sea);
 }
 
 .field {
@@ -107,7 +107,7 @@ body:has(.sheet) {
 .field-row input[type="range"] {
   flex: 1;
   min-height: var(--tap-adult);
-  accent-color: var(--coral);
+  accent-color: var(--glow);
 }
 
 .field-value {
@@ -128,23 +128,23 @@ body:has(.sheet) {
   gap: var(--space-3);
   align-items: flex-start;
   padding: var(--space-3);
-  border: 2px solid var(--paper-sunk);
+  border: 2px solid var(--panel-edge);
   border-radius: var(--radius-sm);
   cursor: pointer;
   min-height: var(--tap-adult);
 }
 
 .radio:has(input:checked) {
-  border-color: var(--coral);
-  background: linear-gradient(170deg, #fff8f5, #ffeee8);
-  box-shadow: 0 6px 16px rgb(240 92 56 / 14%);
+  border-color: var(--glow);
+  background: rgb(255 194 71 / 12%);
+  box-shadow: 0 0 20px rgb(255 194 71 / 18%);
 }
 
 .radio input {
   margin-top: 3px;
   width: 20px;
   height: 20px;
-  accent-color: var(--coral);
+  accent-color: var(--glow);
 }
 
 .radio span {
@@ -154,13 +154,13 @@ body:has(.sheet) {
 }
 
 .radio small {
-  color: var(--ink-soft);
+  color: var(--panel-text-soft);
 }
 
 /* The explanation inside is the thing a parent most needs to read, so it is not dimmed; the
    control is, which is what 'disabled' has to convey. */
 .radio.is-disabled {
-  background: var(--paper-sunk);
+  background: var(--ground-sunk);
   cursor: not-allowed;
 }
 
@@ -169,15 +169,15 @@ body:has(.sheet) {
 }
 
 .hint {
-  color: var(--ink-soft);
+  color: var(--panel-text-soft);
   font-size: 14px;
 }
 
 .empty {
-  background: var(--paper-sunk);
+  background: var(--ground-sunk);
   border-radius: var(--radius-sm);
   padding: var(--space-3);
-  color: var(--ink-soft);
+  color: var(--panel-text-soft);
   font-size: 14px;
   display: flex;
   flex-direction: column;
@@ -185,7 +185,7 @@ body:has(.sheet) {
 }
 
 .empty strong {
-  color: var(--ink);
+  color: var(--panel-text);
 }
 
 /* Tags ------------------------------------------------------------------------------- */
@@ -204,8 +204,8 @@ body:has(.sheet) {
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  background: #fff3f0;
-  border: 1px solid #f6cfc4;
+  background: rgb(255 194 71 / 10%);
+  border: 1px solid rgb(255 194 71 / 35%);
   border-radius: var(--radius-pill);
   font-size: 14px;
 }
@@ -216,12 +216,12 @@ body:has(.sheet) {
   width: 28px;
   height: 28px;
   border-radius: var(--radius-pill);
-  color: var(--coral-deep);
+  color: var(--glow-hot);
 }
 
 .tag button:hover {
-  background: #f6d2c6;
-  color: #8e2810;
+  background: rgb(255 194 71 / 22%);
+  color: var(--glow-hot);
 }
 
 .add-row {
@@ -234,16 +234,16 @@ body:has(.sheet) {
   flex: 1;
   min-height: var(--tap-adult);
   padding: 0 var(--space-3);
-  border: 2px solid var(--ink-soft);
+  border: 2px solid var(--panel-edge);
   border-radius: var(--radius-pill);
   font: inherit;
-  background: var(--paper);
-  color: var(--ink);
+  background: var(--ground-sunk);
+  color: var(--panel-text);
 }
 
 /* The default placeholder grey came out at 4.28:1 on the field fill. */
 .add-row input::placeholder {
-  color: #5f5a52;
+  color: var(--panel-text-soft);
   opacity: 1;
 }
 
@@ -251,9 +251,9 @@ body:has(.sheet) {
   min-height: var(--tap-adult);
   padding: 0 var(--space-4);
   border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-soft);
-  background: var(--ink);
-  color: var(--paper);
+  box-shadow: var(--panel-shadow);
+  background: var(--glow);
+  color: var(--panel-text);
   font-weight: 600;
   font-size: 15px;
   transition: background-color var(--motion-fast) var(--ease);
@@ -261,19 +261,19 @@ body:has(.sheet) {
 
 /* Hover must raise contrast, not lower it. */
 .btn:hover {
-  background: #15113c;
+  background: var(--glow-hot);
 }
 
 .btn--danger {
-  background: var(--paper-raised);
-  color: var(--coral-deep);
-  border: 2px solid var(--coral);
+  background: var(--panel);
+  color: var(--glow-hot);
+  border: 2px solid var(--glow);
 }
 
 /* Hover must be MORE contrasty than rest, not less: the old pair was 4.07:1. */
 .btn--danger:hover {
-  background: #fbe2da;
-  color: #a83016;
+  background: rgb(255 94 91 / 22%);
+  color: #ffb3b1;
 }
 
 .button-row {
@@ -306,8 +306,8 @@ body:has(.sheet) {
   width: 52px;
   height: 30px;
   border-radius: var(--radius-pill);
-  background: #9c9484;
-  border: 2px solid var(--ink-soft);
+  background: var(--ground-sunk);
+  border: 2px solid var(--panel-edge);
   padding: 2px;
   transition: background-color var(--motion) var(--ease);
 }
@@ -322,7 +322,7 @@ body:has(.sheet) {
 }
 
 .switch input:checked + .switch-track {
-  background: var(--teal);
+  background: var(--crayon-sea);
 }
 
 .switch input:checked + .switch-track .switch-dot {
@@ -330,7 +330,7 @@ body:has(.sheet) {
 }
 
 .switch input:focus-visible + .switch-track {
-  outline: 4px solid var(--pip);
+  outline: 4px solid var(--glow);
   outline-offset: 3px;
 }
 
@@ -364,24 +364,24 @@ body:has(.sheet) {
   height: 18px;
   margin-top: 3px;
   border-radius: var(--radius-pill);
-  background: var(--teal);
+  background: var(--crayon-sea);
   /* A tick, drawn with a mask so it needs no icon file. */
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M20 6L9 17l-5-5' fill='none' stroke='%23000' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
     center / 15px no-repeat;
-  background-color: var(--teal);
+  background-color: var(--crayon-sea);
 }
 
 .sub-head {
   font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.07em;
-  color: var(--ink-soft);
+  color: var(--panel-text-soft);
   margin: var(--space-2) 0 calc(var(--space-2) * -1);
 }
 
 /* Commitments, not facts: dashed so they never read as the ticked list above them. */
 .ticks--todo li::before {
-  background-color: var(--ink-soft);
+  background-color: var(--panel-text-soft);
   opacity: 0.45;
 }
 
@@ -398,7 +398,7 @@ body:has(.sheet) {
 
 /* Inline, beside the field it belongs to -- the guidelines ask for errors next to the control. */
 .field-error {
-  color: #a8301a;
+  color: #ff9d9b;
   font-size: 14px;
   font-weight: 600;
 }

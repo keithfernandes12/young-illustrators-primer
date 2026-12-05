@@ -19,8 +19,10 @@ html {
 
 body {
   margin: 0;
-  background: var(--paper);
-  color: var(--ink);
+  /* Each surface sets its own ground; this is the studio dark they all sit in, so an
+     overscroll or a short page never flashes white. */
+  background: var(--ground);
+  color: var(--room-text);
   font-family: var(--font-ui);
   line-height: 1.5;
   min-height: 100vh;
@@ -50,7 +52,8 @@ button {
 /* One focus treatment everywhere. Never removed: the guidelines forbid outline:none without a
    replacement, and this UI is almost entirely icon buttons. */
 :where(a, button, input, select, textarea, [tabindex]):focus-visible {
-  outline: 4px solid var(--pip);
+  /* The lamp is the focus ring: one light source, used for attention everywhere. */
+  outline: 4px solid var(--glow);
   outline-offset: 3px;
   border-radius: var(--radius-sm);
 }
@@ -73,8 +76,9 @@ button {
   top: -100px;
   z-index: 100;
   padding: var(--space-3) var(--space-4);
-  background: var(--ink);
-  color: var(--paper);
+  background: var(--glow);
+  color: var(--ink);
+  font-weight: 700;
   border-radius: var(--radius-sm);
   /* transform, not top: the guidelines ask for compositor-friendly properties only. */
   top: var(--space-3);
@@ -96,5 +100,11 @@ button {
   border-radius: var(--radius-pill);
   font-size: 13px;
   font-family: var(--font-ui);
-  color: var(--ink-soft);
+  color: var(--room-text-soft);
+}
+
+/* Selection belongs to the identity too, not to the browser's default blue. */
+::selection {
+  background: var(--glow);
+  color: var(--ink);
 }

@@ -81,6 +81,16 @@ function show(step, { announcement, spoken } = {}) {
 
   /* Hiding the section that held focus drops it to <body>, which strands keyboard and switch
    * users at the top of the document on every step. Move it into the new step instead. */
+  if (step === "confirm") {
+    document.getElementById("confirm-thumb").classList.remove("is-lifting");
+  }
+  if (step === "read") {
+    const read = document.getElementById("step-read");
+    read.classList.remove("is-settling");
+    void read.offsetWidth; // restart the settle
+    read.classList.add("is-settling");
+  }
+
   const section = document.getElementById(`step-${step}`);
   section.setAttribute("tabindex", "-1");
   section.focus({ preventScroll: true });
@@ -458,7 +468,15 @@ async function makeStory() {
   });
 }
 
-goMaking.addEventListener("click", makeStory);
+/* The signature moment. Confirming the label lifts the drawing off the light table; the story
+ * settles in underneath. One transition, in the concept's own verb (see DESIGN.md). It is
+ * decoration over a real wait, so it never gates anything: the fetch starts immediately and
+ * reduced motion skips the animation entirely. */
+goMaking.addEventListener("click", () => {
+  const thumb = document.getElementById("confirm-thumb");
+  thumb.classList.add("is-lifting");
+  makeStory();
+});
 document.getElementById("oops-retry").addEventListener("click", () => (state.retry ?? makeStory)());
 
 function startOver() {
@@ -475,7 +493,14 @@ document.getElementById("read-home").addEventListener("click", startOver);
 
 /* Reader ----------------------------------------------------------------------------- */
 
-const BANDS = ["var(--pip)", "var(--teal)", "var(--sun)", "var(--coral)", "var(--leaf)"];
+/* The crayon set, so the band that marks the page is drawn in the child's own colours. */
+const BANDS = [
+  "var(--glow)",
+  "var(--crayon-sea)",
+  "var(--crayon-grape)",
+  "var(--crayon-leaf)",
+  "var(--crayon-red)",
+];
 
 function drawDots() {
   const dots = document.getElementById("page-dots");
@@ -522,7 +547,10 @@ function renderPage({ silent = false, from = 0 } = {}) {
       node.classList.add("is-turning");
     }
   }
-  document.querySelector(".page-band").style.background = BANDS[state.page % BANDS.length];
+  const band = document.querySelector(".page-band");
+  const hue = BANDS[state.page % BANDS.length];
+  band.style.background = hue;
+  band.style.color = hue; // the halo is box-shadow: currentcolor
 
   const prev = document.getElementById("prev-page");
   const forward = document.getElementById("next-page");

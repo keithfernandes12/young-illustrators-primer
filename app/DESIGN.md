@@ -15,6 +15,53 @@ Three surfaces, three different users, one codebase.
 The kid surface sets the constraints; the other two are ordinary adult UI and borrow only the
 palette. Rules for the kid flow are in `.claude/skills/kids-ux/SKILL.md` and are not repeated here.
 
+## Concept: The Light Table
+
+Chosen with the `/awwwards` method — three concepts from different territories, scored, one
+picked. The previous direction scored badly against that skill's own list of AI tells: it was
+#1 ("warm cream #F4F1EA family + terracotta/clay accent") and #4 ("SaaS card kit: identical
+rounded cards, the same soft shadow"). Cream and coral are gone.
+
+**The three, and why this one.**
+
+| Concept | Territory | Anchor | Orig | Fit | Feasible | Portable (low = good) |
+|---|---|---|---|---|---|---|
+| **The Light Table** | the material of the craft | a drawing is artwork, and artwork is worked on over light | 4 | 5 | 4 | **2** |
+| Riso sticker book | a formal/print system | chips behave like die-cut stickers | 4 | 4 | 5 | 3 |
+| The Word Menagerie | metaphor | the Word Jar already exists in the product | 4 | 3 | 3 | 2 |
+
+The Light Table wins on fit and on being the hardest to move elsewhere. Its anchor is the one
+fact that makes this product what it is: **the child's own drawing is the artwork, and it is the
+hero of the book.** An animator works over a lit panel in a dark room, because light from
+beneath is what makes a drawing readable. So the app is a dark studio, and everything the child
+made glows.
+
+It also solves a real problem rather than just looking different. A crayon line on cream is a
+line on paper. The same line on a luminous panel in a dark room is *lit* — saturated crayon
+colour reads at its brightest against the dark surround, and the child's attention has exactly
+one place to go.
+
+```
+Idea:        the child's drawing is artwork on an animator's light table, and the
+             story is assembled around it
+Metaphor:    a dark studio; a warm panel lit from beneath; cels lifted and laid down
+Signature:   confirming the label lifts the drawing off the table — it rises, the
+             table dims, and the story assembles under it
+Emotion:     the first 3 seconds should feel like a lamp coming on over your work
+Motion verb: lift and settle, the way a cel is placed — rise, glow, settle, never snap
+Screenshot:  the drawing alone, glowing on the table, in a dark room
+```
+
+**Genericness test.** Asked for "a children's reading app", a generic model lands on bright
+primaries on white, or on cream-and-coral. It does not land on a dark studio with a luminous
+work surface. The one part that would have been generic — rounded cards with a soft shadow
+everywhere — is replaced by a single lit surface with everything else recessed into the dark.
+
+**Where the theatre is scaled down.** This is an app a four-year-old uses, not a brand launch.
+No loader, no WebGL, no smooth-scroll hijack. The craft goes into light, type, spacing and one
+signature transition. Usability is 30% of the score and the hard floors from `kids-ux` —
+104px targets, reading-free navigation — outrank any effect.
+
 ## Direction
 
 **Style: Claymorphism.** Chosen with the `ui-ux-pro-max` skill, whose style record returns it for

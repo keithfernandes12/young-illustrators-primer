@@ -1,28 +1,32 @@
-/* The child's surface, ages 3-5.
+/* The child's surface — "The Light Table". A dark studio; one warm panel lit from beneath;
+ * the child's own drawing glowing on it.
  *
- * Every interactive size here is governed by .claude/skills/kids-ux/SKILL.md: primary controls at
- * --tap-primary (120px), nothing a child touches below --tap-min (104px), --tap-gap between
+ * Every interactive size here is governed by .claude/skills/kids-ux/SKILL.md: primary controls
+ * at --tap-primary (120px), nothing a child touches below --tap-min (104px), --tap-gap between
  * neighbours. Do not shrink these to make a layout fit; drop an element instead.
  */
 
 .kid {
   font-family: var(--font-kid);
-  background: var(--grad-page);
-  background-attachment: fixed;
-  /* A drag that starts or ends off the canvas was selecting the button labels and leaving them
-     highlighted in blue. Nothing on a child's screen is there to be selected. */
+  color: var(--room-text);
+  background: var(--ground);
+  /* A drawing a child touches is not a document; a drag should never select the room. */
   user-select: none;
   -webkit-user-select: none;
 }
 
-/* A trace of grain over the whole page, so the largest flat area is not perfectly flat. */
+/* The lamp over the table: light pooling from above, falling off into the corners.
+   Fixed, so the room stays still while content moves through it. */
 .kid::before {
   content: "";
   position: fixed;
   inset: 0;
-  background-image: var(--grain);
-  pointer-events: none;
   z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(90% 55% at 50% -12%, rgb(255 194 71 / 20%), transparent 62%),
+    radial-gradient(60% 45% at 8% 100%, rgb(160 107 255 / 14%), transparent 60%),
+    radial-gradient(60% 45% at 95% 88%, rgb(57 199 224 / 10%), transparent 60%);
 }
 
 .kid-main,
@@ -57,8 +61,7 @@
   text-align: center;
 }
 
-/* .go sets flex:1 so it fills the action row. In a centred column that made it stretch to the
-   full height of the step -- a 239x670 coral monolith on the refusal screen. */
+/* .go fills its action row; in a centred column that would stretch it to full height. */
 .step--centre .go {
   flex: none;
   min-width: 300px;
@@ -72,49 +75,60 @@
   gap: var(--space-3);
 }
 
+/* Pip is lit from the table, so the owl glows rather than sitting on a white chip. */
 .pip-face {
   flex: none;
   display: grid;
   place-items: center;
   width: 84px;
   height: 84px;
-  background: var(--grad-card);
-  border: var(--clay-border) solid var(--pip-tint);
   border-radius: var(--radius-pill);
-  box-shadow: var(--clay);
+  background: radial-gradient(circle at 50% 35%, var(--ground-raised), var(--ground-sunk));
+  box-shadow:
+    0 0 0 2px rgb(255 217 141 / 30%),
+    0 0 28px rgb(255 194 71 / 22%);
 }
 
 .kid h2 {
   font-size: clamp(32px, 5.4vw, 48px);
   letter-spacing: var(--track-display);
+  color: var(--room-text);
+  text-wrap: balance;
 }
 
-/* Canvas ----------------------------------------------------------------------------- */
+/* The table ---------------------------------------------------------------------------
+   The one bright surface in the room. Everything the child made lives on it. */
 
 .canvas-wrap {
   position: relative;
-  background: var(--grad-card);
-  border: var(--clay-border) solid #fff;
-  border-radius: var(--radius-xl);
-  box-shadow: var(--clay-deep);
-  padding: var(--space-3);
   flex: 1;
   min-height: 240px;
   display: flex;
+  padding: var(--space-3);
+  border-radius: var(--radius-xl);
+  background: linear-gradient(176deg, var(--table), var(--table-warm));
+  box-shadow: var(--lamp);
 }
 
-/* An empty white rectangle invites nothing. This says "draw here" without a word, and goes away
-   on the first stroke. pointer-events:none so it never swallows that stroke. */
+#canvas {
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  touch-action: none; /* the canvas owns the gesture; the page must not pan under a stroke */
+  cursor: crosshair;
+}
+
+/* An empty panel invites nothing. A drawn guide and a pencil say "here", without a word. */
 .canvas-hint {
   position: absolute;
   inset: var(--space-3);
   display: grid;
   place-items: center;
-  gap: var(--space-2);
-  border: 5px dashed var(--paper-sunk);
-  border-radius: var(--radius);
+  border: 3px dashed rgb(27 16 36 / 18%);
+  border-radius: var(--radius-lg);
   pointer-events: none;
-  transition: opacity var(--motion) var(--ease);
 }
 
 .canvas-hint[hidden] {
@@ -122,40 +136,21 @@
 }
 
 .canvas-hint svg {
-  opacity: 0.5;
-  animation: wiggle 2.4s ease-in-out infinite;
+  opacity: 0.6;
+  animation: hover-pencil 2.6s ease-in-out infinite;
 }
 
-@keyframes wiggle {
+@keyframes hover-pencil {
   0%,
   100% {
-    transform: translate(0, 0) rotate(-6deg);
+    transform: translate(0, 0) rotate(-7deg);
   }
   50% {
-    transform: translate(16px, -10px) rotate(6deg);
+    transform: translate(14px, -12px) rotate(7deg);
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .canvas-hint svg {
-    animation: none;
-  }
-}
-
-#canvas {
-  width: 100%;
-  height: 100%;
-  flex: 1;
-  border-radius: var(--radius);
-  background: var(--paper-raised);
-  touch-action: none; /* the canvas owns the gesture; the page must not pan under a stroke */
-  user-select: none; /* a drag must not select the text around the canvas mid-stroke */
-  cursor: crosshair;
-}
-
-/* The keyboard pen. Drawing is a path gesture, and the guidelines require a keyboard
-   alternative; this is where that pen currently is. Hidden until a key is used, so it never
-   clutters the touch path. */
+/* The keyboard pen. Drawing is a path gesture, so it needs a keyboard equivalent. */
 .pen {
   position: absolute;
   width: 26px;
@@ -174,17 +169,16 @@
 }
 
 .pen.is-down {
-  background: var(--sun);
+  background: var(--glow);
   box-shadow: 0 0 0 4px var(--ink);
 }
 
-/* The keyboard instruction is for whoever needs it, announced by the canvas's own label and
-   revealed only when the canvas has focus. It is not copy for a four-year-old to look at. */
+/* For whoever needs it, revealed when the canvas has focus. Not copy for a four-year-old. */
 .keys-hint {
   text-align: center;
   font-family: var(--font-ui);
   font-size: 13px;
-  color: var(--ink-soft);
+  color: var(--room-text-soft);
   margin: var(--space-1) 0 0;
   height: 0;
   overflow: hidden;
@@ -197,7 +191,7 @@
   opacity: 1;
 }
 
-/* Crayons ---------------------------------------------------------------------------- */
+/* Crayons — the child's materials, glowing in the dark room -------------------------- */
 
 .crayons {
   display: flex;
@@ -211,23 +205,26 @@
   height: var(--tap-min);
   border-radius: var(--radius);
   background:
-    linear-gradient(170deg, rgb(255 255 255 / 34%), transparent 48%),
-    var(--swatch, var(--ink));
-  box-shadow: var(--clay);
-  border: var(--clay-border) solid rgb(255 255 255 / 55%);
+    linear-gradient(170deg, rgb(255 255 255 / 30%), transparent 52%),
+    var(--swatch, var(--crayon-ink));
+  border: 3px solid rgb(255 255 255 / 14%);
+  box-shadow: var(--in-room);
   transition:
+    transform var(--motion) var(--ease-lift),
     box-shadow var(--motion) var(--ease),
     border-color var(--motion) var(--ease);
 }
 
-/* The ring is paper then ink, so it reads against every swatch -- including the dark blue one,
-   where an ink border was invisible and the starting colour looked unselected. */
+/* The chosen crayon is lit: a ring of lamp light, and it rises toward the viewer. */
 .crayon.is-on {
-  border-color: var(--paper-raised);
-  box-shadow: 0 0 0 5px var(--ink);
+  border-color: var(--glow-hot);
+  box-shadow:
+    0 0 0 4px rgb(255 194 71 / 35%),
+    0 0 26px var(--swatch, var(--glow)),
+    0 10px 22px rgb(0 0 0 / 45%);
 }
 
-/* Actions ---------------------------------------------------------------------------- */
+/* Controls in the room --------------------------------------------------------------- */
 
 .draw-actions,
 .confirm-actions {
@@ -246,14 +243,27 @@
   align-items: center;
   justify-content: center;
   gap: 2px;
-  background: var(--grad-card);
-  border: var(--clay-border) solid #fff;
+  color: var(--room-text);
+  background: var(--ground-raised);
+  border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--clay);
-  color: var(--ink);
+  box-shadow: var(--in-room);
   transition:
-    transform var(--motion) var(--ease-spring),
-    box-shadow var(--motion) var(--ease);
+    transform var(--motion) var(--ease-lift),
+    box-shadow var(--motion) var(--ease),
+    border-color var(--motion) var(--ease);
+}
+
+.tool:hover,
+.back:hover {
+  border-color: var(--glow);
+  transform: translateY(-3px);
+}
+
+.tool:active,
+.back:active {
+  transform: translateY(1px);
+  box-shadow: var(--in-room-pressed);
 }
 
 .tool-word {
@@ -261,20 +271,15 @@
   font-weight: 700;
 }
 
-.tool:active,
-.back:active {
-  transform: scale(0.97);
-  box-shadow: var(--clay-pressed);
-}
-
 /* "Again" asks before it wipes the drawing; this is the asking state. */
 .tool.is-armed {
-  background: var(--sun);
+  background: var(--glow);
   color: var(--ink);
-  box-shadow: 0 0 0 4px var(--ink) inset;
+  border-color: var(--glow-hot);
+  box-shadow: 0 0 26px rgb(255 194 71 / 50%);
 }
 
-/* The one primary action. Always coral, always the biggest thing on the screen. */
+/* The one primary action. The lamp made solid: it is the brightest thing in the room. */
 .go {
   flex: 1;
   min-height: var(--tap-primary);
@@ -283,44 +288,45 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  background: var(--grad-coral);
-  color: #fff;
   font-family: var(--font-kid);
   font-size: clamp(23px, 3.6vw, 32px);
   font-weight: 700;
   letter-spacing: var(--track-display);
+  color: var(--ink);
+  background: linear-gradient(168deg, var(--glow-hot), var(--glow));
+  border: none;
   border-radius: var(--radius-xl);
-  text-shadow: 0 1px 0 rgb(0 0 0 / 18%);
-  border: var(--clay-border) solid var(--coral-tint);
   box-shadow:
-    inset -4px -7px 14px rgb(153 44 18 / 32%),
-    inset 4px 7px 14px rgb(255 255 255 / 42%),
-    0 7px 0 var(--coral-shade),
-    0 16px 28px rgb(240 92 56 / 34%);
+    0 0 0 1px rgb(255 221 138 / 60%),
+    0 10px 0 #c98e1d,
+    0 18px 40px rgb(255 194 71 / 32%);
   transition:
-    transform var(--motion) var(--ease-spring),
+    transform var(--motion) var(--ease-lift),
     box-shadow var(--motion) var(--ease),
     filter var(--motion) var(--ease);
 }
 
 .go:hover:not(:disabled) {
-  filter: saturate(1.1) brightness(1.04);
+  filter: brightness(1.06);
+  box-shadow:
+    0 0 0 1px rgb(255 221 138 / 70%),
+    0 10px 0 #c98e1d,
+    0 22px 52px rgb(255 194 71 / 46%);
 }
 
 .go:active:not(:disabled) {
-  transform: translateY(5px);
+  transform: translateY(7px);
   box-shadow:
-    inset 5px 8px 16px rgb(153 44 18 / 36%),
-    inset -3px -5px 10px rgb(255 255 255 / 26%),
-    0 2px 0 var(--coral-shade);
+    0 0 0 1px rgb(255 221 138 / 60%),
+    0 3px 0 #c98e1d,
+    0 8px 18px rgb(255 194 71 / 28%);
 }
 
 .go:disabled {
-  background: var(--paper-sunk);
-  color: var(--ink-faint);
-  text-shadow: none;
-  border-color: var(--paper-deep);
-  box-shadow: var(--clay-pressed);
+  color: var(--room-text-soft);
+  background: var(--ground-raised);
+  border: 1px solid var(--line);
+  box-shadow: var(--in-room-pressed);
   cursor: not-allowed;
 }
 
@@ -334,11 +340,10 @@
   width: 100%;
   max-height: 34dvh;
   object-fit: contain;
-  background: var(--grad-card);
-  border: var(--clay-border) solid #fff;
+  padding: var(--space-3);
   border-radius: var(--radius-xl);
-  box-shadow: var(--clay-deep);
-  padding: var(--space-2);
+  background: linear-gradient(176deg, var(--table), var(--table-warm));
+  box-shadow: var(--lamp);
 }
 
 .chips {
@@ -350,22 +355,23 @@
 
 .chip {
   min-height: var(--tap-min);
-  padding: 0 var(--space-5);
+  max-width: 100%;
+  padding: 0 var(--space-4);
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  background: var(--grad-card);
-  border: var(--clay-border) solid #fff;
-  border-radius: var(--radius-pill);
-  box-shadow: var(--clay);
   font-family: var(--font-kid);
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 700;
-  color: var(--ink);
-  max-width: 100%;
+  color: var(--room-text);
+  background: var(--ground-raised);
+  border: 2px solid var(--line);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--in-room);
   transition:
-    border-color var(--motion) var(--ease),
-    transform var(--motion-fast) var(--ease);
+    transform var(--motion) var(--ease-lift),
+    box-shadow var(--motion) var(--ease),
+    border-color var(--motion) var(--ease);
 }
 
 .chip > span:last-child {
@@ -374,22 +380,21 @@
 }
 
 .chip:hover {
+  border-color: var(--glow);
   transform: translateY(-3px);
 }
 
-/* The chips became radios when the group did; this kept keying off aria-pressed, so picking
-   one had no visible effect at all. */
+/* Picked: it lifts off the surface and takes the lamp with it. */
 .chip[aria-checked="true"] {
-  border-color: var(--teal);
-  background: linear-gradient(170deg, #f2fdfb, #d8f5ef);
-  transform: translateY(-6px) scale(1.04);
+  color: var(--ink);
+  background: linear-gradient(168deg, var(--table), var(--table-warm));
+  border-color: var(--glow-hot);
+  transform: translateY(-8px);
   box-shadow:
-    inset -4px -6px 12px rgb(10 122 111 / 16%),
-    inset 4px 6px 12px rgb(255 255 255 / 80%),
-    0 12px 26px rgb(17 168 153 / 28%);
+    0 0 0 3px rgb(255 194 71 / 40%),
+    0 16px 36px rgb(255 194 71 / 30%);
 }
 
-/* The picture is the label for a child who cannot read the word beside it, so it leads. */
 .chip-emoji {
   font-size: 46px;
   line-height: 1;
@@ -407,62 +412,80 @@
   width: 26px;
   height: 26px;
   border-radius: var(--radius-pill);
-  background: var(--pip);
-  animation: bounce 1.1s infinite ease-in-out;
+  background: var(--glow);
+  box-shadow: 0 0 22px var(--glow);
+  animation: lift 1.2s infinite ease-in-out;
 }
 
 .making-dot:nth-child(2) {
-  background: var(--sun);
-  animation-delay: 0.16s;
+  background: var(--crayon-sea);
+  box-shadow: 0 0 22px var(--crayon-sea);
+  animation-delay: 0.18s;
 }
 
 .making-dot:nth-child(3) {
-  background: var(--teal);
-  animation-delay: 0.32s;
+  background: var(--crayon-grape);
+  box-shadow: 0 0 22px var(--crayon-grape);
+  animation-delay: 0.36s;
 }
 
-@keyframes bounce {
+@keyframes lift {
   0%,
   70%,
   100% {
     transform: translateY(0);
+    opacity: 0.75;
   }
   35% {
-    transform: translateY(-20px);
+    transform: translateY(-22px);
+    opacity: 1;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .making-dot {
     animation: none;
-    opacity: 0.6;
+  }
+
+  .canvas-hint svg {
+    animation: none;
   }
 }
 
 .making-sub {
-  color: var(--ink-soft);
+  color: var(--room-text-soft);
   font-size: 20px;
 }
 
-/* Reader ----------------------------------------------------------------------------- */
+/* Reader ------------------------------------------------------------------------------ */
 
 .step--read {
   gap: var(--space-3);
 }
 
 .read-title {
-  font-size: clamp(24px, 3.4vw, 32px);
+  font-size: clamp(22px, 3vw, 30px);
   text-align: center;
-  color: var(--ink-soft);
+  color: var(--room-text-soft);
+  font-weight: 600;
 }
 
+/* Changes colour with the page: something visibly moves on every turn. */
+.page-band {
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--glow);
+  box-shadow: 0 0 20px currentcolor;
+  transition: background var(--motion) var(--ease);
+}
+
+/* The page: the picture and its words share one lit surface, as a spread does. */
 .page-art {
   margin: 0;
-  background: var(--grad-card);
-  border: var(--clay-border) solid #fff;
-  border-radius: var(--radius-xl);
-  box-shadow: var(--clay-deep);
-  padding: var(--space-2);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  background: linear-gradient(176deg, var(--table), var(--table-warm));
+  box-shadow: var(--lamp);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -477,30 +500,33 @@
 
 .page-art figcaption {
   margin-bottom: var(--space-1);
+  color: var(--ink-soft);
+  border-color: currentcolor;
 }
 
-/* Story text. 32px floor, per the design plan; target words never set smaller. */
+/* Story text, on the same lit surface so reading contrast is a non-issue. */
 .page-text {
+  margin: 0;
+  padding: var(--space-3) var(--space-3) var(--space-4);
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+  background: linear-gradient(0deg, var(--table), var(--table-warm));
+  box-shadow: var(--lamp-soft);
   font-size: clamp(28px, 4.4vw, 38px);
   line-height: 1.2;
   text-align: center;
   font-weight: 700;
+  color: var(--ink);
   display: flex;
   flex-wrap: wrap;
   gap: var(--tap-gap);
   justify-content: center;
 }
 
-/* Every word is its own button: tapping one speaks it. kids-ux calls this "the product's
-   teaching mechanism", so it is held to the touch floor like any other control -- a word small
-   enough to miss teaches nothing. The size comes from padding, never from shrinking the type. */
+/* Every word is its own button: tapping one speaks it. kids-ux holds this to the touch
+   floor in HEIGHT only — a 104px square per word turns a sentence into a grid of tiles,
+   and word shape is what a new reader is learning to see. */
 .word {
   font: inherit;
-  /* The full touch height, so the target is never short. Width is the word's own plus padding:
-     forcing every word to a 104px square turned the sentence into a grid of tiles and wrapped
-     it mid-phrase, and word shape and phrase rhythm are exactly what a new reader is learning
-     to see. --tap-gap between neighbours still prevents a fist-grip mis-tap. Recorded as a
-     stated exception in .claude/skills/kids-ux/SKILL.md. */
   min-height: var(--tap-min);
   min-width: 56px;
   padding: 0 var(--space-2);
@@ -511,33 +537,30 @@
   color: var(--ink);
   transition:
     background-color var(--motion-fast) var(--ease),
-    transform var(--motion) var(--ease-spring);
+    transform var(--motion) var(--ease-lift);
 }
 
 .word:hover {
-  background: rgb(125 108 240 / 10%);
+  background: rgb(27 16 36 / 7%);
 }
 
 .word--target {
-  background: var(--grad-sun);
-  box-shadow: 0 4px 0 var(--sun-shade);
+  background: var(--glow);
+  box-shadow: 0 3px 0 #d79f24;
 }
 
-/* The sole cue marking a sight word; at 45% alpha it composited to 1.64:1 and was not a cue
-   at all. Full-strength teal, and the accessible name says so too (see kid.js). */
 .word--sight {
-  box-shadow: inset 0 -6px 0 var(--teal);
+  box-shadow: inset 0 -6px 0 var(--crayon-sea);
 }
 
+/* The word being read lifts off the page. */
 .word.is-speaking {
-  background: var(--grad-pip);
+  background: var(--crayon-grape);
   color: #fff;
-  transform: translateY(-5px) scale(1.06);
-  box-shadow: 0 8px 18px rgb(125 108 240 / 42%);
+  transform: translateY(-6px) scale(1.06);
+  box-shadow: 0 10px 24px rgb(160 107 255 / 50%);
 }
 
-/* Pushed to the bottom of the step: on a held tablet the thumbs are low, and the controls were
-   sitting mid-screen with 280px of dead paper beneath them. */
 .reader-bar {
   margin-top: auto;
   display: flex;
@@ -545,24 +568,6 @@
   justify-content: space-between;
   gap: var(--space-3);
   padding: 0 var(--space-2);
-}
-
-/* Always available, on every page: the way out of the book. */
-/* Was the quietest control on the screen, and it is the only way out of the book. */
-.reader-home {
-  width: var(--tap-min);
-  height: var(--tap-min);
-  display: grid;
-  place-items: center;
-  background: var(--grad-card);
-  border: var(--clay-border) solid var(--sun);
-  border-radius: var(--radius-pill);
-  box-shadow: var(--clay-deep);
-  transition: transform var(--motion) var(--ease-spring);
-}
-
-.reader-home:hover {
-  transform: rotate(-6deg) scale(1.05);
 }
 
 .reader-turn {
@@ -576,20 +581,49 @@
   height: var(--tap-min);
   display: grid;
   place-items: center;
-  background: var(--paper-raised);
+  color: var(--room-text);
+  background: var(--ground-raised);
+  border: 1px solid var(--line);
   border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-soft);
-  color: var(--ink);
+  box-shadow: var(--in-room);
+  transition:
+    transform var(--motion) var(--ease-lift),
+    border-color var(--motion) var(--ease);
 }
 
-/* Was opacity .35, which took the icon to 2.11:1. A flat, clearly-off treatment instead, with a
-   dashed edge so "cannot go that way" is not carried by contrast alone. */
+.reader-btn:hover:not(:disabled) {
+  border-color: var(--glow);
+  transform: translateY(-3px);
+}
+
+/* Flat and clearly off, with a dashed edge, so "you cannot go that way" is not carried by
+   contrast alone. */
 .reader-btn:disabled {
-  color: var(--ink-soft);
-  background: var(--paper-sunk);
-  border: 3px dashed #b9b1a0;
+  color: var(--room-text-soft);
+  background: var(--ground-sunk);
+  border: 2px dashed var(--line);
   box-shadow: none;
   cursor: not-allowed;
+}
+
+/* Always available, on every page: the way out of the book. A pencil, the same one the
+   empty table shows, because an arrow or a house means nothing to a four-year-old. */
+.reader-home {
+  width: var(--tap-min);
+  height: var(--tap-min);
+  display: grid;
+  place-items: center;
+  background: var(--ground-raised);
+  border: 3px solid var(--glow);
+  border-radius: var(--radius-pill);
+  box-shadow:
+    0 0 24px rgb(255 194 71 / 28%),
+    var(--in-room);
+  transition: transform var(--motion) var(--ease-lift);
+}
+
+.reader-home:hover {
+  transform: rotate(-8deg) scale(1.06);
 }
 
 .reader-play {
@@ -597,31 +631,26 @@
   height: var(--tap-primary);
   display: grid;
   place-items: center;
-  background: var(--grad-coral);
-  color: #fff;
+  color: var(--ink);
+  background: linear-gradient(168deg, var(--glow-hot), var(--glow));
   border-radius: var(--radius-pill);
-  border: var(--clay-border) solid var(--coral-tint);
   box-shadow:
-    inset -4px -7px 14px rgb(153 44 18 / 32%),
-    inset 4px 7px 14px rgb(255 255 255 / 42%),
-    0 7px 0 var(--coral-shade),
-    0 16px 30px rgb(240 92 56 / 36%);
-  transition: transform var(--motion) var(--ease-spring);
+    0 10px 0 #c98e1d,
+    0 18px 40px rgb(255 194 71 / 36%);
+  transition: transform var(--motion) var(--ease-lift);
 }
 
 .reader-play:active {
-  transform: translateY(5px);
-  box-shadow:
-    0 2px 0 var(--coral-shade),
-    inset 0 2px 0 rgb(255 255 255 / 30%);
+  transform: translateY(7px);
+  box-shadow: 0 3px 0 #c98e1d;
 }
 
 .reader-play.is-reading {
-  background: var(--grad-pip);
+  background: linear-gradient(168deg, #c49bff, var(--crayon-grape));
+  color: #fff;
   box-shadow:
-    0 7px 0 var(--pip-shade),
-    0 14px 26px rgb(125 108 240 / 38%),
-    inset 0 2px 0 rgb(255 255 255 / 38%);
+    0 10px 0 #6b3fb8,
+    0 18px 40px rgb(160 107 255 / 40%);
 }
 
 .page-dots {
@@ -631,22 +660,31 @@
   margin: 0;
 }
 
-/* Big enough that a page turn is visible from a tablet's reading distance. */
 .dot {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   border-radius: var(--radius-pill);
   background: transparent;
-  border: 3px solid var(--ink-soft);
-  transition: background-color var(--motion) var(--ease);
+  border: 3px solid var(--line);
+  transition:
+    background-color var(--motion) var(--ease),
+    border-color var(--motion) var(--ease);
 }
 
 .dot.is-on {
-  background: var(--pip);
-  transform: scale(1.25);
+  background: var(--glow);
+  border-color: var(--glow-hot);
+  box-shadow: 0 0 14px var(--glow);
 }
 
-/* A page turn has to be visible to someone who cannot read the words that changed. */
+.read-hint {
+  text-align: center;
+  color: var(--room-text-soft);
+  font-size: 15px;
+  font-family: var(--font-ui);
+}
+
+/* A page turn must be visible to someone who cannot read the words that changed. */
 @keyframes page-in {
   from {
     opacity: 0;
@@ -660,7 +698,7 @@
 
 .page-text.is-turning,
 .page-art.is-turning {
-  animation: page-in 260ms var(--ease);
+  animation: page-in var(--motion) var(--ease);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -670,23 +708,59 @@
   }
 }
 
-/* The band changes colour with the page, so something visibly moves on every turn. */
-.page-band {
-  height: 12px;
-  border-radius: var(--radius-pill);
-  background: var(--grad-pip);
-  box-shadow: inset 0 2px 0 rgb(255 255 255 / 30%);
-  transition: background var(--motion) var(--ease);
+/* The signature moment: confirming the label lifts the drawing off the table, and the story
+   assembles under it. One transition, carried by the concept's own verb. */
+@keyframes lift-off {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: brightness(1);
+  }
+  55% {
+    opacity: 1;
+    transform: translateY(-26px) scale(1.04);
+    filter: brightness(1.35);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-80px) scale(0.92);
+    filter: brightness(1.6);
+  }
 }
 
-.read-hint {
-  text-align: center;
-  color: var(--ink-soft);
-  font-size: 15px;
-  font-family: var(--font-ui);
+.confirm-thumb.is-lifting {
+  animation: lift-off var(--motion-slow) var(--ease) forwards;
 }
 
-/* Grown-ups: small and plain, so a child does not land here by accident. */
+@keyframes settle-in {
+  from {
+    opacity: 0;
+    transform: translateY(34px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.step--read.is-settling .page-art,
+.step--read.is-settling .page-text {
+  animation: settle-in var(--motion-slow) var(--ease-lift) backwards;
+}
+
+.step--read.is-settling .page-text {
+  animation-delay: 90ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .confirm-thumb.is-lifting,
+  .step--read.is-settling .page-art,
+  .step--read.is-settling .page-text {
+    animation: none;
+  }
+}
+
+/* Grown-ups: quiet and plain, so a child does not land here by accident. */
 .grown-ups {
   text-align: center;
   padding: var(--space-3) 0 var(--space-4);
@@ -696,7 +770,7 @@
   display: inline-block;
   min-height: var(--tap-adult);
   padding: var(--space-2) var(--space-4);
-  color: var(--ink-soft);
+  color: var(--room-text-soft);
   font-family: var(--font-ui);
   font-size: 14px;
 }
@@ -705,9 +779,9 @@
   margin-bottom: var(--space-3);
 }
 
-/* Narrow screens. The failure to avoid here is the primary action falling below the fold: a
-   three-year-old does not scroll to find the button. So the crayons scroll sideways instead of
-   wrapping into a block, and the action row is pinned to the bottom of the viewport. */
+/* Phones ------------------------------------------------------------------------------
+   The failure to avoid is the primary action falling below the fold: a three-year-old does
+   not scroll to find the button. */
 @media (max-width: 560px) {
   .kid-main {
     padding-bottom: calc(var(--tap-primary) + var(--space-5));
@@ -726,24 +800,40 @@
     scroll-snap-align: center;
   }
 
+  /* Undo, Again and the primary action are 104 + 104 + a flexible button; on a 375px phone
+     that pushed the primary past the right edge. The two tools stay in the flow, where they
+     are secondary anyway, and only the primary action is pinned — full width, so it is the
+     obvious thing to press and can never be clipped. */
   .draw-actions,
   .confirm-actions {
+    justify-content: flex-start;
+  }
+
+  .go {
+    position: fixed;
+    left: var(--space-3);
+    right: var(--space-3);
+    bottom: calc(var(--space-3) + env(safe-area-inset-bottom));
+    z-index: 5;
+    flex: none;
+    width: auto;
+    min-width: 0;
+    padding: 0 var(--space-3);
+  }
+
+  /* The pinned button needs a floor to sit on, so the room does not show through text. */
+  .kid-main::after {
+    content: "";
     position: fixed;
     left: 0;
     right: 0;
     bottom: 0;
-    z-index: 5;
-    padding: var(--space-2) var(--space-3) calc(var(--space-3) + env(safe-area-inset-bottom));
-    background: var(--paper);
-    box-shadow: 0 -4px 16px rgb(36 31 75 / 10%);
+    height: calc(var(--tap-primary) + var(--space-5));
+    background: linear-gradient(to top, var(--ground) 55%, transparent);
+    pointer-events: none;
+    z-index: 4;
   }
 
-  .page-text {
-    font-size: 28px;
-  }
-
-  /* Raising the word buttons to the 104px floor made the story three rows tall, which pushed
-     the reader's controls off the bottom of a phone. Pin them, like the drawing step's. */
   .step--read {
     padding-bottom: calc(var(--tap-primary) + var(--space-4));
   }
@@ -755,19 +845,14 @@
     bottom: 0;
     z-index: 5;
     margin-top: 0;
+    justify-content: center;
     padding: var(--space-2) var(--space-3) calc(var(--space-2) + env(safe-area-inset-bottom));
-    background: var(--paper);
-    box-shadow: 0 -4px 16px rgb(36 31 75 / 10%);
+    background: var(--ground-sunk);
+    border-top: 1px solid var(--line);
   }
 
   /* Home plus three turn controls is 432px of target before any gap, which does not fit a
-     375px phone -- "next page" was being clipped off the right edge. The turn controls keep
-     the bottom bar; home moves to the top corner, where it is still one tap and always on
-     screen. */
-  .reader-bar {
-    justify-content: center;
-  }
-
+     375px phone. The turn controls keep the bar; home moves to the top corner. */
   .reader-home {
     position: fixed;
     top: var(--space-2);
@@ -775,28 +860,13 @@
     z-index: 6;
   }
 
-  .read-title {
-    padding-left: calc(var(--tap-min) + var(--space-2));
-    min-height: var(--tap-min);
-    display: flex;
-    align-items: center;
-    font-size: 20px;
-    text-align: left;
-  }
-
-  /* The story text is the point of the screen, so the picture yields space to it: three rows
-     of word buttons plus the pinned control bar is most of a phone. */
-  .page-art img {
-    max-height: 15dvh;
-  }
-
-  /* Hidden from the screen, not from the accessibility tree: it is this section's label
-     (aria-labelledby), and it is spoken on arrival. display:none would take it from both. */
+  /* Hidden from the screen, not from the accessibility tree: it is the section's
+     aria-labelledby target, and it is spoken on arrival. */
   .read-title {
     position: absolute;
     width: 1px;
     height: 1px;
-    min-height: 0; /* the rule above gives it a touch height; it is not touched here */
+    min-height: 0;
     padding: 0;
     margin: -1px;
     overflow: hidden;
@@ -804,12 +874,19 @@
     white-space: nowrap;
   }
 
+  .page-art img {
+    max-height: 15dvh;
+  }
+
+  .page-text {
+    font-size: 28px;
+  }
+
   .read-hint {
     font-size: 13px;
   }
 }
 
-/* Short screens: give the canvas back the height the chrome takes. */
 @media (max-height: 640px) {
   .canvas-wrap {
     min-height: 160px;

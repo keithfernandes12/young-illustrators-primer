@@ -7,14 +7,14 @@ html:has(.dev) {
 }
 
 .dev {
-  color: var(--dev-text);
+  color: var(--panel-text);
   font-family: var(--font-ui);
   /* Lit from two corners so a long dashboard is not one flat field of navy. */
   background:
-    radial-gradient(90% 60% at 8% -10%, rgb(125 108 240 / 22%), transparent 60%),
-    radial-gradient(70% 50% at 100% 0%, rgb(17 168 153 / 14%), transparent 55%),
-    radial-gradient(80% 60% at 50% 110%, rgb(242 103 158 / 10%), transparent 60%),
-    var(--dev-bg);
+    radial-gradient(90% 60% at 8% -10%, rgb(255 194 71 / 16%), transparent 60%),
+    radial-gradient(70% 50% at 100% 0%, rgb(57 199 224 / 12%), transparent 55%),
+    radial-gradient(80% 60% at 50% 110%, rgb(160 107 255 / 12%), transparent 60%),
+    var(--ground);
   background-attachment: fixed;
   min-height: 100dvh;
 }
@@ -26,8 +26,8 @@ html:has(.dev) {
   gap: var(--space-4);
   flex-wrap: wrap;
   padding: var(--space-4);
-  border-bottom: 1px solid var(--dev-line);
-  background: rgb(27 25 65 / 72%);
+  border-bottom: 1px solid var(--panel-edge);
+  background: rgb(30 22 48 / 78%);
   backdrop-filter: blur(14px);
   position: sticky;
   top: 0;
@@ -44,8 +44,8 @@ html:has(.dev) {
   width: 42px;
   height: 42px;
   border-radius: var(--radius-sm);
-  background: linear-gradient(140deg, var(--pip-tint), var(--teal));
-  box-shadow: 0 6px 18px rgb(125 108 240 / 45%);
+  background: linear-gradient(140deg, var(--crayon-grape), var(--crayon-sea));
+  box-shadow: 0 6px 18px rgb(160 107 255 / 45%);
 }
 
 .dev h1 {
@@ -54,7 +54,7 @@ html:has(.dev) {
 }
 
 .dev-sub {
-  color: var(--dev-text-soft);
+  color: var(--panel-text-soft);
   font-size: 13px;
   font-family: var(--font-mono);
 }
@@ -69,15 +69,15 @@ html:has(.dev) {
   display: inline-flex;
   align-items: center;
   padding: 0 var(--space-3);
-  border: 1px solid var(--dev-line);
+  border: 1px solid var(--panel-edge);
   border-radius: var(--radius-sm);
-  color: var(--dev-text);
+  color: var(--panel-text);
   text-decoration: none;
   font-size: 14px;
 }
 
 .dev-nav a:hover {
-  background: var(--dev-line);
+  background: var(--panel-edge);
 }
 
 .dev-main {
@@ -91,11 +91,11 @@ html:has(.dev) {
 
 .dev-provenance {
   background: rgb(133 119 232 / 12%);
-  border-left: 3px solid var(--pip);
+  border-left: 3px solid var(--glow);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   padding: var(--space-3);
   font-size: 14px;
-  color: var(--dev-text);
+  color: var(--panel-text);
   max-width: 76ch;
 }
 
@@ -111,12 +111,12 @@ html:has(.dev) {
   font-size: 15px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: var(--dev-text-soft);
+  color: var(--panel-text-soft);
   margin-bottom: var(--space-3);
 }
 
 .dev-note {
-  color: var(--dev-text-soft);
+  color: var(--panel-text-soft);
   font-size: 13px;
   margin-top: calc(var(--space-2) * -1);
   margin-bottom: var(--space-3);
@@ -136,11 +136,11 @@ html:has(.dev) {
 .tile {
   position: relative;
   overflow: hidden;
-  background: var(--dev-panel-lit);
-  border: 1px solid var(--dev-line);
+  background: var(--panel-lit);
+  border: 1px solid var(--panel-edge);
   border-radius: var(--radius);
   padding: var(--space-4) var(--space-3) var(--space-3);
-  box-shadow: var(--dev-glow);
+  box-shadow: var(--panel-shadow);
 }
 
 /* A lit top edge, the dark-surface equivalent of --edge-lit. */
@@ -157,7 +157,7 @@ html:has(.dev) {
   font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: var(--dev-text-soft);
+  color: var(--panel-text-soft);
 }
 
 .tile-value {
@@ -167,7 +167,7 @@ html:has(.dev) {
   letter-spacing: var(--track-display);
   line-height: 1.05;
   margin-top: var(--space-2);
-  background: linear-gradient(170deg, #ffffff, #b9b2ea);
+  background: linear-gradient(170deg, #ffffff, #b6a7d8);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -175,7 +175,7 @@ html:has(.dev) {
 
 .tile-foot {
   font-size: 13px;
-  color: var(--dev-text-soft);
+  color: var(--panel-text-soft);
   margin-top: var(--space-1);
 }
 
@@ -190,11 +190,11 @@ html:has(.dev) {
 .stage {
   position: relative;
   overflow: hidden;
-  background: var(--dev-panel-lit);
-  border: 1px solid var(--dev-line);
+  background: var(--panel-lit);
+  border: 1px solid var(--panel-edge);
   border-radius: var(--radius);
   padding: var(--space-4);
-  box-shadow: var(--dev-glow);
+  box-shadow: var(--panel-shadow);
   transition: transform var(--motion) var(--ease);
   display: flex;
   flex-direction: column;
@@ -219,7 +219,7 @@ html:has(.dev) {
 
 .stage-owner {
   font-size: 12px;
-  color: var(--dev-text-soft);
+  color: var(--panel-text-soft);
   font-family: var(--font-mono);
 }
 
@@ -237,7 +237,7 @@ html:has(.dev) {
 .badge--healthy { background: rgb(87 182 92 / 20%); color: #8fe095; }
 .badge--candidate { background: rgb(247 179 43 / 20%); color: #f7c766; }
 .badge--pretrained { background: rgb(133 119 232 / 22%); color: #b6abff; }
-.badge--fake { background: rgb(255 255 255 / 10%); color: var(--dev-text-soft); }
+.badge--fake { background: rgb(255 255 255 / 10%); color: var(--panel-text-soft); }
 .badge--absent,
 .badge--notwired { background: rgb(239 94 60 / 18%); color: #ff9d82; }
 
@@ -255,13 +255,13 @@ html:has(.dev) {
 }
 
 .steps-cell.is-done {
-  background: linear-gradient(170deg, var(--teal-tint), var(--teal));
-  box-shadow: 0 0 10px rgb(17 168 153 / 55%);
+  background: linear-gradient(170deg, var(--crayon-sea), #1c93a8);
+  box-shadow: 0 0 10px rgb(57 199 224 / 50%);
 }
 
 .steps-legend {
   font-size: 12px;
-  color: var(--dev-text-soft);
+  color: var(--panel-text-soft);
   font-variant-numeric: tabular-nums;
 }
 
@@ -272,7 +272,7 @@ html:has(.dev) {
   justify-content: space-between;
   gap: var(--space-2);
   font-size: 13px;
-  color: var(--dev-text-soft);
+  color: var(--panel-text-soft);
 }
 
 .metric-value {
@@ -280,7 +280,7 @@ html:has(.dev) {
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   letter-spacing: var(--track-display);
-  color: var(--dev-text);
+  color: var(--panel-text);
 }
 
 .metric-value.is-pass { color: #8fe095; }
@@ -297,20 +297,20 @@ html:has(.dev) {
 .bar-fill {
   height: 100%;
   border-radius: var(--radius-pill);
-  background: linear-gradient(90deg, var(--teal-shade), var(--teal-tint));
-  box-shadow: 0 0 12px rgb(17 168 153 / 50%);
+  background: linear-gradient(90deg, #1c93a8, var(--crayon-sea));
+  box-shadow: 0 0 12px rgb(57 199 224 / 45%);
 }
 
 .bar-fill.is-fail {
-  background: linear-gradient(90deg, var(--coral-shade), var(--coral-tint));
-  box-shadow: 0 0 12px rgb(240 92 56 / 45%);
+  background: linear-gradient(90deg, #b8322f, var(--crayon-red));
+  box-shadow: 0 0 12px rgb(255 94 91 / 45%);
 }
 
 .bar-marks {
   position: relative;
   height: 14px;
   font-size: 11px;
-  color: var(--dev-text-soft);
+  color: var(--panel-text-soft);
 }
 
 .bar-mark {
@@ -318,7 +318,7 @@ html:has(.dev) {
   transform: translateX(-50%);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-  background: var(--dev-panel);
+  background: var(--panel);
   padding: 0 3px;
 }
 
@@ -335,8 +335,8 @@ html:has(.dev) {
 .stage-caveat {
   font-size: 13px;
   line-height: 1.5;
-  color: var(--dev-text-soft);
-  border-top: 1px solid var(--dev-line);
+  color: var(--panel-text-soft);
+  border-top: 1px solid var(--panel-edge);
   padding-top: var(--space-2);
 }
 
@@ -349,11 +349,11 @@ html:has(.dev) {
 }
 
 .dev-empty {
-  background: var(--dev-panel);
-  border: 1px dashed var(--dev-line);
+  background: var(--panel);
+  border: 1px dashed var(--panel-edge);
   border-radius: var(--radius-sm);
   padding: var(--space-4);
-  color: var(--dev-text-soft);
+  color: var(--panel-text-soft);
   font-size: 14px;
   display: flex;
   flex-direction: column;
@@ -362,5 +362,5 @@ html:has(.dev) {
 }
 
 .dev-empty strong {
-  color: var(--dev-text);
+  color: var(--panel-text);
 }

@@ -1,141 +1,106 @@
-/* Baloo 2, self-hosted. The ui-ux-pro-max skill recommends it for children's apps and offers
- * a Google Fonts <link>; that would be a request to another origin from a child's screen, which
- * privacy-guard forbids, so the latin subset is served from our own origin instead. SIL Open
- * Font License 1.1 -- the licence travels with it in app/fonts/OFL.txt.
+/* Design tokens — "The Light Table". See DESIGN.md for the concept and why it was chosen.
+ *
+ * A dark studio, a warm panel lit from beneath, and the child's drawing glowing on it. Colour
+ * is organised by ROLE, not by hue: ground, panel, ink, line, glow, accent. Crayon hues are a
+ * separate set, because they belong to the child's work rather than to the interface.
+ *
+ * What this replaces, and why: the previous palette was warm cream plus a terracotta accent,
+ * which is the first entry on the /awwwards skill's list of AI tells, with a kit of identical
+ * soft-shadowed cards, which is the fourth. Both are gone.
+ *
+ * Touch sizes come from .claude/skills/kids-ux/SKILL.md: Nielsen Norman Group measured a 2cm
+ * physical minimum for young children. CSS px per inch on a touch screen is the panel's ppi
+ * over its DPR — 132 on a standard iPad — so 2cm is about 104px there. Never write `2cm` in
+ * CSS: physical units resolve through the print ratio (1in = 96px) and would give 76px.
  */
+
+/* Baloo 2, self-hosted. ui-ux-pro-max recommends it for children's apps and offers a Google
+ * Fonts <link>; that would be a request to another origin from a child's screen, which
+ * privacy-guard forbids. Latin subset only, SIL OFL, licence in app/fonts/OFL.txt. */
 @font-face {
   font-family: "Baloo 2";
   src: url("../fonts/baloo2-latin.woff2") format("woff2");
   font-weight: 400 800;
   font-style: normal;
   font-display: swap;
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F,
-    U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-/* Design tokens. The single place colour, depth, type and size are decided.
- *
- * The Figma board gave seven flat hex values and a wireframe layout. That was the starting
- * point, not the finish: flat fills on flat paper is what a wireframe looks like. Each hue here
- * carries a tint and a shade so surfaces can be lit rather than filled, depth is a layered
- * shadow scale rather than one soft blur, and presses use a spring curve so a tap feels like
- * pressing something physical.
- *
- * Touch sizes come from .claude/skills/kids-ux/SKILL.md: Nielsen Norman Group measured a 2cm
- * physical minimum for young children. CSS px per inch on a touch screen is the panel's ppi over
- * its DPR -- 132 on a standard iPad -- so 2cm is about 104px there and about 128px on a dense
- * tablet. Never express this as `2cm` in CSS: physical units resolve through the print ratio
- * (1in = 96px) and would give 76px.
- */
-
 :root {
-  /* --- Hues. Each has a tint (lit face), a base, and a shade (the edge it sits on). ------- */
-  --paper: #fdf8ef;
-  --paper-raised: #ffffff;
-  --paper-sunk: #f1e8d8;
-  --paper-deep: #e4d8c2;
+  /* --- Roles -------------------------------------------------------------------------- */
 
-  --ink: #221d46;
-  --ink-soft: #595281;
-  --ink-faint: #8a84ad;
+  /* The studio. A deep plum-black, warm rather than blue, so the lamp light belongs to it. */
+  --ground: #16101f;
+  --ground-raised: #221834;
+  --ground-sunk: #0e0a16;
 
-  --coral-tint: #ff8a63;
-  --coral: #f05c38;
-  --coral-shade: #c33d1e;
+  /* The light table: a warm panel lit from beneath. The only bright surface in the room. */
+  --table: #fff7e8;
+  --table-warm: #ffeccb;
+  --table-edge: #ffd98d;
 
-  --sun-tint: #ffd166;
-  --sun: #f9b233;
-  --sun-shade: #d18b12;
+  /* Ink on the table, and text in the room. */
+  --ink: #1b1024;
+  --ink-soft: #5a4a6b;
+  --room-text: #f3ecff;
+  --room-text-soft: #b3a4cc;
 
-  --teal-tint: #3fd0bd;
-  --teal: #11a899;
-  --teal-shade: #0a7a6f;
+  /* The lamp. One warm light source, used for glow and for focus. */
+  --glow: #ffc247;
+  --glow-hot: #ffdd8a;
+  --line: #3a2d52;
 
-  --pip-tint: #a99bff;
-  --pip: #7d6cf0;
-  --pip-shade: #5847c4;
+  /* --- Crayon hues. The child's materials, not the interface's. Tuned to sing on dark. --- */
+  --crayon-ink: #2b2140;
+  --crayon-red: #ff5e5b;
+  --crayon-sun: #ffc247;
+  --crayon-leaf: #5ad67d;
+  --crayon-sea: #39c7e0;
+  --crayon-grape: #a06bff;
 
-  --leaf-tint: #86dd8a;
-  --leaf: #4fb356;
-  --leaf-shade: #35853b;
+  /* --- Light. The defining effect: things are lit, not shadowed. --------------------- */
+  /* The table glowing into the dark room. */
+  --lamp:
+    0 0 0 1px rgb(255 217 141 / 35%),
+    0 10px 30px rgb(255 194 71 / 18%),
+    0 40px 90px rgb(255 194 71 / 14%),
+    0 2px 0 rgb(255 255 255 / 60%) inset;
+  --lamp-soft:
+    0 0 0 1px rgb(255 217 141 / 22%),
+    0 8px 24px rgb(255 194 71 / 14%),
+    0 24px 60px rgb(255 194 71 / 10%);
+  /* A control sitting in the dark room: recessed, with a lit top edge. */
+  --in-room:
+    0 1px 0 rgb(255 255 255 / 10%) inset,
+    0 -1px 0 rgb(0 0 0 / 35%) inset,
+    0 8px 20px rgb(0 0 0 / 40%);
+  --in-room-pressed:
+    0 3px 10px rgb(0 0 0 / 45%) inset,
+    0 1px 0 rgb(255 255 255 / 6%);
 
-  --berry-tint: #ff9ec4;
-  --berry: #f2679e;
-  --berry-shade: #c43c70;
+  /* --- Adult surfaces: the same room, denser. The lit table is reserved for the child's
+     work, so these are raised dark panels with a lit top edge, never glowing slabs. ----- */
+  --panel: #1e1630;
+  --panel-lit: linear-gradient(168deg, #271d3e, #1b1430);
+  --panel-edge: #3a2d52;
+  --panel-text: #efe9fb;
+  --panel-text-soft: #ab9dc6;
+  --panel-shadow:
+    0 1px 0 rgb(255 255 255 / 8%) inset,
+    0 10px 26px rgb(0 0 0 / 40%);
 
-  /* --- Lit surfaces. A fill is a face with a light source, not a flat colour. ------------- */
-  --grad-coral: linear-gradient(170deg, var(--coral-tint), var(--coral) 62%);
-  --grad-pip: linear-gradient(170deg, var(--pip-tint), var(--pip) 62%);
-  --grad-teal: linear-gradient(170deg, var(--teal-tint), var(--teal) 62%);
-  --grad-sun: linear-gradient(170deg, var(--sun-tint), var(--sun) 62%);
-  --grad-card: linear-gradient(176deg, #ffffff, #fffaf1);
+  --radius-sm: 12px;
+  --radius: 18px;
+  --radius-lg: 26px;
+  --radius-xl: 34px;
+  --radius-pill: 999px;
 
-  /* The page itself: warm light from the top left, cooler in the lower right. */
-  --grad-page:
-    radial-gradient(120% 90% at 12% -8%, #fffdf8 0%, transparent 58%),
-    radial-gradient(90% 70% at 100% 108%, rgb(125 108 240 / 10%) 0%, transparent 60%),
-    radial-gradient(70% 60% at 86% 4%, rgb(249 178 51 / 12%) 0%, transparent 55%),
-    var(--paper);
-
-  /* A trace of grain, so large areas of paper are not perfectly flat. Inline, never fetched. */
-  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='.035'/%3E%3C/svg%3E");
-
-  /* --- Dev surface: a deep ground with a cool cast, not flat black. ---------------------- */
-  --dev-bg: #11102b;
-  --dev-panel: #1b1941;
-  --dev-panel-lit: linear-gradient(168deg, #232052, #1a1840);
-  --dev-line: #332f6b;
-  --dev-text: #ece9ff;
-  --dev-text-soft: #a7a1d4;
-  --dev-glow: 0 0 0 1px rgb(125 108 240 / 25%), 0 10px 30px rgb(0 0 0 / 35%);
-
-  /* --- Depth. Layered, because one blur reads as a sticker. ------------------------------ */
-  --shadow-soft:
-    0 1px 2px rgb(34 29 70 / 6%),
-    0 3px 8px rgb(34 29 70 / 7%);
-  --shadow-lift:
-    0 2px 4px rgb(34 29 70 / 6%),
-    0 8px 18px rgb(34 29 70 / 10%),
-    0 18px 40px rgb(34 29 70 / 8%);
-  --shadow-float:
-    0 4px 10px rgb(34 29 70 / 10%),
-    0 16px 36px rgb(34 29 70 / 14%),
-    0 32px 64px rgb(34 29 70 / 10%);
-  /* The top edge of a card catching light. */
-  --edge-lit: inset 0 2px 0 rgb(255 255 255 / 85%);
-
-  /* --- Touch targets. --tap-min is the floor for anything a child touches. --------------- */
+  /* --- Touch targets ---------------------------------------------------------------- */
   --tap-min: 104px;
   --tap-primary: 120px;
   --tap-gap: 12px;
   --tap-adult: 44px;
-
-  /* --- Claymorphism. The style ui-ux-pro-max returns for children's apps: soft 3D, chunky,
-     toy-like. Its own numbers: radius 16-24px, borders 3-4px, inset + outer double shadow. --- */
-  --radius-sm: 14px;
-  --radius: 20px;
-  --radius-lg: 24px;
-  --radius-xl: 30px;
-  --radius-pill: 999px;
-
-  --clay-border: 4px;
-  /* The defining shadow: a soft inner edge that makes a surface look pressed out of clay,
-     over an outer shadow that lifts it off the page. Never a hard line. */
-  --clay:
-    inset -4px -6px 12px rgb(34 29 70 / 10%),
-    inset 4px 6px 12px rgb(255 255 255 / 70%),
-    6px 10px 20px rgb(34 29 70 / 12%),
-    2px 3px 6px rgb(34 29 70 / 8%);
-  --clay-deep:
-    inset -5px -8px 16px rgb(34 29 70 / 14%),
-    inset 5px 8px 16px rgb(255 255 255 / 75%),
-    10px 16px 32px rgb(34 29 70 / 16%),
-    3px 5px 10px rgb(34 29 70 / 10%);
-  /* Pressed: the inner shadows swap round so the surface reads as pushed in. */
-  --clay-pressed:
-    inset 5px 8px 16px rgb(34 29 70 / 18%),
-    inset -3px -5px 10px rgb(255 255 255 / 45%),
-    1px 2px 4px rgb(34 29 70 / 8%);
 
   --space-1: 4px;
   --space-2: 8px;
@@ -144,22 +109,19 @@
   --space-5: 40px;
   --space-6: 64px;
 
-  /* --- Type. A rounded stack for the child, a neutral one for adults. -------------------- */
   --font-kid: "Baloo 2", "Segoe UI Rounded", ui-rounded, "Trebuchet MS", system-ui, sans-serif;
   --font-ui: system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", "Consolas", monospace;
 
-  /* Display sizes track tighter; small text tracks looser. */
   --track-display: -0.02em;
-  --track-body: 0;
-  --track-caps: 0.08em;
+  --track-caps: 0.1em;
 
-  /* --- Motion. A press should overshoot slightly on release, like a real button. --------- */
-  --motion-fast: 120ms;
-  --motion: 220ms;
-  --motion-slow: 420ms;
-  --ease: cubic-bezier(0.2, 0, 0.2, 1);
-  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* --- Motion: "lift and settle". Nothing snaps; things rise, glow, and come to rest. -- */
+  --motion-fast: 140ms;
+  --motion: 280ms;
+  --motion-slow: 560ms;
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ease-lift: cubic-bezier(0.34, 1.4, 0.5, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -167,6 +129,6 @@
     --motion-fast: 1ms;
     --motion: 1ms;
     --motion-slow: 1ms;
-    --ease-spring: linear;
+    --ease-lift: linear;
   }
 }
