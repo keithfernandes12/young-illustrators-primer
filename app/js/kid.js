@@ -12,6 +12,9 @@
 import { analyse, buildBook, loadSettings } from "./api.js";
 
 const steps = ["draw", "confirm", "making", "read", "refused", "oops"];
+/* False until the first screen has been painted, so the opening view leaves focus at the
+   top of the document where the skip link is. */
+let started = false;
 const announce = document.getElementById("announce");
 
 const state = {
@@ -93,7 +96,9 @@ function show(step, { announcement, spoken } = {}) {
 
   const section = document.getElementById(`step-${step}`);
   section.setAttribute("tabindex", "-1");
-  section.focus({ preventScroll: true });
+  /* Only on a real step change. Focusing it on first paint put the skip link behind the
+     whole page in the tab order, which is the one thing a skip link must not be. */
+  if (started) section.focus({ preventScroll: true });
 
   say(spoken ?? announcement);
 }
@@ -658,3 +663,4 @@ window.addEventListener("resize", () => {
 state.colour = swatchOf(document.querySelector(".crayon").dataset.token);
 sizeCanvas();
 show("draw", { announcement: "Draw your hero.", spoken: "Draw your hero!" });
+started = true;

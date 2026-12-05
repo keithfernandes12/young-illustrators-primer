@@ -102,7 +102,11 @@
 .canvas-wrap {
   position: relative;
   flex: 1;
-  min-height: 240px;
+  min-height: 180px;
+  /* The rest of the step — heading, crayons, action row, gaps and padding — needs about
+     470px. Capping the table against the viewport keeps all of it on the first screen, which
+     is what landscape tablets (1024x768, the way a tablet usually sits) were failing. */
+  max-height: max(180px, calc(100dvh - 470px));
   display: flex;
   padding: var(--space-3);
   border-radius: var(--radius-xl);
@@ -213,6 +217,16 @@
     transform var(--motion) var(--ease-lift),
     box-shadow var(--motion) var(--ease),
     border-color var(--motion) var(--ease);
+}
+
+.crayon:hover {
+  transform: translateY(-4px);
+  border-color: rgb(255 255 255 / 40%);
+}
+
+.crayon:active {
+  transform: translateY(2px);
+  box-shadow: var(--in-room-pressed);
 }
 
 /* The chosen crayon is lit: a ring of lamp light, and it rises toward the viewer. */
@@ -376,7 +390,7 @@
 
 .chip > span:last-child {
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .chip:hover {
@@ -494,7 +508,7 @@
 
 .page-art img {
   width: 100%;
-  max-height: 38dvh;
+  max-height: max(120px, calc(100dvh - 520px));
   object-fit: contain;
 }
 
@@ -643,6 +657,16 @@
 .reader-play:active {
   transform: translateY(7px);
   box-shadow: 0 3px 0 #c98e1d;
+}
+
+/* The icon has to agree with the label: it says "Stop reading" while it is reading. */
+.reader-play .icon-stop,
+.reader-play.is-reading .icon-play {
+  display: none;
+}
+
+.reader-play.is-reading .icon-stop {
+  display: block;
 }
 
 .reader-play.is-reading {
@@ -876,6 +900,36 @@
 
   .page-art img {
     max-height: 15dvh;
+  }
+
+  /* Five chips and a thumbnail do not fit above a pinned action on a phone; the picture
+     yields, since the question is the chips. */
+  .confirm-thumb {
+    max-height: 18dvh;
+  }
+
+  /* Centred flex wrapping packed five variable-width chips into four ragged rows, which
+     pushed the last one under the pinned action. A two-column grid is three predictable
+     rows and every option stays on the first screen. */
+  .chips {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .chip {
+    font-size: 18px;
+    padding: 0 var(--space-2);
+    justify-content: center;
+  }
+
+  /* "Something else" is the odd one out — it is not an animal — so it gets its own row
+     rather than being squeezed into half a column. */
+  .chips .chip:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .chip-emoji {
+    font-size: 34px;
   }
 
   .page-text {
