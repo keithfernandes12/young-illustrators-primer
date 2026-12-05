@@ -6,9 +6,10 @@ imported only inside ``DiffusersPipeline``, and only when the first page is gene
 from the ``illustration`` extra (``pip install -e ".[illustration]"``), which CI does not install.
 
 This is the pretrained baseline (KAN-42, plan slice S7a): Stable Diffusion 1.5 conditioned on the
-child's sketch through ControlNet-Scribble, one image per page, written to a local folder. Not here
-yet: IP-Adapter on the characters, the style LoRA, reposing, the consistency score, GCS output and
-the GPU container -- see `docs/plans/mvp-cloud-deploy.md`.
+child's sketch through ControlNet-Scribble, one image per page, written to a local folder or a
+``gs://`` prefix. ``worker.py`` serves it over HTTP for Cloud Run (S7b). Not here yet: IP-Adapter on
+the characters, the style LoRA, reposing and the consistency score -- see
+`docs/plans/mvp-cloud-deploy.md`.
 
 Generated images are not safety-checked here. Diffusers' built-in checker is turned off because it
 replaces a flagged image with a black one and reports nothing upward; the check belongs in serving,
@@ -18,11 +19,14 @@ on synthetic inputs.
 
 from __future__ import annotations
 
+import hashlib
+import io
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import urlparse
 
 import yaml
 from PIL import Image
@@ -32,6 +36,9 @@ from primer.illustration.interface import Illustration
 from primer.illustration.sketch import load_drawing, prepare_sketch
 
 CONFIG_PATH = Path(__file__).parent / "configs" / "illustration_baseline.yaml"
+
+#: Where pages may be written. Local folders for development and the smoke run; ``gs://`` on Cloud Run.
+WRITABLE_SCHEMES = ("file", "gs")
 
 
 @dataclass(frozen=True)
@@ -67,6 +74,44 @@ class GenerationRequest:
     guidance: float
     controlnet_scale: float
     size: int
+
+
+@dataclass(frozen=True)
+class ModelVersion:
+    """Which model produced a page: the pinned weights plus the exact settings file.
+
+    The illustration stage trains nothing, so its versioned artifact is the config, not a checkpoint:
+    two pages with the same ``config_sha256`` came from the same weights, seed and sampler settings.
+    The worker reports this on ``/readyz`` and on every page, so a deployed revision can be matched to
+    the config it was built from, and registration (``register.py``) will key on the same hash.
+    """
+
+    name: str
+    config_sha256: str
+    base_model: str
+    base_revision: str
+    controlnet: str
+    controlnet_revision: str
+
+    @classmethod
+    def from_yaml(cls, path: Path = CONFIG_PATH) -> ModelVersion:
+        data = path.read_bytes()
+        raw = yaml.safe_load(data)
+        return cls(
+            name=raw["name"],
+            config_sha256=hashlib.sha256(data).hexdigest(),
+            base_model=raw["base_model"],
+            base_revision=raw["base_revision"],
+            controlnet=raw["controlnet"],
+            controlnet_revision=raw["controlnet_revision"],
+        )
+
+
+def _write_gs(uri: str, data: bytes) -> None:
+    import fsspec  # imported here so a local write never touches the GCS client
+
+    with fsspec.open(uri, "wb") as handle:
+        handle.write(data)
 
 
 class Pipeline(Protocol):
@@ -150,7 +195,8 @@ class IllustratorModel:
 
     Each page is conditioned on the child's sketch: the in-memory ``sketch`` when serving passes it,
     otherwise the drawing re-read from ``drawing_ref``. The image is written under ``output_dir``
-    with a random name -- never one derived from the drawing -- and returned as a ``file://`` URI.
+    with a random name -- never one derived from the drawing -- and returned as a ``file://`` URI, or
+    as a ``gs://`` URI when ``output_dir`` is a ``gs://`` prefix.
     """
 
     def __init__(
@@ -160,9 +206,23 @@ class IllustratorModel:
         *,
         pipeline: Pipeline | None = None,
         readers: dict[str, Callable[[str], bytes]] | None = None,
+        gs_writer: Callable[[str, bytes], None] = _write_gs,
         new_id: Callable[[], str] = lambda: uuid.uuid4().hex,
     ) -> None:
-        self.output_dir = Path(output_dir)
+        # A plain path, a file:// URI or a gs:// prefix. Anything else is refused here, at
+        # construction, rather than after the first page has spent its GPU time.
+        self.output_prefix: str | None = None
+        self.output_dir: Path | None = None
+        scheme = urlparse(str(output_dir)).scheme if isinstance(output_dir, str) and "://" in output_dir else ""
+        if scheme == "gs":
+            self.output_prefix = str(output_dir).rstrip("/")
+        elif scheme == "file":
+            self.output_dir = Path(urlparse(str(output_dir)).path)
+        elif scheme:
+            raise ValueError(f"output scheme {scheme!r} is not writable; expected one of {WRITABLE_SCHEMES}")
+        else:
+            self.output_dir = Path(output_dir)
+        self._gs_writer = gs_writer
         self.config = config or IllustrationConfig.from_yaml()
         self._pipeline = pipeline
         self._readers = readers
@@ -209,17 +269,27 @@ class IllustratorModel:
         )
         image = self.pipeline()(request)
 
-        self.output_dir.mkdir(parents=True, exist_ok=True)
-        path = (self.output_dir / f"page-{page_index:03d}-{self._new_id()}.png").resolve()
-        image.save(path, format="PNG")
         return Illustration(
             page_index=page_index,
-            image_ref=path.as_uri(),
+            image_ref=self._write(image, f"page-{page_index:03d}-{self._new_id()}.png"),
             alt_text=page_text.strip(),
             subject=subject,
             conditioned_on_sketch=True,
             identity=None,  # no IP-Adapter yet, so no page is conditioned on a character identity
         )
+
+    def _write(self, image: Image.Image, name: str) -> str:
+        if self.output_prefix is not None:
+            buffer = io.BytesIO()
+            image.save(buffer, format="PNG")
+            uri = f"{self.output_prefix}/{name}"
+            self._gs_writer(uri, buffer.getvalue())
+            return uri
+        assert self.output_dir is not None
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        path = (self.output_dir / name).resolve()
+        image.save(path, format="PNG")
+        return path.as_uri()
 
     def consistency(self, illustrations: list[Illustration], characters: tuple[Character, ...] = ()) -> float:
         # Raising, not returning a placeholder: a made-up score would pass the gate silently.

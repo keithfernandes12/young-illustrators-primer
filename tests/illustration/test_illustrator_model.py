@@ -331,3 +331,16 @@ def test_lines_that_run_off_the_page_are_kept(scribble_style_sketch):
     control = prepare_sketch(_png(image)).convert("L")
     # The 200x120 sketch is padded to 200x200 (40 px above), then scaled by 2.56: y 60-64 lands at 256-266.
     assert control.crop((0, 250, 8, 272)).getextrema()[1] == 255
+
+
+def test_a_file_uri_output_writes_locally(tmp_path, pipeline, child_style_sketch):
+    model = IllustratorModel((tmp_path / "pages").as_uri(), pipeline=pipeline, new_id=lambda: "fixed")
+
+    page = model.illustrate(0, "a house on a cloud", "crayon", "house", sketch=child_style_sketch)
+
+    assert page.image_ref == (tmp_path / "pages" / "page-000-fixed.png").resolve().as_uri()
+
+
+def test_an_output_scheme_it_cannot_write_is_refused_before_any_page(pipeline):
+    with pytest.raises(ValueError, match="output scheme 's3' is not writable"):
+        IllustratorModel("s3://bucket/pages", pipeline=pipeline)

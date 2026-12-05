@@ -1,0 +1,315 @@
+"""The illustration worker: its routes, its refusals, and what it logs.
+
+A recording pipeline stands in for diffusers, so nothing here loads weights. One test runs the real
+HTTP server on a loopback port; the rest drive ``Worker.handle`` directly.
+"""
+
+import json
+import threading
+import urllib.error
+import urllib.request
+from io import BytesIO
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from primer.illustration.model import (
+    CONFIG_PATH,
+    GenerationRequest,
+    IllustratorModel,
+    ModelVersion,
+)
+from primer.illustration.worker import (
+    MAX_BODY_BYTES,
+    ROUTE_ILLUSTRATE,
+    PageRequest,
+    RequestError,
+    Worker,
+    make_server,
+)
+
+PAGE_TEXT = "Ziggy sees a pancake on the hill."
+
+
+class RecordingPipeline:
+    def __init__(self) -> None:
+        self.requests: list[GenerationRequest] = []
+
+    def __call__(self, request: GenerationRequest) -> Image.Image:
+        self.requests.append(request)
+        return Image.new("RGB", (request.size, request.size), (200, 220, 255))
+
+
+class ExplodingPipeline:
+    def __call__(self, request: GenerationRequest) -> Image.Image:
+        raise RuntimeError(f"CUDA out of memory while drawing {request.prompt}")
+
+
+@pytest.fixture
+def logs() -> list[dict]:
+    return []
+
+
+@pytest.fixture
+def pipeline() -> RecordingPipeline:
+    return RecordingPipeline()
+
+
+@pytest.fixture
+def upload(tmp_path, child_style_sketch) -> str:
+    path = tmp_path / "upload.png"
+    path.write_bytes(child_style_sketch)
+    return path.as_uri()
+
+
+def _worker(tmp_path: Path, logs: list[dict], pipeline=None, *, load=lambda: None, **kwargs) -> Worker:
+    model = IllustratorModel(tmp_path / "pages", pipeline=pipeline or RecordingPipeline(), new_id=lambda: "fixed")
+    return Worker(model, ModelVersion.from_yaml(), load, log=logs.append, **kwargs)
+
+
+@pytest.fixture
+def ready(tmp_path, logs, pipeline) -> Worker:
+    worker = _worker(tmp_path, logs, pipeline, allowed_schemes=("gs", "file"))
+    worker.load()
+    return worker
+
+
+def _post(worker: Worker, body: object) -> tuple[int, dict]:
+    response = worker.handle("POST", ROUTE_ILLUSTRATE, json.dumps(body).encode())
+    return response.status, response.body
+
+
+def _page(drawing_ref: str, /, **overrides) -> dict:
+    return {"page_index": 2, "page_text": PAGE_TEXT, "drawing_ref": drawing_ref, "subject": "dragon"} | overrides
+
+
+# --- health and readiness -------------------------------------------------------------------------
+
+
+def test_while_the_weights_load_the_worker_is_alive_but_not_ready(tmp_path, logs, upload):
+    worker = _worker(tmp_path, logs)
+
+    assert worker.handle("GET", "/healthz").status == 200
+    assert worker.handle("GET", "/readyz").body == {"status": "loading"}
+    assert worker.handle("GET", "/readyz").status == 503
+    assert _post(worker, _page(upload))[0] == 503
+
+
+def test_once_loaded_readyz_names_the_exact_model(ready):
+    response = ready.handle("GET", "/readyz")
+
+    assert response.status == 200
+    assert response.body["model"]["config_sha256"] == ModelVersion.from_yaml().config_sha256
+    assert response.body["model"]["base_revision"] == "451f4fe16113bff5a5d2269ed5ad43b0592e9a14"
+
+
+def test_weights_that_fail_to_load_fail_liveness_so_cloud_run_replaces_the_instance(tmp_path, logs):
+    def broken() -> None:
+        raise OSError("snapshot missing from /hf")
+
+    worker = _worker(tmp_path, logs, load=broken)
+    worker.load()
+
+    assert worker.handle("GET", "/healthz").status == 503
+    assert worker.handle("GET", "/readyz").body == {"status": "failed"}
+    assert [record["error"] for record in logs] == ["OSError"], "logged once, not on every probe"
+
+
+def test_start_loads_in_the_background(tmp_path, logs):
+    loaded = threading.Event()
+    worker = _worker(tmp_path, logs, load=loaded.set)
+
+    worker.start().join(timeout=5)
+
+    assert loaded.is_set() and worker.state == "ready"
+
+
+# --- one page --------------------------------------------------------------------------------------
+
+
+def test_a_page_comes_back_as_an_illustration_with_its_model(ready, pipeline, upload, tmp_path):
+    status, body = _post(ready, _page(upload))
+
+    assert status == 200
+    illustration = body["illustration"]
+    assert illustration["page_index"] == 2
+    assert illustration["conditioned_on_sketch"] is True
+    assert illustration["image_ref"] == (tmp_path / "pages" / "page-002-fixed.png").resolve().as_uri()
+    assert (tmp_path / "pages" / "page-002-fixed.png").exists()
+    assert body["model"] == ready.handle("GET", "/readyz").body["model"]
+    [request] = pipeline.requests
+    assert "dragon" in request.prompt and PAGE_TEXT in request.prompt
+
+
+def test_style_defaults_to_build_books_default(ready, pipeline, upload):
+    _post(ready, _page(upload))
+
+    assert "crayon style" in pipeline.requests[0].prompt
+
+
+def test_pages_go_to_a_gs_prefix_when_the_worker_writes_to_one(tmp_path, logs, upload):
+    written: dict[str, bytes] = {}
+    model = IllustratorModel(
+        "gs://yip-pages/books/",
+        pipeline=RecordingPipeline(),
+        gs_writer=lambda uri, data: written.__setitem__(uri, data),
+        new_id=lambda: "fixed",
+    )
+    worker = Worker(model, ModelVersion.from_yaml(), lambda: None, allowed_schemes=("gs", "file"), log=logs.append)
+    worker.load()
+
+    status, body = _post(worker, _page(upload))
+
+    assert status == 200
+    assert body["illustration"]["image_ref"] == "gs://yip-pages/books/page-002-fixed.png"
+    assert Image.open(BytesIO(written["gs://yip-pages/books/page-002-fixed.png"])).size == (512, 512)
+
+
+def test_an_unusable_drawing_is_the_callers_problem_not_a_server_error(ready, tmp_path):
+    blank = tmp_path / "blank.png"
+    Image.new("RGB", (64, 64), "white").save(blank)
+
+    status, body = _post(ready, _page(blank.as_uri()))
+
+    assert status == 422
+    assert body == {"error": "no strokes found in the drawing"}
+
+
+def test_a_generation_failure_is_a_generic_500_and_logs_only_the_type(tmp_path, logs, upload):
+    worker = _worker(tmp_path, logs, ExplodingPipeline(), allowed_schemes=("gs", "file"))
+    worker.load()
+
+    status, body = _post(worker, _page(upload))
+
+    assert status == 500
+    assert body == {"error": "the page could not be generated"}
+    assert logs[-1]["error"] == "RuntimeError"
+    assert logs[-1]["severity"] == "ERROR"
+
+
+# --- refusals --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"page_index": True}, "page_index must be an integer"),
+        ({"page_index": -1}, "page_index must be between"),
+        ({"page_index": 32}, "page_index must be between"),
+        ({"page_text": "   "}, "page_text must be a non-empty string"),
+        ({"page_text": "a" * 1001}, "page_text is longer than"),
+        ({"subject": 7}, "subject must be a non-empty string"),
+        ({"sketch": "iVBORw0KGgo="}, "unknown fields: sketch"),
+        ({"drawing_ref": "https://example.com/d.png"}, "drawing_ref must use one of"),
+    ],
+)
+def test_a_malformed_page_request_is_refused_with_a_reason(overrides, message):
+    with pytest.raises(RequestError, match=message):
+        PageRequest.from_json(_page("gs://drawings/a.png", **overrides), ("gs",))
+
+
+def test_a_missing_drawing_ref_is_refused():
+    body = _page("gs://drawings/a.png")
+    del body["drawing_ref"]
+
+    with pytest.raises(RequestError, match="drawing_ref must be a non-empty string"):
+        PageRequest.from_json(body, ("gs",))
+
+
+def test_file_refs_are_refused_unless_the_worker_was_started_for_local_development(tmp_path, logs, upload):
+    """On Cloud Run a file:// ref would make the worker read a path inside its own container."""
+    worker = _worker(tmp_path, logs)  # the default: gs:// only
+    worker.load()
+
+    status, body = _post(worker, _page(upload))
+
+    assert status == 400
+    assert "drawing_ref must use one of" in body["error"]
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body", "status"),
+    [
+        ("POST", ROUTE_ILLUSTRATE, b"{not json", 400),
+        ("POST", ROUTE_ILLUSTRATE, b"[1, 2]", 400),
+        ("GET", ROUTE_ILLUSTRATE, b"", 405),
+        ("POST", "/healthz", b"", 405),
+        ("GET", "/v1/books", b"", 404),
+    ],
+)
+def test_wrong_shapes_methods_and_routes(ready, method, path, body, status):
+    assert ready.handle(method, path, body).status == status
+
+
+def test_an_oversized_body_is_refused_by_its_declared_length(ready):
+    assert ready.handle("POST", ROUTE_ILLUSTRATE, length=MAX_BODY_BYTES + 1).status == 413
+
+
+# --- logging ---------------------------------------------------------------------------------------
+
+
+def test_a_page_request_logs_outcome_and_latency_but_no_child_content(ready, logs, upload):
+    _post(ready, _page(upload))
+
+    record = logs[-1]
+    assert record["route"] == ROUTE_ILLUSTRATE
+    assert record["status"] == 200
+    assert isinstance(record["latency_ms"], int)
+    assert record["model_config"] == ModelVersion.from_yaml().config_sha256[:12]
+    logged = json.dumps(logs)
+    for content in (PAGE_TEXT, upload, "dragon"):
+        assert content not in logged
+
+
+def test_probes_are_not_logged_even_while_they_answer_503(tmp_path, logs, ready):
+    loading = _worker(tmp_path, logs)
+    before = len(logs)
+    for worker in (ready, loading):
+        worker.handle("GET", "/healthz")
+        worker.handle("GET", "/readyz")
+
+    assert len(logs) == before
+
+
+# --- the model version ------------------------------------------------------------------------------
+
+
+def test_the_model_version_changes_with_any_change_to_the_config(tmp_path):
+    changed = tmp_path / "illustration.yaml"
+    changed.write_text(CONFIG_PATH.read_text(encoding="utf-8").replace("steps: 25", "steps: 4"), encoding="utf-8")
+
+    assert ModelVersion.from_yaml(changed).config_sha256 != ModelVersion.from_yaml().config_sha256
+    assert ModelVersion.from_yaml(changed).base_revision == ModelVersion.from_yaml().base_revision
+
+
+# --- the HTTP server -------------------------------------------------------------------------------
+
+
+def test_the_http_server_serves_the_same_routes(ready, upload):
+    server = make_server(ready, "127.0.0.1", 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        with urllib.request.urlopen(f"{base}/healthz", timeout=5) as response:
+            assert json.load(response) == {"status": "ok"}
+
+        request = urllib.request.Request(
+            f"{base}{ROUTE_ILLUSTRATE}",
+            data=json.dumps(_page(upload)).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:
+            assert json.load(response)["illustration"]["page_index"] == 2
+
+        oversized = urllib.request.Request(
+            f"{base}{ROUTE_ILLUSTRATE}", data=b"x" * (MAX_BODY_BYTES + 1), method="POST"
+        )
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(oversized, timeout=5)
+        assert refused.value.code == 413
+    finally:
+        server.shutdown()
+        server.server_close()
