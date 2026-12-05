@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en" data-theme="thistle">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#1c1226" />
+    <meta name="description" content="Create a parent account for the Young Illustrator's Primer, or sign in." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2316101f'/%3E%3Ccircle cx='32' cy='30' r='18' fill='%23ffc247'/%3E%3Ccircle cx='25' cy='27' r='6' fill='%2316101f'/%3E%3Ccircle cx='39' cy='27' r='6' fill='%2316101f'/%3E%3Cpath d='M27 41 L32 46 L37 41 Z' fill='%2316101f'/%3E%3C/svg%3E" />
+    <title>Sign in · Young Illustrator's Primer</title>
+    <link rel="stylesheet" href="css/tokens.css" />
+    <link rel="stylesheet" href="css/themes.css" />
+    <link rel="stylesheet" href="css/app.css" />
+    <link rel="stylesheet" href="css/shelf.css" />
+  </head>
+  <body>
+    <p class="demo-strip">
+      Demo harness · no models, seeded data · <a href="mailbox.html">mailbox</a>
+    </p>
+    <a class="skip-link" href="#main">Skip to the form</a>
+    <p class="sr-only" role="status" aria-live="polite" id="announce"></p>
+
+    <header class="top">
+      <span class="top-brand"><span class="lamp" aria-hidden="true"></span> <span class="words">Young Illustrator's Primer</span></span>
+      <nav class="top-actions" aria-label="Other views">
+        <a class="btn btn-quiet" href="dev.html">Model health</a>
+      </nav>
+    </header>
+
+    <main id="main" class="adult-main" tabindex="-1">
+      <div>
+        <h1>A grown-up sets this up</h1>
+        <p class="lede">
+          The account belongs to you, not to your child. You add each child's profile, you decide
+          what the Primer may do with their drawings, and you read every story before it reaches
+          them.
+        </p>
+      </div>
+
+      <!-- 1 · Sign in ------------------------------------------------------------------- -->
+      <section class="adult-card" id="card-signin" aria-labelledby="signin-title">
+        <h2 id="signin-title">Sign in</h2>
+        <form id="form-signin" novalidate>
+          <div class="adult-field">
+            <label for="signin-email">Email address</label>
+            <input id="signin-email" name="email" type="email" autocomplete="username" required />
+          </div>
+          <div class="adult-field">
+            <label for="signin-password">Password</label>
+            <input id="signin-password" name="password" type="password" autocomplete="current-password" required />
+          </div>
+          <p class="error" id="signin-error" role="alert"></p>
+          <div class="row">
+            <button class="btn btn-primary" type="submit">Sign in</button>
+            <button class="btn btn-quiet" type="button" id="go-create">Create an account instead</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- 2 · Create ------------------------------------------------------------------- -->
+      <section class="adult-card" id="card-create" aria-labelledby="create-title" hidden>
+        <h2 id="create-title">Create an account</h2>
+        <form id="form-create" novalidate>
+          <div class="adult-field">
+            <label for="create-email">Email address</label>
+            <input id="create-email" name="email" type="email" autocomplete="username" required />
+            <p class="note">We send a six-digit code here to check the address works.</p>
+          </div>
+          <div class="adult-field">
+            <label for="create-password">Choose a password</label>
+            <input id="create-password" name="password" type="password" autocomplete="new-password" minlength="8" required />
+            <p class="note">At least eight characters.</p>
+          </div>
+          <p class="error" id="create-error" role="alert"></p>
+          <div class="row">
+            <button class="btn btn-primary" type="submit">Send me a code</button>
+            <button class="btn btn-quiet" type="button" id="go-signin">I already have an account</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- 3 · The one-time code ---------------------------------------------------------- -->
+      <section class="adult-card" id="card-code" aria-labelledby="code-title" hidden>
+        <h2 id="code-title">Check your email</h2>
+        <p class="note">
+          We sent a six-digit code to <strong id="code-address"></strong>. It works for ten
+          minutes. In this demo nothing is actually emailed — the code is waiting in the
+          <a href="mailbox.html">mailbox</a>.
+        </p>
+        <form id="form-code" novalidate>
+          <div class="adult-field">
+            <label for="code">Six-digit code</label>
+            <input id="code" name="code" class="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required />
+          </div>
+          <p class="error" id="code-error" role="alert"></p>
+          <div class="row">
+            <button class="btn btn-primary" type="submit">Verify</button>
+            <button class="btn btn-quiet" type="button" id="resend">Send another code</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Why there is a consent step the owner's flow did not have. -->
+      <section class="adult-card" aria-labelledby="why-title">
+        <h2 id="why-title">What happens next</h2>
+        <p class="note">
+          Proving you can read this mailbox is not the same as agreeing to anything, so a new
+          child profile starts locked: you can name it, set an age and pick a theme, but the
+          drawing page stays closed until you have read what the Primer does with a drawing and
+          said yes. You can take that back at any time, and it takes the drawings with it.
+        </p>
+      </section>
+    </main>
+
+    <script type="module" src="js/account.js"></script>
+  </body>
+</html>

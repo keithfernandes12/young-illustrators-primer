@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en" data-theme="thistle">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#1c1226" />
+    <meta name="description" content="The demo's outbox: every message the Primer would have sent." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2316101f'/%3E%3Ccircle cx='32' cy='30' r='18' fill='%23ffc247'/%3E%3C/svg%3E" />
+    <title>Mailbox · demo harness</title>
+    <link rel="stylesheet" href="css/tokens.css" />
+    <link rel="stylesheet" href="css/themes.css" />
+    <link rel="stylesheet" href="css/app.css" />
+    <link rel="stylesheet" href="css/shelf.css" />
+  </head>
+  <body>
+    <p class="demo-strip">Demo harness · nothing here was really sent</p>
+    <a class="skip-link" href="#main">Skip to the mail</a>
+
+    <header class="top">
+      <a class="top-brand" href="dashboard.html"
+        ><span class="lamp" aria-hidden="true"></span> <span class="words">Back to the dashboard</span></a
+      >
+    </header>
+
+    <main id="main" class="adult-main" tabindex="-1">
+      <div>
+        <h1>Mailbox</h1>
+        <p class="lede">
+          The demo sends no email. Every message the product would have sent is listed here
+          instead, which also makes it checkable: the review notice is supposed to say nothing —
+          no nickname, no story title, no book id in the link — because a sent email is
+          permanently outside every deletion this product can perform.
+        </p>
+      </div>
+      <div id="mail" class="card-list"></div>
+    </main>
+
+    <script type="module" src="js/mailbox.js"></script>
+  </body>
+</html>

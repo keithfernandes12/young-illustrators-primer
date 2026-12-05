@@ -1,0 +1,103 @@
+/* The five themes. One per child, set by the parent, applied as `data-theme` on <html>.
+ *
+ * A theme is a PRESENTATION SETTING AND NOTHING ELSE. It dresses the child's three surfaces --
+ * library, drawing page, reader -- and it never reaches the story writer or the illustrator.
+ * `docs/briefs/app-database-and-bookshelf.md` section 9 makes that a boundary rather than a
+ * convention, and the reason is worth keeping next to the code: a child who picks "Shallow Reef"
+ * has said something about what they want their shelf to look like, not that every story should
+ * happen underwater. The moment the slug reaches a prompt, a parent's choice of wallpaper starts
+ * steering what their child reads.
+ *
+ * What a theme may move, and what it may not:
+ *
+ *   MAY    the room -- ground, raised and sunk; the lamp's hue; the line colour; the backdrop.
+ *   MAY    the adult panels, which sit in the same room.
+ *   MAY NOT  --table and --table-warm. The light table is where the child's drawing lives, and
+ *            the crayons are tuned to clear 4.5:1 against it. A theme that darkened the panel
+ *            would make every crayon fail at once -- this is the mistake `scenes.js` already
+ *            records from the first attempt at a night sky.
+ *   MAY NOT  --ink, --crayon-*. Same reason.
+ *   MAY NOT  any touch size, which belongs to the child's hands and not to a mood.
+ *
+ * Contrast: each theme's --glow on its own --ground, and --room-text on --ground, is checked by
+ * `tests/app/test_web_surface.py` rather than by eye. DESIGN.md records the base pair at 11.6:1
+ * and the floors the project holds itself to.
+ */
+
+/* Moonrise Observatory — space, without the vacuum. Twilight blue, never black: a sky a
+   four-year-old would call night-time without it being a void. */
+[data-theme="moonrise"] {
+  --ground: #141a33;
+  --ground-raised: #1f2749;
+  --ground-sunk: #0d1123;
+  --glow: #ffd98a;
+  --glow-hot: #ffeec2;
+  --line: #313c6b;
+  --panel: #1a2142;
+  --panel-lit: linear-gradient(168deg, #232c55, #171e3c);
+  --panel-edge: #35406f;
+  --backdrop: radial-gradient(120% 90% at 50% 110%, #2b3566 0%, #141a33 62%);
+}
+
+/* Shallow Reef — the sunlit-from-above layer, not the deep. Teal-dark, warm rather than green. */
+[data-theme="reef"] {
+  --ground: #0b2229;
+  --ground-raised: #164049;
+  --ground-sunk: #081d23;
+  --glow: #ffd28d;
+  --glow-hot: #ffe6c0;
+  --line: #22515c;
+  --panel: #123640;
+  --panel-lit: linear-gradient(168deg, #18454f, #102f38);
+  --panel-edge: #255b68;
+  --backdrop: radial-gradient(130% 80% at 50% -10%, #245a66 0%, #0b2229 58%);
+}
+
+/* Fernback Valley — dinosaurs. Mossy near-black with a brown cast, lit by a far volcano. */
+[data-theme="fernback"] {
+  --ground: #141b13;
+  --ground-raised: #273422;
+  --ground-sunk: #111810;
+  --glow: #ffc98d;
+  --glow-hot: #ffe0bb;
+  --line: #3a4a32;
+  --panel: #1f2a1c;
+  --panel-lit: linear-gradient(168deg, #2a3824, #1b2419);
+  --panel-edge: #41532f;
+  --backdrop: radial-gradient(140% 85% at 80% 105%, #3e3119 0%, #141b13 55%);
+}
+
+/* Thistle Keep — the fairy-tale castle, and the theme closest to the base palette. */
+[data-theme="thistle"] {
+  --ground: #1c1226;
+  --ground-raised: #2a1b39;
+  --ground-sunk: #120b19;
+  --glow: #ffc96b;
+  --glow-hot: #ffe3ab;
+  --line: #42305a;
+  --panel: #231631;
+  --panel-lit: linear-gradient(168deg, #2e1e3f, #1f142c);
+  --panel-edge: #4a3465;
+  --backdrop: radial-gradient(120% 95% at 50% 115%, #3d2552 0%, #1c1226 60%);
+}
+
+/* Lanternwood — jungle and animals. Deep leaf-dark under hanging lanterns. */
+[data-theme="lanternwood"] {
+  --ground: #0f221c;
+  --ground-raised: #1b382e;
+  --ground-sunk: #0a1a15;
+  --glow: #ffd18c;
+  --glow-hot: #ffe5bf;
+  --line: #2a4a3d;
+  --panel: #153028;
+  --panel-lit: linear-gradient(168deg, #1d4034, #122a22);
+  --panel-edge: #2c5345;
+  --backdrop: radial-gradient(135% 85% at 25% 100%, #355033 0%, #0f221c 58%);
+}
+
+/* The backdrop is a gradient rather than an image on purpose: a photograph behind a child's
+   drawing competes with it, and an image file is one more thing to ship and to cache. */
+body {
+  background-image: var(--backdrop, none);
+  background-attachment: fixed;
+}

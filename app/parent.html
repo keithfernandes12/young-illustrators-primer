@@ -20,9 +20,9 @@
     <p class="sr-only" role="status" aria-live="polite" id="announce"></p>
 
     <header class="bar">
-      <a class="bar-back" href="index.html">
+      <a class="bar-back" href="dashboard.html">
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5" /><path d="M12 19l-7-7 7-7" /></svg>
-        Back to the app
+        Back to the dashboard
       </a>
       <nav class="bar-nav" aria-label="Other views">
         <a href="dev.html">Model health</a>
@@ -30,8 +30,8 @@
     </header>
 
     <main id="main" class="sheet" tabindex="-1">
-      <h1>Learning plan</h1>
-      <p class="lede">Settings for the stories the Primer makes. Changes apply to the next story.</p>
+      <h1>Learning plan for <span id="plan-for">…</span></h1>
+      <p class="lede">Settings for the stories the Primer makes for this child. Changes apply to the next story.</p>
 
       <!-- Story settings ------------------------------------------------------------- -->
       <section class="card" aria-labelledby="settings-title">
@@ -146,30 +146,36 @@
         <h3 class="sub-head">True of this build</h3>
         <ul class="ticks">
           <li>No ads, no sharing, no third-party analytics, no fonts or code from anyone else.</li>
-          <li>Your child's name and drawings never appear in a web address, a log or a file name.</li>
-          <li>The drawing never leaves this device: there is no server yet to send it to.</li>
+          <li>Your child's nickname and drawings never appear in a web address, a log or a file name.</li>
+          <li>Nothing is processed until you have said yes, and the server refuses before it reads a drawing.</li>
+          <li>Every story is read by you before your child sees it.</li>
           <li>Read-aloud is off, and the browser is told to refuse the microphone outright.</li>
         </ul>
 
-        <h3 class="sub-head">Committed, not yet built</h3>
+        <h3 class="sub-head">Not real yet</h3>
         <ul class="ticks ticks--todo">
           <li>
-            Parent-owned accounts, so drawings live somewhere you control
-            <span class="not-built">needs the serving API (S9)</span>
+            The models. Every answer comes from a stand-in, not from a trained model
+            <span class="not-built">demo harness</span>
           </li>
           <li>
-            A verifiable parental consent step before anything is processed
-            <span class="not-built">no consent gate exists yet</span>
+            A verifiable consent check. A tickbox is not one, and the record says so
+            <span class="not-built">needs a signed form or a card check</span>
+          </li>
+          <li>
+            Storage you control. This runs on a database file on one machine
+            <span class="not-built">needs the serving API (S9)</span>
           </li>
         </ul>
 
         <div class="button-row">
-          <button type="button" class="btn" id="download">Download your data</button>
-          <button type="button" class="btn btn--danger" id="delete">Delete everything</button>
+          <button type="button" class="btn" id="download">Download these settings</button>
+          <button type="button" class="btn btn--danger" id="delete">Delete this profile</button>
         </div>
         <p class="hint" id="privacy-note">
-          Settings live only in this browser, so “everything” means the settings on this device.
-          Nothing is stored anywhere else.
+          Deleting the profile takes their settings, their drawings and their books with it. The
+          drawings are written to a deletion record first, which is what keeps them out of any
+          future training data — the record holds no name and nothing about you.
         </p>
       </section>
     </main>

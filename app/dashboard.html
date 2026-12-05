@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en" data-theme="thistle">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#1c1226" />
+    <meta name="description" content="The parent's dashboard: child profiles, what needs reading, and what the Primer may do with a drawing." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2316101f'/%3E%3Ccircle cx='32' cy='30' r='18' fill='%23ffc247'/%3E%3Ccircle cx='25' cy='27' r='6' fill='%2316101f'/%3E%3Ccircle cx='39' cy='27' r='6' fill='%2316101f'/%3E%3Cpath d='M27 41 L32 46 L37 41 Z' fill='%2316101f'/%3E%3C/svg%3E" />
+    <title>Dashboard · Young Illustrator's Primer</title>
+    <link rel="stylesheet" href="css/tokens.css" />
+    <link rel="stylesheet" href="css/themes.css" />
+    <link rel="stylesheet" href="css/app.css" />
+    <link rel="stylesheet" href="css/shelf.css" />
+  </head>
+  <body>
+    <p class="demo-strip">
+      Demo harness · no models, seeded data · <a href="mailbox.html">mailbox</a>
+    </p>
+    <a class="skip-link" href="#main">Skip to the dashboard</a>
+    <p class="sr-only" role="status" aria-live="polite" id="announce"></p>
+
+    <header class="top">
+      <span class="top-brand"><span class="lamp" aria-hidden="true"></span> <span class="words">Young Illustrator's Primer</span></span>
+      <nav class="top-actions" aria-label="Other views">
+        <a class="btn btn-quiet" href="dev.html">Model health</a>
+        <button class="btn btn-quiet" type="button" id="sign-out">Sign out</button>
+      </nav>
+    </header>
+
+    <main id="main" class="adult-main" tabindex="-1">
+      <div>
+        <h1>Your dashboard</h1>
+        <p class="lede" id="lede">Loading…</p>
+      </div>
+
+      <!-- What needs me ----------------------------------------------------------------- -->
+      <section aria-labelledby="reviews-title">
+        <h2 id="reviews-title" class="section-head">Waiting for you to read</h2>
+        <div id="reviews" class="card-list"></div>
+      </section>
+
+      <!-- The children ------------------------------------------------------------------ -->
+      <section aria-labelledby="children-title">
+        <h2 id="children-title" class="section-head">Children</h2>
+        <div class="kid-grid" id="children"></div>
+      </section>
+
+      <!-- Add one ----------------------------------------------------------------------- -->
+      <section class="adult-card" aria-labelledby="add-title">
+        <h2 id="add-title">Add a child</h2>
+        <form id="form-add" novalidate>
+          <div class="adult-field">
+            <label for="add-nickname">What should we call them?</label>
+            <input id="add-nickname" type="text" maxlength="24" autocomplete="off" />
+            <p class="note">
+              A nickname is fine — it does not have to be their real name. It stays on this
+              profile: it is never put in a story, a picture, a file name or an email.
+            </p>
+          </div>
+          <div class="row row--bottom row--fields">
+            <div class="adult-field is-narrow">
+              <label for="add-age">Age in years</label>
+              <input id="add-age" type="number" min="2" max="12" value="5" />
+            </div>
+            <div class="adult-field">
+              <label for="add-avatar">Picture</label>
+              <select id="add-avatar">
+                <option value="otter">Otter</option>
+                <option value="moth">Moth</option>
+                <option value="fox">Fox</option>
+                <option value="whale">Whale</option>
+                <option value="beetle">Beetle</option>
+                <option value="owl">Owl</option>
+              </select>
+            </div>
+            <div class="adult-field">
+              <label for="add-theme">Theme</label>
+              <select id="add-theme">
+                <option value="moonrise">Moonrise Observatory</option>
+                <option value="reef">Shallow Reef</option>
+                <option value="fernback">Fernback Valley</option>
+                <option value="thistle">Thistle Keep</option>
+                <option value="lanternwood">Lanternwood</option>
+              </select>
+            </div>
+          </div>
+          <p class="note">
+            A theme changes how their screens look and nothing else. It never reaches the story.
+          </p>
+          <p class="error" id="add-error" role="alert"></p>
+          <button class="btn btn-primary" type="submit">
+            Add the profile
+          </button>
+        </form>
+      </section>
+    </main>
+
+    <!-- The parent gate. The dashboard cannot be read until it is passed, and passing it is a
+         server call: the dialog is how the parent is asked, not what protects the page. -->
+    <dialog class="gate" id="gate-dialog" aria-labelledby="gate-title">
+      <form class="gate-inner" id="gate-form">
+        <h2 id="gate-title">Grown-ups only</h2>
+        <p class="note">Type your password to reach the parent pages.</p>
+        <div class="adult-field">
+          <label for="gate-password">Password</label>
+          <input id="gate-password" type="password" autocomplete="current-password" required />
+        </div>
+        <p class="error" id="gate-error" role="alert"></p>
+        <div class="row">
+          <button class="btn btn-primary" type="submit">Unlock</button>
+          <a class="btn btn-quiet" href="library.html">Back to the books</a>
+        </div>
+        <p class="note">
+          This stays unlocked for fifteen minutes, and leaving for a child's screen locks it
+          again.
+        </p>
+      </form>
+    </dialog>
+
+    <!-- The consent step, as its own decision rather than a line in a form. -->
+    <dialog class="gate" id="consent-dialog" aria-labelledby="consent-title">
+      <form method="dialog" class="gate-inner">
+        <h2 id="consent-title">Before <span id="consent-who">they</span> can draw</h2>
+        <p class="note">
+          When your child draws, the picture is sent to this Primer, looked at by a model that
+          guesses what it is, and used to make a story and its pictures. Nothing is shown to them
+          until you have read it.
+        </p>
+        <p class="note">
+          Their drawings are kept so a story can be changed and rebuilt. They are
+          <strong>not</strong> used to train anything, and deleting the profile deletes them.
+        </p>
+        <p class="note">
+          A real service has to verify that you are the parent — a signed form or a card check.
+          This demo cannot, and the record it writes says so rather than claiming otherwise.
+        </p>
+        <div class="row">
+          <button class="btn btn-primary" value="grant" type="submit">Yes, they can draw</button>
+          <button class="btn btn-quiet" value="cancel" type="submit">Not yet</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script type="module" src="js/dashboard.js"></script>
+  </body>
+</html>

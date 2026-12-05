@@ -1,45 +1,109 @@
-/* The parent's settings. Reads and writes through js/api.js, which is the only place that knows
- * where settings live. Today that is this browser; with S9 it becomes the account.
+/* One child's learning plan. Reached from the dashboard, and about one child at a time.
+ *
+ * Everything here is a parent's control over a child's settings, so every write goes through a
+ * gated endpoint. If the gate has closed -- fifteen minutes, or because a child surface was
+ * opened in between -- the server refuses and this page sends the parent back to the dashboard,
+ * which is the one place that asks for the password. One gate prompt, not one per page.
+ *
+ * `age_mode` is not a setting: it lives on the child profile, because it is derived from the
+ * age and may be overridden there. Writing it anywhere else would give two answers to the same
+ * question.
  */
 
-import { loadSettings, saveSettings, forgetEverything } from "./api.js";
+import { children, currentChildId, deleteChild, editChild, saveSettings, settings as readSettings } from "./api.js";
 
 const announce = document.getElementById("announce");
-let settings = loadSettings();
-
-/* Pages ------------------------------------------------------------------------------ */
+const childId = currentChildId();
+let settings = null;
+let child = null;
 
 const pages = document.getElementById("pages");
 const pagesOut = document.getElementById("pages-out");
+const aloud = document.getElementById("read-aloud");
+const list = document.getElementById("avoid-list");
+const avoidError = document.getElementById("avoid-error");
 
-pages.value = settings.pages;
-pagesOut.textContent = settings.pages;
+/** Any refusal from the gate means the parent is no longer authenticated for parent actions. */
+function onRefusal(error) {
+  if (error?.code === "gate_closed" || error?.code === "not_signed_in") {
+    location.replace("dashboard.html");
+    return true;
+  }
+  announce.textContent = error?.message || "That did not save.";
+  return false;
+}
+
+async function persist(values) {
+  Object.assign(settings, values);
+  try {
+    settings = await saveSettings(childId, settings);
+  } catch (error) {
+    onRefusal(error);
+  }
+}
+
+async function start() {
+  if (!childId) {
+    location.replace("dashboard.html");
+    return;
+  }
+  try {
+    const { children: kids } = await children();
+    child = kids.find((kid) => kid.child_id === childId);
+    settings = await readSettings(childId);
+  } catch (error) {
+    onRefusal(error);
+    return;
+  }
+  if (!child) {
+    location.replace("dashboard.html");
+    return;
+  }
+
+  const name = child.nickname || `the ${child.avatar}`;
+  document.getElementById("plan-for").textContent = name;
+  document.title = `${name}'s learning plan · Young Illustrator's Primer`;
+
+  pages.value = settings.pages;
+  pagesOut.textContent = settings.pages;
+  aloud.checked = settings.read_aloud;
+  for (const radio of document.querySelectorAll('input[name="ageMode"]')) {
+    radio.checked = radio.value === child.age_mode;
+  }
+  drawAvoid();
+}
+
+/* Pages ------------------------------------------------------------------------------ */
 
 pages.addEventListener("input", () => {
   pagesOut.textContent = pages.value;
 });
 
-pages.addEventListener("change", () => {
-  settings.pages = Number(pages.value);
-  saveSettings(settings);
+pages.addEventListener("change", async () => {
+  await persist({ pages: Number(pages.value) });
   announce.textContent = `Stories will be ${settings.pages} pages.`;
 });
 
 /* Age mode --------------------------------------------------------------------------- */
 
 for (const radio of document.querySelectorAll('input[name="ageMode"]')) {
-  radio.checked = radio.value === settings.ageMode;
-  radio.addEventListener("change", () => {
+  radio.addEventListener("change", async () => {
     if (!radio.checked) return;
-    settings.ageMode = radio.value;
-    saveSettings(settings);
-    announce.textContent = "Age mode saved.";
+    try {
+      await editChild(childId, { age_mode: radio.value });
+      child.age_mode = radio.value;
+      announce.textContent = "Age mode saved.";
+    } catch (error) {
+      onRefusal(error);
+    }
   });
 }
 
-/* Things to avoid -------------------------------------------------------------------- */
-
-const list = document.getElementById("avoid-list");
+/* Things to avoid ---------------------------------------------------------------------
+ *
+ * Parent free text about a child -- "no stories about hospitals" can be about the child. It is
+ * never logged and never exported, and it reaches the safety check rather than the prompt.
+ */
 
 function drawAvoid() {
   list.innerHTML = "";
@@ -64,9 +128,8 @@ function drawAvoid() {
       '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" ' +
       'stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12"/>' +
       '<path d="M18 6L6 18"/></svg>';
-    remove.addEventListener("click", () => {
-      settings.avoid = settings.avoid.filter((other) => other !== item);
-      saveSettings(settings);
+    remove.addEventListener("click", async () => {
+      await persist({ avoid: settings.avoid.filter((other) => other !== item) });
       drawAvoid();
       announce.textContent = `Removed ${item}.`;
       /* The button that was focused has just been destroyed, so focus would fall to <body>.
@@ -80,8 +143,6 @@ function drawAvoid() {
   }
 }
 
-const avoidError = document.getElementById("avoid-error");
-
 function complain(message) {
   // Inline, beside the field, and focus goes to the thing that needs fixing.
   avoidError.textContent = message;
@@ -89,7 +150,7 @@ function complain(message) {
   document.getElementById("avoid-input").focus();
 }
 
-document.getElementById("avoid-form").addEventListener("submit", (event) => {
+document.getElementById("avoid-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const input = document.getElementById("avoid-input");
   const value = input.value.trim();
@@ -102,22 +163,16 @@ document.getElementById("avoid-form").addEventListener("submit", (event) => {
     return;
   }
   avoidError.hidden = true;
-  settings.avoid = [...settings.avoid, value];
-  saveSettings(settings);
+  await persist({ avoid: [...settings.avoid, value] });
   input.value = "";
   drawAvoid();
   announce.textContent = `Stories will avoid ${value}.`;
 });
 
-drawAvoid();
-
 /* Read aloud ------------------------------------------------------------------------- */
 
-const aloud = document.getElementById("read-aloud");
-aloud.checked = settings.readAloud;
-aloud.addEventListener("change", () => {
-  settings.readAloud = aloud.checked;
-  saveSettings(settings);
+aloud.addEventListener("change", async () => {
+  await persist({ read_aloud: aloud.checked });
   announce.textContent = aloud.checked ? "Read-aloud is on." : "Read-aloud is off.";
 });
 
@@ -134,20 +189,23 @@ document.getElementById("download").addEventListener("click", () => {
   announce.textContent = "Your settings were downloaded.";
 });
 
-/* Destructive, so it asks first -- the guidelines require a confirmation or an undo window. */
-document.getElementById("delete").addEventListener("click", () => {
+/* Destructive, so it asks first -- the guidelines require a confirmation or an undo window.
+ * This is the deletion walk of the brief's section 5 in miniature: the profile, its settings,
+ * its drawings and its books go, and each deleted drawing is written to the ledger so those
+ * bytes are excluded from any future dataset version. */
+document.getElementById("delete").addEventListener("click", async () => {
+  const name = child?.nickname || "this child";
   const sure = window.confirm(
-    "Delete every setting stored on this device? This cannot be undone.",
+    `Delete ${name}'s profile, their drawings and their books? This cannot be undone.`,
   );
   if (!sure) return;
-  forgetEverything();
-  settings = loadSettings();
-  pages.value = settings.pages;
-  pagesOut.textContent = settings.pages;
-  aloud.checked = settings.readAloud;
-  for (const radio of document.querySelectorAll('input[name="ageMode"]')) {
-    radio.checked = radio.value === settings.ageMode;
+  try {
+    await deleteChild(childId);
+  } catch (error) {
+    if (!onRefusal(error)) return;
+    return;
   }
-  drawAvoid();
-  announce.textContent = "Everything on this device was deleted.";
+  location.replace("dashboard.html");
 });
+
+start();

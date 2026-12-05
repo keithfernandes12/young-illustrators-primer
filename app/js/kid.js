@@ -9,10 +9,20 @@
  * are allowed. Text on screen is the thing being taught, never the only way to know what to do.
  */
 
-import { analyse, buildBook, loadSettings } from "./api.js";
+import {
+  analyse,
+  applyTheme,
+  book as readBook,
+  buildBook,
+  children,
+  closeGate,
+  currentChildId,
+  rememberChild,
+  settings as readSettings,
+} from "./api.js";
 import { sceneFor } from "./scenes.js";
 
-const steps = ["draw", "confirm", "making", "read", "refused", "oops"];
+const steps = ["draw", "confirm", "making", "sent", "read", "refused", "oops"];
 /* False until the first screen has been painted, so the opening view leaves focus at the
    top of the document where the skip link is. */
 let started = false;
@@ -26,6 +36,11 @@ const state = {
   book: null,
   page: 0,
   clearArmed: false,
+  //: whose page this is. An opaque random UUID that carries nothing, which is the only
+  //: reason it is allowed in a URL at all.
+  childId: null,
+  //: the id the recogniser gave this drawing, so the build knows which bytes to condition on
+  drawingId: null,
   //: what the oops screen's Try again should re-run; set wherever a step fails.
   retry: null,
 };
@@ -392,7 +407,8 @@ async function lookAtDrawing() {
 
   let analysis;
   try {
-    analysis = await analyse(state.drawing);
+    analysis = await analyse(state.childId, state.drawing);
+    state.drawingId = analysis.drawing_id;
   } catch {
     state.retry = lookAtDrawing;
     show("oops", {
@@ -452,21 +468,26 @@ document.getElementById("back-to-draw").addEventListener("click", () => {
 
 /* 3 · Making, then 4 · Read ---------------------------------------------------------- */
 
+/* The build is started, not awaited: six pages is four-plus GPU-minutes against a 90-second
+ * client limit, so there is nothing to wait for even before the review gate. What the gate adds
+ * is a second wait of unbounded human length -- the parent might be at work -- and for a
+ * three-year-old "later" and "never" are the same word. So this ends on its own screen with
+ * something true on it, and the shelf keeps their drawing where they can see it.
+ *
+ * The story is NOT shown here, and that is the whole point of the gate: unreviewed generated
+ * text does not reach a child. Showing it and gating only the saving would be the same risk
+ * taken one screen earlier. */
 async function makeStory() {
   show("making", { announcement: "Pip is writing your story.", spoken: "I am writing your story!" });
-  const settings = loadSettings();
 
-  let book;
+  const settings = await readSettings(state.childId).catch(() => ({ pages: 6 }));
   try {
-    book = await buildBook({
+    await buildBook(state.childId, {
+      drawing_id: state.drawingId,
       subject: state.subject,
-      characterName: "",
-      likes: [],
-      ageMode: settings.ageMode,
       pages: settings.pages,
-      avoid: settings.avoid,
     });
-  } catch {
+  } catch (error) {
     state.retry = makeStory;
     show("oops", {
       announcement: "The story could not be made.",
@@ -475,24 +496,14 @@ async function makeStory() {
     return;
   }
 
-  // A refused request comes back as a Book, not an error. Render it as its own calm screen.
-  if (book.safety?.flagged) {
-    show("refused", {
-      announcement: "Pip cannot make that story.",
-      spoken: "Let's draw something else instead!",
+  /* Long enough for the sentence on the making screen to be read to the child, short enough
+   * that nobody is watching dots for no reason. The build carries on without this screen. */
+  setTimeout(() => {
+    show("sent", {
+      announcement: "Your story has gone to a grown-up to read.",
+      spoken: "I sent your story to a grown-up. It will be on your shelf soon!",
     });
-    return;
-  }
-
-  state.book = book;
-  state.page = 0;
-  document.getElementById("read-title").textContent = book.story.title;
-  document.getElementById("page-art").src = state.drawing;
-  renderPage({ silent: true });
-  show("read", {
-    announcement: `Your story is ready. ${book.story.pages.length} pages.`,
-    spoken: book.story.title,
-  });
+  }, 2200);
 }
 
 /* The signature moment. Confirming the label lifts the drawing off the light table; the story
@@ -520,7 +531,16 @@ function startOver() {
 }
 
 document.getElementById("refused-again").addEventListener("click", startOver);
-document.getElementById("read-home").addEventListener("click", startOver);
+/* Both of these leave the drawing page for the shelf rather than resetting it in place. The
+ * shelf is where a child's things live, and after a story has been sent there is nothing on
+ * this page for them: the next thing that happens is a grown-up reading it. */
+document.getElementById("read-home").addEventListener("click", goToShelf);
+document.getElementById("sent-home").addEventListener("click", goToShelf);
+
+function goToShelf() {
+  window.speechSynthesis?.cancel();
+  location.href = `library.html?child=${encodeURIComponent(state.childId)}`;
+}
 
 /* Reader ----------------------------------------------------------------------------- */
 
@@ -546,6 +566,9 @@ function drawDots() {
 function renderPage({ silent = false, from = 0 } = {}) {
   const holder = document.getElementById("page-text");
   const art = document.getElementById("page-art");
+  /* Target and sight words would come from `StoryRequest`, which the Book response does not
+   * carry -- brief section 11 lists that as one of the three gaps on the request side. Until
+   * it does, every word is a plain word and none is marked. */
   const request = state.book._request_side ?? {};
   const targets = new Set((request.target_words ?? []).map((word) => word.toLowerCase()));
   const sight = new Set((request.sight_words ?? []).map((word) => word.toLowerCase()));
@@ -693,5 +716,85 @@ window.addEventListener("resize", () => {
 });
 pickCrayon(crayons[0]);
 sizeCanvas();
-show("draw", { announcement: "Draw your hero.", spoken: "Draw your hero!" });
-started = true;
+
+/* Whose page is this?
+ *
+ * The child id comes from the URL or from this tab's session. It is an opaque random UUID that
+ * carries nothing -- not a nickname, not a label, not anything derived from a drawing -- which
+ * is the only reason an identifier is allowed in a URL at all.
+ *
+ * Arriving here also closes the parent gate. A parent who was on the dashboard and handed over
+ * the tablet is already locked out of the parent pages by the time the first crayon is tapped;
+ * the fifteen-minute TTL would get there eventually, and eventually is not good enough when the
+ * device has changed hands.
+ */
+async function boot() {
+  state.childId = currentChildId();
+  closeGate().catch(() => {});
+
+  if (!state.childId) {
+    location.replace("dashboard.html");
+    return;
+  }
+  rememberChild(state.childId);
+
+  try {
+    const { children: kids } = await children();
+    const mine = kids.find((kid) => kid.child_id === state.childId);
+    if (mine) applyTheme(mine.theme);
+    if (mine && mine.consent_state !== "active") {
+      // The drawing page is locked until a parent has said yes. The server refuses too, before
+      // it reads a single byte of a drawing; this is so the child is told calmly rather than
+      // meeting a 403 after they have drawn something.
+      show("oops", {
+        announcement: "A grown-up needs to finish setting this up.",
+        spoken: "Ask a grown-up to finish setting this up.",
+      });
+      document.getElementById("oops-title").textContent = "Ask a grown-up";
+      document.getElementById("oops-retry").textContent = "Back to my books";
+      state.retry = goToShelf;
+      started = true;
+      return;
+    }
+  } catch {
+    location.replace("account.html");
+    return;
+  }
+
+  const wanted = new URLSearchParams(location.search).get("book");
+  if (wanted) {
+    await openBook(wanted);
+    started = true;
+    return;
+  }
+
+  show("draw", { announcement: "Draw your hero.", spoken: "Draw your hero!" });
+  started = true;
+}
+
+/** Open an approved book from the shelf. The reader is the same one the flow used to end in. */
+async function openBook(bookId) {
+  let book;
+  try {
+    book = await readBook(bookId);
+  } catch {
+    goToShelf();
+    return;
+  }
+  if (book.review_state !== "approved") {
+    goToShelf();
+    return;
+  }
+  state.book = book;
+  state.page = 0;
+  state.drawing = book.drawing_ref;
+  document.getElementById("read-title").textContent = book.story.title;
+  document.getElementById("page-art").src = book.drawing_ref || "";
+  renderPage({ silent: true });
+  show("read", {
+    announcement: `${book.story.title}. ${book.story.pages.length} pages.`,
+    spoken: book.story.title,
+  });
+}
+
+boot();

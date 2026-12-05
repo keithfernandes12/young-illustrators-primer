@@ -32,7 +32,14 @@ def read(path: Path) -> str:
 
 def test_the_app_is_where_the_tests_think_it_is():
     assert PAGES, "no pages found under app/"
-    assert {path.name for path in PAGES} >= {"index.html", "parent.html", "dev.html"}
+    assert {path.name for path in PAGES} >= {
+        "account.html",
+        "dashboard.html",
+        "dev.html",
+        "index.html",
+        "library.html",
+        "parent.html",
+    }
 
 
 # --- Nothing is fetched from another origin ----------------------------------------------
@@ -204,16 +211,52 @@ def test_motion_stops_for_anyone_who_asked_it_to():
 # --- Child data ----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("path", SCRIPTS, ids=lambda p: p.name)
-def test_nothing_about_the_child_is_put_in_the_address_bar(path: Path):
-    """`Character` and `StoryRequest` both say their fields are child data; a URL outlives the tab.
+#: The only two values allowed in a URL, and only because of what they are: opaque random
+#: UUIDv4 identifiers, derived from nothing. `docs/briefs/app-database-and-bookshelf.md` section
+#: 11 permits exactly these and then says it is the line that must not move.
+URL_PARAMS = {"child", "book"}
 
-    The flow is step-based in memory precisely so there is no router to leak into.
+#: Anything derived from the child or their work. None of it may reach a URL, a log, an object
+#: name or an email -- a URL survives into history, referrers and server request logs.
+DERIVED = re.compile(
+    r"[?&][a-z_]*(nickname|name|label|subject|description|title|drawing|age|avatar|theme)=",
+    re.IGNORECASE,
+)
+
+
+@pytest.mark.parametrize("path", SCRIPTS, ids=lambda p: p.name)
+def test_only_opaque_ids_reach_the_address_bar(path: Path):
+    """A URL outlives the tab, so what goes in one has to carry nothing.
+
+    The rule used to be "no URL state at all", which held while the app was one page with a
+    step machine. Several children and a shelf per child need a way to say *which* child, and
+    the brief answers it the same way the schema does: a random UUIDv4 identifies the row and
+    says nothing about whoever it belongs to. So the rule is now about what the value *is*,
+    which is the thing that was ever load-bearing.
     """
     text = read(path)
-    for forbidden in ("history.pushState", "history.replaceState", "location.hash =", "URLSearchParams"):
-        assert forbidden not in text, (
-            f"{path.name} writes to the URL ({forbidden}); keep child state in the session"
+    reads = re.compile(r'(?:searchParams|URLSearchParams\([^)]*\))[^\n]*?get\("([a-z_]+)"\)')
+    for match in reads.finditer(text):
+        assert match.group(1) in URL_PARAMS, (
+            f"{path.name} reads {match.group(1)!r} from the URL; only {sorted(URL_PARAMS)} are opaque ids"
+        )
+    assert not DERIVED.search(text), (
+        f"{path.name} puts something derived from the child into a URL"
+    )
+
+
+@pytest.mark.parametrize("path", SCRIPTS, ids=lambda p: p.name)
+def test_an_id_in_a_url_is_always_encoded(path: Path):
+    """Every id written into a URL goes through encodeURIComponent.
+
+    Not because a UUID needs escaping -- it does not -- but because the day one of these is
+    built from something else, the escaping is already there and the review is about whether
+    the value belongs in a URL at all, which is the question worth having.
+    """
+    text = read(path)
+    for match in re.finditer(r"[?&](?:child|book)=\$\{([^}]+)\}", text):
+        assert "encodeURIComponent" in match.group(1), (
+            f"{path.name} interpolates {match.group(1)} into a URL unencoded"
         )
 
 

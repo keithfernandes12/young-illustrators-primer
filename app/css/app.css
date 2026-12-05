@@ -58,6 +58,16 @@ button {
   border-radius: var(--radius-sm);
 }
 
+/* `hidden` has to win.
+ *
+ * The user-agent rule for [hidden] is display:none, but it loses to any author rule that sets
+ * display on a class -- `.adult-card { display: grid }` is enough. A hidden card then stays on
+ * screen and in the accessibility tree, which is how a signup form ends up showing all three of
+ * its steps at once. One rule here instead of remembering it per component. */
+[hidden] {
+  display: none !important;
+}
+
 /* Visible to screen readers, not on screen. */
 .sr-only {
   position: absolute;
