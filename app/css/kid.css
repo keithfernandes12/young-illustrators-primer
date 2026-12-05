@@ -107,6 +107,8 @@
      470px. Capping the table against the viewport keeps all of it on the first screen, which
      is what landscape tablets (1024x768, the way a tablet usually sits) were failing. */
   max-height: max(180px, calc(100dvh - 470px));
+  /* Belt to the braces on #canvas below: nothing may paint outside the table. */
+  overflow: hidden;
   display: flex;
   padding: var(--space-3);
   border-radius: var(--radius-xl);
@@ -114,10 +116,25 @@
   box-shadow: var(--lamp);
 }
 
+/* Pinned to the panel rather than flowed inside it.
+ *
+ * As a flex child with height:100%, the canvas had no definite parent height to resolve
+ * against — .canvas-wrap is sized by flex and a max-height — so the percentage fell back to
+ * auto and the aspect ratio implied by the width="900" height="620" attributes took over. The
+ * canvas came out 594px tall inside a 189px panel: it overflowed 421px, lay on top of the
+ * crayon palette and swallowed every click on it. That is why ink appeared outside the paper
+ * and why the colours could not be changed. Absolute positioning gives it the panel's box
+ * exactly, whatever that box turns out to be. */
 #canvas {
-  width: 100%;
-  height: 100%;
-  flex: 1;
+  position: absolute;
+  inset: var(--space-3);
+  /* Explicit, not auto. A <canvas> is a replaced element, so width/height:auto take its
+     INTRINSIC size — the bitmap — and ignore the insets. sizeCanvas() sets that bitmap from
+     the measured box, so auto made a feedback loop: bigger box, bigger bitmap, bigger box.
+     Percentages resolve against the panel's padding box, which is definite, so these do not. */
+  width: calc(100% - var(--space-3) * 2);
+  height: calc(100% - var(--space-3) * 2);
+  aspect-ratio: auto;
   border-radius: var(--radius-lg);
   background: transparent;
   touch-action: none; /* the canvas owns the gesture; the page must not pan under a stroke */
@@ -856,6 +873,15 @@
     scroll-snap-type: x mandatory;
     padding-bottom: var(--space-2);
     justify-content: flex-start;
+    /* Only three of six fit a phone. Fading the trailing edge is the cue that the rest are
+       there — a child will not find them otherwise, and it is their paintbox. */
+    mask-image: linear-gradient(to right, #000 82%, transparent 100%);
+  }
+
+  /* Once scrolled to the end there is nothing more to hint at. */
+  .crayons:not(:hover):active,
+  .crayons.is-ended {
+    mask-image: none;
   }
 
   .crayon {
