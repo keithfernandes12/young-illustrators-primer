@@ -64,11 +64,11 @@ Use synthetic sketches until generated-image safety is wired under KAN-94.
    python -m primer.illustration.registry --version "$REGISTRY_VERSION" \
      --sha256 "$CONFIG_SHA256" --out /tmp/illustration.yaml
    ```
-   The destination must not exist. A hash mismatch refuses startup. Copy that exact config to the
-   immutable model package as `config.yaml`; mirror the pinned fp16 SD snapshot under `base/` and
-   ControlNet under `controlnet/`. A person uploads it to a new config-hash prefix in `yip-models`.
-   Package the cached snapshots locally with
-   `python -m primer.illustration.artifact --offline --out .local-data/illustration-models`.
+   The destination must not exist. A hash mismatch refuses startup. Package that exact config with
+   the pinned fp16 SD snapshot under `base/` and ControlNet under `controlnet/`, from the local cache:
+   `python -m primer.illustration.artifact --offline --config /tmp/illustration.yaml --out .local-data/illustration-models`.
+   It writes `.local-data/illustration-models/CONFIG_ID/` (`CONFIG_ID` is the first 16 characters of
+   the config's SHA-256), with the config as `config.yaml`, and refuses a folder that already exists.
    The package verifies file sizes and SHA256 digests; a person publishes the folder using
    `gcloud storage rsync --recursive LOCAL_PACKAGE gs://yip-models/models/illustration/CONFIG_ID`.
    Check that the destination does not already exist before publishing; never rewrite a version. Never upload into the frozen data bucket.
@@ -117,6 +117,9 @@ Use synthetic sketches until generated-image safety is wired under KAN-94.
    `infra/illustration/latency-metric.yaml` defines the log distribution; `error-alert.json` defines
    a 2% error-ratio condition. Both need owner installation; the alert remains disabled until a
    notification channel is attached. Calibrate quality/drift limits with approved data before use.
+   The worker logs one "page quality" record per page. Export a window of them with
+   `gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="yip-illustrate" AND jsonPayload.message="page quality"' --project young-illustrators-primer --freshness 7d --format json > window.json`;
+   `monitor` reads that export as it is, or a file of plain rows.
    ```bash
    python -m primer.illustration.monitor --baseline baseline.json --observed window.json \
      --policy approved-monitor-policy.json --out retraining-request.json

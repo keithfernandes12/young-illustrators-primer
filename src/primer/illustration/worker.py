@@ -38,6 +38,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from PIL import Image
+
 from primer.illustration.model import (
     CONFIG_PATH,
     DiffusersPipeline,
@@ -223,6 +225,26 @@ class Worker:
             return Response(200, {"status": "ready", "model": asdict(self.version)})
         return self._illustrate(body, length)
 
+    def _log_quality(self, control: Image.Image, image: Image.Image) -> None:
+        """The page's monitoring signals, best effort: the page is already generated and stored, so a
+        failure here is logged by type and never turns that page into an error."""
+        try:
+            quality = page_quality(control, image).as_dict()
+        except (ValueError, TypeError, OSError) as error:
+            self._log(
+                {"severity": "WARNING", "message": "page quality failed", "error": type(error).__name__}
+            )
+            return
+        # The same 12-character config prefix as the request log, so the two can be joined.
+        self._log(
+            {
+                "severity": "INFO",
+                "message": "page quality",
+                **quality,
+                "model_config": self.version.config_sha256[:12],
+            }
+        )
+
     def _illustrate(self, body: bytes, length: int) -> Response:
         if self.state != "ready":
             return Response(503, {"error": f"the model is {self.state}"})
@@ -254,15 +276,7 @@ class Worker:
             # Anything else is caught too: left to the HTTP server, it would drop the connection and
             # print a traceback whose message can hold the prompt. Generic outward, the type inward.
             return Response(500, {"error": "the page could not be generated"}, type(error).__name__)
-        quality = page_quality(rendered.control_image, rendered.image).as_dict()
-        self._log(
-            {
-                "severity": "INFO",
-                "message": "page quality",
-                **quality,
-                "model_config": self.version.config_sha256,
-            }
-        )
+        self._log_quality(rendered.control_image, rendered.image)
         return Response(
             200,
             {

@@ -141,3 +141,15 @@ def test_prepared_runtime_can_list_fuse_mount_without_unscoped_object_reads():
     assert "roles/storage.legacyBucketReader" in roles
     assert "--condition" in roles["roles/storage.objectViewer"]
     assert "--condition" in roles["roles/storage.objectCreator"]
+
+
+def test_monitor_reads_page_quality_records_from_a_cloud_logging_export():
+    from primer.illustration.monitor import rows
+
+    signals = {"sketch_lift": 0.4, "stroke_share": 0.1, "bbox_share": 0.5}
+    export = [
+        {"jsonPayload": {"message": "request", "route": "/v1/pages:illustrate", "status": 200}},
+        {"jsonPayload": {"message": "page quality", "edge_recall": 0.6, **signals}},
+    ]
+    assert rows(export) == [signals]
+    assert rows([signals]) == [signals], "plain rows pass through unchanged"

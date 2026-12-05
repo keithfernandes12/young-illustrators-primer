@@ -50,6 +50,21 @@ def assess(
     }
 
 
+def rows(entries: list[dict[str, Any]]) -> list[dict[str, float]]:
+    """The per-page signals from a file of plain rows, or from ``gcloud logging read --format=json``.
+
+    A log export holds every record the worker wrote; only its "page quality" records are signals.
+    """
+    if not all("jsonPayload" in entry for entry in entries):
+        return entries
+    payloads = (entry["jsonPayload"] for entry in entries)
+    return [
+        {key: float(payload[key]) for key in SIGNALS}
+        for payload in payloads
+        if payload.get("message") == "page quality"
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, required=True)
@@ -63,8 +78,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     result = assess(
-        json.loads(args.baseline.read_text()),
-        json.loads(args.observed.read_text()),
+        rows(json.loads(args.baseline.read_text())),
+        rows(json.loads(args.observed.read_text())),
         **json.loads(args.policy.read_text()),
     )
     args.out.write_text(json.dumps(result, indent=2) + "\n")

@@ -10,6 +10,7 @@ includedFiles:
   - src/primer/illustration/**
   - infra/illustration/**
   - pyproject.toml
+  - README.md
 filename: infra/illustration/cloudbuild.yaml
 substitutions:
   _IMAGE: us-central1-docker.pkg.dev/young-illustrators-primer/yip/yip-illustrate:$COMMIT_SHA
