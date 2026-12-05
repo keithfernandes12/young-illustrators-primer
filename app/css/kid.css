@@ -645,6 +645,48 @@
   .page-text {
     font-size: 28px;
   }
+
+  /* Raising the word buttons to the 104px floor made the story three rows tall, which pushed
+     the reader's controls off the bottom of a phone. Pin them, like the drawing step's. */
+  .reader-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 5;
+    margin-top: 0;
+    padding: var(--space-2) var(--space-3) calc(var(--space-2) + env(safe-area-inset-bottom));
+    background: var(--paper);
+    box-shadow: 0 -4px 16px rgb(36 31 75 / 10%);
+  }
+
+  /* Home plus three turn controls is 432px of target before any gap, which does not fit a
+     375px phone -- "next page" was being clipped off the right edge. The turn controls keep
+     the bottom bar; home moves to the top corner, where it is still one tap and always on
+     screen. */
+  .reader-bar {
+    justify-content: center;
+  }
+
+  .reader-home {
+    position: fixed;
+    top: var(--space-2);
+    left: var(--space-2);
+    z-index: 6;
+  }
+
+  .read-title {
+    padding-left: var(--tap-min);
+    text-align: left;
+  }
+
+  .page-art img {
+    max-height: 24dvh;
+  }
+
+  .read-hint {
+    font-size: 13px;
+  }
 }
 
 /* Short screens: give the canvas back the height the chrome takes. */
