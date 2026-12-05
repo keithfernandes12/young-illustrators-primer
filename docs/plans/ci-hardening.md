@@ -76,10 +76,12 @@ need jobs by their job id, since matrix jobs have names that change with the fil
 merged into `ci.yml`. If S2 instead calls it from `ci.yml` as a reusable workflow (`workflow_call`),
 `ci-pass` can need only the one calling job, whose result is the called run's overall result (a
 `continue-on-error` job or a filter skip does not fail it; a failed `changes` does). Then each job
-is promoted by removing its `continue-on-error`; the calling job must grant `pull-requests: read`,
-because a called workflow cannot have more permissions than its caller; `checks-by-type.yml` keeps
-only `schedule`, `workflow_dispatch` and `workflow_call` as triggers, or every job runs twice; and
-its concurrency group, which reads `github.workflow`, gets the caller's name.
+is promoted by removing its `continue-on-error`; the calling job (or `ci.yml`'s workflow-level
+`permissions`) must grant both `contents: read` and `pull-requests: read`, because a called workflow
+cannot have more permissions than its caller and a `permissions` block sets every scope it leaves
+out to `none`; `checks-by-type.yml` keeps only `schedule`, `workflow_dispatch` and `workflow_call`
+as triggers, or every job runs twice; and its concurrency group, which reads `github.workflow`, gets
+the caller's name.
 
 - **Why separate** — changes the required check name; needs an admin step.
 - **Touches** — `.github/workflows/ci.yml` (and `pr-rules` and `checks-by-type.yml` each either
