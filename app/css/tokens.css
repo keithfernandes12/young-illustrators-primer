@@ -1,4 +1,25 @@
-/* Design tokens. The single place colour, type and size are decided.
+/* Baloo 2, self-hosted. The ui-ux-pro-max skill recommends it for children's apps and offers
+ * a Google Fonts <link>; that would be a request to another origin from a child's screen, which
+ * privacy-guard forbids, so the latin subset is served from our own origin instead. SIL Open
+ * Font License 1.1 -- the licence travels with it in app/fonts/OFL.txt.
+ */
+@font-face {
+  font-family: "Baloo 2";
+  src: url("../fonts/baloo2-latin.woff2") format("woff2");
+  font-weight: 400 800;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F,
+    U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Design tokens. The single place colour, depth, type and size are decided.
+ *
+ * The Figma board gave seven flat hex values and a wireframe layout. That was the starting
+ * point, not the finish: flat fills on flat paper is what a wireframe looks like. Each hue here
+ * carries a tint and a shade so surfaces can be lit rather than filled, depth is a layered
+ * shadow scale rather than one soft blur, and presses use a spring curve so a tap feels like
+ * pressing something physical.
  *
  * Touch sizes come from .claude/skills/kids-ux/SKILL.md: Nielsen Norman Group measured a 2cm
  * physical minimum for young children. CSS px per inch on a touch screen is the panel's ppi over
@@ -8,37 +29,113 @@
  */
 
 :root {
-  /* Palette: the seven roles named on the Figma idea board. */
-  --paper: #fbf6ec;
+  /* --- Hues. Each has a tint (lit face), a base, and a shade (the edge it sits on). ------- */
+  --paper: #fdf8ef;
   --paper-raised: #ffffff;
-  --paper-sunk: #f3ecdd;
-  --ink: #241f4b;
-  --ink-soft: #5b5680;
-  --coral: #ef5e3c;
-  --coral-deep: #d04526;
-  --sun: #f7b32b;
-  --teal: #16a394;
-  --pip: #8577e8;
-  --leaf: #57b65c;
+  --paper-sunk: #f1e8d8;
+  --paper-deep: #e4d8c2;
 
-  /* Dev surface: an ink ground, so it is never mistaken for the child's app. */
-  --dev-bg: #141233;
-  --dev-panel: #1e1b47;
-  --dev-line: #322e63;
-  --dev-text: #e8e5ff;
-  --dev-text-soft: #a09ac9;
+  --ink: #221d46;
+  --ink-soft: #595281;
+  --ink-faint: #8a84ad;
 
-  /* Touch targets. --tap-min is the floor for anything a child touches. */
+  --coral-tint: #ff8a63;
+  --coral: #f05c38;
+  --coral-shade: #c33d1e;
+
+  --sun-tint: #ffd166;
+  --sun: #f9b233;
+  --sun-shade: #d18b12;
+
+  --teal-tint: #3fd0bd;
+  --teal: #11a899;
+  --teal-shade: #0a7a6f;
+
+  --pip-tint: #a99bff;
+  --pip: #7d6cf0;
+  --pip-shade: #5847c4;
+
+  --leaf-tint: #86dd8a;
+  --leaf: #4fb356;
+  --leaf-shade: #35853b;
+
+  --berry-tint: #ff9ec4;
+  --berry: #f2679e;
+  --berry-shade: #c43c70;
+
+  /* --- Lit surfaces. A fill is a face with a light source, not a flat colour. ------------- */
+  --grad-coral: linear-gradient(170deg, var(--coral-tint), var(--coral) 62%);
+  --grad-pip: linear-gradient(170deg, var(--pip-tint), var(--pip) 62%);
+  --grad-teal: linear-gradient(170deg, var(--teal-tint), var(--teal) 62%);
+  --grad-sun: linear-gradient(170deg, var(--sun-tint), var(--sun) 62%);
+  --grad-card: linear-gradient(176deg, #ffffff, #fffaf1);
+
+  /* The page itself: warm light from the top left, cooler in the lower right. */
+  --grad-page:
+    radial-gradient(120% 90% at 12% -8%, #fffdf8 0%, transparent 58%),
+    radial-gradient(90% 70% at 100% 108%, rgb(125 108 240 / 10%) 0%, transparent 60%),
+    radial-gradient(70% 60% at 86% 4%, rgb(249 178 51 / 12%) 0%, transparent 55%),
+    var(--paper);
+
+  /* A trace of grain, so large areas of paper are not perfectly flat. Inline, never fetched. */
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='.035'/%3E%3C/svg%3E");
+
+  /* --- Dev surface: a deep ground with a cool cast, not flat black. ---------------------- */
+  --dev-bg: #11102b;
+  --dev-panel: #1b1941;
+  --dev-panel-lit: linear-gradient(168deg, #232052, #1a1840);
+  --dev-line: #332f6b;
+  --dev-text: #ece9ff;
+  --dev-text-soft: #a7a1d4;
+  --dev-glow: 0 0 0 1px rgb(125 108 240 / 25%), 0 10px 30px rgb(0 0 0 / 35%);
+
+  /* --- Depth. Layered, because one blur reads as a sticker. ------------------------------ */
+  --shadow-soft:
+    0 1px 2px rgb(34 29 70 / 6%),
+    0 3px 8px rgb(34 29 70 / 7%);
+  --shadow-lift:
+    0 2px 4px rgb(34 29 70 / 6%),
+    0 8px 18px rgb(34 29 70 / 10%),
+    0 18px 40px rgb(34 29 70 / 8%);
+  --shadow-float:
+    0 4px 10px rgb(34 29 70 / 10%),
+    0 16px 36px rgb(34 29 70 / 14%),
+    0 32px 64px rgb(34 29 70 / 10%);
+  /* The top edge of a card catching light. */
+  --edge-lit: inset 0 2px 0 rgb(255 255 255 / 85%);
+
+  /* --- Touch targets. --tap-min is the floor for anything a child touches. --------------- */
   --tap-min: 104px;
   --tap-primary: 120px;
   --tap-gap: 12px;
-  /* Adult surfaces use ordinary sizing. */
   --tap-adult: 44px;
 
-  --radius-sm: 10px;
+  /* --- Claymorphism. The style ui-ux-pro-max returns for children's apps: soft 3D, chunky,
+     toy-like. Its own numbers: radius 16-24px, borders 3-4px, inset + outer double shadow. --- */
+  --radius-sm: 14px;
   --radius: 20px;
-  --radius-lg: 32px;
+  --radius-lg: 24px;
+  --radius-xl: 30px;
   --radius-pill: 999px;
+
+  --clay-border: 4px;
+  /* The defining shadow: a soft inner edge that makes a surface look pressed out of clay,
+     over an outer shadow that lifts it off the page. Never a hard line. */
+  --clay:
+    inset -4px -6px 12px rgb(34 29 70 / 10%),
+    inset 4px 6px 12px rgb(255 255 255 / 70%),
+    6px 10px 20px rgb(34 29 70 / 12%),
+    2px 3px 6px rgb(34 29 70 / 8%);
+  --clay-deep:
+    inset -5px -8px 16px rgb(34 29 70 / 14%),
+    inset 5px 8px 16px rgb(255 255 255 / 75%),
+    10px 16px 32px rgb(34 29 70 / 16%),
+    3px 5px 10px rgb(34 29 70 / 10%);
+  /* Pressed: the inner shadows swap round so the surface reads as pushed in. */
+  --clay-pressed:
+    inset 5px 8px 16px rgb(34 29 70 / 18%),
+    inset -3px -5px 10px rgb(255 255 255 / 45%),
+    1px 2px 4px rgb(34 29 70 / 8%);
 
   --space-1: 4px;
   --space-2: 8px;
@@ -47,21 +144,29 @@
   --space-5: 40px;
   --space-6: 64px;
 
-  --font-kid: "Trebuchet MS", "Segoe UI Rounded", ui-rounded, system-ui, sans-serif;
+  /* --- Type. A rounded stack for the child, a neutral one for adults. -------------------- */
+  --font-kid: "Baloo 2", "Segoe UI Rounded", ui-rounded, "Trebuchet MS", system-ui, sans-serif;
   --font-ui: system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", "Consolas", monospace;
 
-  --shadow-soft: 0 2px 8px rgb(36 31 75 / 8%);
-  --shadow-lift: 0 6px 20px rgb(36 31 75 / 14%);
+  /* Display sizes track tighter; small text tracks looser. */
+  --track-display: -0.02em;
+  --track-body: 0;
+  --track-caps: 0.08em;
 
+  /* --- Motion. A press should overshoot slightly on release, like a real button. --------- */
   --motion-fast: 120ms;
-  --motion: 200ms;
+  --motion: 220ms;
+  --motion-slow: 420ms;
   --ease: cubic-bezier(0.2, 0, 0.2, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-fast: 1ms;
     --motion: 1ms;
+    --motion-slow: 1ms;
+    --ease-spring: linear;
   }
 }

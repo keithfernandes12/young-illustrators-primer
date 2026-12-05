@@ -7,10 +7,24 @@
 
 .kid {
   font-family: var(--font-kid);
-  background:
-    radial-gradient(circle at 18% 12%, rgb(133 119 232 / 7%), transparent 42%),
-    radial-gradient(circle at 86% 78%, rgb(247 179 43 / 9%), transparent 46%),
-    var(--paper);
+  background: var(--grad-page);
+  background-attachment: fixed;
+}
+
+/* A trace of grain over the whole page, so the largest flat area is not perfectly flat. */
+.kid::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background-image: var(--grain);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.kid-main,
+.grown-ups {
+  position: relative;
+  z-index: 1;
 }
 
 .kid-main {
@@ -58,25 +72,27 @@
   flex: none;
   display: grid;
   place-items: center;
-  width: 72px;
-  height: 72px;
-  background: var(--paper-raised);
+  width: 84px;
+  height: 84px;
+  background: var(--grad-card);
+  border: var(--clay-border) solid var(--pip-tint);
   border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-soft);
+  box-shadow: var(--clay);
 }
 
 .kid h2 {
-  font-size: clamp(30px, 5vw, 44px);
-  letter-spacing: -0.01em;
+  font-size: clamp(32px, 5.4vw, 48px);
+  letter-spacing: var(--track-display);
 }
 
 /* Canvas ----------------------------------------------------------------------------- */
 
 .canvas-wrap {
   position: relative;
-  background: var(--paper-raised);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lift);
+  background: var(--grad-card);
+  border: var(--clay-border) solid #fff;
+  border-radius: var(--radius-xl);
+  box-shadow: var(--clay-deep);
   padding: var(--space-3);
   flex: 1;
   min-height: 240px;
@@ -190,9 +206,11 @@
   width: var(--tap-min);
   height: var(--tap-min);
   border-radius: var(--radius);
-  background: var(--swatch, var(--ink));
-  box-shadow: var(--shadow-soft);
-  border: 5px solid transparent;
+  background:
+    linear-gradient(170deg, rgb(255 255 255 / 34%), transparent 48%),
+    var(--swatch, var(--ink));
+  box-shadow: var(--clay);
+  border: var(--clay-border) solid rgb(255 255 255 / 55%);
   transition:
     box-shadow var(--motion) var(--ease),
     border-color var(--motion) var(--ease);
@@ -224,11 +242,14 @@
   align-items: center;
   justify-content: center;
   gap: 2px;
-  background: var(--paper-raised);
+  background: var(--grad-card);
+  border: var(--clay-border) solid #fff;
   border-radius: var(--radius);
-  box-shadow: var(--shadow-soft);
+  box-shadow: var(--clay);
   color: var(--ink);
-  transition: transform var(--motion-fast) var(--ease);
+  transition:
+    transform var(--motion) var(--ease-spring),
+    box-shadow var(--motion) var(--ease);
 }
 
 .tool-word {
@@ -238,7 +259,8 @@
 
 .tool:active,
 .back:active {
-  transform: scale(0.96);
+  transform: scale(0.97);
+  box-shadow: var(--clay-pressed);
 }
 
 /* "Again" asks before it wipes the drawing; this is the asking state. */
@@ -257,32 +279,44 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  background: var(--coral);
+  background: var(--grad-coral);
   color: #fff;
   font-family: var(--font-kid);
-  font-size: clamp(22px, 3.4vw, 30px);
+  font-size: clamp(23px, 3.6vw, 32px);
   font-weight: 700;
-  border-radius: var(--radius-lg);
-  box-shadow: 0 6px 0 var(--coral-deep);
+  letter-spacing: var(--track-display);
+  border-radius: var(--radius-xl);
+  text-shadow: 0 1px 0 rgb(0 0 0 / 18%);
+  border: var(--clay-border) solid var(--coral-tint);
+  box-shadow:
+    inset -4px -7px 14px rgb(153 44 18 / 32%),
+    inset 4px 7px 14px rgb(255 255 255 / 42%),
+    0 7px 0 var(--coral-shade),
+    0 16px 28px rgb(240 92 56 / 34%);
   transition:
-    transform var(--motion-fast) var(--ease),
-    box-shadow var(--motion-fast) var(--ease),
-    background-color var(--motion-fast) var(--ease);
+    transform var(--motion) var(--ease-spring),
+    box-shadow var(--motion) var(--ease),
+    filter var(--motion) var(--ease);
 }
 
 .go:hover:not(:disabled) {
-  background: var(--coral-deep);
+  filter: saturate(1.1) brightness(1.04);
 }
 
 .go:active:not(:disabled) {
-  transform: translateY(4px);
-  box-shadow: 0 2px 0 var(--coral-deep);
+  transform: translateY(5px);
+  box-shadow:
+    inset 5px 8px 16px rgb(153 44 18 / 36%),
+    inset -3px -5px 10px rgb(255 255 255 / 26%),
+    0 2px 0 var(--coral-shade);
 }
 
 .go:disabled {
   background: var(--paper-sunk);
-  color: var(--ink-soft);
-  box-shadow: none;
+  color: var(--ink-faint);
+  text-shadow: none;
+  border-color: var(--paper-deep);
+  box-shadow: var(--clay-pressed);
   cursor: not-allowed;
 }
 
@@ -296,9 +330,10 @@
   width: 100%;
   max-height: 34dvh;
   object-fit: contain;
-  background: var(--paper-raised);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-soft);
+  background: var(--grad-card);
+  border: var(--clay-border) solid #fff;
+  border-radius: var(--radius-xl);
+  box-shadow: var(--clay-deep);
   padding: var(--space-2);
 }
 
@@ -315,10 +350,10 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  background: var(--paper-raised);
-  border: 4px solid transparent;
+  background: var(--grad-card);
+  border: var(--clay-border) solid #fff;
   border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-soft);
+  box-shadow: var(--clay);
   font-family: var(--font-kid);
   font-size: 26px;
   font-weight: 700;
@@ -334,10 +369,20 @@
   overflow-wrap: anywhere;
 }
 
-.chip[aria-pressed="true"] {
+.chip:hover {
+  transform: translateY(-3px);
+}
+
+/* The chips became radios when the group did; this kept keying off aria-pressed, so picking
+   one had no visible effect at all. */
+.chip[aria-checked="true"] {
   border-color: var(--teal);
-  background: #eafaf7;
-  transform: translateY(-4px);
+  background: linear-gradient(170deg, #f2fdfb, #d8f5ef);
+  transform: translateY(-6px) scale(1.04);
+  box-shadow:
+    inset -4px -6px 12px rgb(10 122 111 / 16%),
+    inset 4px 6px 12px rgb(255 255 255 / 80%),
+    0 12px 26px rgb(17 168 153 / 28%);
 }
 
 /* The picture is the label for a child who cannot read the word beside it, so it leads. */
@@ -409,9 +454,10 @@
 
 .page-art {
   margin: 0;
-  background: var(--paper-raised);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lift);
+  background: var(--grad-card);
+  border: var(--clay-border) solid #fff;
+  border-radius: var(--radius-xl);
+  box-shadow: var(--clay-deep);
   padding: var(--space-2);
   display: flex;
   flex-direction: column;
@@ -459,11 +505,18 @@
   justify-content: center;
   border-radius: var(--radius);
   color: var(--ink);
-  transition: background-color var(--motion-fast) var(--ease);
+  transition:
+    background-color var(--motion-fast) var(--ease),
+    transform var(--motion) var(--ease-spring);
+}
+
+.word:hover {
+  background: rgb(125 108 240 / 10%);
 }
 
 .word--target {
-  background: var(--sun);
+  background: var(--grad-sun);
+  box-shadow: 0 4px 0 var(--sun-shade);
 }
 
 /* The sole cue marking a sight word; at 45% alpha it composited to 1.64:1 and was not a cue
@@ -473,8 +526,10 @@
 }
 
 .word.is-speaking {
-  background: var(--pip);
+  background: var(--grad-pip);
   color: #fff;
+  transform: translateY(-5px) scale(1.06);
+  box-shadow: 0 8px 18px rgb(125 108 240 / 42%);
 }
 
 /* Pushed to the bottom of the step: on a held tablet the thumbs are low, and the controls were
@@ -495,10 +550,15 @@
   height: var(--tap-min);
   display: grid;
   place-items: center;
-  background: var(--paper-raised);
-  border: 5px solid var(--ink);
+  background: var(--grad-card);
+  border: var(--clay-border) solid var(--sun);
   border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-lift);
+  box-shadow: var(--clay-deep);
+  transition: transform var(--motion) var(--ease-spring);
+}
+
+.reader-home:hover {
+  transform: rotate(-6deg) scale(1.05);
 }
 
 .reader-turn {
@@ -533,16 +593,31 @@
   height: var(--tap-primary);
   display: grid;
   place-items: center;
-  background: var(--coral);
+  background: var(--grad-coral);
   color: #fff;
   border-radius: var(--radius-pill);
-  box-shadow: 0 6px 0 var(--coral-deep);
-  transition: transform var(--motion-fast) var(--ease);
+  border: var(--clay-border) solid var(--coral-tint);
+  box-shadow:
+    inset -4px -7px 14px rgb(153 44 18 / 32%),
+    inset 4px 7px 14px rgb(255 255 255 / 42%),
+    0 7px 0 var(--coral-shade),
+    0 16px 30px rgb(240 92 56 / 36%);
+  transition: transform var(--motion) var(--ease-spring);
 }
 
 .reader-play:active {
-  transform: translateY(4px);
-  box-shadow: 0 2px 0 var(--coral-deep);
+  transform: translateY(5px);
+  box-shadow:
+    0 2px 0 var(--coral-shade),
+    inset 0 2px 0 rgb(255 255 255 / 30%);
+}
+
+.reader-play.is-reading {
+  background: var(--grad-pip);
+  box-shadow:
+    0 7px 0 var(--pip-shade),
+    0 14px 26px rgb(125 108 240 / 38%),
+    inset 0 2px 0 rgb(255 255 255 / 38%);
 }
 
 .page-dots {
@@ -593,10 +668,11 @@
 
 /* The band changes colour with the page, so something visibly moves on every turn. */
 .page-band {
-  height: 10px;
+  height: 12px;
   border-radius: var(--radius-pill);
-  background: var(--pip);
-  transition: background-color var(--motion) var(--ease);
+  background: var(--grad-pip);
+  box-shadow: inset 0 2px 0 rgb(255 255 255 / 30%);
+  transition: background var(--motion) var(--ease);
 }
 
 .read-hint {
@@ -734,10 +810,4 @@
   .canvas-wrap {
     min-height: 160px;
   }
-}
-
-/* The play button doubles as stop once it is reading. */
-.reader-play.is-reading {
-  background: var(--pip);
-  box-shadow: 0 6px 0 #5f51c0;
 }

@@ -13,6 +13,7 @@ COPY index.html parent.html dev.html /usr/share/nginx/html/
 COPY css/ /usr/share/nginx/html/css/
 COPY js/ /usr/share/nginx/html/js/
 COPY fixtures/ /usr/share/nginx/html/fixtures/
+COPY fonts/ /usr/share/nginx/html/fonts/
 
 ENV PORT=8080
 EXPOSE 8080

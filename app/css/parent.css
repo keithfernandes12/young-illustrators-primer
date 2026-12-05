@@ -7,8 +7,9 @@
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
-  background: var(--paper-raised);
-  border-bottom: 1px solid var(--paper-sunk);
+  background: rgb(255 255 255 / 78%);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--paper-deep);
   position: sticky;
   top: 0;
   z-index: 10;
@@ -34,6 +35,11 @@
   color: var(--ink-soft);
 }
 
+body:has(.sheet) {
+  background: var(--grad-page);
+  background-attachment: fixed;
+}
+
 .sheet {
   max-width: 720px;
   margin: 0 auto;
@@ -44,7 +50,8 @@
 }
 
 .sheet h1 {
-  font-size: 34px;
+  font-size: 38px;
+  letter-spacing: var(--track-display);
 }
 
 .lede {
@@ -53,17 +60,20 @@
 }
 
 .card {
-  background: var(--paper-raised);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-soft);
-  padding: var(--space-4);
+  background: var(--grad-card);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lift), var(--edge-lit);
+  padding: var(--space-5) var(--space-4);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
 }
 
 .card h2 {
-  font-size: 19px;
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: var(--track-caps);
+  color: var(--ink-soft);
 }
 
 /* 2.91:1 as a hairline; a thicker, darker edge carries the emphasis instead. */
@@ -126,7 +136,8 @@
 
 .radio:has(input:checked) {
   border-color: var(--coral);
-  background: #fff6f3;
+  background: linear-gradient(170deg, #fff8f5, #ffeee8);
+  box-shadow: 0 6px 16px rgb(240 92 56 / 14%);
 }
 
 .radio input {
@@ -224,7 +235,7 @@
   min-height: var(--tap-adult);
   padding: 0 var(--space-3);
   border: 2px solid var(--ink-soft);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   font: inherit;
   background: var(--paper);
   color: var(--ink);
@@ -239,7 +250,8 @@
 .btn {
   min-height: var(--tap-adult);
   padding: 0 var(--space-4);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-soft);
   background: var(--ink);
   color: var(--paper);
   font-weight: 600;

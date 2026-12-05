@@ -7,9 +7,16 @@ html:has(.dev) {
 }
 
 .dev {
-  background: var(--dev-bg);
   color: var(--dev-text);
   font-family: var(--font-ui);
+  /* Lit from two corners so a long dashboard is not one flat field of navy. */
+  background:
+    radial-gradient(90% 60% at 8% -10%, rgb(125 108 240 / 22%), transparent 60%),
+    radial-gradient(70% 50% at 100% 0%, rgb(17 168 153 / 14%), transparent 55%),
+    radial-gradient(80% 60% at 50% 110%, rgb(242 103 158 / 10%), transparent 60%),
+    var(--dev-bg);
+  background-attachment: fixed;
+  min-height: 100dvh;
 }
 
 .dev-bar {
@@ -20,7 +27,11 @@ html:has(.dev) {
   flex-wrap: wrap;
   padding: var(--space-4);
   border-bottom: 1px solid var(--dev-line);
-  background: var(--dev-panel);
+  background: rgb(27 25 65 / 72%);
+  backdrop-filter: blur(14px);
+  position: sticky;
+  top: 0;
+  z-index: 10;
 }
 
 .dev-brand {
@@ -30,14 +41,16 @@ html:has(.dev) {
 }
 
 .dev-mark {
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
   border-radius: var(--radius-sm);
-  background: linear-gradient(140deg, var(--pip), var(--teal));
+  background: linear-gradient(140deg, var(--pip-tint), var(--teal));
+  box-shadow: 0 6px 18px rgb(125 108 240 / 45%);
 }
 
 .dev h1 {
-  font-size: 20px;
+  font-size: 21px;
+  letter-spacing: var(--track-display);
 }
 
 .dev-sub {
@@ -121,10 +134,23 @@ html:has(.dev) {
 }
 
 .tile {
-  background: var(--dev-panel);
+  position: relative;
+  overflow: hidden;
+  background: var(--dev-panel-lit);
   border: 1px solid var(--dev-line);
-  border-radius: var(--radius-sm);
-  padding: var(--space-3);
+  border-radius: var(--radius);
+  padding: var(--space-4) var(--space-3) var(--space-3);
+  box-shadow: var(--dev-glow);
+}
+
+/* A lit top edge, the dark-surface equivalent of --edge-lit. */
+.tile::before,
+.stage::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 28%), transparent);
 }
 
 .tile-label {
@@ -135,11 +161,16 @@ html:has(.dev) {
 }
 
 .tile-value {
-  font-size: 32px;
-  font-weight: 700;
+  font-size: 38px;
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
-  line-height: 1.1;
-  margin-top: var(--space-1);
+  letter-spacing: var(--track-display);
+  line-height: 1.05;
+  margin-top: var(--space-2);
+  background: linear-gradient(170deg, #ffffff, #b9b2ea);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 .tile-foot {
@@ -157,13 +188,21 @@ html:has(.dev) {
 }
 
 .stage {
-  background: var(--dev-panel);
+  position: relative;
+  overflow: hidden;
+  background: var(--dev-panel-lit);
   border: 1px solid var(--dev-line);
-  border-radius: var(--radius-sm);
-  padding: var(--space-3);
+  border-radius: var(--radius);
+  padding: var(--space-4);
+  box-shadow: var(--dev-glow);
+  transition: transform var(--motion) var(--ease);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+
+.stage:hover {
+  transform: translateY(-3px);
 }
 
 .stage-head {
@@ -210,13 +249,14 @@ html:has(.dev) {
 
 .steps-cell {
   flex: 1;
-  height: 7px;
-  border-radius: 2px;
+  height: 9px;
+  border-radius: 3px;
   background: rgb(255 255 255 / 9%);
 }
 
 .steps-cell.is-done {
-  background: var(--teal);
+  background: linear-gradient(170deg, var(--teal-tint), var(--teal));
+  box-shadow: 0 0 10px rgb(17 168 153 / 55%);
 }
 
 .steps-legend {
@@ -236,9 +276,10 @@ html:has(.dev) {
 }
 
 .metric-value {
-  font-size: 22px;
-  font-weight: 700;
+  font-size: 26px;
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
+  letter-spacing: var(--track-display);
   color: var(--dev-text);
 }
 
@@ -256,11 +297,13 @@ html:has(.dev) {
 .bar-fill {
   height: 100%;
   border-radius: var(--radius-pill);
-  background: var(--teal);
+  background: linear-gradient(90deg, var(--teal-shade), var(--teal-tint));
+  box-shadow: 0 0 12px rgb(17 168 153 / 50%);
 }
 
 .bar-fill.is-fail {
-  background: var(--coral);
+  background: linear-gradient(90deg, var(--coral-shade), var(--coral-tint));
+  box-shadow: 0 0 12px rgb(240 92 56 / 45%);
 }
 
 .bar-marks {

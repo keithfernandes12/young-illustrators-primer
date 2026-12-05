@@ -47,6 +47,9 @@ field-for-field like the real dataclasses:
 | `fixtures/book.json` | `primer.serving.book.Book` |
 | `fixtures/stages.json` | the committed `CARD.md` figures the dev page shows |
 
+`app/fonts/` holds Baloo 2 (latin subset, SIL OFL, licence included). It is served from our own
+origin, never a font CDN: see the Content-Security-Policy in `nginx.conf.template`.
+
 When `yip-api` exists (KAN-136, plan slice S9), set `BASE` in `js/api.js` to its origin and each
 function becomes a `fetch`. No other file changes.
 

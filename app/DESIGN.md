@@ -17,6 +17,24 @@ palette. Rules for the kid flow are in `.claude/skills/kids-ux/SKILL.md` and are
 
 ## Direction
 
+**Style: Claymorphism.** Chosen with the `ui-ux-pro-max` skill, whose style record returns it for
+"educational apps, children's apps" and describes it as soft 3D, chunky, toy-like, bubbly. Its own
+numbers are the ones used here: 16–24px radius, 3–4px borders, a double shadow (one inset edge, one
+outer lift) and a `cubic-bezier(0.34, 1.56)` bounce on press. That is what the tokens encode.
+
+The first build of this app was flat fills on flat paper, which is what a wireframe looks like —
+it followed the Figma board's shapes because the board was treated as a brief. The board says
+"JUST EXPLORING". Claymorphism is the visual language; the board's flow and intent still hold.
+
+Two deviations from what the skill returned, both deliberate:
+
+- **Its palette** (learning blue / play yellow / fun pink) is replaced by the board's warmer
+  paper-and-coral family, re-cut into tint/base/shade triples so surfaces can be lit rather than
+  filled. The board's hues read as a picture book; the skill's read as a SaaS product.
+- **Its font link** is a Google Fonts `<link>`. A request to another origin from a child's screen
+  is a disclosure, so **Baloo 2** — the face it recommends — is self-hosted from `app/fonts/`
+  under the SIL Open Font License, with the licence beside it.
+
 The Figma board (*Young Illustrator's Primer — Mockup Ideas*, Oct 2026) pins the direction: warm
 paper, flat friendly shapes, a purple owl called Pip, navigation by icon and voice. That is the
 brief, so it wins — including over `frontend-design`'s warning that cream-plus-coral reads as an AI
@@ -56,9 +74,10 @@ beside a terminal, and because it should never be mistaken for the child's app a
 System stack only — no web font, no CDN request. A font file from a third origin is a disclosure
 on a child's screen, and `privacy-guard` treats it as one.
 
-- Kid: `"Trebuchet MS", "Segoe UI Rounded", ui-rounded, system-ui, sans-serif` — the rounded
-  entries land on most tablets; Trebuchet is the widest-available fallback with a single-storey
-  `a`-adjacent feel and generous counters.
+- Kid: **Baloo 2** (self-hosted, OFL), falling back to `"Segoe UI Rounded", ui-rounded,
+  "Trebuchet MS", system-ui`. Baloo 2 is a rounded display face drawn for children's reading:
+  heavy strokes, open counters, a single-storey `a` and `g` that match how a child is taught to
+  write them. Only the latin subset ships — 33 KB.
 - Parent and dev: `system-ui, -apple-system, "Segoe UI", sans-serif`; `ui-monospace` for numbers.
 - Story text starts at **32px/1.6** and target words are set in the same size, never smaller.
 - Numbers in tables get `font-variant-numeric: tabular-nums`.
