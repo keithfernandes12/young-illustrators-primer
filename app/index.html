@@ -22,7 +22,7 @@
         <div class="pip-says">
           <span class="pip-face" aria-hidden="true">
             <svg viewBox="0 0 64 64" width="56" height="56" aria-hidden="true">
-              <circle cx="32" cy="32" r="30" fill="var(--crayon-grape)" />
+              <circle cx="32" cy="32" r="30" fill="var(--room-grape)" />
               <circle cx="22" cy="28" r="9" fill="#fff" />
               <circle cx="42" cy="28" r="9" fill="#fff" />
               <circle cx="22" cy="29" r="4" fill="var(--ink)" />
@@ -56,12 +56,12 @@
         <p class="keys-hint">Using a keyboard? Arrow keys move the pen, space draws.</p>
 
         <div class="crayons" role="group" aria-label="Pick a crayon colour">
-          <button type="button" class="crayon is-on" data-colour="#241f4b" aria-label="Dark blue crayon" aria-pressed="true"></button>
-          <button type="button" class="crayon" data-colour="#ef5e3c" aria-label="Red crayon" aria-pressed="false"></button>
-          <button type="button" class="crayon" data-colour="#f7b32b" aria-label="Yellow crayon" aria-pressed="false"></button>
-          <button type="button" class="crayon" data-colour="#57b65c" aria-label="Green crayon" aria-pressed="false"></button>
-          <button type="button" class="crayon" data-colour="#16a394" aria-label="Teal crayon" aria-pressed="false"></button>
-          <button type="button" class="crayon" data-colour="#8577e8" aria-label="Purple crayon" aria-pressed="false"></button>
+          <button type="button" class="crayon is-on" data-token="crayon-ink" aria-label="Dark purple crayon" aria-pressed="true"></button>
+          <button type="button" class="crayon" data-token="crayon-red" aria-label="Red crayon" aria-pressed="false"></button>
+          <button type="button" class="crayon" data-token="crayon-sun" aria-label="Orange crayon" aria-pressed="false"></button>
+          <button type="button" class="crayon" data-token="crayon-leaf" aria-label="Green crayon" aria-pressed="false"></button>
+          <button type="button" class="crayon" data-token="crayon-sea" aria-label="Blue crayon" aria-pressed="false"></button>
+          <button type="button" class="crayon" data-token="crayon-grape" aria-label="Purple crayon" aria-pressed="false"></button>
         </div>
 
         <div class="draw-actions">
@@ -89,7 +89,7 @@
         <div class="pip-says">
           <span class="pip-face" aria-hidden="true">
             <svg viewBox="0 0 64 64" width="56" height="56" aria-hidden="true">
-              <circle cx="32" cy="32" r="30" fill="var(--crayon-grape)" />
+              <circle cx="32" cy="32" r="30" fill="var(--room-grape)" />
               <circle cx="22" cy="28" r="9" fill="#fff" /><circle cx="42" cy="28" r="9" fill="#fff" />
               <circle cx="24" cy="29" r="4" fill="var(--ink)" /><circle cx="44" cy="29" r="4" fill="var(--ink)" />
               <path d="M26 42 L32 47 L38 42 Z" fill="var(--glow)" />
@@ -179,7 +179,7 @@
       <section class="step step--centre" id="step-refused" data-step="refused" hidden aria-labelledby="refused-title">
         <div class="refused-face" aria-hidden="true">
           <svg viewBox="0 0 64 64" width="96" height="96" aria-hidden="true">
-            <circle cx="32" cy="32" r="30" fill="var(--crayon-grape)" opacity="0.35" />
+            <circle cx="32" cy="32" r="30" fill="var(--room-grape)" opacity="0.35" />
             <circle cx="22" cy="30" r="5" fill="var(--ink)" /><circle cx="42" cy="30" r="5" fill="var(--ink)" />
             <path d="M22 46 Q32 40 42 46" stroke="var(--ink)" stroke-width="4" fill="none" stroke-linecap="round" />
           </svg>

@@ -44,7 +44,7 @@ html:has(.dev) {
   width: 42px;
   height: 42px;
   border-radius: var(--radius-sm);
-  background: linear-gradient(140deg, var(--crayon-grape), var(--crayon-sea));
+  background: linear-gradient(140deg, var(--room-grape), var(--room-sea));
   box-shadow: 0 6px 18px rgb(160 107 255 / 45%);
 }
 
@@ -255,7 +255,7 @@ html:has(.dev) {
 }
 
 .steps-cell.is-done {
-  background: linear-gradient(170deg, var(--crayon-sea), #1c93a8);
+  background: linear-gradient(170deg, var(--room-sea), #1c93a8);
   box-shadow: 0 0 10px rgb(57 199 224 / 50%);
 }
 
@@ -297,7 +297,7 @@ html:has(.dev) {
 .bar-fill {
   height: 100%;
   border-radius: var(--radius-pill);
-  background: linear-gradient(90deg, #1c93a8, var(--crayon-sea));
+  background: linear-gradient(90deg, #1c93a8, var(--room-sea));
   box-shadow: 0 0 12px rgb(57 199 224 / 45%);
 }
 

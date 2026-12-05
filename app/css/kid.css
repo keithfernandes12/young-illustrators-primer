@@ -418,14 +418,14 @@
 }
 
 .making-dot:nth-child(2) {
-  background: var(--crayon-sea);
-  box-shadow: 0 0 22px var(--crayon-sea);
+  background: var(--room-sea);
+  box-shadow: 0 0 22px var(--room-sea);
   animation-delay: 0.18s;
 }
 
 .making-dot:nth-child(3) {
-  background: var(--crayon-grape);
-  box-shadow: 0 0 22px var(--crayon-grape);
+  background: var(--room-grape);
+  box-shadow: 0 0 22px var(--room-grape);
   animation-delay: 0.36s;
 }
 
@@ -646,7 +646,7 @@
 }
 
 .reader-play.is-reading {
-  background: linear-gradient(168deg, #c49bff, var(--crayon-grape));
+  background: linear-gradient(168deg, #c49bff, var(--room-grape));
   color: #fff;
   box-shadow:
     0 10px 0 #6b3fb8,

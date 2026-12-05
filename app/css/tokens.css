@@ -51,13 +51,24 @@
   --glow-hot: #ffdd8a;
   --line: #3a2d52;
 
-  /* --- Crayon hues. The child's materials, not the interface's. Tuned to sing on dark. --- */
-  --crayon-ink: #2b2140;
-  --crayon-red: #ff5e5b;
-  --crayon-sun: #ffc247;
-  --crayon-leaf: #5ad67d;
-  --crayon-sea: #39c7e0;
-  --crayon-grape: #a06bff;
+  /* --- Crayon hues. The child's materials, not the interface's.
+     Tuned for the LIT TABLE, not for the dark room: this is what the child draws ON, and a
+     pale neon that sings against the ground would wash out on warm near-white. These are
+     saturated and deep enough to read as crayon on the panel, and each clears 4.5:1 against
+     it. The room's own accents (--glow, --crayon-sea in the UI) are a separate matter. --- */
+  --crayon-ink: #241a3d;
+  --crayon-red: #cf2f26;
+  --crayon-sun: #a85c05;
+  --crayon-leaf: #1f7a35;
+  --crayon-sea: #0a7187;
+  --crayon-grape: #6b2fc9;
+
+  /* The room's own accents. Crayons are for the table and are dark enough to read on it,
+     which makes them too dark to carry meaning against the ground: --crayon-grape measures
+     2.37:1 on a panel, under the 3:1 a graphical element needs. These are the same hues
+     lifted for the dark. Never use a crayon as a UI accent in the room. */
+  --room-sea: #39c7e0;
+  --room-grape: #a06bff;
 
   /* --- Light. The defining effect: things are lit, not shadowed. --------------------- */
   /* The table glowing into the dark room. */

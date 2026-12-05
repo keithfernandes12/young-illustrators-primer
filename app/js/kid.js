@@ -15,7 +15,7 @@ const steps = ["draw", "confirm", "making", "read", "refused", "oops"];
 const announce = document.getElementById("announce");
 
 const state = {
-  colour: "#241f4b",
+  colour: "", // set from the first crayon once tokens resolve
   strokes: [], // each stroke is {colour, points:[{x,y}]} so Undo can drop the last one
   drawing: null, // data URL, this tab only, never persisted
   subject: null,
@@ -303,10 +303,16 @@ clearButton.addEventListener("click", () => {
   say("All gone. Draw your hero!");
 });
 
+/* The crayon palette lives in tokens.css and nowhere else; the markup names the token and
+ * this resolves it, so a colour cannot drift between the swatch and the ink it draws. */
+const palette = getComputedStyle(document.documentElement);
+const swatchOf = (token) => palette.getPropertyValue(`--${token}`).trim();
+
 for (const crayon of document.querySelectorAll(".crayon")) {
-  crayon.style.setProperty("--swatch", crayon.dataset.colour);
+  const colour = swatchOf(crayon.dataset.token);
+  crayon.style.setProperty("--swatch", colour);
   crayon.addEventListener("click", () => {
-    state.colour = crayon.dataset.colour;
+    state.colour = colour;
     for (const other of document.querySelectorAll(".crayon")) {
       other.classList.toggle("is-on", other === crayon);
       other.setAttribute("aria-pressed", String(other === crayon));
@@ -649,5 +655,6 @@ window.addEventListener("resize", () => {
   clearTimeout(resizing);
   resizing = setTimeout(sizeCanvas, 120);
 });
+state.colour = swatchOf(document.querySelector(".crayon").dataset.token);
 sizeCanvas();
 show("draw", { announcement: "Draw your hero.", spoken: "Draw your hero!" });
