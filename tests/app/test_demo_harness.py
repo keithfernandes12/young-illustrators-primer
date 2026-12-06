@@ -530,6 +530,15 @@ def test_the_seed_runs_and_leaves_the_states_it_promises(demo):
 
     books = [b for c in children.values() for b in demo.store.books_for(c["child_id"])]
     states = [b["review_state"] for b in books]
+    # Per child, not across the shelf. Bramble's rebuilt book is `awaiting_review` too, so a
+    # global assertion stayed green with Wren's pending book approved -- and Wren's is the only
+    # one that exercises the child-facing pending tile, the branch of `library_entry` that
+    # returns no title and no thumbnail. That tile is one of the decisions this demo exists to
+    # show, and it could have disappeared without a failure.
+    wren = demo.store.books_for(children["Wren"]["child_id"])
+    assert any(b["review_state"] == "awaiting_review" for b in wren), (
+        "Wren has no book waiting, so the child's pending tile is never shown"
+    )
     assert "awaiting_review" in states, "no book is waiting for the parent, so the queue is empty"
     assert "archived" in states, "nothing is archived, so the shelf's filters do nothing"
     assert any(b["status"] == "refused" for b in books), "the calm screen is unreachable"
@@ -628,3 +637,36 @@ def test_a_book_being_rewritten_stays_in_the_parents_queue(demo, client):
         assert (book_id in queued()) is expected, (
             f"{status} + {review_state} should {'' if expected else 'not '}be in the queue"
         )
+
+
+def test_the_parents_target_word_reaches_every_story(demo):
+    """It reached one about three times in four, and nothing could see which.
+
+    The sentence carrying `{target}` was one of eight shuffled shapes, so whether the word the
+    parent typed into settings appeared at all depended on the shuffle: measured over 400 builds,
+    49% at four pages and 74% at the six-page default. `presets.LEARN_TO_READ` guarantees the
+    target word, so "sometimes omits it" is a failure mode the real writer does not have, and a
+    stand-in that invents one teaches the wrong thing about the stage it stands in for.
+
+    Every page count, because the shuffle made it a function of how many pages were asked for.
+    """
+    from tools.demo import mocks
+
+    for pages in (2, 4, 5, 6, 8):
+        missing = [
+            seed
+            for seed in range(60)
+            if not any(
+                "enormous" in page
+                for page in mocks.write_story(
+                    seed=f"seed-{seed}",
+                    name="Ziggy",
+                    label="dragon",
+                    pages=pages,
+                    age_mode="learn_to_read",
+                    target_words=["enormous"],
+                    feedback=None,
+                )["pages"]
+            )
+        ]
+        assert missing == [], f"{pages} pages: {len(missing)} of 60 stories dropped the target word"

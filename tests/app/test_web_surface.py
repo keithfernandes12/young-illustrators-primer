@@ -456,7 +456,11 @@ def test_no_script_writes_an_inline_style_attribute():
             stripped = line.strip()
             if stripped.startswith(("*", "//", "/*")):
                 continue  # the note explaining this rule quotes the thing it forbids
-            if 'style="' in line or "style='" in line:
+            # `setAttribute("style", ...)` is the same attribute by another route and the
+            # policy drops it identically -- and it is what someone reaches for on being told
+            # the literal attribute is not allowed. `style.setProperty` and `style.width =`
+            # stay allowed: CSSOM is not governed by `style-src`.
+            if 'style="' in line or "style='" in line or 'setAttribute("style"' in line:
                 offenders.append(f"{path.name}:{number} {stripped[:70]}")
     assert offenders == [], (
         "these write a style attribute the CSP will drop; use style.setProperty instead:\n  "
@@ -557,7 +561,9 @@ def test_no_script_sets_an_image_source_to_an_empty_string():
             stripped = line.strip()
             if stripped.startswith(("*", "//", "/*")):
                 continue  # the note explaining this rule quotes the thing it forbids
-            if re.search(r"\.src\s*=.*\|\|\s*(\"\"|'')", line):
+            # `??` as well as `||`: `kid.js` and `library.js` both reach for the nullish
+            # coalescer elsewhere, so it is the spelling the next version of this would use.
+            if re.search(r"\.src\s*=.*(?:\|\||\?\?)\s*(\"\"|'')", line):
                 offenders.append(f"{path.name}:{number} {stripped[:70]}")
     assert offenders == [], (
         "an empty src is a request for the page itself; hide the element instead:\n  "

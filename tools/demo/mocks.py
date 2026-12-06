@@ -195,10 +195,18 @@ def write_story(
     shapes = list(SHAPES.get(age_mode, SHAPES["learn_to_read"]))
     rng.shuffle(shapes)
     target = (target_words or ["curious"])[0]
-    texts = [
-        shape.format(name=name, label=label, target=target)
-        for shape in shapes[: max(2, min(pages, len(shapes)))]
-    ]
+    count = max(2, min(pages, len(shapes)))
+    chosen = shapes[:count]
+    # The shuffle is what makes a revision visibly a different story, and it is kept. But it
+    # also decided whether the parent's target word appeared at all: the one shape carrying
+    # `{target}` landed inside a six-page book about three times in four and a four-page book
+    # about half the time. `presets.LEARN_TO_READ` guarantees the target word, so "sometimes
+    # omits it" is not one of the real writer's failure modes, and a stand-in that invents a
+    # failure mode teaches the wrong thing about the stage it stands in for.
+    carrier = next(shape for shape in shapes if "{target}" in shape)
+    if carrier not in chosen:
+        chosen[rng.randrange(count)] = carrier
+    texts = [shape.format(name=name, label=label, target=target) for shape in chosen]
     if feedback:
         texts[0] = f"{name} the {label} began again, a little differently this time."
     return {"title": rng.choice(TITLES).format(name=name), "pages": texts}
