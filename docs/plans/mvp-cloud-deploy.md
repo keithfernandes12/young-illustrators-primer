@@ -1255,6 +1255,93 @@ Vertex job (training ADR, clauses 1–2); CI only evaluates and promotes.
   (clause 4). CI's promotion moves the *comparison baseline*, not the production alias, until that
   exists.
 
+### S6k · Tune the fine-tune, and measure what its settings do
+
+*Added 2026-12-04 at the KAN-38 owner's request.* These meet the course guidelines' §3
+(hyperparameter tuning, with the search space and process documented) and the hyperparameter half
+of §5 (sensitivity). S6f measured sensitivity to the *input*; nothing yet measures it to the
+*training settings*. S6d-2b trained one configuration (cap 0.25, 2,000 steps, learning rate 1e-5,
+weight decay 0.01), and `CARD.md` says no search has been run.
+
+**Decisions (the KAN-38 owner, 2026-12-04).**
+- **The search space is a grid of learning rate × weight decay:** learning rate {3e-6, 1e-5, 3e-5}
+  × weight decay {0, 0.01, 0.1}, 9 trials at 1,000 steps. Everything else stays as S6d-2b's
+  `drawing_train_candidate.yaml`. The best configuration is then trained at 2 more seeds, so that
+  the spread between seeds gives a noise floor to read every difference against.
+- **The country cap stays fixed at 0.25.** It is the bias mitigation (`CARD.md` Slices), not an
+  accuracy setting, so the search does not trade it away.
+- **Each trial is scored on 5,000 `val` drawings,** the same 5,000 for every trial (`val_seed`
+  fixed), so the trials compare on identical drawings. About ±0.4 points of standard error at
+  top-5 near 0.9. **Selection is on `val` only, never `test`.**
+- **The winner is retrained at 2,000 steps** (as S6d-2b was) and compared on `test` with S6i
+  against the pretrained baseline, beside S6d-2b's candidate. Promoting it stays a person's
+  `register comparison promote`.
+
+**Cost.** Each trial is one capped local run (training ADR, clause 2: `max_steps` plus a 30-minute
+clock), started as its own process so each gets its own clock. At about 0.6 s a step on the RTX
+4060, plus two 5,000-drawing `val` checks, a 1,000-step trial is about 13 minutes: 11 trials are
+about 2.4 GPU-hours, and the winner's retrain and comparison about 50 minutes more. No cloud spend.
+**The worst case is longer:** each of the 11 trials may use its whole 30-minute clock, so the
+sweep can run 11 × 30 minutes = **5.5 hours**, against the 2.4-hour estimate.
+
+**OPEN (for the KAN-38 owner): may an agent start the full sweep, or only a person, or a member's
+own-machine run under the ADR's clause 3?** Clause 2 caps each *trial*, and the sweep chains 11 of
+them as separate processes, so no single run exceeds the cap while the whole is hours long. Nothing
+in the Decisions of 2026-12-04 says an agent may start a multi-hour sweep, and S6b4 is a precedent
+the other way: it says an agent must not start a 28–80 minute embedding sweep. This slice builds
+the command and decides nothing about who starts it; no `--max-trials` option is added and nothing
+is marked person-only until the owner answers.
+
+#### S6k-1 · `primer.drawing.sweep`: run the grid and read it
+
+- **What.** `python -m primer.drawing.sweep --sweep-config configs/drawing_sweep.yaml --data-version
+  v1.1 --out <folder> [--mlflow --owner NAME]`:
+  - expands the grid into trial configs (the base config with one setting changed each), written
+    beside each trial's output, so each trial's exact settings are on disk;
+  - runs each trial as `python -m primer.drawing.train` in its own process, with `--mlflow` passed
+    through, so every trial is a logged `train` run;
+  - skips a trial whose `train.json` records the same settings (its `name` aside) *and*
+    `stopped_by: max_steps`, so a stopped sweep resumes; a trial the clock stopped (a laptop that
+    slept counts against it) is run again, its short folder kept aside as `.stale-N`;
+  - names each trial's `name` setting after the sweep and the trial, so the logged `train` runs
+    (param `train.name`) can be told apart;
+  - picks the best by `val_top5_end`, ties to the smaller learning rate, then the smaller weight
+    decay;
+  - trains the best at the replicate seeds, and reports their spread;
+  - writes `sweep.json`: every trial's settings and `val` top-5, the winner, the seed spread, and
+    the **main effect** of each setting (its mean `val` top-5 at each value, averaged over the
+    other), each read against the seed spread. Two flags travel with it: `balanced` (every grid
+    cell completed; if not, the effects are marked "unbalanced" and not read, since a missing cell
+    gives a value's mean a different mix of the other setting) and `winner_at_edge` (per setting,
+    whether the winner is the smallest or largest value tried, so the best may lie beyond the
+    grid). With fewer than two seeds the spread is unknown, not zero, and the sweep warns;
+  - writes the winner's config at the winning steps (2,000) for the retrain, and SVG charts (each
+    trial's `val` top-5 against the best; each setting's main effect);
+  - logs the sweep as a new `tracking.py` kind, `sweep`.
+- **Not doing.** Random or Bayesian search; tuning the cap, steps or batch size; any cloud job
+  (clause 1: Vertex hyperparameter-tuning jobs stay a person's); selecting on `test`.
+  **Why a grid and not Optuna,** which `docs/engineering/model-development.md` names for
+  hyperparameter tuning (sections 5 and 8): the space is a 3 × 3 grid, which needs no sampler, and
+  each trial must be its own process under clause 2's caps, which Optuna's default in-process
+  loop does not do without wrapping. `src/primer/story/CARD.md` ("Optuna arrives with QLoRA") is
+  precedent that a grid first is accepted.
+- **Proof.** Hermetic tests with a fake trial runner: the grid expands to the right configs; a
+  finished trial is not re-run, and one the clock stopped is; the selection and its tie-break; the
+  main effects and the seed spread on known numbers, and unknown (not zero) with one seed; the
+  `unbalanced` and `winner_at_edge` flags; a failed trial is reported, not selected; typos, a
+  `seed` or a fixed setting in an override, or a bad or empty `replicate_seeds`, are refused, and so is an `--out` inside the repository;
+  the `sweep` kind's metric and param names.
+- **Blocked by.** Nothing.
+
+#### S6k-2 · Run the sweep, retrain the winner, record it
+
+- **What.** Run S6k-1 on the GPU, logged to MLflow; retrain the winner at 2,000 steps; run S6i's
+  `compare` against the pretrained baseline. Record the grid, the winner, the seed spread, the
+  main effects and the comparison in this plan's Verified facts, and in `CARD.md` (a
+  hyperparameter part of Sensitivity, and the tuned candidate's row if it is kept).
+- **Not doing.** Promoting or registering anything; that stays a person's.
+- **Blocked by.** S6k-1. The MLflow tunnel open for the run.
+
 ### S7a · Illustration model, pretrained baseline
 
 *size: small*
@@ -1458,6 +1545,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6h | merged | [#85](https://github.com/keithfernandes12/young-illustrators-primer/pull/85) | merged 2026-12-04 as `7078542`; S6i gained `--baseline-candidate` so a promoted candidate's own reports are the next baseline. `register.py`: candidate weights and manifest to `gs://yip-models`; `challenger` / `baseline` / `previous-baseline` comparison aliases in `models/drawing/aliases.json`. Built and tested hermetically; nothing is in the bucket yet: the seed and first upload are a person's. KAN-38 |
 | S6i | merged | [#82](https://github.com/keithfernandes12/young-illustrators-primer/pull/82) | merged 2026-12-04 as `f38a15b`. verdict on the real candidate: PROMOTE (top-5 0.9249 vs 0.5436, bias bar passes; MLflow `555654bd`). `primer.drawing.compare`: test top-5 + stability + bias bar against the baseline, one verdict file, comparison plots, MLflow. KAN-38 |
 | S6j | not started | | CI workflow running S6i as a Cloud Run L4 job (about $0.35–0.47 a run, idle under $1 a month); promotes on a strictly higher top-5 and a passing bias bar, after owner approval. Blocked by S6h, S6i, CI credentials, GPU quota, the drawing container. KAN-38 |
+| S6k-1 | in progress | branch `feat/KAN-38-s6k-sweep` | `primer.drawing.sweep`: learning rate × weight decay grid (9 trials at 1,000 steps), 2 seed replicates, selection on 5,000 `val` drawings, main effects, `sweep` tracking kind. KAN-38 |
+| S6k-2 | not started | | run the sweep on the GPU, retrain the winner at 2,000 steps, S6i compare; record in Verified facts and `CARD.md`. Blocked by S6k-1. KAN-38 |
 | S7a | merged | [#13](https://github.com/keithfernandes12/young-illustrators-primer/pull/13) | merged 2026-11-14 as `741d798`. pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b-1 | in review | [#95](https://github.com/keithfernandes12/young-illustrators-primer/pull/95) | the worker, its routes and the CUDA image, local only |
 | S7b-2 | in review | [#96](https://github.com/keithfernandes12/young-illustrators-primer/pull/96), stacked on #95 | local immutable packaging and registry checks; cloud publication awaits real evaluation |
@@ -1956,7 +2045,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   code measures ink from the alpha channel (`img[:,:,3]`), which only works when every stroke is one
   colour on a transparent ground. It is still the only source found with drawings by real children
   **and** category labels: 37,770 drawings, ages 2–10, 48 categories of which 44 map onto our 345
-  (39 exact, 5 by clear synonym), checked against the same categories file. It carries no licence
+  (39 exact, 5 by clear synonym; corrected 2026-12-04: 46 map, see the note under the S6 kiddraw
+  row), checked against the same categories file. It carries no licence
   file and so cannot be ingested as it stands — KAN-110. No PNG was opened; the colour finding is
   from source code.
 
@@ -2931,9 +3021,12 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 - **Is Quick, Draw! `test` the right place to select on?** *Open.* "Beats" is decided on it alone,
   and the #80 candidate's 0.9249 top-5 scored 0.5679 on the kiddraw children's drawings (the `test`
   split by session, 7,100 drawings), measured 2026-12-03 in the `yip-drawing` MLflow experiment,
-  runs tagged `kind=r3-kiddraw-zeroshot`; that is not yet written up in this repo. S6i's verdict
+  runs tagged `kind=r3-kiddraw-zeroshot`; written up in `src/primer/drawing/CARD.md`. S6i's verdict
   file should carry a children's-drawing figure, reported only, once KAN-111's set exists. Tracked
   as KAN-157, which follows from KAN-111's outcome.
+  *Update 2026-12-05:* the kiddraw figure is now written up in `src/primer/drawing/CARD.md` (#87,
+  merged 2026-12-04), and KAN-130 is answered with it below. Still open: the verdict file's
+  reported-only children's figure (kiddraw now makes it possible) and whether "beats" should use it.
 - **~~S6g and S6d-1 (#75) both change `evaluate.py`'s write block and spell the hit rule.~~**
   **Answered 2026-12-03:** #45 and #74 merged first, so #75 merged `main` in (not a rebase, so the
   commits quoted in the Verified facts stay valid), dropped its own `write_json_atomic`, and
@@ -3103,13 +3196,17 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   |---|---|---|---|---|
   | Quick, Draw!, rendered | no — adults, 20s timer | drawn in a browser | all 345 | yes, and it is the gate's |
   | Amateur Drawings | yes | **uploads, mix unknown** | **none today** — human figures only | **only if the `humanoid` class above is accepted** |
-  | kiddraw (KAN-110) | yes, ages 2–10 | natively digital, museum kiosk | 44 of its 48 | yes, if the licence clears |
+  | kiddraw (KAN-110) | yes, ages 2–10 | natively digital, museum kiosk | 44 of its 48 (corrected below: 46) | yes, if the licence clears |
 
   The four kiddraw categories that fail to map are `bowl`, `person`, `lamp` and `bottle` — the
   output of the same check as the 44, recorded in the Verified fact above and in KAN-110. **`person`
   is one of them**, so kiddraw would answer the corpus problem and not this one: it supplies
   drawings by real children over subjects the vocabulary can name, and still cannot say what the
   recogniser should return for a child's drawing of a person.
+
+  *Corrected 2026-12-04 (KAN-38):* 46 of kiddraw's 48 categories map, not 44. `lamp` and `bottle`
+  map to narrower labels (`floor lamp`, `wine bottle`); only `person` and `bowl` have no label,
+  and the scoring adds them. The mapping and its counts are in `src/primer/drawing/CARD.md`.
 
   "Photographed" is not established for Amateur Drawings and this plan should stop implying it: the
   source docstring says Meta resized "the uploaded drawings" to 512 px, and `configs/sources.yaml`
@@ -3249,11 +3346,18 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   effect is the unmeasured mechanism behind the stability drop above. *Recommended:* before or
   inside S6d, try a label-aware article (or a template that avoids one), measure it on `val`, run
   S6c2's stability table, and score `test` once. *Decides:* the KAN-38 owner. *Tracked:* KAN-129.
-- **There is no accuracy measure for children's drawings.** The +4.8 is on rendered Quick, Draw!;
+- **~~There is no accuracy measure for children's drawings.~~** The +4.8 is on rendered Quick, Draw!;
   the recorded effect on the product's input is less stability and confidence near 1, and nothing
   gated says which way accuracy moved. *Recommended:* S6d's acceptance names a proxy (for example
   hand-labelled Amateur Drawings) so a gain can be told from a stability loss. *Decides:* the
   KAN-38 owner. *Tracked:* KAN-130.
+  **Answered 2026-12-05 by Keith: the proxy is kiddraw, reported beside Quick, Draw!, not gated.** On
+  kiddraw's children's drawings (7,100 held out, split by session) the S6d-2b candidate scores 0.5679 top-5,
+  and 0.5475 on ages 3 to 8, against the base model's 0.4123 on the same drawings; its rendered
+  Quick, Draw! figure is 0.9249. So the fine-tune's gain carries over to children's drawings and is
+  not only a stability effect. `src/primer/drawing/CARD.md` reports both figures together (#87).
+  Gating on it is the open question "Is Quick, Draw! `test` the right place to select on?"
+  (KAN-157); registering kiddraw as a source is KAN-110. KAN-130 closed on 2026-12-05.
 
 - **2026-12-05 — The frontend's single 90-second `buildBook` call cannot hold a whole illustrated
   book.** `app/js/api.js` (PR #94) waits at most 90 s for one call. A page took 39.8–44.2 s on M4;
