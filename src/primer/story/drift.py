@@ -44,10 +44,11 @@ DriftFn = Callable[[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any], 
 
 
 def load_log_records(path: Path) -> list[dict[str, Any]]:
-    """The `story_request` payloads from a `gcloud logging read --format=json` export."""
+    """The `story_request` payloads from a `gcloud logging read --format=json` export, without requests
+    refused at the input check (`refused_input`): the model never saw them, so they say nothing about it."""
     entries = json.loads(path.read_text(encoding="utf-8") or "[]")
     payloads = [e.get("jsonPayload", e) for e in entries]
-    return [p for p in payloads if p.get("event") == EVENT]
+    return [p for p in payloads if p.get("event") == EVENT and p.get("status") != "refused_input"]
 
 
 def live_rates(records: Sequence[dict[str, Any]]) -> dict[str, float | None]:

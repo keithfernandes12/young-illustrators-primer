@@ -31,8 +31,10 @@ def all_drift(reference, current, cfg, html):
 
 def test_log_export_keeps_only_story_request_payloads(tmp_path):
     path = tmp_path / "logs.json"
-    path.write_text(json.dumps([{"jsonPayload": record()}, {"jsonPayload": {"event": "other"}}, {"textPayload": "x"}]))
-    assert len(load_log_records(path)) == 1
+    refused = {"event": "story_request", "status": "refused_input", "refused_category": "violence"}
+    path.write_text(json.dumps([{"jsonPayload": record()}, {"jsonPayload": {"event": "other"}}, {"textPayload": "x"},
+                                {"jsonPayload": refused}]))
+    assert len(load_log_records(path)) == 1  # a refused request never reached the model
 
 
 def test_rates_follow_evaluate_a_crash_counts_as_nothing_returned():

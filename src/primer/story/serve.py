@@ -31,6 +31,7 @@ from typing import Any
 
 import yaml
 
+from primer.story.guardrails import AvoidListGuardrail
 from primer.story.interface import StoryRequest
 from primer.story.model import HFChatBackend, ModelSpec
 from primer.story.telemetry import request_record, to_line
@@ -135,6 +136,10 @@ def create_app(
 
     cfg = config or load_serve_config()
     state: dict[str, LLMStoryWriter] = {}
+    # This endpoint is called directly, not through serving/book.py's build_book, so the request's free
+    # text gets its own check before it reaches the model (review of PR #104 by rutvijsurti, #104-F6).
+    # The avoid-list is the only check here: primer.safety's model is still a stub (CARD.md).
+    input_guard = AvoidListGuardrail()
 
     class StoryIn(BaseModel):
         # Only Learn to Read (3-5) is built (presets.py); anything else is a 422 from validation.
@@ -169,6 +174,16 @@ def create_app(
         )
         request_id = uuid.uuid4().hex
         start = clock()
+        free_text = " ".join([body.prompt, body.character_name or "", body.setting or "", *body.target_words])
+        verdict = input_guard.check(free_text)
+        if verdict.flagged:
+            # Refused before generation. The log and the body name the category only, never the word.
+            log(to_line(request_record(request_id=request_id, request=request, report=None,
+                                       latency_s=clock() - start, serving=served,
+                                       refused_category=verdict.category or "unknown")))
+            return JSONResponse(status_code=422, content={
+                "status": "refused_input", "category": verdict.category, "request_id": request_id,
+                "label": cfg.label, "model": cfg.spec.name})
         try:
             report = state["writer"].write_with_report(request)
         # Any failure is one 500 and one log line naming the class only: a message can echo the input.

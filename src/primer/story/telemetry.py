@@ -83,8 +83,10 @@ def request_record(
     latency_s: float,
     serving: dict[str, Any],
     error: str | None = None,
+    refused_category: str | None = None,
 ) -> dict[str, Any]:
-    """The log line for one request. `report` is None when the writer raised (`error` says what)."""
+    """The log line for one request. `report` is None when the writer raised (`error` says what) or the
+    request was refused before generation (`refused_category`: the avoid-list category, never the word)."""
     record: dict[str, Any] = {
         "message": EVENT,
         "event": EVENT,
@@ -93,7 +95,9 @@ def request_record(
         **request_features(request),
         "latency_s": round(latency_s, 3),
     }
-    if report is not None:
+    if refused_category is not None:
+        record.update({"status": "refused_input", "refused_category": refused_category, "severity": "WARNING"})
+    elif report is not None:
         record.update(outcome_fields(request, report))
         record["severity"] = "INFO" if report.ok else "WARNING"
     else:

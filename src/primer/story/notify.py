@@ -41,7 +41,8 @@ def _metrics_line(side: dict[str, Any]) -> str:
 
 
 def triggered(decision: dict[str, Any], run_url: str) -> tuple[str, str]:
-    lines = [(f"Retraining was triggered for yip-story ({decision.get('status')}, {decision.get('n_requests')} "
+    lines = [(f"Retraining (re-selection among the pinned models on CPU; nothing is trained) was triggered for "
+              f"yip-story ({decision.get('status')}, {decision.get('n_requests')} "
              f"live requests over {decision.get('window_days')} days)."), "", "Why:"]
     lines += [f"  - {r}" for r in decision.get("reasons") or ["forced by a manual run"]]
     lines += ["", f"Live rates: {json.dumps(decision.get('rates', {}))}",
