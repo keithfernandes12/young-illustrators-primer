@@ -110,7 +110,11 @@ CHECK constraints where a constraint can hold it.
   `pages` carries the word timings. This is also where the brief's §10 "deliberately not stored"
   list has to be checked field by field.
 - **Acceptance** — the two book axes are separate columns with separate CHECKs, so a state like
-  "failed and approved" cannot be written; `deletions` holds no `child_id` and no `uid`.
+  "failed and approved" cannot be written; `deletions` holds no `child_id` and no `uid`; and, the
+  line the S2a/S2b split dropped and the review put back, **the demo's SQLite schema and these
+  migrations describe the same tables**. S6 is what makes that matter: `tools/demo/store.py`
+  writes `INSERT INTO settings (child_id)` and leans on its own DDL defaults, which these
+  migrations deliberately do not have, so the port must name every column or go through the ORM.
 - **Depends on** — S2a. **Jira** — KAN-51.
 
 ### S3 · Parent accounts on Identity Platform
@@ -236,6 +240,33 @@ that rule is worth.
 
 ## Verified facts
 
+**2026-12-06** — **Mutating the models and mutating the migration find different bugs, and S2a's
+first 18 probes only did the first.** A test that builds the schema with `Base.metadata.create_all`
+cannot see a migration that disagrees with the models, and the migration is what reaches Postgres.
+Measured by an independent review: adding `server_default="active"` to `consent_state` **in the
+migration alone** left the whole suite green — on Postgres, every insert that omitted the column
+would then have started a child *consented*. So did renaming `'read_aloud_audio'` to
+`'read_aloud'` in the migration alone, which on Postgres makes every read-aloud grant fail and roll
+back the §6 grant transaction. The cause was that no test ever wrote a **legal** value into the
+migrated schema: the constraint tests all wrote junk and expected a refusal, which proves a CHECK
+exists but nothing about which values it allows. Every value of `CONSENT_STATES`, `AGE_MODES`,
+`CONSENT_SCOPES` and `CONSENT_RECORD_STATES` is now inserted into the migrated database, both sides
+of the `age` and `pages` bounds are written, and a second probe round mutates the migration: 8 of 8
+caught, including those two.
+
+**2026-12-06** — `nullable=False` on a plain `JSON` column does not mean what it looks like, and a
+Python-side `default` does not rescue it. Measured, one variable at a time:
+
+| | `default=list` off | on |
+|---|---|---|
+| plain `JSON` | accepted, stored `'null'`, read back `None` | accepted, stored `'null'`, read back `None` |
+| `JSON(none_as_null=True)` | refused by NOT NULL | accepted, stored `'[]'`, read back `[]` |
+
+A Python `None` encodes as the JSON document `null`, which is a perfectly good non-NULL value, so
+the column held it and read it back as `None` where the annotation promises `list[str]` — and the
+first caller to iterate it raises `TypeError`. `settings.target_words` and `settings.avoid` use
+`none_as_null=True`.
+
 **2026-12-06** — **A foreign key is not the only way to delete a consent record, and the other
 way leaves no trace in the schema.** SQLAlchemy's ORM cascades independently of the database: a
 `relationship("Consent", primaryjoin=..., cascade="all, delete-orphan")` declared on `Parent` —
@@ -315,10 +346,28 @@ against the provider's email-link and email-action-link documentation.
    and §7 deletes an account unverified after seven days; the provider carries a boolean, not a
    timestamp, so the sweep as written has nothing to measure. *Recommended:* S3 records when the
    row was created and sweeps on that, since the row is made at sign-up. *Decides:* the S3 owner.
-5. **What enforces "`primer.serving` may not import from `tools/`"?** Nothing does, and S6 is
+5. **Should `downgrade()` be able to drop `consents` at all?** It does today, which means one
+   production downgrade destroys the consent evidence the whole no-foreign-key design exists to
+   keep — the one thing COPPA asks us to be able to show, removed by a command whose whole promise
+   is that it is reversible. Refusing to drop it collides with S1's
+   `test_downgrade_removes_everything_it_made`, so this is a decision rather than a patch:
+   either the ledger-like tables are exempt from downgrade and that test learns about them, or
+   downgrades are a thing nobody runs outside development and that is written down somewhere a
+   person will read it first. *Recommended:* exempt, and say so in the migration. *Decides:* the
+   product owner. Raised by the S2a review.
+6. **Carried into S2b by the S2a review, none of them blocking:** `consents` has no index on `uid`,
+   while a GDPR subject-access request is per parent; a grant and a withdrawal with the same
+   `occurred_at` cannot be ordered, because `consent_id` is random and there is no tiebreaker;
+   "append-only" is a docstring claim with no `REVOKE` or trigger behind it; `children.consent_state`
+   is a cache with no database invariant tying it to the records it caches; an over-long nickname is
+   an `IntegrityError` on SQLite and a `DataError` on Postgres, so the API must truncate as the demo
+   does; and `theme`/`avatar` have no portable shape check, which matters because `tools/demo/store.py`
+   records that before anything validated them a theme could be `javascript:alert(1)`. Brief
+   Questions 3 and 3b — how long a consent record is kept, and by whom — are in no slice at all.
+7. **What enforces "`primer.serving` may not import from `tools/`"?** Nothing does, and S6 is
    the slice that will be tempted. *Recommended:* a line in `tests/test_conventions.py`, added
    by whoever builds S6. *Decides:* the S6 owner.
-6. **Does `staff` need a dedicated Jira issue?** S5 is filed under KAN-51 because it is part of the
+8. **Does `staff` need a dedicated Jira issue?** S5 is filed under KAN-51 because it is part of the
    app database, but nothing in KAN-51's description mentions staff or roles. *Recommended:* a new
    issue, created by a person. *Decides:* the product owner.
 
