@@ -1056,8 +1056,9 @@ corrects. The base model is not decided here: S6 decides it, from logged runs.
     are removed.
   - **Noise (F6).** Retraining uses all 30 validation requests, and a candidate must beat production's
     inclusion by 0.15, about 2 SDs of the difference. It was 10 requests and 0.02, below one word.
-  - **Logging (F8).** The Cloud Run latency run is committed and logged to the shared MLflow. A
-    retrain's MLflow store is a workflow artifact, because runners cannot reach the IAP-only server.
+  - **Logging (F8).** The Cloud Run latency run is committed, and `latency --log` sends it to the shared
+    MLflow (a person runs it through the IAP tunnel). A retrain's MLflow store is a workflow artifact,
+    because runners cannot reach the IAP-only server.
 
 ## Verified facts
 
