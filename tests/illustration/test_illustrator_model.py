@@ -3,6 +3,8 @@
 A recording pipeline stands in for diffusers, so nothing here loads weights or reaches the network.
 """
 
+import logging
+import re
 import subprocess
 import sys
 import types
@@ -21,8 +23,11 @@ from primer.illustration.model import (
     GenerationRequest,
     IllustrationConfig,
     IllustratorModel,
+    keep_prompts_out_of_logs,
 )
 from primer.illustration.sketch import prepare_sketch
+
+SRC = Path(__file__).resolve().parents[2] / "src" / "primer" / "illustration"
 
 
 class RecordingPipeline:
@@ -229,6 +234,68 @@ def test_without_a_gpu_the_pipeline_falls_back_to_cpu(stub_frameworks):
     pipeline = DiffusersPipeline(IllustrationConfig.from_yaml())
     pipeline.load()
     assert pipeline.device == "cpu"
+
+
+def test_a_pipeline_that_requires_a_gpu_refuses_to_load_without_one(stub_frameworks):
+    """The worker's setting: on CPU it would say ready and then time out on every page."""
+    with pytest.raises(RuntimeError, match="CUDA GPU is required"):
+        DiffusersPipeline(IllustrationConfig.from_yaml(), require_gpu=True).load()
+
+    assert stub_frameworks == [], "refused before any weights were read"
+
+
+def test_a_pipeline_that_requires_a_gpu_loads_on_one(stub_frameworks, monkeypatch):
+    monkeypatch.setattr(sys.modules["torch"].cuda, "is_available", lambda: True)
+    pipeline = DiffusersPipeline(IllustrationConfig.from_yaml(), require_gpu=True)
+
+    pipeline.load()
+
+    assert pipeline.device == "cuda"
+
+
+@pytest.fixture
+def diffusers_log_level():
+    """Put the `diffusers` logger's level back, so one test's setting does not leak into the next."""
+    logger = logging.getLogger("diffusers")
+    level = logger.level
+    logger.setLevel(logging.NOTSET)
+    yield logger
+    logger.setLevel(level)
+
+
+def test_loading_keeps_the_prompt_truncation_warning_out_of_the_logs(stub_frameworks, diffusers_log_level):
+    """CLIP reads 77 tokens; diffusers logs the cut-off end of a longer prompt -- the page text."""
+    truncation = logging.getLogger("diffusers.pipelines.controlnet.pipeline_controlnet")
+    assert truncation.isEnabledFor(logging.WARNING), "precondition: the warning would be logged"
+
+    DiffusersPipeline(IllustrationConfig.from_yaml()).load()
+
+    assert not truncation.isEnabledFor(logging.WARNING)
+    assert truncation.isEnabledFor(logging.ERROR), "real errors still reach the log"
+
+
+def test_the_real_diffusers_pipeline_loggers_stay_silenced(diffusers_log_level):
+    """Against the installed diffusers: its loggers sit under `diffusers`, and a later import keeps it."""
+    pytest.importorskip("diffusers", reason="diffusers comes from the `illustration` extra; CI omits it")
+    from diffusers.pipelines.controlnet import pipeline_controlnet
+
+    keep_prompts_out_of_logs()
+    from diffusers.pipelines.stable_diffusion import pipeline_stable_diffusion
+
+    for module in (pipeline_controlnet, pipeline_stable_diffusion):
+        assert not module.logger.isEnabledFor(logging.WARNING), module.__name__
+
+
+def test_the_image_pins_the_libraries_that_decide_the_output():
+    """ModelVersion promises one config hash, one output; a rebuild must not change the libraries."""
+    text = (SRC / "Dockerfile").read_text(encoding="utf-8")
+    code = "\n".join(line for line in text.splitlines() if not line.strip().startswith("#"))
+    # The pins live in the constraints file the install is run against (`pip install -c ...`).
+    constraints = SRC.parents[2] / "infra" / "illustration" / "constraints.txt"
+    assert "COPY infra/illustration/constraints.txt" in code and " -c " in code, "the install is not constrained"
+    pins = constraints.read_text(encoding="utf-8")
+    for library in ("diffusers", "transformers", "accelerate"):
+        assert re.search(rf"^{library}==\d", pins, re.MULTILINE), f"{library} is not pinned in the image"
 
 
 def test_build_book_cannot_use_the_model_until_consistency_is_wired(model):

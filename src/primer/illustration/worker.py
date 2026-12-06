@@ -4,6 +4,9 @@
     python -m primer.illustration.worker --output-uri gs://<bucket>/pages     # Cloud Run
     python -m primer.illustration.worker --output-uri .local-data/pages --allow-file-refs   # locally
 
+Without an NVIDIA GPU, a local run also needs ``--allow-cpu``: by default the worker refuses to load
+on anything but CUDA, so a Cloud Run instance that lost its GPU fails instead of serving at CPU speed.
+
 ``yip-illustrate`` is private: ``yip-api`` (or a Pub/Sub push subscription) calls it with an identity
 token, one page per request, and puts the returned ``Illustration`` into the ``Book``. The frontend
 never calls it. Three routes:
@@ -62,6 +65,8 @@ MAX_TEXT_CHARS = 1000
 MAX_LABEL_CHARS = 64
 #: ``build_book``'s default style, so a caller that omits it gets the same page as the in-process path.
 DEFAULT_STYLE = "crayon"
+#: The fields of a page request, in the order the refusal lists them.
+PAGE_FIELDS = ("page_index", "page_text", "drawing_ref", "style", "subject")
 
 
 class RequestError(ValueError):
@@ -82,10 +87,12 @@ class PageRequest:
     def from_json(cls, body: object, allowed_schemes: tuple[str, ...]) -> PageRequest:
         if not isinstance(body, dict):
             raise RequestError("the body must be a JSON object")
-        unknown = sorted(set(body) - {"page_index", "page_text", "drawing_ref", "style", "subject"})
-        if unknown:
-            # Named, because a caller sending `sketch` bytes should learn that the worker never takes them.
-            raise RequestError(f"unknown fields: {', '.join(unknown)}")
+        if set(body) - set(PAGE_FIELDS):
+            # The accepted fields are listed, not the caller's: a caller sending `sketch` bytes still
+            # learns that the worker never takes them, and nothing the caller chose comes back.
+            raise RequestError(
+                f"the body has fields the worker does not take; it accepts {', '.join(PAGE_FIELDS)}"
+            )
 
         page_index = body.get("page_index")
         # bool is an int in Python; `true` is not a page number.
@@ -102,9 +109,17 @@ class PageRequest:
         assert drawing_ref is not None and page_text is not None
         # file:// would let any caller make the worker read a path inside the container, so it is
         # refused unless the worker was started for local development.
-        scheme = urlparse(drawing_ref).scheme
+        scheme: str | None
+        try:
+            scheme = urlparse(drawing_ref).scheme
+        except ValueError:
+            # `gs://[x` and the like: urlparse refuses a malformed host. Refused here, so the caller
+            # is told which field is wrong rather than that the whole body is not JSON.
+            scheme = None
+        if scheme is None:
+            raise RequestError("drawing_ref is not a valid URI")
         if scheme not in allowed_schemes:
-            raise RequestError(f"drawing_ref must use one of {allowed_schemes}, not {scheme!r}")
+            raise RequestError(f"drawing_ref must use one of {allowed_schemes}")
         return cls(page_index, page_text, drawing_ref, style, subject)
 
 
@@ -145,6 +160,7 @@ class Worker:
         load: Callable[[], None],
         *,
         allowed_schemes: tuple[str, ...] = ("gs",),
+        device: Callable[[], str | None] = lambda: None,
         log: Callable[[dict[str, Any]], None] = _stdout_log,
         clock: Callable[[], float] = time.perf_counter,
     ) -> None:
@@ -152,6 +168,7 @@ class Worker:
         self.version = version
         self.allowed_schemes = allowed_schemes
         self._load = load
+        self._device = device
         self._log = log
         self._clock = clock
         self._gpu = threading.Lock()
@@ -225,7 +242,8 @@ class Worker:
         if path == "/readyz":
             if self.state != "ready":
                 return Response(503, {"status": self.state})
-            return Response(200, {"status": "ready", "model": asdict(self.version)})
+            # The device too, so a revision that came up without its GPU is visible from one probe.
+            return Response(200, {"status": "ready", "model": asdict(self.version), "device": self._device()})
         return self._illustrate(body, length)
 
     def _log_quality(self, control: Image.Image, image: Image.Image) -> None:
@@ -255,10 +273,13 @@ class Worker:
             return Response(413, {"error": f"the body is larger than {MAX_BODY_BYTES} bytes"})
         try:
             request = PageRequest.from_json(json.loads(body or b"null"), self.allowed_schemes)
-        except json.JSONDecodeError:
-            return Response(400, {"error": "the body is not JSON"})
         except RequestError as error:
             return Response(400, {"error": str(error)})
+        # Not only JSONDecodeError: bytes that are not UTF-8 raise UnicodeDecodeError, a number past
+        # Python's 4300-digit limit raises ValueError, and deep nesting raises RecursionError. Each is
+        # the caller's malformed body, and left uncaught it would drop the connection with no answer.
+        except (ValueError, RecursionError):
+            return Response(400, {"error": "the body is not JSON"})
 
         started = self._clock()
         try:
@@ -273,12 +294,14 @@ class Worker:
         except DrawingError as error:
             # load_drawing and prepare_sketch raise it for an unreadable or unusable drawing, with
             # messages written to be shown (they never contain the drawing or its reference). Any other
-            # ValueError, from diffusers say, is the server's and falls through to the 500 below.
+            # ValueError, from diffusers say, is the server's and falls through to the 500 below, as
+            # does DrawingReadError: a read that failed on the server's side (a 403, a timeout).
             return Response(422, {"error": str(error)})
-        except Exception as error:  # noqa: BLE001 -- a re-raise would print the prompt in a traceback
+        except Exception as error:  # noqa: BLE001 -- uncaught, it drops the connection and logs nothing
             # CUDA out of memory is a RuntimeError; a failed write to the pages bucket is an OSError.
-            # Anything else is caught too: left to the HTTP server, it would drop the connection and
-            # print a traceback whose message can hold the prompt. Generic outward, the type inward.
+            # Anything else is caught too: left to the HTTP server, it would drop the connection with
+            # no answer and no request log line, so the caller could not tell a server error from a
+            # network fault and the log-based 5xx alert would miss it. Generic outward, the type inward.
             return Response(500, {"error": "the page could not be generated"}, type(error).__name__)
         self._log_quality(rendered.control_image, rendered.image)
         return Response(
@@ -378,6 +401,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="accept file:// drawing_refs too; local development only, never on Cloud Run",
     )
+    parser.add_argument(
+        "--allow-cpu",
+        action="store_true",
+        help="load without a CUDA GPU (MPS or CPU); local development only, never on Cloud Run",
+    )
     args = parser.parse_args(argv)
     if not args.output_uri:
         parser.error("--output-uri (or ILLUSTRATION_OUTPUT_URI) is required")
@@ -388,7 +416,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.config_sha256 and version.config_sha256 != args.config_sha256:
         parser.error("config hash does not match selected release")
     config = IllustrationConfig.from_yaml(args.config)
-    pipeline = DiffusersPipeline(config, weights_dir=args.weights_dir)
+    pipeline = DiffusersPipeline(config, weights_dir=args.weights_dir, require_gpu=not args.allow_cpu)
     load: Callable[[], None] = pipeline.load
     if args.weights_dir:
         from primer.illustration.artifact import open_model
@@ -404,6 +432,7 @@ def main(argv: list[str] | None = None) -> int:
         version,
         load,
         allowed_schemes=("gs", "file") if args.allow_file_refs else ("gs",),
+        device=lambda: pipeline.device,
     )
     server = make_server(worker, args.host, args.port)
     worker.start()

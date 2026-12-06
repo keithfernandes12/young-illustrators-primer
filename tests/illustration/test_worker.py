@@ -243,13 +243,30 @@ def test_an_unexpected_failure_is_still_a_generic_500_that_hides_the_prompt(tmp_
         ({"page_text": "   "}, "page_text must be a non-empty string"),
         ({"page_text": "a" * 1001}, "page_text is longer than"),
         ({"subject": 7}, "subject must be a non-empty string"),
-        ({"sketch": "iVBORw0KGgo="}, "unknown fields: sketch"),
+        ({"sketch": "iVBORw0KGgo="}, "the body has fields the worker does not take; it accepts page_index"),
         ({"drawing_ref": "https://example.com/d.png"}, "drawing_ref must use one of"),
+        ({"drawing_ref": "gs://[drawings/a.png"}, "drawing_ref is not a valid URI"),
     ],
 )
 def test_a_malformed_page_request_is_refused_with_a_reason(overrides, message):
     with pytest.raises(RequestError, match=message):
         PageRequest.from_json(_page("gs://drawings/a.png", **overrides), ("gs",))
+
+
+@pytest.mark.parametrize(
+    ("overrides", "echoed"),
+    [
+        ({"maya_secret_note": "x"}, "maya_secret_note"),
+        ({"drawing_ref": "https://example.com/d.png"}, "https"),
+        ({"drawing_ref": "ftp-of-maya://drawings/d.png"}, "ftp-of-maya"),
+    ],
+)
+def test_a_refusal_never_repeats_what_the_caller_sent(overrides, echoed):
+    """RequestError's message goes back to the caller and promises never to echo the request."""
+    with pytest.raises(RequestError) as refused:
+        PageRequest.from_json(_page("gs://drawings/a.png", **overrides), ("gs",))
+
+    assert echoed not in str(refused.value)
 
 
 def test_a_missing_drawing_ref_is_refused():
@@ -373,6 +390,103 @@ def test_a_value_error_from_the_model_is_a_server_error_not_the_callers(tmp_path
     assert status == 500
     assert body == {"error": "the page could not be generated"}
     assert logs[-1]["severity"] == "ERROR"
+
+
+def test_a_storage_failure_reading_the_drawing_is_a_server_error(tmp_path, logs):
+    """A 403 or an outage reading the drawing is the worker's fault: 500 and the 5xx alert, never 422."""
+
+    def forbidden(ref: str) -> bytes:
+        raise PermissionError(f"403 Forbidden: {ref}")
+
+    model = IllustratorModel(tmp_path / "pages", pipeline=RecordingPipeline(), readers={"gs": forbidden})
+    worker = Worker(model, ModelVersion.from_yaml(), lambda: None, log=logs.append)
+    worker.load()
+
+    status, body = _post(worker, _page("gs://drawings/zip-the-dragon-by-maya.png"))
+
+    assert status == 500
+    assert body == {"error": "the page could not be generated"}
+    assert logs[-1]["error"] == "DrawingReadError"
+    assert "maya" not in json.dumps(logs)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'{"page_text": "\xff\xfe not utf-8"}',
+        b'{"page_index": ' + b"9" * 5000 + b"}",
+        b"[" * 15000,
+    ],
+    ids=["not-utf-8", "huge-integer", "deep-nesting"],
+)
+def test_every_malformed_body_is_a_400_not_a_dropped_connection(ready, logs, body):
+    """Bad bytes, a number past the 4300-digit limit and deep nesting each raised past the JSON guard."""
+    assert len(body) <= MAX_BODY_BYTES
+
+    response = ready.handle("POST", ROUTE_ILLUSTRATE, body)
+
+    assert response.status == 400
+    assert logs[-1]["status"] == 400
+
+
+@pytest.fixture
+def started(monkeypatch, tmp_path):
+    """Run ``main`` up to serving, and hand back the worker it built instead of serving forever."""
+    from primer.illustration import worker as worker_module
+
+    built: list[Worker] = []
+
+    class Server:
+        def serve_forever(self) -> None:
+            pass
+
+        def server_close(self) -> None:
+            pass
+
+    def fake_make_server(worker: Worker, host: str, port: int, **kwargs: object) -> Server:
+        built.append(worker)
+        return Server()
+
+    monkeypatch.setattr(worker_module, "make_server", fake_make_server)
+    monkeypatch.setattr(Worker, "start", lambda self: None)
+
+    def start(*flags: str) -> Worker:
+        assert worker_module.main(["--output-uri", str(tmp_path / "pages"), *flags]) == 0
+        return built[-1]
+
+    return start
+
+
+def test_the_worker_requires_a_gpu_unless_started_with_allow_cpu(started):
+    """On Cloud Run a lost GPU must fail the load, not serve every page at CPU speed."""
+    assert started().model.pipeline().require_gpu is True
+    assert started("--allow-cpu").model.pipeline().require_gpu is False
+
+
+def test_the_worker_reports_its_pipelines_device_on_readyz(started):
+    worker = started()
+    worker.model.pipeline().device = "cuda"
+    worker.state = "ready"
+
+    assert worker.handle("GET", "/readyz").body["device"] == "cuda"
+
+
+def test_an_oversized_drawing_is_the_callers_problem_not_a_server_error(ready, tmp_path, png_header):
+    """Pillow's DecompressionBombError is not an OSError; it used to reach the catch-all as a 500."""
+    huge = tmp_path / "huge.png"
+    huge.write_bytes(png_header(20_000, 20_000))
+
+    status, body = _post(ready, _page(huge.as_uri()))
+
+    assert status == 422
+    assert "larger than" in body["error"]
+
+
+def test_readyz_names_the_device_so_a_lost_gpu_is_visible(tmp_path, logs):
+    worker = _worker(tmp_path, logs, device=lambda: "cuda")
+    worker.load()
+
+    assert worker.handle("GET", "/readyz").body["device"] == "cuda"
 
 
 def test_a_caller_that_never_sends_its_body_is_cut_off(ready):
