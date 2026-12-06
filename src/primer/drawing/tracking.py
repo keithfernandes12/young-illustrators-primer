@@ -75,8 +75,10 @@ def _merge(*parts: Mapping[str, float]) -> dict[str, float]:
 def run_tags(result: Mapping[str, Any], *, owner: str, kind: str) -> dict[str, str]:
     """The seven comparison tags, plus what kind of file the run copies.
 
-    ``where`` is ``local`` unless ``YIP_WHERE`` says otherwise: only a Vertex job sets it, and a
-    wrong ``local`` is the safer error, because a registered model has to be a Vertex run.
+    ``where`` is the record's own ``where`` if it has one (`cloud_train` writes it, because that run
+    is logged later from another machine), else ``$YIP_WHERE``, else ``local``: only a Vertex job
+    sets it, and a wrong ``local`` is the safer error, because a registered model has to be a
+    Vertex run.
     """
     if not owner.strip():
         raise ValueError("--owner is required with --mlflow: runs from six machines are told apart by it")
@@ -236,6 +238,9 @@ def train_params(record: Mapping[str, Any]) -> dict[str, str]:
         "stopped_by": str(record["stopped_by"]),
         "data_uri": str(record["data_uri"]),
     }
+    if record.get("image_uri"):
+        # The image the run trained in (a cloud run records it), so runs filter by it in MLflow.
+        params["image_uri"] = str(record["image_uri"])
     return params
 
 

@@ -16,10 +16,14 @@ local ``--out``, then records where it ran in ``train.json`` and copies the fold
 ``--upload-to``. ``where`` is ``$YIP_WHERE`` (the job spec sets ``vertex``) and ``image_uri`` is
 ``$PRIMER_IMAGE_URI``: in the file, not only in the environment, because the run is logged later
 from a machine whose environment says ``local``. The upload refuses the data bucket and a
-destination that already holds weights, so a run is never overwritten.
+destination that already holds weights, so a run is never overwritten. It exits 3 when training
+stopped by anything but ``max_steps`` (the 30-minute clock, usually): the folder is still
+uploaded, for diagnosis, but the job ends Failed, because only the full configuration is the
+run S6k selected.
 
 **``log``** reads ``train.json`` back from the bucket and logs it as kind ``train`` through
-`tracking.py`, with the job's ``where``.
+`tracking.py`, with the job's ``where``. It refuses without ``MLFLOW_TRACKING_URI``: unset, the
+client logs to a local ``mlflow.db`` and prints a run id as if it reached the shared server.
 """
 
 from __future__ import annotations
@@ -36,10 +40,18 @@ from primer.data.storage import Store
 from primer.drawing import train
 from primer.drawing.register import artifact_uri
 
+#: The only stop that means the configured number of steps ran. `train.main` also exits 0 for
+#: ``wall_clock``, which is clean for a laptop experiment and a failed run here.
+COMPLETE = "max_steps"
+INCOMPLETE = 3
 
-def destination(uri: str) -> Store:
-    """The upload folder: a URI or absolute local path, never in the data bucket (`register.artifact_uri`)."""
-    return Store(artifact_uri(uri, {}))
+
+def destination(uri: str, environ: Mapping[str, str]) -> Store:
+    """The upload folder: a URI or absolute local path, never in the data bucket (`register.artifact_uri`).
+
+    ``environ`` is passed through so a ``PRIMER_DATA_URI`` pointing at another bucket is refused too.
+    """
+    return Store(artifact_uri(uri, environ))
 
 
 def stamp(record_path: Path, environ: Mapping[str, str]) -> dict:
@@ -66,7 +78,7 @@ def upload(folder: Path, store: Store) -> list[str]:
 
 
 def run(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
-    store = destination(args.upload_to)  # refused before an hour of training, not after
+    store = destination(args.upload_to, environ)  # refused before an hour of training, not after
     with tempfile.TemporaryDirectory(prefix="drawing-train-") as tmp:
         out = Path(tmp) / "out"
         argv = [
@@ -88,12 +100,24 @@ def run(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     print(
         f"uploaded {', '.join(written)} to {store.uri} (stopped by {record['stopped_by']}, where={record['where']})"
     )
+    if code == 0 and record["stopped_by"] != COMPLETE:
+        print(
+            f"incomplete: stopped by {record['stopped_by']}, not {COMPLETE}. This is not the configuration "
+            "S6k selected; do not register it",
+            file=sys.stderr,
+        )
+        return INCOMPLETE
     return code
 
 
 def log(args: argparse.Namespace) -> int:
     from primer.drawing.evaluate import log_to_mlflow
 
+    if not os.environ.get("MLFLOW_TRACKING_URI", "").strip():
+        # The same trap `evaluate.check_mlflow_arguments` refuses for every other drawing CLI.
+        raise ValueError(
+            "log needs MLFLOW_TRACKING_URI (open the IAP tunnel, see docs/runbooks/mlflow-server.md)"
+        )
     store = Store(args.uri)
     record = store.read_json(train.RECORD)
     if record is None:

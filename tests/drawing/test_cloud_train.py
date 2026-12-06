@@ -90,6 +90,7 @@ def test_a_run_that_wrote_no_record_uploads_nothing(tmp_path, monkeypatch):
 def test_log_reads_the_uploaded_record_and_logs_it_as_a_train_run(tmp_path, fake_train, monkeypatch):
     from primer.drawing import evaluate
 
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
     _, dest = run(tmp_path)
     logged = {}
     monkeypatch.setattr(
@@ -141,3 +142,91 @@ def test_the_tuned_config_is_the_s6k_winner_inside_both_caps():
     config = TrainConfig.from_yaml(REPO_ROOT / "src/primer/drawing/configs/drawing_train_tuned.yaml")
     assert (config.learning_rate, config.weight_decay, config.max_country_share) == (3.0e-5, 0.1, 0.25)
     assert (config.max_steps, config.warmup_steps, config.wall_clock_minutes) == (2000, 100, 30)
+
+
+# ------------------------------------------------------------------- review follow-ups
+
+
+def test_a_run_the_clock_stopped_uploads_but_does_not_exit_zero(tmp_path, monkeypatch):
+    def fake(argv):
+        out = Path(argv[argv.index("--out") + 1])
+        out.mkdir(parents=True)
+        (out / train.WEIGHTS).write_bytes(b"w")
+        (out / train.RECORD).write_text(json.dumps({"stopped_by": "wall_clock"}), encoding="utf-8")
+        return 0  # train.main treats wall_clock as a clean stop
+
+    monkeypatch.setattr(train, "main", fake)
+    code, dest = run(tmp_path)
+
+    assert code == cloud_train.INCOMPLETE
+    assert (dest / train.WEIGHTS).is_file(), "kept for diagnosis"
+
+
+def test_a_training_failure_with_a_record_still_returns_trains_code(tmp_path, monkeypatch):
+    def fake(argv):
+        out = Path(argv[argv.index("--out") + 1])
+        out.mkdir(parents=True)
+        (out / train.RECORD).write_text(json.dumps({"stopped_by": "interrupt"}), encoding="utf-8")
+        return 1
+
+    monkeypatch.setattr(train, "main", fake)
+
+    assert run(tmp_path)[0] == 1
+
+
+def test_run_without_a_device_leaves_it_to_train(tmp_path, fake_train):
+    run(tmp_path)
+
+    assert "--device" not in fake_train[0]
+
+
+def test_the_environment_can_name_a_second_data_bucket_that_is_refused(tmp_path, fake_train):
+    argv = [
+        "run",
+        "--train-config",
+        "c.yaml",
+        "--data-version",
+        "v1.1",
+        "--upload-to",
+        "gs://other-data/runs/x",
+    ]
+
+    assert cloud_train.main(argv, {"PRIMER_DATA_URI": "gs://other-data"}) == 2
+    assert fake_train == []
+
+
+def test_stamp_without_yip_where_records_local(tmp_path):
+    path = tmp_path / train.RECORD
+    path.write_text("{}", encoding="utf-8")
+
+    assert cloud_train.stamp(path, {})["where"] == "local"
+
+
+def test_log_refuses_without_a_tracking_uri(tmp_path, fake_train, monkeypatch, capsys):
+    from primer.drawing import evaluate
+
+    _, dest = run(tmp_path)
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+    monkeypatch.setattr(evaluate, "log_to_mlflow", lambda *a: pytest.fail("must not log"))
+
+    assert cloud_train.main(["log", dest.as_posix(), "--owner", "me"]) == 2
+    assert "MLFLOW_TRACKING_URI" in capsys.readouterr().err
+
+
+def test_log_of_a_missing_record_returns_one(tmp_path, monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
+
+    assert cloud_train.main(["log", (tmp_path / "nothing").as_posix(), "--owner", "me"]) == 1
+
+
+def test_the_train_run_carries_its_image_as_a_param():
+    record = {
+        "train_config": {"max_steps": 2000},
+        "prompt_template": "p",
+        "stopped_by": "max_steps",
+        "data_uri": "gs://d",
+        "image_uri": "img:abc",
+    }
+
+    assert tracking.train_params(record)["image_uri"] == "img:abc"
+    assert "image_uri" not in tracking.train_params({k: v for k, v in record.items() if k != "image_uri"})

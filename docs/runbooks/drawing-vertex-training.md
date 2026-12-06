@@ -25,11 +25,16 @@ person pushes it, launches the job and logs the result.
 
 ## Before you start
 
-The project owner must have granted:
+The run is in the **shared project**, `young-illustrators-primer`, not in a member's compute
+project (the owner's decision of 2026-12-04). `docs/runbooks/drawing-candidate-ci-setup.md`
+step 1 records it, and step 4, "The training service account", has the commands for what the
+project owner must have set up:
 - push to the Artifact Registry repository `yip` (us-central1);
-- launching Vertex AI custom jobs in the project you launch from;
-- a training service account that can **read** `gs://young-illustrators-primer-data` and **write**
-  `gs://yip-models/runs/drawing/`, and nothing else. Put its email in `TRAINING_SERVICE_ACCOUNT`;
+- `roles/aiplatform.user` for you on the project (unless you are an Owner or Editor), to start the
+  job, and `roles/iam.serviceAccountUser` on `yip-trainer`;
+- the service account `yip-trainer@young-illustrators-primer.iam.gserviceaccount.com`, which can
+  **read** `gs://young-illustrators-primer-data` and **write** `gs://yip-models/runs/drawing/`,
+  and nothing else;
 - the Vertex AI API enabled (`gcloud services enable aiplatform.googleapis.com`);
 - custom-training quota for **one NVIDIA L4** in us-central1.
 
@@ -42,9 +47,8 @@ run S6k selected.
 AI custom-training price for that machine before launching; nothing is billed when no job runs.
 
 ```bash
-export PROJECT=young-illustrators-primer   # or your $YIP_COMPUTE_PROJECT, if the owner says so
+export PROJECT=young-illustrators-primer
 export REGION=us-central1
-export TRAINING_SERVICE_ACCOUNT=<the account the owner created>
 export SHA=$(git rev-parse --short HEAD)
 export IMAGE=$REGION-docker.pkg.dev/young-illustrators-primer/yip/drawing:$SHA
 export RUN_NAME=tuned-$SHA-$(date +%Y%m%d)
@@ -59,6 +63,8 @@ git status --short        # must print nothing: the image records $SHA as its co
 docker build -f src/primer/drawing/Dockerfile --build-arg GIT_SHA=$SHA -t $IMAGE .
 ```
 
+- **A container cannot prove the checkout was clean.** `git_dirty` is `unknown` in the record,
+  because an installed package has no `.git`; the `git status` above is the only check.
 - **Expect** an image of about 10.7 GB uncompressed (measured 2026-12-04; `docker images` shows
   the uncompressed size, and the push is compressed). The first build downloads `python:3.13-slim`
   and torch 2.14.1+cu130 with its CUDA libraries, and took about 4 minutes after the downloads.
@@ -94,9 +100,9 @@ docker push $IMAGE
 
 ### 3. Fill in the job spec
 
-In a copy of `infra/vertex/drawing-train-tuned.yaml`, replace `GIT_SHA` (twice) with `$SHA`,
-`RUN_NAME` with `$RUN_NAME` and `TRAINING_SERVICE_ACCOUNT` with the account. Check the field names
-first: `gcloud help ai custom-jobs create`.
+In a copy of `infra/vertex/drawing-train-tuned.yaml`, replace `GIT_SHA` (twice) with `$SHA` and
+`RUN_NAME` with `$RUN_NAME`. The project and the service account are already the shared project's.
+Check the field names first: `gcloud help ai custom-jobs create`.
 
 ### 4. Launch
 
@@ -108,8 +114,9 @@ gcloud ai custom-jobs stream-logs <JOB_ID> --project=$PROJECT --region=$REGION
 
 - **Expect** the log to end with `uploaded manifest.json, train.json, vision.safetensors to
   gs://yip-models/runs/drawing/$RUN_NAME (stopped by max_steps, where=vertex)`.
-- **If it says `stopped by wall_clock`,** the machine was too slow: the run is not the selected
-  configuration. Do not register it.
+- **If the job ends Failed with `incomplete: stopped by wall_clock`,** the machine was too slow:
+  the run is not the selected configuration. The folder was uploaded for diagnosis. Do not
+  register it.
 - **A hung job bills while it runs:** `gcloud ai custom-jobs cancel <JOB_ID> --project=$PROJECT
   --region=$REGION`.
 
@@ -124,7 +131,9 @@ MLFLOW_TRACKING_URI=http://localhost:5000 MLFLOW_EXPERIMENT_NAME=yip-drawing \
 ```
 
 - **Expect** a `train` run tagged `where=vertex`: the job wrote it into `train.json`, so it holds
-  whichever machine logs it.
+  whichever machine logs it. It also carries an `image_uri` param.
+- `log` refuses without `MLFLOW_TRACKING_URI`, and logging the same folder twice makes two runs:
+  log it once.
 
 ### 6. Measure and compare it
 

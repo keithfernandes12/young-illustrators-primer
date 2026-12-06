@@ -1,9 +1,11 @@
 # Vertex AI CustomJob spec: the S6k winner trained in the drawing image (KAN-38, S6l).
 # A person launches it (training ADR, clause 1); `docs/runbooks/drawing-vertex-training.md` has the
-# steps. Replace the CAPITALISED placeholders, and check the field names against
+# steps. This run is in the shared project, as the owner decided on 2026-12-04
+# (`docs/runbooks/drawing-candidate-ci-setup.md`, step 1). Replace GIT_SHA and RUN_NAME, and check
+# the field names against
 # `gcloud help ai custom-jobs create` first.
 #
-#   gcloud ai custom-jobs create --project=$YIP_COMPUTE_PROJECT --region=us-central1 \
+#   gcloud ai custom-jobs create --project=young-illustrators-primer --region=us-central1 \
 #     --display-name=drawing-train-tuned-GIT_SHA --config=infra/vertex/drawing-train-tuned.yaml
 workerPoolSpecs:
   - machineSpec:
@@ -39,4 +41,4 @@ workerPoolSpecs:
         - name: PRIMER_DATA_URI
           value: gs://young-illustrators-primer-data
 # Reads the data bucket and writes gs://yip-models/runs/drawing/; nothing else.
-serviceAccount: TRAINING_SERVICE_ACCOUNT
+serviceAccount: yip-trainer@young-illustrators-primer.iam.gserviceaccount.com
