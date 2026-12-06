@@ -2,8 +2,9 @@
 
 Only a run that passed the gate may be registered, and only one that is reproducible from this
 area's container on Vertex AI against the frozen data version
-(docs/adrs/bounded-local-training-for-agents.md). Images go to the SHARED project's registry; the job
-that produced them ran in the member's own compute project.
+(docs/adrs/bounded-local-training-for-agents.md). Images go to the SHARED project's registry, and so
+does the job that produced them: the owner put the drawing registered run there, not in a member's
+compute project (docs/runbooks/drawing-candidate-ci-setup.md, step 1).
 
 **Comparison aliases (S6h).** ``register comparison ...`` is a separate path: it puts a candidate's
 weights where CI can reach them, ``gs://$YIP_ARTIFACT_BUCKET/models/drawing/<id>/``, and keeps three

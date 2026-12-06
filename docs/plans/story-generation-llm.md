@@ -423,7 +423,7 @@ S2 runs these steps in this order. The order matters: dedupe before the split, g
     (KAN-107, `docs/runbooks/mlflow-server.md`). Still open: a cloud job has no path to it once
     it is IAP-only, so the Vertex run must log some other way until that is decided.
   - **Read access for the training job** (review F7a). The Vertex job runs as
-    `yip-trainer@$YIP_COMPUTE_PROJECT` (`.claude/skills/train-vertex/job_template.yaml:25`), and that
+    `yip-trainer@$YIP_COMPUTE_PROJECT` (`.claude/skills/train-vertex/job_template.yaml:27`), and that
     account needs `roles/storage.objectViewer` on `gs://young-illustrators-primer-data` to read
     `v1.1`. `model-development` §6 grants read access only to the six people's accounts. Keith, as
     bucket owner, grants it.
