@@ -1371,7 +1371,7 @@ winner, for a person to launch. It also meets the course guidelines' §8.1 (Dock
     2.14.1+cu130 (the member machines' build; its wheels carry the CUDA runtime, so no NVIDIA base
     image), installed first as its own layer so an area on the same first lines can share it in
     Artifact Registry (the other areas are `python:3.11-slim` today, so none does yet; this image
-    runs 3.13, which CI does not test), then the package with the `drawing` extra, every package
+    runs 3.13, which CI does not test), then the package with the `drawing` extra, its Python packages
     held by `constraints.txt` to the versions of image `16a1be2`, whose 300-step container check matched the
     laptop run (the S6k winner's own 0.9440 was measured on a laptop, not in this image). `GIT_SHA` sets `PRIMER_GIT_SHA`.
   - **`primer.drawing.cloud_train`.** `run` trains with a local `--out`, writes `where` and
@@ -1391,11 +1391,11 @@ winner, for a person to launch. It also meets the course guidelines' §8.1 (Dock
   sharing the first layers is proposed to the other areas, not imposed.
 - **Not doing.** Launching anything in the cloud (clause 1); the MLflow Model Registry push
   (`register.py --run-id` is still a stub); other areas' Dockerfiles; pricing the run and timing
-  its first steps on an L4 (later tickets, the KAN-38 owner's decision of 2026-12-06).
+  its first steps on an L4 (KAN-206 prices the run, KAN-207 times it on an L4; the KAN-38 owner's decision of 2026-12-06).
 - **Where it runs.** The shared project, `young-illustrators-primer`, as `yip-trainer` (the
   owner's decision of 2026-12-04). `drawing-candidate-ci-setup.md` step 4, "The training service
   account", records the Vertex AI API, the account and its grants, and step 7 the L4 quota
-  (granted, 1 in us-central1), so merge the PR that adds them before launching.
+  (granted, 1 in us-central1).
 - **Blocked by, for the launch only.** Push to Artifact Registry `yip`, and the launcher's
   `roles/aiplatform.user` (the project owner); then a person's launch.
 

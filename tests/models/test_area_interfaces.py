@@ -94,10 +94,15 @@ def test_the_image_installs_the_package(area):
 
 
 def test_the_drawing_image_holds_its_packages_to_the_constraints_file():
-    """A rebuild must be the same environment: the install passes `-c`, and the file pins every extra."""
+    """A rebuild must get the same Python packages: the install passes `-c`, and every dependency is pinned.
+
+    Base dependencies count as much as the `drawing` extra (numpy, pandas and gcsfs are base ones), and
+    names are compared as pip does, so `ruamel.yaml` and `ruamel-yaml` are the same package.
+    """
     import tomllib
 
     from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
 
     text = (SRC / "drawing" / "Dockerfile").read_text(encoding="utf-8")
     install = next(line for line in text.splitlines() if "pip install" in line and " -e " in line)
@@ -107,12 +112,16 @@ def test_the_drawing_image_holds_its_packages_to_the_constraints_file():
         if line.strip() and not line.startswith("#"):
             name, _, version = line.partition("==")
             assert version, f"{line!r} is not an exact pin"
-            pins[name.lower().replace("_", "-")] = version
-    extra = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    for spec in extra["project"]["optional-dependencies"]["drawing"]:
-        name = Requirement(spec).name.lower().replace("_", "-")
+            pins[canonicalize_name(name)] = version
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    wanted = [*project["dependencies"], *project["optional-dependencies"]["drawing"]]
+    for spec in wanted:
+        requirement = Requirement(spec)
+        if requirement.marker is not None and not requirement.marker.evaluate():
+            continue
+        name = canonicalize_name(requirement.name)
         if name != "torch":  # the Dockerfile's own layer
-            assert name in pins, f"{name} (the drawing extra) is not pinned in constraints.txt"
+            assert name in pins, f"{name} is not pinned in constraints.txt"
 
 
 def test_the_vertex_template_passes_flags_train_actually_accepts():

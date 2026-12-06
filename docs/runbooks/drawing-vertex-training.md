@@ -67,9 +67,10 @@ docker build -f src/primer/drawing/Dockerfile --build-arg GIT_SHA=$SHA -t $IMAGE
 
 - **A container cannot prove the checkout was clean.** `git_dirty` is `unknown` in the record,
   because an installed package has no `.git`; the `git status` above is the only check.
-- **Every package is pinned.** `src/primer/drawing/constraints.txt` holds the versions of the
-  image `16a1be2`, so a rebuild is the same environment as the one whose 300-step check matched the laptop
-  (the S6k winner's 0.9440 was measured on a laptop, not in that image). Its header says how
+- **The Python packages are pinned.** `src/primer/drawing/constraints.txt` holds the versions of the
+  image `16a1be2`, so a rebuild installs the same Python packages as the one whose 300-step check
+  matched the laptop (the S6k winner's 0.9440 was measured on a laptop, not in that image). The base
+  image tag, the apt packages and torch's own dependencies are not pinned. Its header says how
   to regenerate it; do that, and rerun the 300-step check below, whenever a pin moves.
 - **Expect** an image of about 10.7 GB uncompressed (measured 2026-12-04; `docker images` shows
   the uncompressed size, and the push is compressed). The first build downloads `python:3.13-slim`
@@ -151,7 +152,7 @@ what a registration reads.
 
 - **Register anything.** The MLflow Model Registry path of `register.py` is still a stub.
 - **Promote anything.** The comparison baseline moves only by `register comparison promote`.
-- **Price the run, or time the first steps on an L4.** Both are deferred to later tickets: the cost
+- **Price the run, or time the first steps on an L4.** Both are deferred, to KAN-206 (price) and KAN-207 (timing): the cost
   is unpriced above, and the claim that an L4 finishes inside the 30-minute clock rests on the
   laptop's 1,428 s, not on a measurement on an L4.
 
