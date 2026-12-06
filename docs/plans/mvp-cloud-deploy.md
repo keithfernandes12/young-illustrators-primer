@@ -1572,8 +1572,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S7a | merged | [#13](https://github.com/keithfernandes12/young-illustrators-primer/pull/13) | merged 2026-11-14 as `741d798`. pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b-1 | merged | [#95](https://github.com/keithfernandes12/young-illustrators-primer/pull/95) | merged as `77347e7`; worker, routes and CUDA image; synthetic RTX smoke recorded below |
 | S7b-2 | merged; release acceptance open | [#96](https://github.com/keithfernandes12/young-illustrators-primer/pull/96) | merged as `7ff601c`; immutable package mirrored and checked; quality-approved registry publication awaits real evaluation |
-| S7b-3 | synthetic GPU smoke passed; acceptance open | [#97](https://github.com/keithfernandes12/young-illustrators-primer/pull/97) merged | RTX PRO 6000 canary verified 2026-12-06; 7.43 s single-page round trip; zero normal traffic, p95/full-book, quality gate and rollback still open |
-| S7b-4 | adapter implemented; integration open | | RemoteIllustrator and canonical token audience tested; KAN-136 jobs/media, caller IAM and KAN-105 remain dependencies |
+| S7b-3 | synthetic staging procedure verified; release gate open | [#97](https://github.com/keithfernandes12/young-illustrators-primer/pull/97) merged; [#117](https://github.com/keithfernandes12/young-illustrators-primer/pull/117) follow-up | RTX six-page sample 15 s, sample p95 8.228 s (n=6); staging promotion/rollback verified with a drain step; quality/full-book acceptance and ongoing release budget open |
+| S7b-4 | adapter in review; integration open | [#119](https://github.com/keithfernandes12/young-illustrators-primer/pull/119) | RemoteIllustrator and canonical token audience tested; KAN-136 jobs/media, caller IAM and KAN-105 remain dependencies |
 | S8 | not started | | |
 | S9 | not started | | |
 | S10 | not started | | |
@@ -3137,6 +3137,17 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   correction's "CI does not install" for Pillow. `torch`, `transformers`, `diffusers` and
   `matplotlib` are still absent from that job; `checks-by-type.yml`'s `model-extras` job installs
   each extra.
+
+- **2026-12-06 — S7b staging procedure and remote adapter.** Six sequential synthetic illustration
+  pages completed in 15.0 s; sample p50 response 1.062 s and nearest-rank p95 8.228 s (n=6, one
+  sketch, not a whole-book or production SLO measurement). Private staging promotion to
+  `00004-muk` returned a verified PNG in 2.252 s. Rollback to tested GPU `00003-kix` initially hit
+  429 until the newer canary tag was removed; its subsequent page/PNG smoke passed in 8.539 s.
+  With the test finished, original CPU routing `00001-6sw` was restored and GPU tags removed.
+  Shared MLflow `yip-illustration` run `bbd8cf74a899458fb240c856881f3187` records the measurements
+  and config as synthetic deployment evidence, not quality evaluation or retraining. PR #119 adds
+  the remote Illustrator contract and canonical audience with an explicit Stage 6 callback;
+  persistent gateway jobs/media and actual caller IAM remain KAN-136's integration work.
 
 ## Open questions
 
