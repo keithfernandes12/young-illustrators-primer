@@ -144,10 +144,23 @@ def normalize_repo(value: str) -> str:
 # Starting a workflow run, or approving a deployment that waits for a reviewer, is how a deploy
 # workflow (story-deploy.yml) reaches traffic. A person does both; an agent holding the person's gh
 # login must not (docs/engineering/ci.md, "Deploys that move traffic"). Reading them is fine.
-# Matched against the path with any `?query` or `#fragment` removed. A re-run goes through the API
-# only to skip the `gh run rerun` permission prompt (.claude/settings.json "ask"), so it is refused too.
+# Matched against the path with any `?query` or `#fragment` removed, ignoring case (GitHub's REST
+# paths are not reliably case-sensitive, so `.../DISPATCHES` must not get past). A re-run goes through
+# the API only to skip the `gh run rerun` permission prompt (.claude/settings.json "ask"), so it is
+# refused too.
 RUN_STARTING_API = re.compile(
-    r"/dispatches/?$|/pending_deployments/?$|/actions/(runs|jobs)/[^/]+/(approve|rerun|rerun-failed-jobs)/?$"
+    r"/dispatches/?$|/pending_deployments/?$|/actions/(runs|jobs)/[^/]+/(approve|rerun|rerun-failed-jobs)/?$",
+    re.IGNORECASE,
+)
+# An environment's required reviewers are the approval itself: deleting the environment, or a PUT
+# without reviewers, removes them, and GitHub recreates a deleted environment unprotected on the next
+# run that names it. So any write under `.../environments/` (the environment, its branch policies,
+# secrets, variables) is a person's. Reading is fine.
+ENVIRONMENT_API = re.compile(r"/environments(/|$)", re.IGNORECASE)
+ENVIRONMENT_REFUSAL = (
+    "Agents do not create, change or delete GitHub environments: an environment's required reviewers "
+    "are what stop a deploy workflow promoting without a person. Give the person the command to run. "
+    "See docs/engineering/ci.md -> Deploys that move traffic."
 )
 # The GraphQL mutations that approve or reject a deployment waiting on an environment's reviewers.
 DEPLOYMENT_MUTATIONS = re.compile(r"approveDeployments|rejectDeployments|reviewDeployments?", re.IGNORECASE)
@@ -200,19 +213,25 @@ def check_gh(args: list[str], cwd: str) -> str | None:
     if top == "repo" and (sub != "view" or (len(words) > 2 and normalize_repo(words[2]) != REPO)):
         return f"Only `gh repo view` of this repo is allowed. See {GIT_RULES}."
     if top == "api" and sub:
-        match = re.match(r"/?repos/([^/]+/[^/?]+)", sub)
+        match = re.match(r"/?repos/([^/]+/[^/?]+)", sub, re.IGNORECASE)
         if match and "{" not in match.group(1) and normalize_repo(match.group(1)) != REPO:
             return f"`gh api` may only call {REPO}. See {GIT_RULES}."
     if top == "workflow" and sub == "run":
         return WORKFLOW_RUN_REFUSAL
-    if top == "api" and sub == "graphql":
+    if top == "api" and sub.strip("/").lower() == "graphql":
+        # A whole request body from --input (a file, or stdin with `-`) is not read: any GraphQL
+        # call with one is refused, as is a query read from a file the hook cannot open.
+        if has_flag(args, "--input"):
+            return WORKFLOW_RUN_REFUSAL
         text = graphql_text(args, cwd)
-        # A query read from a file the hook cannot open is refused rather than guessed at.
         if DEPLOYMENT_MUTATIONS.search(text) or "<unreadable>" in text:
             return WORKFLOW_RUN_REFUSAL
     path = re.split(r"[?#]", sub, maxsplit=1)[0]
-    if top == "api" and path and RUN_STARTING_API.search(path) and api_method(args) != "GET":
-        return WORKFLOW_RUN_REFUSAL
+    if top == "api" and path and api_method(args) != "GET":
+        if RUN_STARTING_API.search(path):
+            return WORKFLOW_RUN_REFUSAL
+        if ENVIRONMENT_API.search(path):
+            return ENVIRONMENT_REFUSAL
     if top == "issue" and sub == "create":
         return "GitHub Issues are not used here; Jira project KAN is the tracker. Ask the person before creating a Jira issue."
     if top == "pr" and sub == "merge":

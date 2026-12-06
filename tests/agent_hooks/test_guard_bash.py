@@ -44,6 +44,21 @@ REFUSED = [
     "gh api repos/{owner}/{repo}/actions/runs/42/rerun-failed-jobs --method POST",
     "gh api graphql -f query='mutation { approveDeployments(input: {workflowRunId: \"x\", environmentIds: [\"y\"]}) { clientMutationId } }'",
     "gh api graphql -F query=@missing-query.graphql",
+    # ...and in the spellings Keith's review of #121 got past (#121-F1, F2)
+    "gh api graphql --input approve.json",
+    "gh api graphql --input=approve.json",
+    "gh api graphql --input -",
+    "gh api /graphql -f query='mutation { approveDeployments(input: {}) { clientMutationId } }'",
+    "gh api repos/{owner}/{repo}/actions/workflows/1/DISPATCHES -f ref=main",
+    "gh api REPOS/{owner}/{repo}/Actions/Runs/42/Pending_Deployments -f state=approved",
+    "gh api -X post repos/{owner}/{repo}/actions/runs/42/RERUN",
+    "gh api -X DELETE repos/{owner}/{repo}/environments/yip-story",
+    "gh api -X PUT repos/{owner}/{repo}/environments/yip-story -F wait_timer=0",
+    "gh api --method=put repos/keithfernandes12/young-illustrators-primer/environments/yip-story --input env.json",
+    "gh api repos/{owner}/{repo}/environments/yip-story/deployment-branch-policies -f name=main",
+    "gh api -X PATCH repos/{owner}/{repo}/ENVIRONMENTS/yip-story/variables/X -f value=1",
+    "gh api -X DELETE 'repos/{owner}/{repo}/environments/yip-story?x=1'",
+    "gh api REPOS/someone-else/fork/pulls",
     # PR creation rules
     # A label written inside the title is not a label
     "gh pr create --draft --label needs-reviewer --title \"--label agent-authored\" --body-file body.md",
@@ -111,6 +126,10 @@ ALLOWED = [
     "gh api graphql -f query='{ viewer { login } }'",
     # Reading runs and what waits for approval is fine
     "gh api repos/{owner}/{repo}/actions/runs/42/pending_deployments",
+    # Reading an environment, and its protection rules, is fine
+    "gh api repos/{owner}/{repo}/environments",
+    "gh api repos/{owner}/{repo}/environments/yip-story",
+    "gh api -X GET repos/{owner}/{repo}/environments/yip-story/deployment-branch-policies",
     "gh workflow list",
     "gh workflow view story-deploy.yml",
     "gh run view 42",
