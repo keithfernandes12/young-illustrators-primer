@@ -68,7 +68,8 @@ docker build -f src/primer/drawing/Dockerfile --build-arg GIT_SHA=$SHA -t $IMAGE
 - **A container cannot prove the checkout was clean.** `git_dirty` is `unknown` in the record,
   because an installed package has no `.git`; the `git status` above is the only check.
 - **Every package is pinned.** `src/primer/drawing/constraints.txt` holds the versions of the
-  image that trained the S6k winner, so a rebuild is the same environment. Its header says how
+  image `16a1be2`, so a rebuild is the same environment as the one whose 300-step check matched the laptop
+  (the S6k winner's 0.9440 was measured on a laptop, not in that image). Its header says how
   to regenerate it; do that, and rerun the 300-step check below, whenever a pin moves.
 - **Expect** an image of about 10.7 GB uncompressed (measured 2026-12-04; `docker images` shows
   the uncompressed size, and the push is compressed). The first build downloads `python:3.13-slim`

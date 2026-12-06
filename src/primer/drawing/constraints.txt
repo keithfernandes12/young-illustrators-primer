@@ -1,5 +1,6 @@
-# The drawing image's packages, pinned to what image 16a1be2 held when it trained the S6k winner
-# in a container (2026-12-04, Python 3.13, torch 2.14.1+cu130). `pip install -c` holds a rebuild to
+# The drawing image's packages, pinned to what image 16a1be2 held on 2026-12-04 (Python 3.13, torch
+# 2.14.1+cu130) when its 300-step wiring check matched the laptop run (val top-5 0.5527 to 0.8320).
+# The S6k winner's own numbers were measured on a laptop, not in this image. `pip install -c` holds a rebuild to
 # these versions, so it is the same environment; pyproject.toml keeps the floors the other areas use.
 # Left out on purpose: torch (the Dockerfile's own layer), and what it brings (triton, nvidia-*, cuda-*).
 #
