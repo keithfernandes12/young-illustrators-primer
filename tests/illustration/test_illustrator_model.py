@@ -231,6 +231,18 @@ def test_every_device_loads_the_pinned_fp16_files(stub_frameworks, device, dtype
     assert base[1]["safety_checker"] is None, "see model.py: the check belongs in serving (KAN-94)"
 
 
+def test_a_weights_package_is_loaded_from_its_folders_never_the_hub(stub_frameworks, tmp_path):
+    """On Cloud Run the package is a read-only mount: no revision lookup, no network, no lock files."""
+    DiffusersPipeline(IllustrationConfig.from_yaml(), weights_dir=tmp_path).load()
+
+    (controlnet, controlnet_kwargs), (base, base_kwargs) = stub_frameworks
+    assert controlnet == str(tmp_path / "controlnet") and base == str(tmp_path / "base")
+    for kwargs in (controlnet_kwargs, base_kwargs):
+        assert kwargs["local_files_only"] is True
+        assert "revision" not in kwargs
+        assert kwargs["variant"] == "fp16"
+
+
 def test_without_a_gpu_the_pipeline_falls_back_to_cpu(stub_frameworks):
     pipeline = DiffusersPipeline(IllustrationConfig.from_yaml())
     pipeline.load()
@@ -291,8 +303,12 @@ def test_the_image_pins_the_libraries_that_decide_the_output():
     """ModelVersion promises one config hash, one output; a rebuild must not change the libraries."""
     text = (SRC / "Dockerfile").read_text(encoding="utf-8")
     code = "\n".join(line for line in text.splitlines() if not line.strip().startswith("#"))
-    for library in ("diffusers", "transformers"):
-        assert re.search(rf"\b{library}==\d", code), f"{library} is not pinned in the image"
+    # The pins live in the constraints file the install is run against (`pip install -c ...`).
+    constraints = SRC.parents[2] / "infra" / "illustration" / "constraints.txt"
+    assert "COPY infra/illustration/constraints.txt" in code and " -c " in code, "the install is not constrained"
+    pins = constraints.read_text(encoding="utf-8")
+    for library in ("diffusers", "transformers", "accelerate"):
+        assert re.search(rf"^{library}==\d", pins, re.MULTILINE), f"{library} is not pinned in the image"
 
 
 def test_build_book_cannot_use_the_model_until_consistency_is_wired(model):

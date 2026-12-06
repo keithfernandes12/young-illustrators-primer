@@ -1548,8 +1548,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6k-1 | in progress | branch `feat/KAN-38-s6k-sweep` | `primer.drawing.sweep`: learning rate × weight decay grid (9 trials at 1,000 steps), 2 seed replicates, selection on 5,000 `val` drawings, main effects, `sweep` tracking kind. KAN-38 |
 | S6k-2 | not started | | run the sweep on the GPU, retrain the winner at 2,000 steps, S6i compare; record in Verified facts and `CARD.md`. Blocked by S6k-1. KAN-38 |
 | S7a | merged | [#13](https://github.com/keithfernandes12/young-illustrators-primer/pull/13) | merged 2026-11-14 as `741d798`. pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
-| S7b-1 | in progress | branch `feat/KAN-42-illustration-worker` | the worker, its routes and the CUDA image, local only |
-| S7b-2 | not started | | weights mirror + MLflow registration; uploads are a person's |
+| S7b-1 | in review | [#95](https://github.com/keithfernandes12/young-illustrators-primer/pull/95) | the worker, its routes and the CUDA image, local only |
+| S7b-2 | in review | [#96](https://github.com/keithfernandes12/young-illustrators-primer/pull/96), stacked on #95 | offline package + registry evidence checks; publication awaits real evaluation |
 | S7b-3 | not started | | needs the cloud prerequisites (Open questions, 2026-12-05) and KAN-94 |
 | S7b-4 | not started | | needs S7b-3, S9 (KAN-136) and KAN-105 |
 | S8 | not started | | |
