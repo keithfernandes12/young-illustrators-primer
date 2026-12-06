@@ -67,9 +67,13 @@ There is no staging/prod pair: `docs/engineering/model-development.md` section 6
 is traffic rather than a project. Credits attach to a billing account, so member projects stay
 on personal billing until their credits are spent.
 
-- **Acceptance** — `terraform -chdir=infra validate` and `plan` are clean; a person runs `apply` for staging.
-- **Depends on** — nothing. **Jira** — KAN-165 (owner Keith, decided 2026-12-04; it imports the
-  resources people created by hand rather than recreating them).
+- **Acceptance** — `terraform -chdir=infra validate` and `plan` are clean, and `plan` shows no
+  destroy or replace for any resource imported from what people created by hand (the bucket
+  `yip-models`, Artifact Registry `yip`, the service accounts, the Workload Identity pool); a
+  person runs `apply`.
+- **Depends on** — nothing. **Jira** — KAN-165. Keith owns it (decided 2026-12-04, recorded in
+  `docs/runbooks/drawing-candidate-ci-setup.md` step 1), and it imports those resources rather
+  than recreating them.
 
 ### S2 · Golden set and gate
 
