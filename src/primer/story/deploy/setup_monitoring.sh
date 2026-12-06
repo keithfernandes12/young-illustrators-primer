@@ -13,7 +13,7 @@ PROJECT=young-illustrators-primer
 PROJECT_NUMBER=163092123071
 REGION=us-central1
 REPO=keithfernandes12/young-illustrators-primer
-CI=yip-ci@$PROJECT.iam.gserviceaccount.com
+DEPLOYER=yip-story-deployer@$PROJECT.iam.gserviceaccount.com
 RUNTIME=yip-story@$PROJECT.iam.gserviceaccount.com
 BUILDER=yip-story-build@$PROJECT.iam.gserviceaccount.com
 
@@ -23,7 +23,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 step() { echo; echo "==> $*"; }
 
 echo "project=$PROJECT ($PROJECT_NUMBER) region=$REGION repo=$REPO"
-echo "accounts: ci=$CI runtime=$RUNTIME builder=$BUILDER (not changed by this script)"
+echo "accounts: deployer=$DEPLOYER runtime=$RUNTIME builder=$BUILDER (not changed by this script)"
 
 step "1/2 gcloud alpha and beta components"
 missing=()

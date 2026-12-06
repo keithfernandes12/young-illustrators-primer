@@ -819,7 +819,8 @@ TinyStories ratio (3:1, 10:1, 30:1, all drawn from the step-2 pool) and the LoRA
 | S8a | not started | | before training, per model-development §3 |
 | S8b | not started | | |
 | S9 | not started | | |
-| Deploy | in review | branch `feat/KAN-39-story-deploy` | course Model Deployment: `yip-story` on Cloud Run CPU, 1.5B t0.7 as "best available, demo only, not gate-passing"; canary CI/CD, monitoring, drift and CPU retraining, email (`src/primer/story/DEPLOY.md`; Decisions 2026-12-05). KAN-39 |
+| Deploy | in review | [#104](https://github.com/keithfernandes12/young-illustrators-primer/pull/104), branch `feat/KAN-39-story-deploy` | course Model Deployment: `yip-story` on Cloud Run CPU, 1.5B t0.7 as "best available, demo only, not gate-passing"; deploy scripts, monitoring, drift and CPU retraining, email (`src/primer/story/DEPLOY.md`; Decisions 2026-12-05 and 2026-12-06). Live by hand as `yip-story-00001-hvw`. KAN-39 |
+| Deploy CI | not opened | branch `ci/KAN-39-story-workflows`, merges after #104 | the story workflows; promotion waits for a person's approval on the `yip-story` environment; the `story_drift` test job (review F1, F2, F7) |
 
 ## Decisions
 
@@ -1041,6 +1042,22 @@ corrects. The base model is not decided here: S6 decides it, from logged runs.
     would almost always fail. The 600 s request timeout covers the measured maximum.
   - Cost: about 70 s typical, and up to ~110 s when all three attempts run. Recorded in `DEPLOY.md`
     ("Model choice") and `CARD.md` ("Deployment").
+- **2026-12-06** — **After Keith's review of PR #104: a person approves every promotion, and the CI
+  changes go in their own PR (Diya).**
+  - **Split (F1).** PR #104 keeps the story code, the deploy scripts and the docs. The two workflows,
+    the `ci.md` section, a CI job for `tests/story_drift` (F7), and the `.claude`/`AGENTS.md` guard
+    changes go in a CI-only PR that merges after it. Merging #104 runs no workflow.
+  - **Approval (F2, F4).** The workflow builds, deploys a 0% canary and smoke-tests unattended, then
+    waits for a reviewer (Diya or Keith) on the `yip-story` GitHub environment before promoting.
+    Retraining never promotes by itself: a better candidate is a *proposal*, emailed, canaried and
+    promoted only on the same approval. `gh workflow run` and the dispatch API are guarded for agents.
+  - **Account (F5).** The workflows act as `yip-story-deployer`, usable from `main` only, with
+    `run.developer` on the `yip-story` service alone. The grants the first `setup_ci.sh` gave `yip-ci`
+    are removed.
+  - **Noise (F6).** Retraining uses all 30 validation requests, and a candidate must beat production's
+    inclusion by 0.15, about 2 SDs of the difference. It was 10 requests and 0.02, below one word.
+  - **Logging (F8).** The Cloud Run latency run is committed and logged to the shared MLflow. A
+    retrain's MLflow store is a workflow artifact, because runners cannot reach the IAP-only server.
 
 ## Verified facts
 

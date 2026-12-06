@@ -16,11 +16,14 @@ details: `CARD.md`; plan: `docs/plans/story-generation-llm.md` (Decisions, 2026-
 | `yip-story` service | Cloud Run, `us-central1`, project `young-illustrators-primer` | `serve.py`: `POST /story`, `GET /health` (and `/healthz`). Private: callers need `roles/run.invoker` |
 | Image | Artifact Registry `yip/yip-story:<git sha>` | `serve.Dockerfile`: CPU torch, both pinned models baked in (~4 GB layer, cached across code changes) |
 | Build | Cloud Build, as `yip-story-build` | `deploy/cloudbuild.yaml` |
-| Deploy | `deploy/deploy.sh` → shared `deploy-cloud-run` scripts | build, 0% canary, smoke test; never promotes by itself |
-| CI/CD | `.github/workflows/story-deploy.yml` | on a push to `main` touching `src/primer/story/**`: tests, canary, smoke test, promote or roll back |
+| Deploy | `deploy/deploy.sh` → shared `deploy-cloud-run` scripts | build, 0% canary, smoke test; never promotes |
+| CI/CD | `.github/workflows/story-deploy.yml`, in the CI-only PR that merges after this one | on a push to `main` touching what the image holds: tests, build, 0% canary, smoke test; **promotion waits for a person** to approve it on the `yip-story` environment |
 | Monitoring | `deploy/monitoring/` | 4 log-based metrics, a dashboard and 3 email alert policies, applied by `apply.sh` |
-| Drift and retraining | `.github/workflows/story-monitor.yml` | daily: `drift.py`; if triggered, `retrain.py`; redeploy only if production is beaten |
-| Email | `notify.py` → `primer.data.alerts` | retrain triggered, new model deployed, retrain rejected, deploy failed |
+| Drift and retraining | `.github/workflows/story-monitor.yml`, in the same CI-only PR | daily: `drift.py`; if triggered, `retrain.py`; a candidate that beats production is **proposed**, never promoted by itself: emailed, canaried at 0%, and promoted only on the same approval |
+| Email | `notify.py` → `primer.data.alerts` | retrain triggered, retrain proposal (approval needed), new model deployed, retrain rejected, deploy failed |
+
+**Until the CI-only PR merges, every deploy is by hand** ("Routine deploys", "By hand"). Merging this PR
+runs no workflow.
 
 Sizing: 8 vCPU, 16 GiB, concurrency 1 (one generation uses every vCPU), 600 s request timeout,
 0-2 instances (scales to zero when idle), CPU boost at start-up, runtime account `yip-story` with no
@@ -37,7 +40,7 @@ POST /story   {"age": 4, "target_words": ["cat", "sun"], "reading_level": 0.5,
 - `422` `{"status": "generation_failed", "attempts": [{"outcome": "invalid_json" | "missing_words" | "unsafe"}...]}`:
   no attempt passed the writer's three checks. The writer never returns a story that failed one.
   A `422` with a `detail` field instead is input validation: ages are 3-5 only (Learn to Read).
-- `500` `{"status": "error"}`: a crash, logged with the exception class only.
+- `500` `{"status": "error", "request_id", "label", "model"}`: a crash, logged with the exception class only.
 
 ## Model choice: 1.5B, and how it was checked against Cloud Run CPU
 
@@ -65,8 +68,10 @@ models are in the image). To switch at any time, put `STORY_MODEL=qwen2.5-0.5b-i
 environment and redeploy with `deploy.sh`, or change `model:` in `configs/story_serve.yaml` and merge,
 which redeploys through CI.
 
-**Cloud Run result** (2026-12-06, revision `yip-story-00001-hvw`, 8 vCPU, 5 validation requests,
-`.local-data/story/latency_cloudrun.json`):
+**Cloud Run result** (2026-12-06, revision `yip-story-00001-hvw`, 8 vCPU, 5 validation requests; the
+raw result is committed as `deploy/latency_cloudrun_2026-12-06.json`, and logged to the shared MLflow,
+experiment `yip-story`, with `python -m primer.story.latency --log <that file> --owner <you>
+--data-version v1.1` while the IAP tunnel is open):
 
 | Request | 1 | 2 | 3 | 4 | 5 |
 |---|---|---|---|---|---|
@@ -116,16 +121,20 @@ Its one real-Evidently test lives apart, in `tests/story_drift/`: `.venv-drift/b
 
 ## One-time cloud setup
 
-A person runs every command below; agents do not change IAM or move traffic. Checked on 2026-12-05:
-the APIs for Run, Cloud Build, Artifact Registry, IAM credentials, Logging and Monitoring are on; the
-repository `yip` and the account `yip-ci` exist (with **no** roles). The `github` pool and provider,
-the STS API, the accounts `yip-story` and `yip-story-build`, and every binding below did not exist yet.
-Granting roles needs IAM admin on the project; if your account cannot, Keith (S1 owner) can.
+A person runs every command below; agents do not change IAM or move traffic. Granting roles needs IAM
+admin on the project; if your account cannot, Keith (S1 owner) can.
+
+**State on 2026-12-06.** Diya created the STS API, the `github` pool and `github-repo` provider (with
+`attribute.ref`), and the accounts `yip-story` and `yip-story-build`, and deployed revision
+`yip-story-00001-hvw` by hand from image `yip-story:cf49c14` (built by `deploy.sh --build-only` at
+commit `cf49c14`). That first `setup_ci.sh` gave the shared `yip-ci` project-wide Cloud Run and Cloud
+Build roles. PR #104's review (F5) replaced it with a dedicated account, `yip-story-deployer`, and the
+grants to `yip-ci` are removed ("Moving off `yip-ci`", below).
 
 ```bash
 export PROJECT=young-illustrators-primer PROJECT_NUMBER=163092123071 REGION=us-central1
 export REPO=keithfernandes12/young-illustrators-primer
-export CI=yip-ci@$PROJECT.iam.gserviceaccount.com
+export DEPLOYER=yip-story-deployer@$PROJECT.iam.gserviceaccount.com
 export RUNTIME=yip-story@$PROJECT.iam.gserviceaccount.com
 export BUILDER=yip-story-build@$PROJECT.iam.gserviceaccount.com
 
@@ -144,52 +153,78 @@ gcloud storage buckets add-iam-policy-binding gs://${PROJECT}_cloudbuild \
 ```
 
 Then build and deploy the first revision (next section), and come back for the CI part. Steps 1, 3
-and 4 below are scripted, safe to re-run, and print each step: `bash src/primer/story/deploy/setup_ci.sh`.
-The commands are listed here so you can see what it does:
+and 4 are scripted, safe to re-run, and print each step: `bash src/primer/story/deploy/setup_ci.sh`.
+What it does:
+
+- **3. Workload Identity Federation.** The drawing runbook's pool and provider
+  (`docs/runbooks/drawing-candidate-ci-setup.md`, step 5), plus one extra mapping, `attribute.ref`.
+  If the provider exists without it, the script stops and prints the `update-oidc` command that adds
+  it, rather than reporting success while the main-only binding matches no token (review F15,
+  KAN-190). It then creates `yip-story-deployer` and lets only this repository's `main` act as it.
+  The pool admits this repository only, so `ref == main` means "this repo's main". The drawing
+  runbook binds `yip-ci` by repository (any branch). A deploy account should not be reachable from
+  an unmerged branch's workflow.
+- **4. What `yip-story-deployer` may do.**
+  - `roles/run.developer` and `roles/run.invoker` **on the `yip-story` service only**, so it can
+    deploy, move traffic on and call no other Cloud Run service.
+  - `roles/cloudbuild.builds.editor`, `roles/serviceusage.serviceUsageConsumer` and
+    `roles/logging.viewer` on the project. Cloud Build has no per-resource roles, and the build runs
+    as `yip-story-build`.
+  - `roles/iam.serviceAccountUser` on `yip-story` and `yip-story-build`.
+  - `roles/storage.objectUser` and `roles/storage.legacyBucketReader` on the Cloud Build bucket.
+    These read and write the source, but cannot change the bucket's IAM.
+  - `roles/storage.objectViewer` on the data bucket.
+  - `roles/storage.objectUser` on `gs://yip-models/models/story/` only.
+
+**5. GitHub.** The variables are not secrets: neither is a credential. `GCP_WIF_PROVIDER`, `GCP_CI_SA`
+(the drawing workflow's) and the three mail secrets were set on 2026-12-06. The story workflows add
+one variable, and the `yip-story` environment whose reviewers approve every promotion. Creating an
+environment needs admin on the repository; if yours cannot, Keith can.
 
 ```bash
-# 3. Workload Identity Federation: the runbook's pool and provider
-#    (docs/runbooks/drawing-candidate-ci-setup.md, step 5), plus one extra mapping, attribute.ref
-gcloud iam workload-identity-pools create github --location=global --project=$PROJECT \
-  --display-name="GitHub Actions"
-gcloud iam workload-identity-pools providers create-oidc github-repo --location=global \
-  --workload-identity-pool=github --issuer-uri=https://token.actions.githubusercontent.com \
-  --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
-  --attribute-condition="assertion.repository=='$REPO'" --project=$PROJECT
-# yip-ci only from main. The pool admits this repository only, so ref == main means "this repo's
-# main". The runbook binds by repository (any branch); a deploy account should not be reachable
-# from an unmerged branch's workflow.
-gcloud iam service-accounts add-iam-policy-binding $CI --role=roles/iam.workloadIdentityUser --project=$PROJECT \
-  --member="principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/github/attribute.ref/refs/heads/main"
-
-# 4. What yip-ci may do: deploy and move traffic on Cloud Run, submit builds, read logs
-for role in roles/run.developer roles/cloudbuild.builds.editor roles/serviceusage.serviceUsageConsumer roles/logging.viewer; do
-  gcloud projects add-iam-policy-binding $PROJECT --member="serviceAccount:$CI" --role=$role --condition=None
-done
-gcloud iam service-accounts add-iam-policy-binding $RUNTIME --project=$PROJECT \
-  --member="serviceAccount:$CI" --role=roles/iam.serviceAccountUser
-gcloud iam service-accounts add-iam-policy-binding $BUILDER --project=$PROJECT \
-  --member="serviceAccount:$CI" --role=roles/iam.serviceAccountUser
-gcloud storage buckets add-iam-policy-binding gs://${PROJECT}_cloudbuild \
-  --member="serviceAccount:$CI" --role=roles/storage.admin           # upload the build source
-gcloud storage buckets add-iam-policy-binding gs://young-illustrators-primer-data \
-  --member="serviceAccount:$CI" --role=roles/storage.objectViewer    # rebuild validation requests
-gcloud storage buckets add-iam-policy-binding gs://yip-models \
-  --member="serviceAccount:$CI" --role=roles/storage.objectAdmin \
-  --condition="expression=resource.name.startsWith('projects/_/buckets/yip-models/objects/models/story/'),title=story-production-record"
-gcloud run services add-iam-policy-binding yip-story --region=$REGION --project=$PROJECT \
-  --member="serviceAccount:$CI" --role=roles/run.invoker            # smoke tests (after the first deploy)
-
-# 5. GitHub: variables (not secrets: neither is a credential) and the mail secrets
-gh variable set GCP_WIF_PROVIDER --body "projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/github/providers/github-repo"
-gh variable set GCP_CI_SA --body "$CI"
-gh secret set PRIMER_ALERT_EMAILS     # comma-separated team addresses
-gh secret set PRIMER_SMTP_USER        # the sending Gmail account
-gh secret set PRIMER_SMTP_PASSWORD    # its app password
+gh variable set GCP_STORY_DEPLOYER_SA --body "$DEPLOYER"
+gh api -X PUT repos/$REPO/environments/yip-story --input - <<'JSON'
+{"reviewers": [{"type": "User", "id": 166542390}, {"type": "User", "id": 133400799}],
+ "prevent_self_review": false,
+ "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+JSON
+gh api -X POST repos/$REPO/environments/yip-story/deployment-branch-policies -f name=main -f type=branch
+gh api repos/$REPO/environments/yip-story --jq '{reviewers: [.protection_rules[].reviewers[]?.reviewer.login]}'
 ```
 
-Optional: in GitHub Settings → Environments → `yip-story`, add required reviewers to turn every CI
-promotion into a manual approval (`docs/engineering/ci.md`, "Deploys that move traffic").
+The ids are DiyaKaswa11 (166542390) and keithfernandes12 (133400799), from `gh api users/<login>`.
+Either reviewer can approve, including the person who started the run. That is deliberate with two
+reviewers, so a deploy is not stuck while one is away. Only `main` may deploy to the environment.
+
+### Moving off `yip-ci` (once, after `setup_ci.sh` has made `yip-story-deployer`)
+
+The first `setup_ci.sh` gave `yip-ci` the grants below. This removes exactly those. The drawing
+runbook's own grants to `yip-ci` stay: its repository-wide `workloadIdentityUser` binding, and its
+*conditioned* reader role on the data bucket. The unconditioned one removed here is ours.
+
+```bash
+export CI=yip-ci@$PROJECT.iam.gserviceaccount.com
+gcloud iam service-accounts remove-iam-policy-binding $CI --project=$PROJECT --role=roles/iam.workloadIdentityUser \
+  --member="principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/github/attribute.ref/refs/heads/main"
+for role in roles/run.developer roles/cloudbuild.builds.editor roles/serviceusage.serviceUsageConsumer roles/logging.viewer; do
+  gcloud projects remove-iam-policy-binding $PROJECT --member="serviceAccount:$CI" --role=$role --condition=None
+done
+for account in $RUNTIME $BUILDER; do
+  gcloud iam service-accounts remove-iam-policy-binding $account --project=$PROJECT \
+    --member="serviceAccount:$CI" --role=roles/iam.serviceAccountUser
+done
+gcloud storage buckets remove-iam-policy-binding gs://${PROJECT}_cloudbuild --member="serviceAccount:$CI" --role=roles/storage.admin
+gcloud storage buckets remove-iam-policy-binding gs://young-illustrators-primer-data --member="serviceAccount:$CI" \
+  --role=roles/storage.objectViewer --condition=None
+gcloud storage buckets remove-iam-policy-binding gs://yip-models --member="serviceAccount:$CI" --role=roles/storage.objectAdmin \
+  --condition="expression=resource.name.startsWith('projects/_/buckets/yip-models/objects/models/story/'),title=story-production-record"
+gcloud run services remove-iam-policy-binding yip-story --region=$REGION --project=$PROJECT \
+  --member="serviceAccount:$CI" --role=roles/run.invoker
+gcloud projects get-iam-policy $PROJECT --flatten=bindings --filter="bindings.members:$CI" --format="value(bindings.role)"
+```
+
+The last line should print nothing: `yip-ci` again "holds no project-level Cloud Run role", as the
+drawing runbook says.
 
 ## First deploy (a person, once)
 
@@ -222,19 +257,24 @@ model load). Then measure latency for the model decision (above).
 
 ## Routine deploys
 
-- **Automatic.** Merge a PR that touches `src/primer/story/**` (Markdown excepted). `story-deploy.yml`
-  runs the story tests, then `deploy.sh` (build, canary at 0%, smoke test on the canary URL), then
-  the shared promotion script if the smoke test passed, or the shared rollback script if it failed.
-  The job summary and the `yip-story-deploy-log` artifact hold every `DEPLOY_STATUS:` line.
+- **Automatic, with a person's approval** (once the CI-only PR has merged). Merge a PR that touches
+  what the image holds. `story-deploy.yml` runs the story tests, then `deploy.sh`: build, canary at
+  0%, and a smoke test on the canary URL. If the smoke test passes, the **promote** job waits on the
+  `yip-story` environment until a reviewer approves it in the run (Review deployments). Only then does
+  it run the shared promotion script, for the exact revision that was tested. If the smoke test fails,
+  it runs the shared rollback script and nothing waits. The job summary and the
+  `yip-story-deploy-log` artifact hold every `DEPLOY_STATUS:` line.
 - **By hand.** `bash src/primer/story/deploy/deploy.sh` stops after the smoke test and prints
   `STORY_SMOKE_RESULT: PASS|FAIL`; a person then runs
   `bash .claude/skills/deploy-cloud-run/scripts/promote.sh yip-story`. Rolling back is
   `bash .claude/skills/deploy-cloud-run/scripts/rollback.sh yip-story` (to the revision saved
   before the canary) or `... rollback.sh yip-story <revision>`.
 - **What is served** is passed in full on every deploy: `STORY_MODEL` / `STORY_TEMPERATURE` /
-  `STORY_MAX_NEW_TOKENS` from the environment, else the production record
+  `STORY_MAX_NEW_TOKENS` / `STORY_LABEL` from the environment, else the production record
   `gs://yip-models/models/story/production.json` (written only after a retrained choice is promoted),
-  else `configs/story_serve.yaml`. Only models pinned in `configs/story_grid.yaml` are accepted.
+  else `configs/story_serve.yaml`. Only models pinned in `configs/story_grid.yaml` are accepted. The
+  label travels with the choice, so `/health` names what is served. `gate_passing` stays `false`:
+  it means the release gate, which nothing on CPU passes.
 
 ## Monitoring
 
@@ -266,8 +306,9 @@ in it is the drift job's to catch.
 
 ## Drift and retraining
 
-`story-monitor.yml` runs daily at 07:23 UTC, and by hand (Actions → story-monitor → Run workflow,
-optionally with `force_retrain`). Thresholds: `configs/story_monitor.yaml`.
+`story-monitor.yml` (in the CI-only PR) runs daily at 07:23 UTC, and by hand (Actions → story-monitor
+→ Run workflow, optionally with `force_retrain`; a person starts it, agents cannot). Thresholds:
+`configs/story_monitor.yaml`.
 
 1. **Drift and decay** (`drift.py`). Reads the last `window_days` (7) of request lines. With fewer than
    `min_requests` (30) it decides nothing. Otherwise it compares the live request features with the
@@ -278,21 +319,33 @@ optionally with `force_retrain`). Thresholds: `configs/story_monitor.yaml`.
    rate exceeds 0.2. Writes `decision.json` and Evidently's HTML report (artifact `story-drift`).
 2. **Retrain** (`retrain.py`). On CPU, retraining means **re-running the zero-shot grid**: validation
    requests are rebuilt from the latest `data-v*` version, and both pinned models run at temperatures
-   0.3 and 0.7 on 10 requests (about an hour on a GitHub runner). Production's own configuration is
+   0.3 and 0.7 on all 30 requests (75 target words; about 3 hours on a GitHub runner). Production's own configuration is
    always one of the grid points, so candidate and production are measured on the same requests in
    the same run. **QLoRA fine-tuning needs a CUDA GPU** (plan S7) and is not part of this loop.
-3. **Validate and decide.** The candidate is the grid's `selection@1` pick, or the best available
-   under the same rule without its success filter (marked not gate-passing). It replaces production
-   only if it is a different configuration, its inclusion is at least 0.02 higher, its success rate is
-   no lower, and it passes the safety filters. Otherwise production stays ("retrain rejected").
-4. **Redeploy** (only on promote). `story-deploy.yml` with the new choice: canary, smoke test, promote
-   or roll back. Only after a promotion is the choice written to the production record, so later
-   push deploys keep serving it.
+3. **Validate and decide.** The candidate is the grid's `selection@1` pick (`selection_passing:
+   true`), or the best available under the same rule without its success filter. It is **proposed**
+   only if all of these hold:
+   - it is a different configuration;
+   - its inclusion is at least **0.15** higher;
+   - its success rate is no lower;
+   - it passes the safety filters.
+
+   0.15 is about two standard deviations of the difference between two configurations' inclusion over
+   these words, so one or two words of luck cannot win (review F6; the reasoning is in
+   `story_monitor.yaml`). Otherwise production stays ("retrain rejected").
+4. **Propose, then a person decides.** A proposal is emailed ("approval needed") with both
+   configurations' numbers. `story-deploy.yml` deploys the candidate as a 0% canary and smoke-tests it.
+   Then it **waits for a reviewer's approval** on the `yip-story` environment, the same gate as every
+   deploy. Nothing in this loop has passed the release gate, so approve only for the demo. Only after
+   the promotion is the choice written to the production record, so later push deploys keep serving
+   it. The retrain's MLflow store (`mlflow.db`, the grid's runs) is uploaded with the run's artifacts,
+   because a GitHub runner cannot reach the IAP-only shared server.
 
 ## Notifications
 
 `notify.py` emails through `primer.data.alerts` (`PRIMER_ALERT_EMAILS`, `PRIMER_SMTP_USER`,
 `PRIMER_SMTP_PASSWORD`, set as repository secrets): **retraining triggered** (with the reasons),
+**retrain proposal** (approval needed: both configurations' numbers, and the run to approve it in),
 **new model deployed** (revision, configuration, metrics, what it replaced), **retrain rejected**
 (candidate against production, and why, including a failed canary), and **deploy failed** for push
 deploys. Without the secrets the alert is printed in the job log instead, and the job still passes.
@@ -309,5 +362,5 @@ deploys. Without the secrets the alert is printed in the job log instead, and th
 - The decay check compares live traffic with rates measured on validation requests; real parents'
   requests differ (the `prompt` is always empty in validation), so the drift report is the better
   first signal.
-- The retrain grid is small (10 requests) so it fits a free runner; its numbers are noisier than the
-  20-request grid behind `CARD.md`.
+- The retrain grid covers all 30 validation requests, but at about 3 hours it uses half a free
+  runner's 6-hour job limit. A larger grid needs a bigger runner or a GPU.
