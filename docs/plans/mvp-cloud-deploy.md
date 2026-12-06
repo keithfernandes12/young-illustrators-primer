@@ -2,11 +2,11 @@
 title: MVP on Google Cloud — models v0, serving, deploy, gates and monitoring
 type: plan
 created: 2026-11-07
-updated: 2026-12-05
+updated: 2026-12-06
 status: active
 author: rishiparekh
 tags: [mvp, gcp, serving, models, deploy, loops]
-related: [ai-coding-framework, ci-hardening, autonomous-loops, story-generation-llm]
+related: [app-store-postgres-and-identity-platform, ai-coding-framework, ci-hardening, autonomous-loops, story-generation-llm]
 ---
 
 # MVP on Google Cloud — models v0, serving, deploy, gates and monitoring
@@ -57,10 +57,13 @@ deliberately small v0: the bar is "end-to-end and measured", not "best model".
 
 `infra/` Terraform for the topology this project actually uses: **one shared team project**
 (`$YIP_SHARED_PROJECT`) holding every durable thing -- APIs, Artifact Registry `yip`, models
-bucket (separate from `gs://young-illustrators-primer-data`), Firestore, Pub/Sub topics, Secret
+bucket (separate from `gs://young-illustrators-primer-data`), **one Cloud SQL for PostgreSQL
+instance** (2026-12-06: was Firestore -- see the ADR in `related`; its region is fixed at
+creation, so it is a one-way door like the bucket's location), Pub/Sub topics, Secret
 Manager, service accounts per service, Workload Identity Federation for GitHub Actions, MLflow,
 and a budget with 50/90/100% email alerts -- plus **one compute project per member**
-(`$YIP_COMPUTE_PROJECT`) that runs Vertex AI jobs and nothing else.
+(`$YIP_COMPUTE_PROJECT`) that runs Vertex AI jobs and nothing else (bar the two owner exceptions
+in the shared project; see the 2026-12-04 decision under "Decisions").
 
 There is no staging/prod pair: `docs/engineering/model-development.md` section 6 and
 `.claude/hooks/guard_cloud.py` both assume shared-plus-compute, and the live/not-live boundary
@@ -1528,7 +1531,8 @@ real consistency callback is used.
 *size: large (split if review needs it)*
 
 `src/primer/serving/`: FastAPI `yip-api` (parent settings, book request, status, `/healthz`,
-`/v1/books:dryRun`), Pub/Sub fan-out to the workers, Firestore for books and settings. Adds
+`/v1/books:dryRun`), Pub/Sub fan-out to the workers, **Postgres for books and settings**
+(2026-12-06: was Firestore), reached through the schema and migrations S-db13 owns. Adds
 `src/primer/serving/AGENTS.md` (what must never be logged), the later slice listed in
 `ai-coding-framework`.
 
@@ -1630,6 +1634,16 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S14 | not started | | |
 
 ## Decisions
+
+- **2026-12-06** — the app's operational store is **Postgres**, with Alembic migrations and
+  Google Identity Platform holding the parent credential (`app-store-postgres-and-identity-platform`). This plan said Firestore
+  in S1 and S9 and both are corrected above. What changes here: S1 provisions one Cloud SQL
+  instance instead of a Firestore database, and its **region** inherits the one-way-door
+  status the Firestore location had; S9 reads and writes tables. The schema and the first
+  migration are S-db13 in `app-database-and-bookshelf`, which comes before S-db3. The
+  connection path from Cloud Run (the Python Connector, an Auth Proxy sidecar, or a capped
+  `max_instances`) is **not yet decided** and belongs to S-db13 — a shared-core instance has
+  a low connection cap and scale-out is the ordinary way to exhaust it.
 
 - **2026-11-14** — S6a takes **`google/siglip2-base-patch16-224`**, pinned at revision
   `75de2d55…`, as the recogniser's tower. The brief rates SigLIP 2 highest of the Apache-2.0
@@ -1810,6 +1824,21 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   rows written by S6c's scoring pass, never a second loop, so it cannot drift from the gated
   number.
 
+- **2026-12-04 — The drawing model's registered run goes on Vertex AI in the shared project, not
+  in a member's compute project.** Decided by the project owner, at the request of the member who
+  launches it. Clause 4 of `bounded-local-training-for-agents` needs a Vertex run before a drawing
+  model is registered. That run is one hand-launched job of about 30 minutes on one L4, and its
+  image repository (`yip`) and output bucket (`gs://yip-models`) already live in the shared project.
+  This is the second exception to `train-vertex`'s compute-project rule; S6j's `yip-eval` was the
+  first. Everything else stays in `$YIP_COMPUTE_PROJECT`.
+  - It runs as `yip-trainer`.
+  - The setup and the grants (write on `gs://yip-models` only under `runs/drawing/`) are in
+    `drawing-candidate-ci-setup.md` step 4, "The training service account".
+  - The launch and the MLflow logging are in `drawing-vertex-training.md`.
+  - **The run bills the team's account, not the launching member's credits.** It is one job of
+    about 30 minutes on one `g2-standard-8` with one L4; price that machine before launching, as
+    `drawing-vertex-training.md` says. S1's Terraform defines a team budget with alerts, but S1 is not
+    applied, so nothing warns until it is; the job is hand-launched and can be cancelled.
 - **2026-12-05 — KAN-117 is split, and S6b4 moves to KAN-166.** KAN-117 closed because S6b3 merged
   in #29. S6b4 has not started, so it would otherwise have read as done with it (the Open
   question on splitting KAN-117). KAN-166 carries S6b4's rules from KAN-117 unchanged, with one
@@ -3463,6 +3492,13 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   answer covers the drawing stage only. S7b and S5b still need quota, which stays a person-only
   step (S7a's Why-separate); `story-generation-llm`'s open question 5, "Where the GPU runs come
   from", is the story side of it and is not answered here.
+  **Answered 2026-12-04 for the drawing stage's registered run: `us-central1`, in the shared
+  project.** The Vertex AI quota "Custom model training Nvidia L4 GPUs per region" in
+  `us-central1` was requested from 0 to 1 on 2026-12-04 and granted: the Cloud Quotas API showed
+  1 granted on 2026-12-06 (last updated 2026-12-05 01:59 UTC). One L4, because `train.py`'s
+  30-minute clock rules out a T4. Cloud Run's L4 quota is separate and was not granted (S7b).
+  See the 2026-12-04 decision on where that run happens.
+  S7b and S5b are still not answered here.
 - Does the course's GCP credit cover Claude models on Vertex AI? Recommended: check the billing account's
   credit scope before routing Claude Code through Vertex. Rishi checks. **Answered 2026-11-24: no.**
   The course credit does not cover Claude on Vertex AI, and each member uses a university-provided
