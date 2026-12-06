@@ -48,9 +48,9 @@ runs is **under $1 a month**. The figures and sources are in the plan's S6h–S6
   ```
 
 - **Check every flag** against `gcloud <command> --help` before you run it. These lines were written
-  on 2026-12-03 and most were checked against no live command. Applied on 2026-12-04: step 6's
-  address and subnet (read back), and step 4's training account and grants. The first real upload
-  under those grants has not run.
+  on 2026-12-03 and most were checked against no live command. Step 6's MLflow
+  address was read on 2026-12-04, and nothing else in step 6 is applied. Step 4's training account
+  and grants were applied and read back on 2026-12-04; the first real upload under them has not run.
 
 ## Steps
 
@@ -122,13 +122,14 @@ That deletes every image in it. Disabling the API is a separate, later step.
 
 ### 3. The drawing image
 
-`src/primer/drawing/Dockerfile` is still a **stub**: no CUDA base, and none of the area's
-dependencies. Building it for real is its own code change, and pulling a CUDA base image is a
-download the KAN-38 owner approves first. Once that change has merged:
+The drawing image's full build (CUDA wheels, the memory headroom it needs, a check on your GPU)
+is in `docs/runbooks/drawing-vertex-training.md`, steps 1 and 2. The commands, from a clean
+checkout, name the commit, because an installed package has no `.git`:
 
 ```bash
 gcloud auth configure-docker $REGION-docker.pkg.dev --project=$PROJECT
-docker build -f src/primer/drawing/Dockerfile -t $REGION-docker.pkg.dev/$PROJECT/yip/drawing:$(git rev-parse --short HEAD) .
+docker build -f src/primer/drawing/Dockerfile --build-arg GIT_SHA=$(git rev-parse --short HEAD) \
+  -t $REGION-docker.pkg.dev/$PROJECT/yip/drawing:$(git rev-parse --short HEAD) .
 docker push $REGION-docker.pkg.dev/$PROJECT/yip/drawing:$(git rev-parse --short HEAD)
 ```
 
@@ -260,7 +261,8 @@ gcloud storage buckets remove-iam-policy-binding gs://$ARTIFACT_BUCKET \
 - **Expect:** `gcloud storage buckets get-iam-policy gs://$ARTIFACT_BUCKET` lists `yip-trainer`
   under `objectViewer`, and under `objectUser` with condition `write-drawing-runs`. It must not
   list it under `objectAdmin`. `gcloud iam service-accounts keys list --iam-account=yip-trainer@$PROJECT.iam.gserviceaccount.com --managed-by=user`
-  prints nothing.
+  prints nothing. Once the launcher's grant is applied, `gcloud projects get-iam-policy $PROJECT`
+  lists the launching member under `roles/aiplatform.user` (or as Owner or Editor).
 - **Undo:** remove each binding above with `remove-iam-policy-binding`, using the same member and
   role, and the same `--condition` where one was set (`--condition=None` for a binding without
   one). Remove the launcher's `roles/aiplatform.user` binding the same way. Then
@@ -390,8 +392,8 @@ gcloud run jobs create yip-eval --project=$PROJECT --region=$REGION \
   --command=python --args=-m,primer.drawing.compare
 ```
 
-- **What it runs.** The image's ENTRYPOINT is `primer.drawing.train` (a stub today), so
-  `--command` and `--args` make a bare `gcloud run jobs execute yip-eval` run the comparison, not
+- **What it runs.** The drawing image's ENTRYPOINT is `python -m` (it was a stub
+  before the real Dockerfile), so `--command` and `--args` make a bare `gcloud run jobs execute yip-eval` run the comparison, not
   training. S6j passes the real flags per execution with `gcloud run jobs execute yip-eval
   --args=...`.
 - **Let `yip-ci` start it, and only it.** The job exists now, so bind the permission to the job:

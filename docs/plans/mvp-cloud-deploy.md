@@ -1595,7 +1595,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   - The launch and the MLflow logging are in `drawing-vertex-training.md`.
   - **The run bills the team's account, not the launching member's credits.** It is one job of
     about 30 minutes on one `g2-standard-8` with one L4; price that machine before launching, as
-    `drawing-vertex-training.md` says. S1's team budget (50/90/100% email alerts) is what warns of it.
+    `drawing-vertex-training.md` says. S1's Terraform defines a team budget with alerts, but S1 is not
+    applied, so nothing warns until it is; the job is hand-launched and can be cancelled.
 - **2026-12-05 — KAN-117 is split, and S6b4 moves to KAN-166.** KAN-117 closed because S6b3 merged
   in #29. S6b4 has not started, so it would otherwise have read as done with it (the Open
   question on splitting KAN-117). KAN-166 carries S6b4's rules from KAN-117 unchanged, with one

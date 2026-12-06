@@ -51,7 +51,7 @@ drawing model's registered Vertex run (as `yip-trainer`). Both are recorded in
 ## Option A: Vertex AI custom job (preferred for training)
 
 Write `infra/vertex/<run>.yaml` (template in `job_template.yaml` next to this file), then (the
-drawing registered run is the exception: its commands name `$YIP_SHARED_PROJECT`, as
+drawing registered run is the exception: its commands name the shared project, as
 `docs/runbooks/drawing-vertex-training.md` gives them):
 
 ```bash
