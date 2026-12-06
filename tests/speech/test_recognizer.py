@@ -77,3 +77,17 @@ def test_an_empty_page_has_nothing_to_misread():
 def test_the_page_index_is_carried_through():
     transcript = FakeSpeechRecognizer("hi").transcribe([])
     assert align(3, "hi", transcript).page_index == 3
+
+
+def test_spoken_numbers_written_as_digits_match_the_words_on_the_page():
+    """Whisper wrote a correct reading of "two six four eight" as "2648" (Speechocean762 test clip 2)."""
+    assert normalize("2648") == ["two", "six", "four", "eight"]
+    assert normalize("2 8 9 1") == ["two", "eight", "nine", "one"]
+    assert read("Two six four eight.", "2648").misread_words == ()
+
+
+def test_short_numbers_read_as_numbers_and_leading_zeros_digit_by_digit():
+    assert normalize("3 bears and 25 cats") == ["three", "bears", "and", "twenty", "five", "cats"]
+    assert normalize("100 and 0") == ["one", "hundred", "and", "zero"]
+    assert normalize("007") == ["zero", "zero", "seven"]
+    assert normalize("room 4b") == ["room", "4b"], "a mixed token is left alone"
