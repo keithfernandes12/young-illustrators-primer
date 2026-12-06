@@ -352,7 +352,9 @@ def test_train_logs_through_the_shared_rules_and_imports_no_heavy_package():
     } | {(node.module or "").split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
 
     assert "mlflow" not in everywhere, "logging goes through tracking.log_run"
-    assert not top_level & {"torch", "transformers", "safetensors"}, "CI has no torch; import it lazily"
+    assert not top_level & {"torch", "transformers", "safetensors"}, (
+        "ci.yml's test job has no torch; import it lazily"
+    )
     from primer.drawing import evaluate
 
     assert train.log_to_mlflow is evaluate.log_to_mlflow

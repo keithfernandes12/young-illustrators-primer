@@ -303,9 +303,10 @@ def test_the_weights_load_whole_or_not_at_all(tmp_path, config):
 
 # ------------------------------------------- the load wiring, with torch and transformers faked
 #
-# CI has no torch, so the test above is skipped there. These fake the three modules the load path
-# imports, which is enough to prove what the real tower cannot prove cheaply: that the candidate's
-# weights are loaded at all, from the bytes that were hashed, whole, under `strict=True`.
+# `ci.yml`'s test job has no torch, so the test above is skipped there (`checks-by-type.yml`'s
+# `drawing` row runs it). These fake the three modules the load path imports, which is enough to
+# prove what the real tower cannot prove cheaply: that the candidate's weights are loaded at all,
+# from the bytes that were hashed, whole, under `strict=True`.
 
 
 class FakeTensor:
