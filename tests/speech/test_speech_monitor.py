@@ -56,7 +56,7 @@ def no_drift(a, b):
 def test_records_reads_a_cloud_logging_export_and_keeps_only_scored_requests():
     export = [
         {"jsonPayload": row()},
-        {"jsonPayload": {"route": "/readyz", "status": 200}},
+        {"jsonPayload": {"route": "/ready", "status": 200}},
         {"textPayload": "x"},
     ]
     assert records(export) == [row()]
