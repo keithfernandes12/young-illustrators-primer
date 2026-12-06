@@ -30,7 +30,7 @@ Each rule below is marked:
 | `pr-rules.yml` / `pr-rules` | PR opened, edited, new commits | PR title and every commit subject match `type(scope): summary (KAN-<n>)`; PR body has a Jira key. Commits from before the format existed (up to `6240f42`, see `PRE_FORMAT_TIP` in `scripts/check_pr.py`) are not checked | same |
 | `checks-by-type.yml` / one job per file type | PRs and pushes to `main` that touch that type; everything on Mondays, on a manual run and when `checks-by-type.yml` itself changes | see [checks-by-type](#checks-by-type) below | no: warn-only (`continue-on-error`) on PRs, pushes and manual runs until its findings are fixed (principle 11); the Monday run fails on anything outside the known-red list (see below) |
 | `story-deploy.yml` / `test`, `deploy`, `promote` | pushes to `main` that touch what the yip-story image holds (`src/primer/story/**` but not its `.md` files, `src/primer/safety/interface.py`, `src/primer/__init__.py`, `pyproject.toml`); a person's manual run; called by `story-monitor.yml` | story tests, then build → 0% canary → smoke test; `promote` waits for a reviewer on the `yip-story` environment | no: it runs after merge and deploys; see [Deploys that move traffic](#deploys-that-move-traffic) |
-| `story-monitor.yml` / `drift`, `retrain`, `redeploy` | daily schedule; a person's manual run | yip-story drift and decay; on a trigger, re-runs the story grid and *proposes* a configuration that beats production, which then waits for the same approval | no: scheduled |
+| `story-monitor.yml` / `drift`, `retrain`, `redeploy` | daily schedule; a person's manual run | yip-story drift and decay; on a trigger, re-runs the story grid on CPU (re-selection among pinned models, not training) and *proposes* a configuration that beats production, which then waits for the same approval | no: scheduled |
 
 The full suite takes about 13 seconds, so `ci.yml` runs everything on every PR; there is no
 "only affected tests" selection and none is needed at this size. Only the extra jobs in
@@ -151,7 +151,8 @@ it**. Diya decided this for KAN-39 on 2026-12-06, after PR #104's review: an ear
 a passing smoke test alone. Every traffic move still has a person behind it:
 
 - **Who starts it.** It runs only on `main`: after a reviewed and merged PR, a person's manual run, or
-  `story-monitor.yml` proposing a retrained configuration that beat production on the same requests.
+  `story-monitor.yml` proposing a re-selected configuration (nothing is trained) that beat production
+  on the same requests.
   Agents cannot start it or approve it. `guard_bash.py` refuses `gh workflow run`. It also refuses
   writes to the `.../dispatches`, `.../pending_deployments` and run or job re-run APIs, and the
   GraphQL deployment-review mutations. `.claude/settings.json` also denies `gh workflow run`.

@@ -275,6 +275,11 @@ jobs:
           if [[ "$RESULT" == "deployed" && "$RECORDED" == "success" ]]; then
             python -m primer.story.notify deployed --revision "$REVISION" --reason retrain \
               --verdict work/retrain/verdict.json --run-url "$RUN_URL"
+          elif [[ "$RESULT" == "deployed" ]]; then
+            # Promoted but not recorded: it serves now, and the next push deploy would revert it.
+            python -m primer.story.notify unrecorded --revision "$REVISION" \
+              --verdict work/retrain/verdict.json --run-url "$RUN_URL"
+            exit 1   # and the run shows red, so it is not missed
           else
             python -m primer.story.notify rejected --verdict work/retrain/verdict.json --run-url "$RUN_URL" \
               --why "the candidate beat production but was not promoted: smoke test failed, or not approved (deploy: ${RESULT:-not run}, record: $RECORDED); production kept"
