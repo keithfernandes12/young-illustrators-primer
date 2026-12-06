@@ -233,6 +233,8 @@ review, apply `docs/engineering/review-checklist.md`.
 | `verify` | run every CI check plus the privacy and infra gates; ends `VERIFY_RESULT: PASS/FAIL` |
 | `golden-gate` | compare golden-set metrics with the §7 targets; ends `GATE_RESULT: PASS/FAIL` |
 | `privacy-guard` | lint for child PII in logs, URLs, object names and stored audio |
+| `kids-ux` | the interaction rules for any screen a child aged 3–8 touches, and what binds the markup |
+| `web-design-guidelines` | review `app/` against the Web Interface Guidelines; reports `file:line` findings |
 | `loop-worker` | run one unattended engineering-loop iteration on a plan (for `/goal`, `/loop`, Ralph) |
 | `train-vertex` | launch and track a Vertex AI training job |
 | `deploy-cloud-run` | canary and smoke-test a Cloud Run service; a person promotes and rolls back |
