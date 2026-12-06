@@ -167,3 +167,21 @@ def _read(ref: str) -> bytes:
 
     with open(url2pathname(urlparse(ref).path), "rb") as handle:
         return handle.read()
+
+
+def test_consistency_logs_one_monitoring_record_per_book(synthetic_books, looks, tmp_path, capsys):
+    """#111-F2: the record is written where the full result exists, not by build_book's float."""
+    import json
+
+    from primer.illustration.consistency.monitor import RECORD_MESSAGE
+
+    model = _model(tmp_path, CharacterEmbedder(looks))
+    judged, unjudged = synthetic_books["one_page_drifts"], synthetic_books["no_reference"]
+    model.consistency(judged.illustrations, judged.characters)
+    model.consistency(unjudged.illustrations, unjudged.characters)
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [line["message"] for line in lines] == [RECORD_MESSAGE, RECORD_MESSAGE]
+    assert (lines[0]["judged"], lines[0]["consistent"]) == (True, False)
+    assert (lines[1]["judged"], lines[1]["score"]) == (False, 0.0)
+    # Numbers only: nothing that names the child, the drawing or a page.
+    assert all(set(line) == {"message", "score", "judged", "consistent", "pages", "weakest_identity"} for line in lines)

@@ -149,7 +149,8 @@ This slice closes the course-audit gaps in KAN-144, before S2's run, so that run
 
 `consistency/monitor.py`:
 
-- **Book record:** `book_record(result)` is one numbers-only record per served book. Serving logs it.
+- **Book record:** `book_record(result)` is one numbers-only record per served book.
+  `IllustratorModel.consistency()` writes it as a JSON line through `log_book` (see the 2026-12-06 decision).
 - **Decay:** the mean judged score fell, or the pass rate fell once a threshold exists.
 - **Drift:** a two-sample KS test on the judged scores.
 - **Input shift, reported only:** the share of books with no approved reference rose. It never
@@ -173,7 +174,7 @@ This slice closes the course-audit gaps in KAN-144, before S2's run, so that run
   - INSUFFICIENT_DATA under `min_samples`.
   - A rise in unjudged books is reported without a recalibration request.
   - The CLI exits 0 or 1 and notifies once.
-- **Depends on**: S3 (stacked). **Hand-off**: serving logs `book_record` per book (the KAN-136 owner).
+- **Depends on**: S3 (stacked). **Deploy note**: `PRIMER_CONSISTENCY_SCORER` goes on `yip-api`, the service that runs `build_book`, and that image needs the embedder weights.
 - **Jira**: KAN-198 (under KAN-48).
 
 ## Status
@@ -221,6 +222,13 @@ cross-area decision, not this slice's.
 is not a drifted character, and failing it would mark every book a failure until references are
 rendered (KAN-38/KAN-64). `Book.complete` does not read the score, so such a book is still served.
 An unapproved render is never used as a reference, the same rule as IP-Adapter conditioning.
+
+**2026-12-06** (S5, review #111-F1 to F3): The monitoring record is written by
+`IllustratorModel.consistency()` itself, as one JSON line to stdout (`monitor.log_book`). It is not
+left to serving: `build_book` keeps only the float, which cannot tell an unjudged 0.0 from a judged
+one. The record dict has no `message` key, because stdlib logging refuses that in `extra=`.
+`register.py --version N` moves an alias without registering, which is what a rollback needs.
+The scorer's environment variable belongs on `yip-api`, not on the page worker.
 
 ## Verified facts
 
