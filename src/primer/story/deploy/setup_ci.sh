@@ -26,7 +26,7 @@ BUILDER=yip-story-build@$PROJECT.iam.gserviceaccount.com
 POOL=github
 PROVIDER=github-repo
 MAIN_ONLY="principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/$POOL/attribute.ref/refs/heads/main"
-MAPPING="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref"
+PROVIDER_MAPPING="google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref"
 
 step() { echo; echo "==> $*"; }
 grant() { echo "    $*"; }
@@ -58,21 +58,22 @@ else
 fi
 if gcloud iam workload-identity-pools providers describe "$PROVIDER" --location=global \
     --workload-identity-pool="$POOL" --project="$PROJECT" --format=none 2>/dev/null; then
-  ref_mapping="$(gcloud iam workload-identity-pools providers describe "$PROVIDER" --location=global \
-    --workload-identity-pool="$POOL" --project="$PROJECT" --format=json \
-    | python3 -c 'import json,sys; print(json.load(sys.stdin).get("attributeMapping", {}).get("attribute.ref", ""))')"
-  if [[ "$ref_mapping" != "assertion.ref" ]]; then
-    # The drawing runbook's step 5 creates this provider without attribute.ref. Then the main-only
-    # binding below matches no token, and the workflows cannot sign in (review F15, KAN-190). The
-    # provider is shared, so this script does not change it: a person adds the mapping, which leaves
-    # the drawing runbook's repository binding working, and re-runs this script.
-    echo "provider $PROVIDER exists but does not map attribute.ref (got '${ref_mapping:-nothing}')." >&2
-    echo "Add the mapping (it keeps attribute.repository), then re-run this script:" >&2
-    echo "  gcloud iam workload-identity-pools providers update-oidc $PROVIDER --location=global \\" >&2
-    echo "    --workload-identity-pool=$POOL --project=$PROJECT --attribute-mapping=\"$MAPPING\"" >&2
+  # The drawing runbook's step 5 creates this provider without attribute.ref. Then step 4's main-only
+  # binding matches no token and story-deploy cannot sign in (review F15, KAN-190), so stop here rather
+  # than report DONE. The provider is shared, so a person adds the mapping (the drawing runbook's
+  # repository binding keeps working) and re-runs this script.
+  mapping="$(gcloud iam workload-identity-pools providers describe "$PROVIDER" --location=global \
+    --workload-identity-pool="$POOL" --project="$PROJECT" --format='value(attributeMapping)')"
+  if [[ "$mapping" != *"attribute.ref="* ]]; then
+    {
+      echo "provider $PROVIDER does not map attribute.ref, so the main-only binding (step 4) would match"
+      echo "no token. Add the mapping (the repository binding keeps working), then re-run this script:"
+      echo "  gcloud iam workload-identity-pools providers update-oidc $PROVIDER --location=global \\"
+      echo "    --workload-identity-pool=$POOL --project=$PROJECT --attribute-mapping=\"$PROVIDER_MAPPING\""
+    } >&2
     exit 1
   fi
-  echo "    exists: provider $PROVIDER, maps attribute.ref"
+  echo "    ok: provider $PROVIDER maps attribute.ref"
   # The main-only binding names a ref, not a repository: `refs/heads/main` means *this* repository's
   # main only because the provider admits this repository alone, and no other provider is in the pool.
   condition="$(gcloud iam workload-identity-pools providers describe "$PROVIDER" --location=global \
@@ -86,7 +87,7 @@ if gcloud iam workload-identity-pools providers describe "$PROVIDER" --location=
 else
   gcloud iam workload-identity-pools providers create-oidc "$PROVIDER" --location=global \
     --workload-identity-pool="$POOL" --issuer-uri=https://token.actions.githubusercontent.com \
-    --attribute-mapping="$MAPPING" \
+    --attribute-mapping="$PROVIDER_MAPPING" \
     --attribute-condition="assertion.repository=='$REPO'" --project="$PROJECT"
   echo "    created: provider $PROVIDER (only $REPO may sign in)"
 fi
