@@ -403,7 +403,7 @@ class IllustratorModel:
         pages = sorted(illustrations, key=lambda illustration: illustration.page_index)
         if not references or not pages:
             # No embedder is loaded for a book that cannot be judged.
-            return ConsistencyResult(score=0.0, identity=tuple(0.0 for _ in pages), cohesion=None)
+            return ConsistencyResult(score=0.0, identity=tuple(0.0 for _ in pages), cohesion=None, judged=False)
         scorer = self._scorer
         if scorer is None:
             from primer.illustration.consistency.embedders import default_scorer

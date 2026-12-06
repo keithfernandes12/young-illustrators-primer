@@ -1,0 +1,8 @@
+# Stage 6 monitoring policy (KAN-198), read by `python -m primer.illustration.consistency.monitor`.
+# Starting limits, to be re-set from the spread of real served books once KAN-104 sets a threshold.
+min_samples: 30               # judged books needed in each window before anything is concluded
+max_mean_drop: 0.03           # decay: CLIP cosines are compressed (unrelated characters score ~0.77),
+                              # so a 0.03 fall in the mean is a real move, not noise
+max_pass_rate_drop: 0.10      # decay, once a threshold exists: ten points fewer books passing
+ks_alpha: 0.01                # drift: two-sample KS on judged scores
+max_unjudged_share_rise: 0.20 # input shift (reported, never triggers recalibration on its own)

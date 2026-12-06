@@ -143,14 +143,48 @@ This slice closes the course-audit gaps in KAN-144, before S2's run, so that run
 - **Depends on**: S1.
 - **Jira**: KAN-144 (under KAN-48).
 
+### S5 · Monitor served books for decay and drift, notify, and request recalibration
+
+*size: small*
+
+`consistency/monitor.py`:
+
+- **Book record:** `book_record(result)` is one numbers-only record per served book. Serving logs it.
+- **Decay:** the mean judged score fell, or the pass rate fell once a threshold exists.
+- **Drift:** a two-sample KS test on the judged scores.
+- **Input shift, reported only:** the share of books with no approved reference rose. It never
+  recalibrates on its own.
+- **On a breach:** the decision carries a recalibration request with the exact commands (S2's
+  experiment, then `register.py`), and the CLI exits 1 so a scheduler can act on it. `--notify`
+  emails it through `primer.data.alerts`.
+- **Policy:** the limits are in `configs/consistency_monitoring.yaml`.
+
+`ConsistencyResult.judged` marks a book scored against no reference. The runbook
+`docs/runbooks/consistency-scorer.md` covers calibrate, register, deploy, verify, monitor and roll back.
+
+- **Why separate**: it is deployment guidelines §5 and §6.3, monitoring and the retraining trigger;
+  it needs nothing from the bucket.
+- **Touches**: `consistency/monitor.py`, `consistency/scorer.py` (`judged`),
+  `configs/consistency_monitoring.yaml`, `illustration/model.py` (one argument),
+  `tests/models/test_consistency_monitor.py`, and the runbook.
+- **Acceptance**:
+  - PASS on the same distribution.
+  - BREACH on a falling mean, a wider spread or a falling pass rate.
+  - INSUFFICIENT_DATA under `min_samples`.
+  - A rise in unjudged books is reported without a recalibration request.
+  - The CLI exits 0 or 1 and notifies once.
+- **Depends on**: S3 (stacked). **Hand-off**: serving logs `book_record` per book (the KAN-136 owner).
+- **Jira**: KAN-198 (under KAN-48).
+
 ## Status
 
 | Slice | State | PR | Notes |
 |---|---|---|---|
-| S4 | in review | | KAN-144 |
+| S5 | in review | | KAN-198; stacked on S3 |
+| S4 | in review | [#109](https://github.com/keithfernandes12/young-illustrators-primer/pull/109) | KAN-144 |
 | S1 | merged 2026-11-14 | [#24](https://github.com/keithfernandes12/young-illustrators-primer/pull/24) | KAN-103; merged by kushpatel02 (`61cf4e4`) |
 | S2 | not started | | KAN-104; a person runs it, after S4 so the run records the new outputs |
-| S3 | in review | | KAN-105; `IllustratorModel.consistency()` wired (stacked on S4). Golden-set `clip_consistency` from generated books, and re-setting the threshold from them, wait on S2 and on rendered references |
+| S3 | in review | [#110](https://github.com/keithfernandes12/young-illustrators-primer/pull/110) | KAN-105; `IllustratorModel.consistency()` wired (stacked on S4). Golden-set `clip_consistency` from generated books, and re-setting the threshold from them, wait on S2 and on rendered references |
 
 ## Decisions
 

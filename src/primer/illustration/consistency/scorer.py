@@ -61,11 +61,16 @@ class ConsistencyResult:
     identity: tuple[float, ...]
     cohesion: float | None
     threshold: float | None = None
+    #: False when there was nothing to score against (no reference, or no pages). Such a book has no
+    #: verdict, and monitoring counts it apart from books that were scored.
+    judged: bool = True
 
     @property
     def consistent(self) -> bool | None:
-        """Whether the book clears the threshold; None while no threshold has been agreed."""
-        return None if self.threshold is None else self.score >= self.threshold
+        """Whether the book clears the threshold; None while no threshold is agreed or it was not judged."""
+        if not self.judged or self.threshold is None:
+            return None
+        return self.score >= self.threshold
 
     @property
     def weakest_page(self) -> int | None:
@@ -95,11 +100,12 @@ class ConsistencyScorer:
     def score(self, references: Sequence[bytes], pages: Sequence[bytes]) -> ConsistencyResult:
         """Score a book's pages against the character's reference images.
 
-        With no reference there is nothing to hold the character to, so the book scores 0 -- the same
-        rule ``FakeIllustrator.consistency()`` applies to a page with no character embedding.
+        With no reference there is nothing to hold the character to, so the book scores 0 and is not
+        judged (``judged`` False, no verdict) -- the same rule ``FakeIllustrator.consistency()``
+        applies to a page with no character embedding.
         """
         if not pages or not references:
-            return ConsistencyResult(0.0, tuple(0.0 for _ in pages), None, self.threshold)
+            return ConsistencyResult(0.0, tuple(0.0 for _ in pages), None, self.threshold, judged=False)
         vectors = self.embedder.embed([*references, *pages])
         return self.score_embeddings(vectors[: len(references)], vectors[len(references):])
 
