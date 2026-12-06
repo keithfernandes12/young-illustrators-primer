@@ -129,14 +129,14 @@ def _post(worker: Worker, body: object) -> tuple[int, dict]:
 def test_while_the_weights_load_the_worker_is_alive_but_not_ready(logs):
     worker = _worker(logs)
 
-    assert worker.handle("GET", "/healthz").status == 200
-    assert worker.handle("GET", "/readyz").status == 503
-    assert worker.handle("GET", "/readyz").body == {"status": "loading"}
+    assert worker.handle("GET", "/health").status == 200
+    assert worker.handle("GET", "/ready").status == 503
+    assert worker.handle("GET", "/ready").body == {"status": "loading"}
     assert _post(worker, _body())[0] == 503
 
 
-def test_once_loaded_readyz_names_the_exact_configuration(ready):
-    response = ready.handle("GET", "/readyz")
+def test_once_loaded_ready_names_the_exact_configuration(ready):
+    response = ready.handle("GET", "/ready")
 
     assert response.status == 200
     assert response.body == {
@@ -158,8 +158,8 @@ def test_weights_that_fail_to_load_fail_liveness_so_cloud_run_replaces_the_insta
     worker = _worker(logs, broken)
     worker.load()
 
-    assert worker.handle("GET", "/healthz").status == 503
-    assert worker.handle("GET", "/readyz").body == {"status": "failed"}
+    assert worker.handle("GET", "/health").status == 503
+    assert worker.handle("GET", "/ready").body == {"status": "failed"}
     assert _post(worker, _body())[0] == 503
     assert [record["error"] for record in logs if "error" in record] == ["OSError"]
 
@@ -172,7 +172,7 @@ def test_a_bug_in_loading_is_raised_but_still_fails_liveness(logs):
     with pytest.raises(KeyError):
         worker.load()
 
-    assert worker.handle("GET", "/healthz").status == 503
+    assert worker.handle("GET", "/health").status == 503
     assert logs[0]["error"] == "KeyError"
 
 
@@ -188,8 +188,8 @@ def test_probes_are_not_logged_even_while_they_answer_503(logs, ready):
     loading = _worker(logs)
     before = len(logs)
     for worker in (ready, loading):
-        worker.handle("GET", "/healthz")
-        worker.handle("GET", "/readyz")
+        worker.handle("GET", "/health")
+        worker.handle("GET", "/ready")
 
     assert len(logs) == before
 
@@ -441,10 +441,18 @@ def test_the_largest_clip_fits_the_body_cap():
 
 @pytest.mark.parametrize(
     ("method", "path", "status"),
-    [("GET", ROUTE_SCORE, 405), ("POST", "/healthz", 405), ("GET", "/v1/readings", 404)],
+    [("GET", ROUTE_SCORE, 405), ("POST", "/health", 405), ("GET", "/v1/readings", 404)],
 )
 def test_wrong_methods_and_routes(ready, method, path, status):
     assert ready.handle(method, path).status == status
+
+
+def test_health_routes_avoid_the_paths_cloud_run_reserves(ready):
+    """Cloud Run's frontend answers paths ending in "z" itself (``/healthz`` got its 404 on 6 Dec)."""
+    assert ready.handle("GET", "/health").status == 200
+    assert ready.handle("GET", "/ready").status == 200
+    assert ready.handle("GET", "/healthz").status == 404
+    assert ready.handle("GET", "/readyz").status == 404
 
 
 # --- logging ---------------------------------------------------------------------------------------
@@ -605,7 +613,7 @@ def test_a_package_that_matches_its_manifest_becomes_ready(tmp_path, fake_build,
 
     worker = _loaded(config, manifest, expect=config_sha256(config.read_bytes()), logs=logs)
 
-    assert worker.handle("GET", "/readyz").status == 200
+    assert worker.handle("GET", "/ready").status == 200
     assert fake_build == [str(tmp_path / "weights")]
 
 
@@ -616,9 +624,9 @@ def test_a_changed_weights_file_fails_the_load_before_the_model_loads(tmp_path, 
 
     worker = _loaded(config, manifest, logs=logs)
 
-    assert worker.handle("GET", "/readyz").body == {"status": "failed"}
-    assert worker.handle("GET", "/readyz").status == 503
-    assert worker.handle("GET", "/healthz").status == 503
+    assert worker.handle("GET", "/ready").body == {"status": "failed"}
+    assert worker.handle("GET", "/ready").status == 503
+    assert worker.handle("GET", "/health").status == 503
     assert fake_build == [], "the model was never loaded"
     assert logs == [
         {
@@ -635,8 +643,8 @@ def test_a_manifest_written_for_another_config_fails_the_load(tmp_path, fake_bui
 
     worker = _loaded(config, manifest, logs=logs)
 
-    assert worker.handle("GET", "/readyz").status == 503
-    assert worker.handle("GET", "/healthz").status == 503
+    assert worker.handle("GET", "/ready").status == 503
+    assert worker.handle("GET", "/health").status == 503
     assert logs[-1]["error"] == "ManifestError" and "different recognizer.json" in logs[-1]["reason"]
     assert fake_build == []
 
@@ -646,8 +654,8 @@ def test_a_config_other_than_the_expected_one_fails_the_load(tmp_path, fake_buil
 
     worker = _loaded(config, expect="ab" * 32, logs=logs)
 
-    assert worker.handle("GET", "/readyz").body == {"status": "failed"}
-    assert worker.handle("GET", "/healthz").status == 503
+    assert worker.handle("GET", "/ready").body == {"status": "failed"}
+    assert worker.handle("GET", "/health").status == 503
     assert logs[-1]["error"] == "ConfigMismatch"
     assert fake_build == []
 
@@ -709,7 +717,7 @@ def serving(ready):
 
 
 def test_the_http_server_serves_the_same_routes(serving):
-    with urllib.request.urlopen(f"{serving}/healthz", timeout=5) as response:
+    with urllib.request.urlopen(f"{serving}/health", timeout=5) as response:
         assert json.load(response) == {"status": "ok"}
 
     request = urllib.request.Request(

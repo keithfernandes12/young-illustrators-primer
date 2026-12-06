@@ -83,7 +83,7 @@ def test_the_smoke_fails_when_the_worker_is_still_loading(capsys):
         server.server_close()
 
     assert code == 1
-    assert "/readyz answered 503" in capsys.readouterr().out
+    assert "/ready answered 503" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -153,7 +153,7 @@ def test_the_request_sends_a_tone_and_the_synthetic_page_with_the_token():
 
     def opener(request, *, timeout):
         sent.append(request)
-        if request.full_url.endswith("/readyz"):
+        if request.full_url.endswith("/ready"):
             return Answer(json.dumps({"model_config_sha256": SHA}).encode())
         if request.data:
             return Answer(json.dumps(_score()).encode())
@@ -163,8 +163,8 @@ def test_the_request_sends_a_tone_and_the_synthetic_page_with_the_token():
 
     assert result["result"] == "PASS"
     assert [r.full_url for r in sent] == [
-        "https://worker.example/healthz",
-        "https://worker.example/readyz",
+        "https://worker.example/health",
+        "https://worker.example/ready",
         "https://worker.example/v1/readings:score",
     ]
     assert all(r.get_header("Authorization") == "Bearer tok" for r in sent)

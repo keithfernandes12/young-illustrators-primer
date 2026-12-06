@@ -8,11 +8,13 @@
 
 ``yip-asr`` is private: ``yip-api`` calls it with an identity token, one page per request, and hands
 the result to the learner profile. The frontend never calls it. Three routes, the same shape as the
-illustration worker (``primer.illustration.worker``):
+illustration worker (``primer.illustration.worker``), except that the health routes do not end in
+"z": Cloud Run's frontend reserves such paths and answers ``/healthz`` with its own 404, so a
+smoke test from outside could never reach it.
 
-- ``GET /healthz`` -- liveness. 200 while the process is usable, 503 once the weights failed to load,
+- ``GET /health`` -- liveness. 200 while the process is usable, 503 once the weights failed to load,
   so Cloud Run replaces the instance instead of routing to it forever.
-- ``GET /readyz`` -- readiness, for the startup probe. 503 while the weights load, 200 with the
+- ``GET /ready`` -- readiness, for the startup probe. 503 while the weights load, 200 with the
   SHA-256 of ``recognizer.json``, the configuration's name and the device once a clip can be scored.
 - ``POST /v1/readings:score`` -- one page read aloud: ``page_index``, ``page_text`` and the clip as
   ``audio_wav_base64``. The answer is which page words were misread or skipped. The words the
@@ -237,7 +239,7 @@ class Worker:
     """The routes, without the HTTP server, so tests drive them directly.
 
     `load` builds the recogniser (``model.build`` in production, a ``FakeSpeechRecognizer`` in tests);
-    ``Worker.load`` calls it and warms it up, and ``start`` does that in the background so ``/healthz``
+    ``Worker.load`` calls it and warms it up, and ``start`` does that in the background so ``/health``
     answers while it does. Clips are scored one at a time behind a lock: there is one model.
     `decode` turns the clip's bytes into mono 16 kHz samples; tests inject one so they need no
     ``soundfile``.
@@ -275,7 +277,7 @@ class Worker:
             self._failed(error)
             return
         # Anything else is a bug, so it is re-raised, but only after marking the worker failed: on the
-        # background thread an exception left alone would end it silently and leave /healthz at 200.
+        # background thread an exception left alone would end it silently and leave /health at 200.
         except Exception as error:
             self._failed(error)
             raise
@@ -333,16 +335,16 @@ class Worker:
         return response
 
     def _route(self, method: str, path: str, body: bytes, length: int) -> Response:
-        routes = {"/healthz": "GET", "/readyz": "GET", ROUTE_SCORE: "POST"}
+        routes = {"/health": "GET", "/ready": "GET", ROUTE_SCORE: "POST"}
         if path not in routes:
             return Response(404, {"error": "not found"})
         if method != routes[path]:
             return Response(405, {"error": f"use {routes[path]}"})
-        if path == "/healthz":
+        if path == "/health":
             if self.state == "failed":
                 return Response(503, {"status": "failed"})
             return Response(200, {"status": "ok"})
-        if path == "/readyz":
+        if path == "/ready":
             if self.state != "ready":
                 return Response(503, {"status": self.state})
             return Response(
@@ -485,8 +487,8 @@ def build_worker(
 ) -> Worker:
     """The production worker: the recogniser ``recognizer.json`` names, built lazily by ``model.build``.
 
-    The package checks run in the background load, before the model loads, so ``/healthz`` answers
-    while every weights file is hashed, and a failed check leaves the worker failed (``/readyz`` 503)
+    The package checks run in the background load, before the model loads, so ``/health`` answers
+    while every weights file is hashed, and a failed check leaves the worker failed (``/ready`` 503)
     instead of serving other weights under this configuration's hash: `expect_config_sha256` refuses a
     different ``recognizer.json``, and `manifest` (``manifest.verify``) a package whose weights or
     configuration are not the ones it lists.

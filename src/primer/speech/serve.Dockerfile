@@ -47,7 +47,7 @@ RUN useradd --system --no-create-home --shell /usr/sbin/nologin worker
 
 ARG GIT_SHA=unknown
 # HF_HUB_OFFLINE and TRANSFORMERS_OFFLINE: the weights are the mounted snapshot, so a missing file
-# fails the load (and /healthz) instead of quietly downloading something else. --manifest checks every
+# fails the load (and /health) instead of quietly downloading something else. --manifest checks every
 # weights file against the package's manifest before loading, so swapped weights fail it too.
 ENV PRIMER_GIT_SHA=${GIT_SHA} \
     HF_HOME=/hf \
