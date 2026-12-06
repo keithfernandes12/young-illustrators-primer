@@ -1,0 +1,56 @@
+# The read-aloud worker on Cloud Run. Render the placeholders with prepare_service.py; never apply as is.
+# A PERSON applies the rendered file (`gcloud run services replace`); the agent hook refuses it, because
+# a service YAML can move traffic. Keep the image digest and the model prefix immutable.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: yip-asr
+  labels:
+    yip-stage: speech
+  annotations:
+    # Private by IAM, not by network: never grant allUsers run.invoker. Ingress stays "all" so the
+    # person running the smoke test can call the tagged canary URL from their own machine.
+    run.googleapis.com/ingress: all
+spec:
+  template:
+    metadata:
+      labels:
+        yip-model: PACKAGE_ID
+      annotations:
+        autoscaling.knative.dev/minScale: '0'
+        autoscaling.knative.dev/maxScale: '2'
+        run.googleapis.com/startup-cpu-boost: 'true'
+    spec:
+      serviceAccountName: RUNTIME_SERVICE_ACCOUNT
+      # One clip at a time per instance: a CPU transcription saturates the cores it has.
+      containerConcurrency: 1
+      timeoutSeconds: 60
+      containers:
+        - image: IMAGE_BY_DIGEST
+          args: [-m, primer.speech.worker, --config, /models/recognizer.json, --model-dir, /models/weights]
+          command: [python]
+          ports: [{containerPort: 8080}]
+          resources:
+            limits: {cpu: '2', memory: 4Gi}
+          env:
+            - {name: HF_HUB_OFFLINE, value: '1'}
+            - {name: TRANSFORMERS_OFFLINE, value: '1'}
+            - {name: OMP_NUM_THREADS, value: '2'}
+          startupProbe:
+            httpGet: {path: /readyz, port: 8080}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          volumeMounts: [{name: model, mountPath: /models}]
+      volumes:
+        - name: model
+          csi:
+            driver: gcsfuse.run.googleapis.com
+            readOnly: true
+            volumeAttributes:
+              bucketName: MODEL_BUCKET
+              mountOptions: only-dir=MODEL_PREFIX

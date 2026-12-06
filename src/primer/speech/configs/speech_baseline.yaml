@@ -35,7 +35,9 @@ candidates:
   # clip's duration, and no repeated 3-token runs. The unguarded ones stay to measure what they fix.
   - {name: whisper-small-en-guarded, family: whisper, checkpoint: openai/whisper-small.en, max_tokens_per_second: 6, no_repeat_ngram_size: 3}
   - {name: whisper-base-en-guarded, family: whisper, checkpoint: openai/whisper-base.en, max_tokens_per_second: 6, no_repeat_ngram_size: 3}
-  - {name: distil-small-en-guarded, family: whisper, checkpoint: distil-whisper/distil-small.en, max_tokens_per_second: 6, no_repeat_ngram_size: 3}
+  # The deployed model (KAN-195): pinned to the Hub commit it was measured at, 6 Dec 2026, because
+  # register.py and the package refuse "main".
+  - {name: distil-small-en-guarded, family: whisper, checkpoint: distil-whisper/distil-small.en, revision: 9e4a67ca4569c30be43a3fe7fba1621e504f0093, max_tokens_per_second: 6, no_repeat_ngram_size: 3}
   # 809M parameters: slow on CPU. Run it on a GPU or Apple MPS, or leave it out with --only.
   - {name: whisper-large-v3-turbo, family: whisper, checkpoint: openai/whisper-large-v3-turbo}
   - {name: whisper-large-v3-turbo-prompted, family: whisper, checkpoint: openai/whisper-large-v3-turbo, prompt_with_page: true}

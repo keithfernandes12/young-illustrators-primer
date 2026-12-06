@@ -1,0 +1,29 @@
+# Build the read-aloud worker image. Submit from the repository root (infra/speech/deploy.sh does):
+#   gcloud builds submit --config infra/speech/cloudbuild.yaml \
+#     --substitutions _IMAGE=us-central1-docker.pkg.dev/young-illustrators-primer/yip/yip-asr:<git-sha>,_GIT_SHA=<git-sha> .
+# _IMAGE must carry an immutable git-SHA tag. The weights are not in the image: they are mounted from
+# gs://yip-models/models/speech/<package id>/ (src/primer/speech/artifact.py).
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: [build, --file, src/primer/speech/serve.Dockerfile, --build-arg,
+           'GIT_SHA=${_GIT_SHA}', --tag, '${_IMAGE}', .]
+  # The image must import the worker and its model stack before it is pushed: a broken install
+  # fails here, not on Cloud Run's startup probe.
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - run
+      - --rm
+      - --entrypoint
+      - python
+      - '${_IMAGE}'
+      - -c
+      - >-
+        import torch, transformers, soundfile; import primer.speech.worker;
+        assert not torch.cuda.is_available(); print(torch.__version__, transformers.__version__)
+images: ['${_IMAGE}']
+substitutions:
+  _IMAGE: REQUIRED
+  _GIT_SHA: REQUIRED
+timeout: 1800s
+options:
+  machineType: E2_HIGHCPU_8
