@@ -19,6 +19,7 @@ The speech area listens to a child read a page aloud and reports which words the
 | Run every candidate, one MLflow run each, select the best, write the comparison | `train.py` | Done; `--smoke` runs end to end |
 | Register the selected configuration, refuse anything unselected, off target or unpinned | `register.py` | Written; MLflow calls **not run** |
 | CPU image | `Dockerfile` | Written, not built |
+| Serving worker `yip-asr`: `/healthz`, `/readyz`, `POST /v1/readings:score`; smoke client; serving image (KAN-194) | `worker.py`, `release.py`, `serve.Dockerfile` | Tested on the fake and a loopback server; image **not built**, **not deployed** (deploy is KAN-195) |
 | Model card, with every number marked unmeasured | `CARD.md` | Skeleton |
 | Tests (74) | `tests/speech/` | Pass |
 
@@ -40,6 +41,33 @@ Then register the winner, after pinning `revision` in the config to a commit sha
 ```bash
 python -m primer.speech.register --run-id <run id from selection.json>
 ```
+
+## Serving
+
+`worker.py` puts the selected recogniser behind HTTP for Cloud Run, on the same pattern as the illustration worker: standard-library server, no FastAPI, private behind an identity token, one JSON log line per scored request.
+
+| Route | Answer |
+|---|---|
+| `GET /healthz` | 200 while alive; 503 once the weights failed to load, so Cloud Run replaces the instance |
+| `GET /readyz` | 503 while loading; 200 with `model_config_sha256` (SHA-256 of `recognizer.json`), `name` and `device` |
+| `POST /v1/readings:score` | Body `{"page_index", "page_text", "audio_wav_base64"}`; answer `{"page_index", "misread_words", "words": [{"expected", "status"}], "model_config_sha256"}` |
+
+**The audio travels in the request body**, a deliberate exception to the team's inputs-by-reference rule. A reference would mean storing the clip first, and a child's voice is never stored. The clip lives only in that request's memory. The heard words never leave the worker: the answer gives each page word a status, never what was heard. Caps: a 1.5 MB body, a 1 MB clip of at most 30 s, WAV or FLAC, mixed to mono; page text of at most 2,000 characters. Errors: 400 for a body that is not JSON or not base64, 413 for one too big, 422 for a missing or wrong field or an unusable clip, 503 while loading, and a generic 500 that logs only the exception type.
+
+The log line carries counts for the drift monitor (KAN-196): `audio_s`, `page_words`, `heard_words`, `heard_to_page_ratio`, `misread_count`, `misread_rate`, `runaway`. It never carries the audio, the page or a word.
+
+Run it locally on a real model, with a `recognizer.json` from a `train.py` run (the weights come from the Hugging Face cache, or from a local snapshot with `--model-dir`):
+
+```bash
+pip install -e ".[speech]"
+python -m primer.speech.worker --config .local-data/speech/run1/whisper-small-en/recognizer.json --port 8080
+python -m primer.speech.release --url http://127.0.0.1:8080 --allow-http \
+  --expect-sha "$(shasum -a 256 .local-data/speech/run1/whisper-small-en/recognizer.json | cut -d' ' -f1)"
+```
+
+On the fake, with no weights at all, build the worker in Python: `Worker(FakeSpeechRecognizer, sha, "fake")`, then `make_server(worker, "127.0.0.1", 8080)`. `tests/speech/test_speech_worker.py` and `test_speech_release.py` do this. Against a deployed URL, `release.py` gets its token from `gcloud auth print-identity-token` and requires HTTPS. It prints `SMOKE_RESULT: PASS|FAIL`.
+
+`serve.Dockerfile` is the serving image: CPU torch, the `speech` extra, a non-root user, offline Hugging Face. It expects `recognizer.json` and the checkpoint snapshot under `/models`, which Cloud Run will mount from Cloud Storage (KAN-195). The area's `Dockerfile` stays the training image.
 
 ## How the alignment decides
 
