@@ -112,6 +112,7 @@ On 2026-12-05 that returned a 4-page story with both target words in 31.9 s (2 a
 
 The drift check needs its own environment, because evidently does not import on pandas 3:
 `python3.11 -m venv .venv-drift && .venv-drift/bin/pip install -e ".[dev,story-drift]"`.
+Its one real-Evidently test lives apart, in `tests/story_drift/`: `.venv-drift/bin/pytest tests/story_drift`.
 
 ## One-time cloud setup
 
