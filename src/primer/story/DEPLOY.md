@@ -82,8 +82,9 @@ Stories returned: 2 of 5.
 the local latency run), against 20% for 1.5B, so a 0.5B demo would almost always end in
 `generation_failed`. A slower story that arrives sometimes is worth more to the demo than a faster
 failure. The 600 s request timeout covers the measured maximum (~110 s) with room to spare. The cost
-is latency: about 70 s typical and up to ~110 s when all three attempts run. The p95 latency alert
-(120 s) sits just above the measured maximum, so expect it to fire if latency rises at all.
+is latency: about 70 s typical and up to ~110 s when all three attempts run. The p95 latency alert was
+raised from 120 s to **180 s** on the same day (Diya). 120 s sat just above the measured maximum and
+would have fired on ordinary three-attempt requests; 180 s fires only on real slowdowns.
 
 ## Fresh machine
 
@@ -254,7 +255,7 @@ gcloud logging read 'resource.labels.service_name="yip-story" AND jsonPayload.ev
 | `story_retries` (distribution) | `retries` | mean retries |
 
 The dashboard "yip-story (KAN-39)" adds instance count and CPU. Alerts, emailed to the
-"yip-story alerts" channel: **server errors** (any `status=error` in 5 min), **p95 latency over 120 s**
+"yip-story alerts" channel: **server errors** (any `status=error` in 5 min), **p95 latency over 180 s**
 for 15 min, and the **safety guardrail tripping** on more than 3 requests in an hour. A
 `generation_failed` is not alerted: at this model's 20% success rate it is the normal case, and decay
 in it is the drift job's to catch.
