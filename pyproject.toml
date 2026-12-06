@@ -22,12 +22,22 @@ dependencies = [
     "fairlearn>=0.15",
     "scikit-learn>=1.5",
     "pillow>=10.3",  # illustration: reading drawings and building the ControlNet control image
+    # The app store. Core rather than an extra, because every environment that runs the product
+    # runs its database, and because a migration test that CI cannot install is a test that does
+    # not run. The driver is separate: these two alone need no Postgres (`primer.serving.models`
+    # keeps every column type portable), so CI installs no database and still checks the schema.
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
 ]
 
 [project.optional-dependencies]
 dashboard = ["streamlit>=1.40"]
 dvc = ["dvc[gs]>=3.50"]
 dev = ["pytest>=8.0", "ruff>=0.6", "mypy>=1.10"]
+# Talking to a real Postgres: `infra/app/docker-compose.yml` locally, Cloud SQL deployed.
+# Not pinned in requirements.txt, for the reason `dashboard` and `illustration` are not --
+# `tests/test_requirements.py` pins the dependencies, dev and dvc sets, which CI installs.
+db = ["psycopg[binary]>=3.1"]
 # The diffusion stack for illustration/model.py. Gigabytes with CUDA wheels, so ci.yml's test job does
 # not install it (the tests use a fake pipeline); checks-by-type.yml installs it on CPU torch.
 illustration = [
