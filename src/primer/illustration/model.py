@@ -381,8 +381,17 @@ class IllustratorModel:
         return path.as_uri()
 
     def consistency(self, illustrations: list[Illustration], characters: tuple[Character, ...] = ()) -> float:
-        """The book's stage 6 score, 0..1. See ``consistency_result`` for what it is made of."""
-        return self.consistency_result(illustrations, characters).score
+        """The book's stage 6 score, 0..1. See ``consistency_result`` for what it is made of.
+
+        Also writes the book's monitoring record (numbers only) as one JSON line to stdout, through
+        ``consistency.monitor.log_book``. This is the one place the full result exists:
+        ``build_book`` keeps only the float, which cannot tell an unjudged 0.0 from a judged one.
+        """
+        from primer.illustration.consistency.monitor import log_book
+
+        result = self.consistency_result(illustrations, characters)
+        log_book(result)
+        return result.score
 
     def consistency_result(
         self, illustrations: list[Illustration], characters: tuple[Character, ...] = ()
@@ -403,7 +412,7 @@ class IllustratorModel:
         pages = sorted(illustrations, key=lambda illustration: illustration.page_index)
         if not references or not pages:
             # No embedder is loaded for a book that cannot be judged.
-            return ConsistencyResult(score=0.0, identity=tuple(0.0 for _ in pages), cohesion=None)
+            return ConsistencyResult(score=0.0, identity=tuple(0.0 for _ in pages), cohesion=None, judged=False)
         scorer = self._scorer
         if scorer is None:
             from primer.illustration.consistency.embedders import default_scorer

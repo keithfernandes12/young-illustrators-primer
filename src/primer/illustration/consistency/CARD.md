@@ -76,6 +76,20 @@ chosen under the rule above, is the fix that serving can actually use.
   experiment: an intuitive 0.80 would pass the wrong character.
 - SHAP and LIME do not apply: there is no feature vector to attribute.
 
+## Deployment and monitoring
+
+- **Where it runs:** inside `IllustratorModel.consistency()`, once per finished book (KAN-105). It
+  scores against parent-approved references only. A book without one is not judged: score 0.0,
+  `judged` False, no verdict.
+- **Which scorer:** the registered `scorer.json` named by `$PRIMER_CONSISTENCY_SCORER`, or the pinned
+  CLIP B/32 baseline with no threshold.
+- **Monitoring (KAN-198):** `consistency/monitor.py` compares a window of served book records with a
+  baseline window, for decay (mean or pass rate) and drift (KS test). A breach requests
+  recalibration (re-run the experiment, then register) and can email it. Limits are in
+  `configs/consistency_monitoring.yaml`.
+- **Operating it:** `docs/runbooks/consistency-scorer.md` covers calibrate, register, deploy, verify,
+  monitor and roll back.
+
 ## Limitations and trade-offs
 
 - **The labels are a proxy.** "Same book" does not mean "same character on both pages", so the

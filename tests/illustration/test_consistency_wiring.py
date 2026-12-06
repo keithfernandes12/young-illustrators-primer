@@ -89,6 +89,9 @@ def test_a_book_without_an_approved_reference_is_not_judged(synthetic_books, tmp
     result = model.consistency_result(case.illustrations, case.characters)
     assert (result.score, result.consistent, result.cohesion) == (0.0, None, None)
     assert result.identity == (0.0,) * len(case.illustrations)
+    assert result.judged is False
+    # Adit's #111-F1: nothing was scored, so no page is "the one to regenerate".
+    assert result.weakest_page is None
     assert model.consistency(case.illustrations, case.characters) == 0.0
     assert embedder.batches == []  # nothing is embedded, and no weights would load, for such a book
 
@@ -167,3 +170,21 @@ def _read(ref: str) -> bytes:
 
     with open(url2pathname(urlparse(ref).path), "rb") as handle:
         return handle.read()
+
+
+def test_consistency_logs_one_monitoring_record_per_book(synthetic_books, looks, tmp_path, capsys):
+    """#111-F2: the record is written where the full result exists, not by build_book's float."""
+    import json
+
+    from primer.illustration.consistency.monitor import RECORD_MESSAGE
+
+    model = _model(tmp_path, CharacterEmbedder(looks))
+    judged, unjudged = synthetic_books["one_page_drifts"], synthetic_books["no_reference"]
+    model.consistency(judged.illustrations, judged.characters)
+    model.consistency(unjudged.illustrations, unjudged.characters)
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [line["message"] for line in lines] == [RECORD_MESSAGE, RECORD_MESSAGE]
+    assert (lines[0]["judged"], lines[0]["consistent"]) == (True, False)
+    assert (lines[1]["judged"], lines[1]["score"]) == (False, 0.0)
+    # Numbers only: nothing that names the child, the drawing or a page.
+    assert all(set(line) == {"message", "score", "judged", "consistent", "pages", "weakest_identity"} for line in lines)

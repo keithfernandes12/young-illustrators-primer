@@ -143,6 +143,40 @@ This slice closes the course-audit gaps in KAN-144, before S2's run, so that run
 - **Depends on**: S1.
 - **Jira**: KAN-144 (under KAN-48).
 
+### S5 · Monitor served books for decay and drift, notify, and request recalibration
+
+*size: small*
+
+`consistency/monitor.py`:
+
+- **Book record:** `book_record(result)` is one numbers-only record per served book.
+  `IllustratorModel.consistency()` writes it as a JSON line through `log_book` (see the 2026-12-06 decision).
+- **Decay:** the mean judged score fell, or the pass rate fell once a threshold exists.
+- **Drift:** a two-sample KS test on the judged scores.
+- **Input shift, reported only:** the share of books with no approved reference rose. It never
+  recalibrates on its own.
+- **On a breach:** the decision carries a recalibration request with the exact commands (S2's
+  experiment, then `register.py`), and the CLI exits 1 so a scheduler can act on it. `--notify`
+  emails it through `primer.data.alerts`.
+- **Policy:** the limits are in `configs/consistency_monitoring.yaml`.
+
+`ConsistencyResult.judged` marks a book scored against no reference. The runbook
+`docs/runbooks/consistency-scorer.md` covers calibrate, register, deploy, verify, monitor and roll back.
+
+- **Why separate**: it is deployment guidelines §5 and §6.3, monitoring and the retraining trigger;
+  it needs nothing from the bucket.
+- **Touches**: `consistency/monitor.py`, `consistency/scorer.py` (`judged`),
+  `configs/consistency_monitoring.yaml`, `illustration/model.py` (one argument),
+  `tests/models/test_consistency_monitor.py`, and the runbook.
+- **Acceptance**:
+  - PASS on the same distribution.
+  - BREACH on a falling mean, a wider spread or a falling pass rate.
+  - INSUFFICIENT_DATA under `min_samples`.
+  - A rise in unjudged books is reported without a recalibration request.
+  - The CLI exits 0 or 1 and notifies once.
+- **Depends on**: S3 (stacked). **Deploy note**: `PRIMER_CONSISTENCY_SCORER` goes on `yip-api`, the service that runs `build_book`, and that image needs the embedder weights.
+- **Jira**: KAN-198 (under KAN-48).
+
 ## Status
 
 | Slice | State | PR | Notes |
@@ -151,6 +185,7 @@ This slice closes the course-audit gaps in KAN-144, before S2's run, so that run
 | S2 | not started | | KAN-104; a person runs it, after S4 so the run records the new outputs |
 | S3 | in review | [#110](https://github.com/keithfernandes12/young-illustrators-primer/pull/110) | KAN-105; `IllustratorModel.consistency()` wired (stacked on S4). Golden-set `clip_consistency` from generated books, and re-setting the threshold from them, wait on S2 and on rendered references |
 | S4 | in review | [#109](https://github.com/keithfernandes12/young-illustrators-primer/pull/109) | KAN-144; per-candidate `revision` after review #109-F1 |
+| S5 | in review | [#111](https://github.com/keithfernandes12/young-illustrators-primer/pull/111) | KAN-198; stacked on S3; review #111-F1 to F3 fixed |
 
 ## Decisions
 
@@ -187,6 +222,13 @@ cross-area decision, not this slice's.
 is not a drifted character, and failing it would mark every book a failure until references are
 rendered (KAN-38/KAN-64). `Book.complete` does not read the score, so such a book is still served.
 An unapproved render is never used as a reference, the same rule as IP-Adapter conditioning.
+
+**2026-12-06** (S5, review #111-F1 to F3): The monitoring record is written by
+`IllustratorModel.consistency()` itself, as one JSON line to stdout (`monitor.log_book`). It is not
+left to serving: `build_book` keeps only the float, which cannot tell an unjudged 0.0 from a judged
+one. The record dict has no `message` key, because stdlib logging refuses that in `extra=`.
+`register.py --version N` moves an alias without registering, which is what a rollback needs.
+The scorer's environment variable belongs on `yip-api`, not on the page worker.
 
 ## Verified facts
 

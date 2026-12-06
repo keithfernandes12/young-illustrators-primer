@@ -498,6 +498,51 @@ def test_register_cli_needs_confirm_to_move_production():
         register.main(["--run-id", "r", "--alias", "production"])
 
 
+# ------------------------------------------------------------------ #111 review (F3): a rollback that rolls back
+
+
+class _FakeClient:
+    def __init__(self, calls):
+        self.calls = calls
+
+    def get_model_version(self, name, version):
+        self.calls.append(("get", name, version))
+
+    def set_registered_model_alias(self, name, alias, version):
+        self.calls.append(("alias", name, alias, version))
+
+
+def _fake_mlflow(monkeypatch, calls):
+    import sys
+    import types
+
+    mlflow = types.ModuleType("mlflow")
+    mlflow.register_model = lambda *args, **kwargs: calls.append(("register", *args))
+    tracking = types.ModuleType("mlflow.tracking")
+    tracking.MlflowClient = lambda: _FakeClient(calls)
+    mlflow.tracking = tracking
+    monkeypatch.setitem(sys.modules, "mlflow", mlflow)
+    monkeypatch.setitem(sys.modules, "mlflow.tracking", tracking)
+
+
+def test_rollback_moves_the_alias_to_an_existing_version_and_registers_nothing(monkeypatch):
+    from primer.illustration.consistency import register
+
+    calls = []
+    _fake_mlflow(monkeypatch, calls)
+    assert register.main(["--version", "3", "--alias", "production", "--confirm"]) == 0
+    assert calls == [("get", "primer-consistency", "3"), ("alias", "primer-consistency", "production", "3")]
+
+
+def test_register_needs_exactly_one_of_run_id_and_version():
+    from primer.illustration.consistency import register
+
+    with pytest.raises(SystemExit):
+        register.main([])
+    with pytest.raises(SystemExit):
+        register.main(["--run-id", "r", "--version", "3"])
+
+
 # ------------------------------------------------------------------ KAN-104: per-candidate revisions
 
 
