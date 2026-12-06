@@ -1,7 +1,8 @@
 """The read-aloud worker: its routes, its refusals, and what it logs.
 
 A ``FakeSpeechRecognizer`` stands in for Whisper and a standard-library WAV reader for soundfile, so
-nothing here loads weights or needs the speech extra. Every clip is a synthetic tone or silence. One
+nothing here loads weights or needs the speech extra, except the few tests of the real decoder, which
+skip without ``soundfile``. Every clip is a synthetic tone or silence. One
 test runs the real HTTP server on a loopback port; the rest drive ``Worker.handle`` directly.
 """
 
@@ -244,6 +245,104 @@ def test_a_recogniser_failure_is_a_generic_500_that_logs_only_the_type(logs):
     assert "Ziggy" not in json.dumps(logs)
 
 
+def test_running_out_of_memory_while_decoding_is_a_generic_500_with_a_request_line(logs):
+    def exhausted(data: bytes) -> np.ndarray:
+        raise MemoryError
+
+    worker = Worker(RecordingRecognizer, SHA, "whisper-small-en", decode=exhausted, log=logs.append)
+    worker.load()
+
+    status, body = _post(worker, _body())
+
+    assert status == 500
+    assert body == {"error": "the reading could not be scored"}
+    assert logs[-1]["message"] == "request" and logs[-1]["error"] == "MemoryError"
+    assert logs[-1]["severity"] == "ERROR"
+
+
+def test_running_out_of_memory_while_scoring_is_a_generic_500_with_a_request_line(logs):
+    class Exhausted(ExplodingRecognizer):
+        def transcribe(self, samples, sample_rate=SAMPLE_RATE, prompt=None):
+            if self.warm:
+                raise MemoryError
+            return super().transcribe(samples, sample_rate, prompt)
+
+    worker = _worker(logs, Exhausted)
+    worker.load()
+
+    status, body = _post(worker, _body())
+
+    assert status == 500
+    assert body == {"error": "the reading could not be scored"}
+    assert logs[-1]["message"] == "request" and logs[-1]["error"] == "MemoryError"
+
+
+# --- the real decoder (needs soundfile, from the speech-serve extra) ---------------------------------
+
+
+def _wav_at(rate: int, frames: int) -> bytes:
+    """A silent 16-bit WAV whose header declares `rate`; the standard library writes any rate."""
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes(b"\0\0" * frames)
+    return buffer.getvalue()
+
+
+def test_a_tiny_clip_claiming_a_huge_sample_rate_is_refused_before_it_is_resampled(logs, monkeypatch):
+    """#113-F1: 2,000 frames at 1,000,003 Hz took 3.8 s and 1 GiB to resample before the check."""
+    import time
+
+    pytest.importorskip("soundfile")
+    from primer.speech import data
+    from primer.speech.worker import decode_clip
+
+    def never(*args, **kwargs):
+        raise AssertionError("the clip was resampled")
+
+    monkeypatch.setattr(data, "resample", never)
+    clip = _wav_at(1_000_003, 2_000)
+    started = time.perf_counter()
+    with pytest.raises(AudioError, match="sample rate must be between 8000 and 48000 Hz"):
+        decode_clip(clip)
+    assert time.perf_counter() - started < 0.5
+
+    worker = Worker(RecordingRecognizer, SHA, "whisper-small-en", decode=decode_clip, log=logs.append)
+    worker.load()
+    status, body = _post(worker, _body(clip))
+    assert status == 422
+    assert "sample rate" in body["error"]
+
+
+@pytest.mark.parametrize("rate", [7_999, 48_001])
+def test_a_sample_rate_just_outside_the_range_is_refused(rate):
+    pytest.importorskip("soundfile")
+    from primer.speech.worker import decode_clip
+
+    with pytest.raises(AudioError, match="sample rate"):
+        decode_clip(_wav_at(rate, 2_000))
+
+
+def test_a_sixteen_kilohertz_wav_decodes_to_mono_float32_samples():
+    pytest.importorskip("soundfile")
+    from primer.speech.worker import decode_clip
+
+    samples = decode_clip(wav(tone(2.0)))
+
+    assert samples.dtype == np.float32 and samples.ndim == 1
+    assert len(samples) == 2 * SAMPLE_RATE
+    assert np.allclose(samples, tone(2.0), atol=1e-3)
+
+
+def test_a_forty_eight_kilohertz_wav_is_resampled_to_sixteen():
+    pytest.importorskip("soundfile")
+    from primer.speech.worker import decode_clip
+
+    assert len(decode_clip(_wav_at(48_000, 48_000))) == SAMPLE_RATE
+
+
 # --- refusals --------------------------------------------------------------------------------------
 
 
@@ -442,6 +541,156 @@ def test_main_refuses_a_missing_config_or_weights_dir(tmp_path):
     config.write_text(json.dumps({"name": "w", "family": "whisper", "checkpoint": "x", "speed": 2}))
     with pytest.raises(SystemExit):
         main(["--config", str(config)])
+
+
+# --- the package manifest (#113-F2) ----------------------------------------------------------------
+
+WEIGHTS = {
+    "weights/config.json": b'{"model_type": "whisper"}',
+    "weights/preprocessor_config.json": b'{"sampling_rate": 16000}',
+    "weights/model.safetensors": b"not real weights, but bytes to hash",
+    "weights/tokenizer.json": b"{}",
+}
+RECOGNIZER = {"name": "whisper-small-en", "family": "whisper", "checkpoint": "openai/whisper-small.en"}
+
+
+def _package(root, *, files=WEIGHTS, config_sha=None) -> tuple:
+    """A package with fake weights: recognizer.json, weights/ and a manifest that matches them."""
+    from primer.speech.manifest import sha256_file
+
+    config = root / "recognizer.json"
+    config.write_text(json.dumps(RECOGNIZER))
+    for name, data in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_bytes(data)
+    manifest = root / "manifest.json"
+    listed = {name: {"sha256": sha256_file(root / name), "bytes": len(data)} for name, data in files.items()}
+    manifest.write_text(
+        json.dumps(
+            {
+                "model_config_sha256": config_sha or config_sha256(config.read_bytes()),
+                "checkpoint": RECOGNIZER["checkpoint"],
+                "revision": "abc123",
+                "files": listed,
+            }
+        )
+    )
+    return config, manifest
+
+
+@pytest.fixture
+def fake_build(monkeypatch):
+    from primer.speech import model
+
+    built: list[str | None] = []
+
+    def build(settings, weights):
+        built.append(weights)
+        return FakeSpeechRecognizer(HEARD)
+
+    monkeypatch.setattr(model, "build", build)
+    return built
+
+
+def _loaded(config, manifest=None, expect=None, logs=None):
+    worker = build_worker(config, config.parent / "weights", manifest=manifest, expect_config_sha256=expect)
+    if logs is not None:
+        worker._log = logs.append
+    worker.load()
+    return worker
+
+
+def test_a_package_that_matches_its_manifest_becomes_ready(tmp_path, fake_build, logs):
+    config, manifest = _package(tmp_path)
+
+    worker = _loaded(config, manifest, expect=config_sha256(config.read_bytes()), logs=logs)
+
+    assert worker.handle("GET", "/readyz").status == 200
+    assert fake_build == [str(tmp_path / "weights")]
+
+
+def test_a_changed_weights_file_fails_the_load_before_the_model_loads(tmp_path, fake_build, logs):
+    config, manifest = _package(tmp_path)
+    weights = tmp_path / "weights" / "model.safetensors"
+    weights.write_bytes(weights.read_bytes().upper())  # same size, other bytes
+
+    worker = _loaded(config, manifest, logs=logs)
+
+    assert worker.handle("GET", "/readyz").body == {"status": "failed"}
+    assert worker.handle("GET", "/readyz").status == 503
+    assert worker.handle("GET", "/healthz").status == 503
+    assert fake_build == [], "the model was never loaded"
+    assert logs == [
+        {
+            "severity": "ERROR",
+            "message": "weights failed to load",
+            "error": "ManifestError",
+            "reason": "weights/model.safetensors does not match its SHA-256 in the manifest",
+        }
+    ]
+
+
+def test_a_manifest_written_for_another_config_fails_the_load(tmp_path, fake_build, logs):
+    config, manifest = _package(tmp_path, config_sha="ab" * 32)
+
+    worker = _loaded(config, manifest, logs=logs)
+
+    assert worker.handle("GET", "/readyz").status == 503
+    assert worker.handle("GET", "/healthz").status == 503
+    assert logs[-1]["error"] == "ManifestError" and "different recognizer.json" in logs[-1]["reason"]
+    assert fake_build == []
+
+
+def test_a_config_other_than_the_expected_one_fails_the_load(tmp_path, fake_build, logs):
+    config, _ = _package(tmp_path)
+
+    worker = _loaded(config, expect="ab" * 32, logs=logs)
+
+    assert worker.handle("GET", "/readyz").body == {"status": "failed"}
+    assert worker.handle("GET", "/healthz").status == 503
+    assert logs[-1]["error"] == "ConfigMismatch"
+    assert fake_build == []
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda m: m["files"].pop("weights/model.safetensors"), "does not list weights/model.safetensors"),
+        (lambda m: m["files"]["weights/config.json"].update(bytes=1), "not the size"),
+        (lambda m: m["files"].update({"weights/gone.bin": {"sha256": "0" * 64, "bytes": 1}}), "missing"),
+        (
+            lambda m: m["files"].update({"weights/../recognizer.json": {"sha256": "0" * 64, "bytes": 1}}),
+            "under",
+        ),
+        (lambda m: m["files"]["weights/config.json"].update(sha256="short"), "no SHA-256"),
+    ],
+)
+def test_the_manifest_refuses_a_package_that_is_not_the_one_it_lists(tmp_path, change, message):
+    from primer.speech.manifest import ManifestError, verify
+
+    config, manifest = _package(tmp_path)
+    data = json.loads(manifest.read_text())
+    change(data)
+    manifest.write_text(json.dumps(data))
+
+    with pytest.raises(ManifestError, match=message):
+        verify(tmp_path, config_sha256(config.read_bytes()))
+
+
+def test_main_refuses_a_manifest_that_does_not_cover_the_weights_it_would_read(tmp_path, monkeypatch):
+    from primer.speech import worker
+    from primer.speech.worker import main
+
+    def never(*args, **kwargs):
+        raise AssertionError("the server started")
+
+    monkeypatch.setattr(worker, "make_server", never)
+    config, manifest = _package(tmp_path)
+    elsewhere = tmp_path / "other"
+    elsewhere.mkdir()
+    for model_dir in ([], ["--model-dir", str(elsewhere)]):
+        with pytest.raises(SystemExit):
+            main(["--config", str(config), "--manifest", str(manifest), *model_dir])
 
 
 # --- the HTTP server -------------------------------------------------------------------------------

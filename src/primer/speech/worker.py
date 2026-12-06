@@ -1,8 +1,10 @@
 """The read-aloud worker: the selected recogniser behind HTTP, for Cloud Run (KAN-194).
 
-    pip install -e ".[speech]"
+    pip install -e ".[speech-serve]"
     python -m primer.speech.worker --config <run>/recognizer.json                        # Hub or HF cache
     python -m primer.speech.worker --config /models/recognizer.json --model-dir /models/weights   # offline
+    python -m primer.speech.worker --config /models/recognizer.json --model-dir /models/weights \\
+        --manifest /models/manifest.json                    # offline, checked against the package
 
 ``yip-asr`` is private: ``yip-api`` calls it with an identity token, one page per request, and hands
 the result to the learner profile. The frontend never calls it. Three routes, the same shape as the
@@ -57,12 +59,17 @@ import numpy as np
 from primer.speech.alignment import align, normalize
 from primer.speech.evaluate import WordErrors, is_runaway
 from primer.speech.interface import SAMPLE_RATE, SpeechRecognizer
+from primer.speech.manifest import ManifestError
 
 ROUTE_SCORE = "/v1/readings:score"
 #: The largest clip, as decoded bytes. Thirty seconds of 16 kHz 16-bit mono WAV is about 0.96 MB.
 MAX_AUDIO_BYTES = 1024 * 1024
 #: A page is read in well under this; a longer clip is not one page, and costs a minute of CPU.
 MAX_AUDIO_S = 30.0
+#: The sample rates a clip may declare. Resampling's filter grows with the rate, so a few KB whose
+#: header claims a million Hz would take gigabytes to resample (#113-F1); real recorders use 8-48 kHz.
+MIN_SAMPLE_RATE = 8_000
+MAX_SAMPLE_RATE = 48_000
 MAX_TEXT_CHARS = 2000
 MAX_PAGE_INDEX = 31
 #: Base64 of the largest clip (4/3 of it) plus the page text, even if every character is a JSON escape.
@@ -106,6 +113,10 @@ class RequestError(ValueError):
 
 class AudioError(ValueError):
     """The clip decodes to nothing usable. A decoder raises it; its message is shown to the caller."""
+
+
+class ConfigMismatch(ValueError):
+    """``recognizer.json`` is not the configuration the release selected (``--expect-config-sha256``)."""
 
 
 @dataclass(frozen=True)
@@ -158,9 +169,10 @@ class ScoreRequest:
 def decode_clip(data: bytes) -> np.ndarray:
     """Mono float32 samples at 16 kHz from a WAV or FLAC file, in memory; stereo is mixed to mono.
 
-    The length is read from the header first, so a small compressed file that would decode to an
-    hour of audio is refused before it is decoded. ``soundfile`` comes from the ``speech`` extra and
-    is imported here, so the tests (which inject a decoder) need none.
+    The header is read first, so a small compressed file that would decode to an hour of audio, or
+    one whose sample rate would make resampling take gigabytes, is refused before it is decoded.
+    ``soundfile`` comes from the ``speech-serve`` extra and is imported here, so the tests that inject
+    a decoder need none.
     """
     import soundfile
 
@@ -170,6 +182,10 @@ def decode_clip(data: bytes) -> np.ndarray:
         info = soundfile.info(io.BytesIO(data))
     except (RuntimeError, TypeError, ValueError):  # soundfile.LibsndfileError is a RuntimeError
         raise AudioError("the audio is not a readable WAV or FLAC file") from None
+    if not MIN_SAMPLE_RATE <= info.samplerate <= MAX_SAMPLE_RATE:
+        raise AudioError(
+            f"the audio's sample rate must be between {MIN_SAMPLE_RATE} and {MAX_SAMPLE_RATE} Hz"
+        )
     if info.duration > MAX_AUDIO_S:
         raise AudioError(f"the audio is longer than {MAX_AUDIO_S:g} seconds")
     try:
@@ -276,7 +292,12 @@ class Worker:
 
     def _failed(self, error: Exception) -> None:
         self.state = "failed"
-        self._log({"severity": "ERROR", "message": "weights failed to load", "error": type(error).__name__})
+        record = {"severity": "ERROR", "message": "weights failed to load", "error": type(error).__name__}
+        # Only the package checks' own messages, which name a package file at most. Any other error's
+        # message comes from a library and is left out, as every other log line leaves it out.
+        if isinstance(error, (ManifestError, ConfigMismatch)):
+            record["reason"] = str(error)
+        self._log(record)
 
     def start(self) -> threading.Thread:
         thread = threading.Thread(target=self.load, name="load-weights", daemon=True)
@@ -356,6 +377,10 @@ class Worker:
             samples = np.asarray(self._decode(request.audio), dtype=np.float32)
         except AudioError as error:
             return Response(422, {"error": str(error)})
+        except MemoryError as error:
+            # Left to the server, it would drop the connection and write no request line for the 5xx
+            # alert. The header checks in decode_clip should make it unreachable; this is the backstop.
+            return Response(500, {"error": "the reading could not be scored"}, type(error).__name__)
         if samples.ndim != 1:
             return Response(422, {"error": "the audio must be mono"})
         if not len(samples):
@@ -451,14 +476,37 @@ def make_server(
     return Server((host, port), Handler)
 
 
-def build_worker(config_path: Path, model_dir: Path | None = None) -> Worker:
-    """The production worker: the recogniser ``recognizer.json`` names, built lazily by ``model.build``."""
+def build_worker(
+    config_path: Path,
+    model_dir: Path | None = None,
+    *,
+    manifest: Path | None = None,
+    expect_config_sha256: str | None = None,
+) -> Worker:
+    """The production worker: the recogniser ``recognizer.json`` names, built lazily by ``model.build``.
+
+    The package checks run in the background load, before the model loads, so ``/healthz`` answers
+    while every weights file is hashed, and a failed check leaves the worker failed (``/readyz`` 503)
+    instead of serving other weights under this configuration's hash: `expect_config_sha256` refuses a
+    different ``recognizer.json``, and `manifest` (``manifest.verify``) a package whose weights or
+    configuration are not the ones it lists.
+    """
+    from primer.speech import manifest as package
     from primer.speech.model import RecognizerConfig, build
 
     data = config_path.read_bytes()
     config = RecognizerConfig.from_dict(json.loads(data))
+    sha = config_sha256(data)
     weights = str(model_dir) if model_dir else None
-    return Worker(lambda: build(config, weights), config_sha256(data), config.name)
+
+    def load() -> SpeechRecognizer:
+        if expect_config_sha256 is not None and sha != expect_config_sha256.lower():
+            raise ConfigMismatch("recognizer.json does not have the expected SHA-256")
+        if manifest is not None:
+            package.verify(manifest.parent, sha)
+        return build(config, weights)
+
+    return Worker(load, sha, config.name)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -474,6 +522,15 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get("SPEECH_MODEL_DIR") or None,
         help="local snapshot of the checkpoint, read instead of the Hub; env SPEECH_MODEL_DIR",
     )
+    parser.add_argument(
+        "--manifest",
+        type=Path,
+        help="the package's manifest.json; every weights file is checked against it before loading",
+    )
+    parser.add_argument(
+        "--expect-config-sha256",
+        help="the SHA-256 the release selected; a different recognizer.json fails the load",
+    )
     parser.add_argument("--host", default="0.0.0.0")
     # Cloud Run sets PORT.
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8080")))
@@ -482,8 +539,19 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--config must be a recognizer.json file")
     if args.model_dir is not None and not args.model_dir.is_dir():
         parser.error("--model-dir must be a directory holding the checkpoint snapshot")
+    if args.manifest is not None:
+        if not args.manifest.is_file():
+            parser.error("--manifest must be the package's manifest.json")
+        # The manifest checks <package>/weights; weights read from anywhere else would go unchecked.
+        if args.model_dir is None or args.model_dir.resolve() != (args.manifest.parent / "weights").resolve():
+            parser.error("--manifest needs --model-dir to be the weights/ folder beside it")
     try:
-        worker = build_worker(args.config, args.model_dir)
+        worker = build_worker(
+            args.config,
+            args.model_dir,
+            manifest=args.manifest,
+            expect_config_sha256=args.expect_config_sha256,
+        )
     except (ValueError, TypeError) as error:
         parser.error(f"--config is not a recogniser configuration ({type(error).__name__})")
     server = make_server(worker, args.host, args.port)
