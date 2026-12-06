@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, fields
@@ -83,6 +84,7 @@ class ModelVersion:
 
     The illustration stage trains nothing, so its versioned artifact is the config, not a checkpoint:
     two pages with the same ``config_sha256`` came from the same weights, seed and sampler settings.
+    The code that runs them is the image's, which pins diffusers and transformers (see the Dockerfile).
     The worker reports this on ``/readyz`` and on every page, so a deployed revision can be matched to
     the config it was built from, and registration (``register.py``) will key on the same hash.
     """
@@ -121,17 +123,39 @@ class Pipeline(Protocol):
     def __call__(self, request: GenerationRequest) -> Image.Image: ...
 
 
+def keep_prompts_out_of_logs() -> None:
+    """Raise diffusers' log threshold to ERROR, so no warning can carry page text to the logs.
+
+    CLIP reads 77 tokens. When a prompt is longer, the ControlNet pipeline logs a WARNING that quotes
+    the part it cut off -- the end of the page text -- and on Cloud Run stderr is Cloud Logging. Call
+    this after diffusers is imported: its first logger sets the library's level from
+    ``DIFFUSERS_VERBOSITY`` (default WARNING) once, and would undo an earlier setting.
+    """
+    logging.getLogger("diffusers").setLevel(logging.ERROR)
+
+
 class DiffusersPipeline:
-    """SD 1.5 + ControlNet-Scribble through diffusers, loaded on the first call."""
+    """SD 1.5 + ControlNet-Scribble through diffusers, loaded on the first call.
+
+    ``require_gpu`` makes ``load`` raise ``RuntimeError`` when CUDA is unavailable, instead of falling
+    back to CPU. The worker sets it: on CPU every page would take minutes and time out, while
+    ``/readyz`` said the model was ready. Local runs (``smoke.py``) leave it off and use MPS or CPU.
+    """
 
     def __init__(
-        self, config: IllustrationConfig, device: str | None = None, weights_dir: Path | None = None
+        self,
+        config: IllustrationConfig,
+        device: str | None = None,
+        weights_dir: Path | None = None,
+        *,
+        require_gpu: bool = False,
     ) -> None:
         self.config = config
         self.device = device
         #: A versioned model directory: ``base/`` and ``controlnet/`` hold the pinned
         #: snapshots, so loading never reaches the Hub. None reads the Hugging Face cache instead.
         self.weights_dir = weights_dir
+        self.require_gpu = require_gpu
         self._pipe: Any = None
 
     def load(self) -> None:
@@ -140,10 +164,15 @@ class DiffusersPipeline:
         import torch
         from diffusers import ControlNetModel, StableDiffusionControlNetPipeline, UniPCMultistepScheduler
 
+        keep_prompts_out_of_logs()
         if self.device is None:
             self.device = (
                 "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
             )
+        # Checked before any weights are read. A missing GPU, or a driver too old for this torch
+        # build's CUDA (torch then reports CUDA unavailable rather than failing), both land here.
+        if self.require_gpu and not self.device.startswith("cuda"):
+            raise RuntimeError(f"a CUDA GPU is required, and the device is {self.device!r}")
         # Always the fp16 files: they are the ones pinned, measured and cached, and the full-precision
         # files are another ~5 GB that an offline run cannot fetch. On CPU they are upcast to fp32,
         # because fp16 arithmetic on CPU is slow or unsupported.

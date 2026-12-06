@@ -375,6 +375,50 @@ def test_a_value_error_from_the_model_is_a_server_error_not_the_callers(tmp_path
     assert logs[-1]["severity"] == "ERROR"
 
 
+def test_a_storage_failure_reading_the_drawing_is_a_server_error(tmp_path, logs):
+    """A 403 or an outage reading the drawing is the worker's fault: 500 and the 5xx alert, never 422."""
+
+    def forbidden(ref: str) -> bytes:
+        raise PermissionError(f"403 Forbidden: {ref}")
+
+    model = IllustratorModel(tmp_path / "pages", pipeline=RecordingPipeline(), readers={"gs": forbidden})
+    worker = Worker(model, ModelVersion.from_yaml(), lambda: None, log=logs.append)
+    worker.load()
+
+    status, body = _post(worker, _page("gs://drawings/zip-the-dragon-by-maya.png"))
+
+    assert status == 500
+    assert body == {"error": "the page could not be generated"}
+    assert logs[-1]["error"] == "DrawingReadError"
+    assert "maya" not in json.dumps(logs)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'{"page_text": "\xff\xfe not utf-8"}',
+        b'{"page_index": ' + b"9" * 5000 + b"}",
+        b"[" * 15000,
+    ],
+    ids=["not-utf-8", "huge-integer", "deep-nesting"],
+)
+def test_every_malformed_body_is_a_400_not_a_dropped_connection(ready, logs, body):
+    """Bad bytes, a number past the 4300-digit limit and deep nesting each raised past the JSON guard."""
+    assert len(body) <= MAX_BODY_BYTES
+
+    response = ready.handle("POST", ROUTE_ILLUSTRATE, body)
+
+    assert response.status == 400
+    assert logs[-1]["status"] == 400
+
+
+def test_readyz_names_the_device_so_a_lost_gpu_is_visible(tmp_path, logs):
+    worker = _worker(tmp_path, logs, device=lambda: "cuda")
+    worker.load()
+
+    assert worker.handle("GET", "/readyz").body["device"] == "cuda"
+
+
 def test_a_caller_that_never_sends_its_body_is_cut_off(ready):
     import socket
     import time

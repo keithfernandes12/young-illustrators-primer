@@ -34,6 +34,11 @@ COPY infra/illustration/constraints.txt /tmp/illustration-constraints.txt
 # The diffusion stack, plus stage 6's scorer, which `consistency()` will call (KAN-105). torch is
 # already satisfied above, so pip keeps the CUDA build. No `|| true`: a failed install must stop the
 # build rather than leave an image that looks fine and has nothing installed.
+#
+# diffusers, transformers and accelerate are pinned by infra/illustration/constraints.txt, to the
+# versions the KAN-42 baseline was measured with. ModelVersion promises that one config hash means one
+# output; the extra's ranges would let a rebuild pick up a new scheduler or tokenizer and change the
+# pages under the same hash. Bump them there deliberately, together with a re-run of the smoke check.
 RUN pip install --no-cache-dir -c /tmp/illustration-constraints.txt -e ".[illustration,consistency]"
 RUN pip check
 
