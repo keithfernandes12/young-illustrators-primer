@@ -17,7 +17,9 @@ golden gate, so the record keeps `gate_passing: false`, the meaning it has in `s
 It proposes the candidate (`decision: propose`) only if all hold (thresholds in `story_monitor.yaml`):
 
 1. it is a different configuration from production;
-2. its `target_word_inclusion` beats production's by at least `retrain.min_improvement`;
+2. its `target_word_inclusion` beats production's by at least `retrain.min_improvement`, measured over at
+   least `retrain.min_target_words` target words (`min_improvement` is sized for that many: with fewer, a
+   gain that size could be noise, so nothing is proposed);
 3. its `success_rate` is no lower than production's;
 4. it passes the grid's safety filters (`max_raw_safety_flag_rate`, `max_returned_safety_violation_rate`).
 
@@ -110,10 +112,12 @@ def candidate_of(report: dict[str, Any], rule: dict[str, Any], size_rank: dict[s
 
 
 def compare(candidate: dict[str, Any], production: dict[str, Any], rule: dict[str, Any],
-            min_improvement: float) -> tuple[str, list[str]]:
+            min_improvement: float, target_words: int, min_target_words: int) -> tuple[str, list[str]]:
     """`propose` only if every condition in the module docstring holds; the reasons say which failed."""
     c, p = candidate["metrics"], production["metrics"]
     reasons = []
+    if target_words < min_target_words:
+        reasons.append(f"only {target_words} target words measured < {min_target_words}: a gain could be noise")
     if choice_of(candidate) == choice_of(production):
         reasons.append("the best configuration is production's own")
     gain = (c.get("target_word_inclusion") or 0.0) - (p.get("target_word_inclusion") or 0.0)
@@ -154,9 +158,11 @@ def retrain(
     size_rank = {m.name: i for i, m in enumerate(config.models)}
     candidate, selection_passing = candidate_of(report, raw["selection"], size_rank)
     production_run = next(r for r in report["runs"] if choice_of(r) == production)
+    words = sum(len(r.target_words) for r in requests)
     decision, reasons = compare(candidate, production_run, raw["selection"],
-                                float(monitor["retrain"]["min_improvement"]))
-    measured_on = {"data_version": data_version, **tags}
+                                float(monitor["retrain"]["min_improvement"]), words,
+                                int(monitor["retrain"]["min_target_words"]))
+    measured_on = {"data_version": data_version, "target_words": str(words), **tags}
     verdict = {
         "decision": decision, "reasons": reasons, "selection_passing": selection_passing,
         "candidate": {**choice_of(candidate), "run_id": candidate["run_id"], "metrics": candidate["metrics"]},

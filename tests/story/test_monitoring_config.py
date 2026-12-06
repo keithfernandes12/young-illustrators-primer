@@ -64,7 +64,8 @@ def test_a_retrain_gain_must_exceed_twice_the_sampling_noise():
     configs = Path(__file__).parents[2] / "src/primer/story/configs"
     retrain = yaml.safe_load((configs / "story_monitor.yaml").read_text())["retrain"]
     p = yaml.safe_load((configs / "story_serve.yaml").read_text())["production_metrics"]["target_word_inclusion"]
-    words = 2 * retrain["max_requests"]
+    words = retrain["min_target_words"]  # compare() refuses to propose on fewer
+    assert words <= 2 * retrain["max_requests"]  # reachable: every request asks for >= 2 words
     noise = (2 * p * (1 - p) / words) ** 0.5
     assert retrain["min_improvement"] >= 2 * noise
     assert retrain["min_improvement"] * words >= 5  # several words, not one

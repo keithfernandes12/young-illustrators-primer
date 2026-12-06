@@ -69,9 +69,10 @@ environment and redeploy with `deploy.sh`, or change `model:` in `configs/story_
 which redeploys through CI.
 
 **Cloud Run result** (2026-12-06, revision `yip-story-00001-hvw`, 8 vCPU, 5 validation requests; the
-raw result is committed as `deploy/latency_cloudrun_2026-12-06.json`, and logged to the shared MLflow,
+raw result is committed as `deploy/latency_cloudrun_2026-12-06.json`. It goes to the shared MLflow,
 experiment `yip-story`, with `python -m primer.story.latency --log <that file> --owner <you>
---data-version v1.1` while the IAP tunnel is open):
+--data-version v1.1`, run by a person while the IAP tunnel is open. **Not logged yet**; its
+`MLFLOW_RUN` id goes here once it is):
 
 | Request | 1 | 2 | 3 | 4 | 5 |
 |---|---|---|---|---|---|

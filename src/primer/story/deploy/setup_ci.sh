@@ -73,6 +73,16 @@ if gcloud iam workload-identity-pools providers describe "$PROVIDER" --location=
     exit 1
   fi
   echo "    exists: provider $PROVIDER, maps attribute.ref"
+  # The main-only binding names a ref, not a repository: `refs/heads/main` means *this* repository's
+  # main only because the provider admits this repository alone, and no other provider is in the pool.
+  condition="$(gcloud iam workload-identity-pools providers describe "$PROVIDER" --location=global \
+    --workload-identity-pool="$POOL" --project="$PROJECT" --format='value(attributeCondition)')"
+  if [[ "$condition" != "assertion.repository=='$REPO'" ]]; then
+    echo "provider $PROVIDER admits '${condition:-any repository}', not only $REPO: the main-only binding" >&2
+    echo "would let another repository's main act as $DEPLOYER_NAME. Stopping; ask the pool's owner." >&2
+    exit 1
+  fi
+  echo "    ok: provider $PROVIDER admits only $REPO"
 else
   gcloud iam workload-identity-pools providers create-oidc "$PROVIDER" --location=global \
     --workload-identity-pool="$POOL" --issuer-uri=https://token.actions.githubusercontent.com \
@@ -80,6 +90,14 @@ else
     --attribute-condition="assertion.repository=='$REPO'" --project="$PROJECT"
   echo "    created: provider $PROVIDER (only $REPO may sign in)"
 fi
+providers="$(gcloud iam workload-identity-pools providers list --location=global --workload-identity-pool="$POOL" \
+  --project="$PROJECT" --format='value(name.basename())')"
+if [[ "$providers" != "$PROVIDER" ]]; then
+  echo "pool $POOL holds providers other than $PROVIDER: $(echo "$providers" | tr '\n' ' ')" >&2
+  echo "A ref binding is pool-wide, so another provider's main could act as $DEPLOYER_NAME. Stopping." >&2
+  exit 1
+fi
+echo "    ok: $PROVIDER is the pool's only provider"
 
 step "3/5 the deploy account $DEPLOYER_NAME"
 if gcloud iam service-accounts describe "$DEPLOYER" --project="$PROJECT" --format=none 2>/dev/null; then

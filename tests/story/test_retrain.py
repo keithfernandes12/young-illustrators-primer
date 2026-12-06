@@ -30,7 +30,9 @@ def backend_for(spec):
 def run(tmp_path: Path, production: dict) -> dict:
     requests = tmp_path / "requests.jsonl"
     write_requests(REQUESTS, requests)
-    return retrain(GRID, MONITOR, production, requests, tmp_path / "out", owner="t", data_version="v9",
+    # The fixture has a handful of requests; the word floor has its own test below.
+    monitor = {**MONITOR, "retrain": {**MONITOR["retrain"], "min_target_words": 1}}
+    return retrain(GRID, monitor, production, requests, tmp_path / "out", owner="t", data_version="v9",
                    backend_for=backend_for, logger=RecordingLogger(), sha="abc")
 
 
@@ -86,4 +88,10 @@ PROD = {"params": {"model": LARGE, "temperature": 0.7, "max_new_tokens": 512},
     (metrics(target_word_inclusion=0.40, raw_safety_flag_rate=0.5), "keep"),  # unsafe drafts
 ])
 def test_every_proposal_condition_is_required(candidate, expected):
-    assert compare(candidate, PROD, RULE, MONITOR["retrain"]["min_improvement"])[0] == expected
+    assert compare(candidate, PROD, RULE, MONITOR["retrain"]["min_improvement"], 75, 60)[0] == expected
+
+
+def test_too_few_target_words_proposes_nothing_however_large_the_gain():
+    better = metrics(target_word_inclusion=0.90, success_rate=0.90)
+    decision, reasons = compare(better, PROD, RULE, MONITOR["retrain"]["min_improvement"], 25, 60)
+    assert decision == "keep" and reasons[0].startswith("only 25 target words")

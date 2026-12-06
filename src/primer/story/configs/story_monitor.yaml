@@ -41,5 +41,10 @@ retrain:
   # One config's rate then has a binomial SD of sqrt(0.2 x 0.8 / 60) = 0.052, and the difference of two
   # configs sqrt(2) x 0.052 = 0.073. 0.15 is about 2 of those SDs, so a gain this size is unlikely to
   # be sampling noise; it is 9 more words of 60 (11 of 75), never one. test_monitoring_config.py
-  # checks the bound holds whenever either number is edited.
+  # checks the bound holds whenever either number is edited. The candidate is the best of several
+  # configurations, so the real false-positive rate is above a single comparison's: that is one more
+  # reason the gain is a proposal a person approves, never a promotion.
   min_improvement: 0.15
+  # And it is enforced on the words actually measured: a data version with fewer requests, or fewer
+  # words per request, proposes nothing (retrain.compare), since 0.15 is sized for at least 60.
+  min_target_words: 60
