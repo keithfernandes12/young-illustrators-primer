@@ -3,8 +3,8 @@
     python -m primer.speech.release --url https://<tagged canary origin> --expect-sha <sha256>
     python -m primer.speech.release --url http://127.0.0.1:8080 --expect-sha <sha256> --allow-http
 
-Prints ``SMOKE_RESULT: PASS`` and exits 0 only if ``/healthz`` and ``/readyz`` answer 200, a clip
-scores with a well-formed response, and both ``/readyz`` and the score carry ``--expect-sha`` (the
+Prints ``SMOKE_RESULT: PASS`` and exits 0 only if ``/health`` and ``/ready`` answer 200, a clip
+scores with a well-formed response, and both ``/ready`` and the score carry ``--expect-sha`` (the
 SHA-256 of the ``recognizer.json`` that was selected). A probe alone cannot prove that inference
 works, and a matching hash on only one of them would not prove the scored clip came from that model.
 
@@ -157,8 +157,8 @@ def smoke(
             raise SmokeFailure(f"{path} did not answer a JSON object")
         return parsed
 
-    call("/healthz")
-    ready = call("/readyz")
+    call("/health")
+    ready = call("/ready")
     score = call(
         ROUTE_SCORE,
         {
