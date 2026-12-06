@@ -1299,7 +1299,8 @@ is marked person-only until the owner answers.
   - expands the grid into trial configs (the base config with one setting changed each), written
     beside each trial's output, so each trial's exact settings are on disk;
   - runs each trial as `python -m primer.drawing.train` in its own process, with `--mlflow` passed
-    through, so every trial is a logged `train` run;
+    through, so every trial is a logged `train` run (if `--mlflow` is given on every invocation of a
+    sweep, and one sweep runs per `--out`);
   - skips a trial whose `train.json` records the same settings (its `name` aside) *and*
     `stopped_by: max_steps`, so a stopped sweep resumes; a trial the clock stopped (a laptop that
     slept counts against it) is run again, its short folder kept aside as `.stale-N`; so is a trial

@@ -30,7 +30,9 @@ this command does not run), and three SVG charts. A stopped sweep resumes: a tri
 ``train.json`` records the same settings (``name`` aside) *and* stopped by ``max_steps`` is read, not
 re-run: a trial the clock stopped is run again, and its short folder kept aside as ``.stale-N``. So is
 one whose process did not exit 0 (marked ``<id>.unlogged`` beside its folder until it does), which is
-what a failed ``--mlflow`` log looks like.
+what a failed ``--mlflow`` log looks like. The marker says the process did not exit 0, not that the trial
+was logged, so pass ``--mlflow`` on every invocation of a sweep (a resume without it clears the marker
+unlogged), and run one sweep per ``--out``: two sharing one folder share each trial's marker.
 Besides the winner, ``sweep.json`` says whether the grid was ``balanced`` (every cell completed; if not,
 the main effects are not read) and, per setting, whether the winner sits at the edge of its range
 (``winner_at_edge``: the best value may lie beyond the grid).
@@ -88,7 +90,9 @@ Runner = Callable[[Sequence[str]], int]
 #: when it exits 0. ``train.py`` writes ``train.json`` and then logs it, so a non-zero exit after the
 #: record is a logging failure: the record reads as a finished trial but, with ``--mlflow``, there is no
 #: logged run. A marker still there means the process did not finish cleanly (it may also be a parent
-#: that died mid-run), so a resume must not reuse the record. Without ``--mlflow`` it costs one re-run.
+#: that died mid-run), so a resume must not reuse the record. It records that the process did not exit
+#: 0, not that the trial was logged: a resume without ``--mlflow`` re-runs the trial, exits 0 and clears
+#: it, and a later resume with ``--mlflow`` then reuses it unlogged. Pass ``--mlflow`` on every invocation.
 UNLOGGED = ".unlogged"
 
 

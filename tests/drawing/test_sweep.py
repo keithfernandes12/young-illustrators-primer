@@ -45,12 +45,15 @@ class FakeTrain:
         self.scores, self.fail, self.stopped_by, self.calls = scores, set(fail), stopped_by, []
         # These write `train.json` and then exit 1, as `train.py` does when its MLflow log raises.
         self.log_fail = set(log_fail)
+        # Whether the `.unlogged` marker was already beside the trial's folder when each call started.
+        self.marker_at_start: list[bool] = []
         # These (lr, wd, seed) stop by the clock; the rest by `stopped_by`.
         self.clock_stopped = set(clock_stopped)
 
     def __call__(self, argv):
         settings = yaml.safe_load(Path(argv[argv.index("--train-config") + 1]).read_text(encoding="utf-8"))
         out = Path(argv[argv.index("--out") + 1])
+        self.marker_at_start.append(out.with_name(out.name + sweep.UNLOGGED).exists())
         key = (settings["learning_rate"], settings["weight_decay"], settings["seed"])
         self.calls.append((key, list(argv)))
         if key in self.fail:
@@ -365,6 +368,37 @@ def test_a_sweep_that_died_mid_trial_does_not_reuse_that_trials_record(run):
     go(fake)
 
     assert [c[0] for c in fake.calls] == [(3.0e-6, 0.0, 0)], "only the marked trial runs again"
+    assert not marker.exists()
+
+
+def test_the_marker_is_beside_every_trial_before_its_process_starts(run):
+    go, _ = run
+    fake = FakeTrain()
+    go(fake)
+    assert len(fake.marker_at_start) == 11 and all(fake.marker_at_start)
+
+
+class DiesAfterTheRecord(FakeTrain):
+    """`train.py` has written `train.json` and the parent is killed before it can look at the exit code."""
+
+    def __call__(self, argv):
+        super().__call__(argv)
+        raise KeyboardInterrupt
+
+
+def test_a_parent_killed_after_the_record_is_written_leaves_the_marker_and_the_trial_runs_again(run):
+    go, out = run
+    first = (3.0e-6, 0.0, 0)
+    with pytest.raises(KeyboardInterrupt):
+        go(DiesAfterTheRecord())
+    marker = out / "trials" / f"lr3e-06-wd0-s0{sweep.UNLOGGED}"
+    assert marker.is_file(), "written before the run, so it is there although nothing looked at the exit code"
+    assert (out / "trials" / "lr3e-06-wd0-s0" / "train.json").is_file()
+    fake = FakeTrain()
+
+    go(fake)
+
+    assert first in [c[0] for c in fake.calls], "the trial whose parent died is run again, not read back"
     assert not marker.exists()
 
 

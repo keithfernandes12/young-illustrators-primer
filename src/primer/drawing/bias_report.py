@@ -406,7 +406,7 @@ def mitigation(largest: str, share: float, scored_candidate: bool) -> str:
         return (
             f"*Mitigation, for a candidate:* whether a country cap was applied in training is in the "
             f"candidate's `train.json` (`train_config.max_country_share`, null when there was no cap), "
-            f"not in this report; {largest} is {share:.0%} of the drawings scored here. {bar}"
+            f"not in this report. {bar}"
         )
     return (
         "*Mitigation, proposed for S6d, not applied here* (a zero-shot model has nothing to reweight): "
@@ -450,7 +450,12 @@ def findings(report: Mapping[str, Any]) -> list[str]:
             f"(Holm, {country['judged']} judged countries). "
             f"Without that control, {len(country['raw_named'])} would have been named "
             f"({', '.join(country['raw_named']) or 'none'}). "
-            "*Mitigation ruled out* for country at this sample size, which is not the same as no gap: "
+            + (
+                "No country gap is named at this sample size"
+                if scored_candidate
+                else "*Mitigation ruled out* for country at this sample size"
+            )
+            + ", which is not the same as no gap: "
             "a gap smaller than these intervals could remain. "
             + (
                 "This is a fine-tuned model's report: read it against the baseline's, since fine-tuning "
