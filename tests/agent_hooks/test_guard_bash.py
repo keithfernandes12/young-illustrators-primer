@@ -46,6 +46,11 @@ REFUSED = [
     "gh api graphql -F query=@missing-query.graphql",
     # ...and in the spellings Keith's review of #121 got past (#121-F1, F2)
     "gh api graphql --input approve.json",
+    # ...and the environment mutations (#121-T1): an environment's reviewers are the approval
+    "gh api graphql -f query='mutation { deleteEnvironment(input: {id: \"E\"}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { updateEnvironment(input: {environmentId: \"E\", reviewers: []}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { createEnvironment(input: {repositoryId: \"R\", name: \"yip-story\"}) { environment { id } } }'",
+    "gh api graphql -F query='mutation { UPDATEENVIRONMENT(input: {}) { clientMutationId } }'",
     "gh api graphql --input=approve.json",
     "gh api graphql --input -",
     "gh api /graphql -f query='mutation { approveDeployments(input: {}) { clientMutationId } }'",
@@ -124,6 +129,8 @@ ALLOWED = [
     "gh api repos/keithfernandes12/young-illustrators-primer/pulls",
     "gh api repos/{owner}/{repo}/pulls/3/comments --paginate",
     "gh api graphql -f query='{ viewer { login } }'",
+    # Reading environments through GraphQL is fine
+    "gh api graphql -f query='{ repository(owner: \"o\", name: \"r\") { environments(first: 5) { nodes { name } } } }'",
     # Reading runs and what waits for approval is fine
     "gh api repos/{owner}/{repo}/actions/runs/42/pending_deployments",
     # Reading an environment, and its protection rules, is fine

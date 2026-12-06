@@ -162,8 +162,13 @@ ENVIRONMENT_REFUSAL = (
     "are what stop a deploy workflow promoting without a person. Give the person the command to run. "
     "See docs/engineering/ci.md -> Deploys that move traffic."
 )
-# The GraphQL mutations that approve or reject a deployment waiting on an environment's reviewers.
-DEPLOYMENT_MUTATIONS = re.compile(r"approveDeployments|rejectDeployments|reviewDeployments?", re.IGNORECASE)
+# The GraphQL mutations that approve or reject a deployment waiting on an environment's reviewers,
+# and those that create, change or delete an environment: its reviewers are the approval, so the
+# rule for GraphQL is the same as for REST writes under `.../environments/` (PR #121 review T1).
+DEPLOYMENT_MUTATIONS = re.compile(
+    r"approveDeployments|rejectDeployments|reviewDeployments?|createEnvironment|updateEnvironment|deleteEnvironment",
+    re.IGNORECASE,
+)
 WORKFLOW_RUN_REFUSAL = (
     "Agents do not start GitHub workflow runs or approve deployments: a workflow can deploy and promote "
     "(story-deploy.yml), and its approval is a person's. Ask the person to run it from the Actions tab. "

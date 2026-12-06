@@ -156,7 +156,7 @@ a passing smoke test alone. Every traffic move still has a person behind it:
   Agents cannot start it or approve it. `guard_bash.py` refuses `gh workflow run`. It also refuses
   writes to the `.../dispatches`, `.../pending_deployments` and run or job re-run APIs, and the
   GraphQL deployment-review mutations (and any GraphQL call with `--input`). Nor can they change the
-  approval: it refuses every write under `.../environments/`. Paths are matched ignoring case.
+  approval: it refuses every write under `.../environments/`, and the GraphQL environment mutations. Paths are matched ignoring case.
   `.claude/settings.json` also denies `gh workflow run`.
 - **What runs unattended.** It authenticates as `yip-story-deployer` through Workload Identity
   Federation, with no key. That account is usable from `main` only, and its Cloud Run role is on the
@@ -164,8 +164,8 @@ a passing smoke test alone. Every traffic move still has a person behind it:
   and smoke-tests that exact revision (`smoke_test.sh` plus a real `POST /story`). None of that moves
   traffic.
 - **The approval.** The `promote` job runs in the `yip-story` GitHub environment, which has **required
-  reviewers** (DiyaKaswa11, keithfernandes12) and admits only `main`. It does not start until one of
-  them approves it in the run. Only then does it run the shared promotion script on the smoke-tested
+  reviewers** (DiyaKaswa11, keithfernandes12), prevents self-review and admits only `main`. It does
+  not start until one of them approves it in the run, and not the person whose push started it. Only then does it run the shared promotion script on the smoke-tested
   revision, which refuses if the canary tag has moved. A failed smoke test promotes nothing. The
   canary never held traffic, so nothing is rolled back.
 - **The record follows what serves.** For a re-selected choice, `story-monitor.yml`'s `record` job
