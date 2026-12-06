@@ -130,6 +130,22 @@ instance-hour ($0.80 per 15 minutes), before storage/logs and discounts. Minimum
 scale-down but is not a hard spending cap. The authorized test budget remains $5 total; no ongoing
 traffic or automatic paid builds are authorized.
 
+## Current-source worker verification
+
+Cloud Build `a3347d40-d81f-4f0a-b5e2-8231f1c0d676` built commit
+`8ed90c3c222238532b6e9f41ad45a7f707e5a210` successfully with a 900-second build limit. The immutable
+image is `us-central1-docker.pkg.dev/young-illustrators-primer/yip/yip-illustrate@sha256:b7949ef98ef3713d51ae10c7e68273f0e8cb7604824be3f7ca263c53efc80d25`.
+The existing immutable package passed the current stricter file/SHA checks, including tokenizer
+metadata, so no model contents were overwritten. Revision `yip-illustrate-00009-kol` ran that exact
+image with the same RTX configuration. CUDA readiness and one synthetic page passed: HTTP 200 in
+**6.54 s**, generation **6393 ms**, matching model config SHA and a downloaded PNG.
+
+The runner checked recorded compute against a reserve before generation and removed only its own
+test tag in `finally`. The ordinary route stayed on `00001-6sw`; no GPU tag remained afterward.
+This is the current-source baseline, not a trained LoRA or a production-quality release. Further
+book-consumer work still needs the actual gateway runtime identity; none exists in the project at
+this checkpoint, so no account was invented or granted access.
+
 ## Temporary CPU demo
 
 Pass `--cpu-demo` to `prepare_service.py` only for the synthetic fallback. It removes GPU requests,
