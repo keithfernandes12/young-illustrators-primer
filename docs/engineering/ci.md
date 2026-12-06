@@ -43,8 +43,9 @@ a push touched (`dorny/paths-filter`), and each job below runs only for its own 
 Every job except `changes` is warn-only on PRs, pushes and manual runs: it reports on the PR but
 does not fail the run. `changes` is not, because if it fails every other job is skipped. On the
 Monday run the same jobs do fail the run, so a scheduled failure notifies instead of passing
-silently. The one exception is a known-red list in `docker-build`: the drawing, illustration and
-story images install only `.[dev]` and fail the smoke test until KAN-106, KAN-143 and KAN-146 land,
+silently. The one exception is a known-red list in `docker-build`: the drawing and illustration
+images install only `.[dev]` and fail the smoke test until KAN-106 and KAN-143 land (story left the
+list with KAN-146),
 so they stay warn-only on Mondays too. CI changes go in their own PR (see Changing CI), so after a
 Dockerfile fix merges, a CI-only PR removes its path from the list; until then the smoke test prints
 a warning that a listed image passes.

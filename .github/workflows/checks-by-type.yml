@@ -161,11 +161,11 @@ jobs:
           echo "dockerfiles=$list" >> "$GITHUB_OUTPUT"
           echo "Dockerfiles to build: $list"
           # Known red: these images install only `.[dev]`, so their smoke test fails until each ticket
-          # lands: drawing KAN-106 (PR #91), illustration KAN-143, story KAN-146. docker-build keeps
+          # lands: drawing KAN-106 (PR #91), illustration KAN-143. docker-build keeps
           # them warn-only on the Monday run too, so a new failure is not lost among them. CI changes
           # go in their own PR (AGENTS.md), so after a Dockerfile fix merges, a CI-only PR removes its
           # path here; until then the smoke test warns that a listed image passes.
-          echo 'known_red=["src/primer/drawing/Dockerfile", "src/primer/illustration/Dockerfile", "src/primer/story/Dockerfile"]' >> "$GITHUB_OUTPUT"
+          echo 'known_red=["src/primer/drawing/Dockerfile", "src/primer/illustration/Dockerfile"]' >> "$GITHUB_OUTPUT"
 
   # --- Workflows -------------------------------------------------------------------------------
   workflows:
