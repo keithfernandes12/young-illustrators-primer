@@ -20,13 +20,23 @@ related: [app-store-postgres-and-identity-platform, mvp-cloud-deploy, model-stag
 > as written, because the argument it makes for Firestore is a real one and the ADR
 > answers it rather than pretending it was never made.
 >
-> What to re-read, and how: section 3's verdict is superseded — read its *costs* list, which
-> is what decided it. The parent-owned subtree of sections 1, 3 and 4 is now tables keyed on
-> `uid` and `child_id`, exactly as `tools/demo/store.py` already has them. Sections 2 (where
-> the bytes live), 5 (deletion), 6 (consent), 8 (the review gate) and 9 (themes) are
-> unaffected: none of them turned on the store. Section 7 loses its one-time code, its
-> hashing, its attempt counter and its resend limiter, and keeps the parent gate entirely —
-> the gate is the part no identity provider does for us.
+> What to re-read, and how. **§3's verdict is superseded** — read its *costs* list, which is what
+> decided it. **§1, §3 and §4**: the parent-owned subtree is now tables keyed on `uid` and
+> `child_id`, as `tools/demo/store.py` already has them; §4's Index column becomes ordinary btree
+> indexes instead of declared composite ones, which is a simplification rather than a loss, and
+> its patterns 11 and 19 lose `verifications/{uid}` along with the one-time code. **§7** loses the
+> one-time code, its hashing, its attempt counter and its resend limiter, and keeps the parent
+> gate entirely — the gate is the part no identity provider does for us.
+>
+> **§2 and §5 are not untouched — an earlier draft of this note said they were, and that was
+> wrong.** The bytes still live in GCS, and §5's ordering rule still governs: ledger first, then
+> the mark, then the objects, so a half-finished deletion is still correct. But everywhere either
+> section reasons *about Firestore* is now wrong, and one of those places carries a privacy
+> promise — §2's 1 MiB document limit, §2's CMEK-per-edition note, §5's step 4 "delete the
+> Firestore documents", §5's "Firestore's coarse IAM", and §5's retention row, whose recovery
+> window is the "within N days" the deletion promise has to state and now has to come from Cloud
+> SQL's backups and PITR. Each is marked where it stands. **§6, §8 and §9** — consent, the review
+> gate, themes — genuinely do not turn on the store.
 
 ## Problem
 
@@ -67,7 +77,8 @@ once and designs the theme system properly instead.
 Solved when: a person can read this and build S9's persistence without re-deriving the privacy
 consequences; the bookshelf query, the deletion path, the consent gate and the review gate each
 have a named index, a named state or a named refusal; and the things that cannot be changed later
-(Firestore location, bucket versioning, the deletion ledger, the pre-consent refusal) are decided
+(the store's region, bucket versioning, the deletion ledger, the pre-consent refusal — 2026-12-06:
+was "Firestore location") are decided
 before the first write.
 
 This brief is **design only**. No schema, migration, endpoint, theme asset or email template was
@@ -556,10 +567,10 @@ document, which is the whole mitigation.
 
 | Thing | Where | Why |
 |---|---|---|
-| Structured documents above | Firestore | Small, queried by key path, needs a listener for build progress. |
+| Structured rows above | Postgres *(was Firestore — 2026-12-06)* | Small, read by key, needs polling for build progress. |
 | Drawings, crops, masks, references, page illustrations, **library thumbnails**, narration (if kept), consent evidence | **A new bucket, `gs://yip-user-content`** | Blobs. Never in the database. |
 | **Theme backgrounds, theme fonts, avatar art** | **Served with the app, not in a bucket** | They are the same five files for every child. Static assets behind the app's own origin keep `kids-ux`'s "no network origin but our own" true, cost nothing to serve, and — the point for this brief — mean **a theme adds no row and no object to anyone's data**, so it adds nothing to delete (§9). |
-| Embeddings, keypoints | Firestore (private document) | A few KB of floats *(verify the 1 MiB document limit)*; putting them in GCS would mean a second object to delete for no gain. |
+| Embeddings, keypoints | A private table *(was: a Firestore private document — 2026-12-06)* | A few KB of floats; putting them in GCS would mean a second object to delete for no gain. **The 1 MiB document limit this row used to rest on is Firestore's and does not apply, so this placement now needs its own reason.** |
 | Training corpus (public datasets) | `gs://young-illustrators-primer-data` | Existing, and unchanged. **No production child data ever enters it** — see §5. |
 | Contributed drawings, if Question 4 says yes | **a new bucket, `gs://yip-contributions`** | Versioning off, lifecycle TTL, its own manifests. §5 explains why it cannot be a zone of the training bucket. |
 | Model artefacts | the models bucket from S1 | Unchanged. |
@@ -755,7 +766,8 @@ bounds the storage; the orphan sweeper is the backstop for a revision that crash
    later, so it is made first.
 2. Mark `status = deletion_requested` so a resumed run knows what it was doing.
 3. Delete the GCS objects, by name, from the documents.
-4. Delete the Firestore documents (deepest first).
+4. Delete the rows — one cascading `DELETE` inside a transaction *(was: the Firestore documents,
+   deepest first — 2026-12-06)*. The ledger write and the object deletes stay outside it.
 5. Verify: the subtree is empty, and the sweeper will catch any object step 3 missed.
 
 Idempotent throughout. A retry re-walks and finds less to do.
@@ -801,7 +813,11 @@ no notion of a second, expiring version family today. Supporting the above is a 
 call, not S9's. Question 14.
 
 The ledger is stored where **the pipeline's service account can read it without any access to
-books, pages or profiles** — it carries only opaque ids. With Firestore's coarse IAM, that likely
+books, pages or profiles** — it carries only opaque ids. *(2026-12-06: the reasoning below is
+Firestore's. On Postgres this is a per-table `GRANT` to a role with no privilege on the book
+tables, so a separate database is no longer needed — but see Question 12, where the open half is
+whether the ledger should live outside the app's database anyway, since a restore that resurrects
+the rows also resurrects a ledger stored beside them.)* With Firestore's coarse IAM, that likely
 means a separate database or a small GCS/BigQuery table rather than a collection beside the books
 *(verify what named databases + IAM conditions allow)*.
 
@@ -847,7 +863,7 @@ because **consent cannot be gathered retroactively**: a drawing collected before
 
 | Place | Default behaviour | What to do |
 |---|---|---|
-| Firestore PITR | retains a recoverable window (≈7 days) | Decide whether to enable it at all; if yes, the deletion promise must say "within N days". |
+| Cloud SQL backups and PITR *(was: Firestore PITR, ≈7 days — 2026-12-06)* | retains a recoverable window; **the number is Cloud SQL's and has not been read yet** | Decide whether to enable it at all; if yes, the deletion promise must say "within N days", and that N must come from Cloud SQL's retention settings rather than the Firestore figure this row used to carry. |
 | Firestore backups | scheduled, retained | Short retention, or none for the child subtree. |
 | GCS soft delete | non-zero by default on new buckets | Set to the minimum on `yip-user-content`. |
 | GCS object versioning | on for the data bucket | **Off** for `yip-user-content`. |
@@ -1472,6 +1488,11 @@ years — yes). Questions 15–21 are new.
 1. **Which Firestore location, and is it acceptable that it is permanent?** *Recommended:* a US
    multi-region for the course project, recorded as a decision with its GDPR-K consequence written
    down. *Decides:* the S1/infra owner, before the first write.
+   **Restated (2026-12-06, by the ADR above):** there is no Firestore location to choose, but the
+   question survives with the same force and is still open. It is now **which region holds the
+   Cloud SQL instance and `gs://yip-user-content`**. A Cloud SQL instance's region is fixed at
+   creation and a bucket's location is permanent, so this is the same one-way door with the same
+   GDPR-K consequence, and it still gates the first write. Nobody has answered it.
 2. **How is verifiable parental consent actually obtained for the pilot, what does
    `method`/`evidence_ref` hold, and does the form name the child?** *Recommended:* `signed_form`
    plus the scan in a parent-only bucket, matching scoping §2.4 Plan A; and word the form so it
@@ -1553,7 +1574,9 @@ years — yes). Questions 15–21 are new.
     **Decided (the product owner, 2026-12-06):** the built-in link. The owner's
     requirement was email verification, not the six digits; confirmed against the
     provider's documentation that its built-in email flows are links and that Google sends them, so no
-    mail provider and no sender domain are needed. The cost accepted with it: the sender
+    mail provider and no sender domain are needed **for verification** — §8's review notice is a
+    different email, and Question 18 still decides whether it exists and what sends it. The cost
+    accepted with the link: the sender
     reads `noreply@<project>.firebaseapp.com` and the link lands on a Google-hosted page
     until someone configures a custom action handler and a domain.
 16. **PIN or password for the parent gate (Option I)?** *Recommended:* a 4-digit PIN with
@@ -1596,9 +1619,11 @@ Ordered so that what cannot be changed later comes first.
    `BookStore` Protocol with a fake, in `src/primer/serving/`. The consent state machine and the
    pre-consent refusal are pure functions with tests. No cloud, no Firestore. Usable on its own:
    `build_book` gets a place to put a book, and the refusal is provable in a unit test.
-2. **S-db2 · Firestore and `gs://yip-user-content` in Terraform** (folded into S1). Location,
-   versioning off, soft-delete minimum, uniform access, one service account per consumer, and the
-   ledger's home per Question 12. **First, because none of it can be changed later.**
+2. **S-db2 · The Cloud SQL instance and `gs://yip-user-content` in Terraform** *(was: Firestore —
+   2026-12-06)* (folded into S1). Region, versioning off, soft-delete minimum, uniform access, one
+   service account per consumer, the roles and `GRANT`s the ledger's isolation now rests on, and
+   the ledger's home per Question 12. **First, because none of it can be changed later.** The
+   schema itself is S-db13, which comes before S-db3.
 3. **S-db3 · The Postgres implementation of the Protocol** *(was: Firestore, with the
    emulator in tests — 2026-12-06)*, against a disposable database in tests. Access
    patterns 1, 3, 5, 6, 7, and the index pattern 1 needs — which here is an ordinary
@@ -1648,6 +1673,10 @@ Two slices the 2026-12-06 decision adds:
 
 ## Recommendation
 
+*(2026-12-06: "Firestore" below is superseded by `app-store-postgres-and-identity-platform`; read
+it as the store, whose first write is a migration against the deployed instance. The five
+questions still gate it, with Question 1 restated as the instance's and the bucket's region.)*
+
 Build S-db1 and S-db2 next, in that order, and do not write a document to Firestore until
 Questions 1, 2, 4, 5 and 12 are answered. **Those five, and still only those five** — the owner's
 flow added a great deal and none of it is irreversible in the way these are. The distinction is
@@ -1655,7 +1684,7 @@ worth keeping sharp, so here it is explicitly:
 
 | Gates the first write | Why it cannot be fixed later |
 |---|---|
-| **1** Firestore location | Permanent on creation *(verify)*. A GDPR-K decision taken once. |
+| **1** The store's region — the Cloud SQL instance and `gs://yip-user-content` *(was: the Firestore location — 2026-12-06)* | Fixed at creation *(verify)*. A GDPR-K decision taken once. |
 | **2** What consent is and what evidence holds | A consent record written under the wrong model is not retroactively valid, and consent cannot be gathered after the fact. |
 | **4** Do we ever train on production data | Decides whether a contribution corpus exists at all, and a drawing collected before `train_on_contributions` existed was never licensed for it. |
 | **5** The nickname field's form and label | A field shipped as "Child's name (required)" cannot be walked back once parents have typed real names into it. **The owner has answered that there is a name; the wording is what still gates.** |

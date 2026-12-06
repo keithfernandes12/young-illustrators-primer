@@ -21,21 +21,35 @@ issue and the provider's own emailed link.
 
 Three things since make the choice concrete rather than theoretical.
 
-**A working relational implementation already exists.** `tools/demo/store.py` (KAN-164, PR #101) is
+**A working relational mirror already exists.** `tools/demo/store.py` — **SQLite**, on
+`feat/KAN-164-demo-harness` at `f6e84ee` (PR #101, which is stacked on #93 and not on `main`) — is
 this brief's schema as SQL: the brief's field names, the brief's state machines, flat tables with a
-`child_id` column standing in for the path segment. It runs the whole product end to end. It was
-written as a throwaway, and in doing so it answered the question nobody had asked — whether this
-design works relationally. It does.
+`child_id` column standing in for the path segment, and `books_shelf` already the plain two-column
+index that §4 has to declare as a composite one.
+
+Be exact about what that proves. It proves the shape is relational and the state machines close —
+the question nobody had asked. It is **not** the Postgres schema: its own first line says "Not the
+production store", every column is `TEXT`/`INTEGER` with ISO strings and JSON in `TEXT`, and the
+port to `timestamptz`, `uuid`, `jsonb` and real enums is work rather than a copy. Its docstring
+names four shortcuts — `password_hash` exists, the deletion ledger is written but nothing consumes
+it, pseudonymity is approximated, there is no word jar — and the ledger is the hard half of §5.
+SQLite has no roles and no `GRANT`, so it does not exercise the Question 12 answer below either.
 
 **The owner has asked for things a document store does not have.** A database per developer,
 created and seeded from scratch by a migration, and a deployed database kept separate from it.
 Firestore has no DDL. "Migration" there means a backfill script plus a version of the security
 rules: not reviewable as a diff, not runnable in CI, not runnable on deploy.
 
-**Local development carries a toolchain cost nobody had priced.** The Firestore emulator and the
-Auth emulator are Node CLIs, and the Firestore one also wants a JDK. This repo has no Node
-toolchain at all — `app/` is deliberately dependency-free ES modules, tested from pytest — so
-choosing Firestore for local development means putting Node on every member's machine and in CI.
+**Local development carries a toolchain cost nobody had priced.** That this repo has **no Node
+toolchain** is checked, not recalled: no `package.json`, `package-lock.json`, `.nvmrc` or
+`node_modules` on `main`, on #101's branch or on #93's, and no node or npm step in
+`.github/workflows/`; `app/` is deliberately dependency-free ES modules, tested from pytest. The
+**Auth** emulator ships only in `firebase-tools`, a Node CLI, so a local sign-in flow puts Node on
+every member's machine and in CI *(verify)*. The **Firestore** emulator is the weaker half of this
+argument, and saying so is the point: it also ships as a `gcloud` component
+(`gcloud emulators firestore start` — a JDK, no Node) and as a container, and `gcloud` is assumed
+everywhere in this repo already *(verify)*. So the toolchain cost is real for Auth and avoidable
+for Firestore, which is why this is the third reason here and not the first.
 
 What breaks if nothing is decided: two data layers are maintained side by side — the SQL one the
 product demonstrates on and the Firestore one it is meant to ship on — for the rest of the project,
@@ -73,21 +87,48 @@ five-person team on a course deadline, credential security is the wrong thing to
 request, runnable in CI against a throwaway database, runnable on deploy. A database per developer
 costs one compose file — `postgres:16` is already in `infra/mlflow/docker-compose.yml` — and needs
 no Node, no JDK and no network. `tools/demo/store.py` stops being a parallel implementation and
-becomes the product's store. Referential integrity and transactional deletes turn two of section
-3's stated costs into constraints. Per-table `GRANT`s let the deletion ledger be readable by a role
-with no access to books, which answers Question 12 without a second database. And credentials stay
-with a provider whose job is to hash and hold them, so no password hash enters our schema.
+becomes the product's store. A transactional cascade turns **one** of section 3's stated costs into
+a constraint — not two: §5's Option C orphaning also sets `source_deleted_at` and marks the book
+not-rebuildable, which `ON DELETE SET NULL` does not do, so that rule stays application code plus
+the test §3 asked for. Per-table `GRANT`s let the deletion ledger be readable by a role with no
+privilege on the book tables, which **narrows** Question 12 rather than answering it: it removes
+the need for a second database and leaves open whether the ledger should live outside the app's
+database anyway, so that it outlives a restore of it. The grant isolates only while no consumer
+holds project-level `roles/cloudsql.admin`, which can reset the superuser password — an S1 IAM
+requirement, not a schema one *(verify)*. And credentials stay with a provider whose job is to hash
+and hold them, so no password hash enters our schema.
 
-**Cost.** An instance that bills while idle: the smallest shared-core Cloud SQL Postgres is roughly
-$8–10 a month and carries no SLA, where Firestore at this volume is effectively free *(verify
-against current pricing and against the team's credits before `apply`)*. Section 3's argument is
-not wrong here; it is outweighed. Two systems instead of one, so the provider's user record and our
-`parents` row can drift and need a create-on-first-request path and a reconcile. And the
-Firestore-shaped parts of the brief have to be re-read as tables.
+**Cost.** An instance that bills while idle. The smallest shared-core tier (`db-f1-micro`, 1 vCPU,
+0.6 GB) is listed at about **$8 a month** on-demand for PostgreSQL in `us-central1` by
+<https://www.bytebase.com/dbcost/cloudsql/instance/db-f1-micro/> (its table dated 2026-11-02, read
+2026-12-06). Google's own page bills per vCPU and per GiB-hour rather than per tier and does not
+print that line, and it is where the **no SLA** for shared-core machine types comes from
+(<https://cloud.google.com/sql/pricing>, read 2026-12-06). **Storage, IOPS, backups and egress are
+billed on top and are not in that figure**, so $8–10 is a floor rather than a bill; re-price it
+against the team's credits before anyone runs `apply`. Firestore at this volume is effectively
+free. Section 3's argument is not wrong here; it is outweighed.
+
+Three further costs, written down so they are not discovered later:
+
+- **Connections.** Section 3's second objection to Cloud SQL was "a connection pool in front of
+  Cloud Run's scale-to-zero", and this decision does not dissolve it: a shared-core instance has a
+  low connection cap, and Cloud Run scaling out is the ordinary way to exhaust it. S-db13 owns the
+  answer — the Cloud SQL Python Connector, an Auth Proxy sidecar, or a capped `max_instances` —
+  and it is not optional.
+- **Dependencies.** `sqlalchemy`, `alembic` and a `psycopg` are three additions to
+  `pyproject.toml`, and the local instance needs Docker. The Node toolchain is counted against
+  Firestore above, so these are counted here.
+- **Two systems instead of one**, so the provider's user record and our `parents` row can drift
+  and need a create-on-first-request path and a reconcile.
+
+And the Firestore-shaped parts of the brief have to be re-read as tables.
 
 ## Decision
 
-Decided by the product owner on 2026-12-06.
+Decided by the product owner on 2026-12-06. The frontmatter stays `status: draft`
+only until the pull request carrying this file merges, when it becomes `accepted`; the status
+tracks the document through review, not the decision, which is already binding on the dated
+answers the brief now carries.
 
 1. **The app's operational data lives in Postgres** — local to each developer for development, one
    Cloud SQL instance for the deployed environment. The parent-owned subtree becomes tables keyed
@@ -108,15 +149,21 @@ Decided by the product owner on 2026-12-06.
    refresh tokens rather than waiting for one to expire.
 6. **There is no second GCP project.** "Dev" is a developer's own machine; "prod" is the single
    deployed environment `mvp-cloud-deploy` S1 provisions, which that plan deliberately does not
-   pair with a staging project. One Cloud SQL instance and one Identity Platform tenant per
-   environment, both inside the shared project. The dev tenant is shared by the team, because what
-   needs per-developer isolation is the data, not the credentials — a shared dev tenant holds test
-   logins and nothing else, and it is what removes the Node dependency entirely.
+   pair with a staging project. **One** Cloud SQL instance, in the shared project, for the deployed
+   environment; development is local Postgres and no instance, so the cost above is paid once and
+   not twice. Identity Platform holds one set of credentials for the deployed environment and one
+   for development, both in the shared project — whether development is a separate GCIP **tenant**
+   (multi-tenancy is a billed feature and is not in the cost above) or simply a second set of test
+   users is for S-db4 to settle, and the cheaper answer is the default *(verify)*. The development
+   credentials are shared by the team, because what needs per-developer isolation is the data, not
+   the credentials — and that is what removes the emulator, and with it the Node dependency.
 
 ## Consequences
 
-**Easier.** A developer gets a working, seeded database with one command, no cloud account and no
-new toolchain. Deleting a child becomes `ON DELETE CASCADE` inside a transaction instead of a walk
+**Easier.** A developer gets a working, seeded database with one command, no new toolchain and no
+cloud account for the *data*. Signing in still needs the shared development credentials, so the
+cloud dependency is moved rather than removed — the offline alternative is the Auth emulator,
+which puts Node back, and that trade is why it was not taken. Deleting a child becomes `ON DELETE CASCADE` inside a transaction instead of a walk
 that can stop halfway — though the brief's ordering still matters for the bucket objects, which no
 constraint reaches. The ledger's isolation is a `GRANT` rather than a second database. The demo
 harness and the product converge on one schema instead of diverging from two.
@@ -130,13 +177,32 @@ product aimed at parents, not a technical one.
 
 **What others must now do.**
 
-- Never add a credential column, in any table, in any environment. The demo's `password_hash` is
-  deleted when Identity Platform lands, not kept "just for local".
+- Never add a column holding a **parent sign-in credential**, in any table, in any environment.
+  The demo's `password_hash` is deleted when Identity Platform lands, not kept "just for local".
+  The one deliberate exception is the **parent gate's PIN hash** (`gates.pin_hash`; brief §1 and
+  §7). It is not a sign-in credential and the provider has nothing that fits it — §7 works out why
+  the ID token's `auth_time` cannot carry a PIN — so it stays ours, hashed, in its own table,
+  never on the `parents` row, with the server-side backoff and lockout §7 specifies.
 - Never grant the role behind the admin pages any read on children, drawings or books. Model health
   and app tracking are aggregate-only. Creating test families in development is done by signing in
   as a seeded parent or by running the seed script — not by an endpoint that would then exist in
   the deployed build.
 - Ship every new table or column as a migration in the same pull request. A schema that only exists
   because someone ran something by hand is not reproducible for the next person.
-- Read sections 2 and 5 of `app-database-and-bookshelf` unchanged: the bytes still live in GCS, and
-  the deletion design is unaffected by the store beneath it.
+- Read §5's **ordering rule** as it stands — ledger first, then the mark, then the bucket objects,
+  so a half-finished deletion is still correct — but read its step 4 and its retention table as
+  store-specific and now wrong. Step 4 is one cascading `DELETE` in a transaction, not a Firestore
+  walk. The recovery window comes from Cloud SQL's automated backups and PITR, not Firestore's,
+  and that is not cosmetic: §5 says the deletion promise has to name the window, so the number in
+  a sentence parents will read now comes off a different product. The ledger write and the GCS
+  deletes stay **outside** the cascade's transaction, so the surviving failure modes are a ledger
+  entry for a row that was not deleted (harmless) and a committed cascade with objects still in
+  the bucket (what the orphan sweeper is for).
+- Read §2 the same way. The bytes still live in GCS and that does not change, but its placement
+  reasons are Firestore's: the 1 MiB document limit it cites for embeddings and keypoints does not
+  exist here, so that row needs its own reason or a different home, and its CMEK note is written
+  per Firestore edition.
+- Re-word `tools/demo/store.py`'s module docstring when this merges. It opens by saying the brief
+  "designs the real thing on Firestore" and calls `password_hash` "the first thing to delete when
+  Auth arrives"; the first becomes false here and the second should cite this ADR. That is a
+  change to #101, not to this PR.
