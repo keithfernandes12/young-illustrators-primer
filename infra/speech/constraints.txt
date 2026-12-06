@@ -1,0 +1,13 @@
+# The yip-asr serving image's decoding stack (KAN-194, #113-F3), pinned to the versions the 6 Dec
+# candidate runs used. The worker promises that one model_config_sha256 means one output; the extra's
+# ranges would let a rebuild pick up a new Whisper generation or tokenizer and change what is heard
+# under the same hash. Bump them here deliberately, together with a re-run of the evaluation.
+# Direct and decoding-relevant dependencies only; transitive locking is still required before release.
+torch==2.15.0
+transformers==5.23.0
+tokenizers==0.23.3
+huggingface-hub==2.4.0
+safetensors==0.8.0
+numpy==2.5.4
+scipy==1.18.1
+soundfile==0.14.0
