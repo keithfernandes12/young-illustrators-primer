@@ -1,11 +1,20 @@
 """Loading a drawing from its reference, and turning it into a ControlNet-Scribble control image."""
 
 import io
+import logging
+import sys
+import types
 
 import pytest
 from PIL import Image
 
-from primer.illustration.sketch import DrawingError, DrawingReadError, load_drawing, prepare_sketch
+from primer.illustration.sketch import (
+    DrawingError,
+    DrawingReadError,
+    keep_drawing_refs_out_of_logs,
+    load_drawing,
+    prepare_sketch,
+)
 
 
 def _pixels(image: Image.Image) -> bytes:
@@ -176,6 +185,41 @@ def test_a_server_side_read_failure_is_not_the_drawings_fault(failure):
     assert type(failure).__name__ in str(caught.value)
     assert "maya" not in str(caught.value)
     assert caught.value.__context__ is None and caught.value.__cause__ is None
+
+
+@pytest.fixture
+def gcsfs_log_level():
+    """Put the `gcsfs` logger's level back, so one test's setting does not leak into the next."""
+    logger = logging.getLogger("gcsfs")
+    level = logger.level
+    logger.setLevel(logging.NOTSET)
+    yield logger
+    logger.setLevel(level)
+
+
+def test_reading_from_gcs_silences_the_clients_failure_log_that_names_the_object(
+    gcsfs_log_level, monkeypatch, child_style_sketch
+):
+    """gcsfs logs a failed request with its URL, the drawing's object name, at ERROR."""
+    fsspec = types.ModuleType("fsspec")
+    fsspec.open = lambda ref, mode: io.BytesIO(child_style_sketch)
+    monkeypatch.setitem(sys.modules, "fsspec", fsspec)
+    retry = logging.getLogger("gcsfs.retry")
+    assert retry.isEnabledFor(logging.ERROR), "precondition: the failure would be logged"
+
+    assert load_drawing("gs://drawings/zip-the-dragon-by-maya.png") == child_style_sketch
+
+    assert not retry.isEnabledFor(logging.ERROR)
+
+
+def test_the_real_gcsfs_failure_logger_is_silenced(gcsfs_log_level):
+    """Against the installed gcsfs: the module that logs a request it gave up on sits under `gcsfs`."""
+    pytest.importorskip("gcsfs", reason="gcsfs comes with the GCS data dependencies")
+    from gcsfs import retry
+
+    keep_drawing_refs_out_of_logs()
+
+    assert not retry.logger.isEnabledFor(logging.ERROR)
 
 
 def test_bytes_that_are_not_an_image_are_refused():
