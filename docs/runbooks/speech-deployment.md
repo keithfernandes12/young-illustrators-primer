@@ -53,9 +53,9 @@ To put a registered read-aloud recogniser on Cloud Run, from a fresh machine, or
 
 ### Register the model (a person, on the machine with the data)
 
-3. **Measure and register.** Needs #112 merged: its `register.py` writes the `model_config_sha256` tag that step 5's registry pull checks, and adds `--allow-below-target`. `distil-small-en-guarded` is pinned to Hub commit `9e4a67ca…` in `src/primer/speech/configs/speech_baseline.yaml`. Open the MLflow tunnel, run it with logging on, then register the run `selection.json` names:
+3. **Measure and register.** Needs #112 merged: its `register.py` writes the `model_config_sha256` tag that step 5's registry pull checks, and adds `--allow-below-target`. The deployed model, `whisper-small-en-guarded`, is pinned to Hub commit `e8727524…` in `src/primer/speech/configs/speech_baseline.yaml`. Open the MLflow tunnel, run it with logging on, then register the run `selection.json` names:
    ```bash
-   .venv/bin/python -m primer.speech.train --out .local-data/speech/release --only whisper-small-en --only distil-small-en-guarded --no-sensitivity
+   .venv/bin/python -m primer.speech.train --out .local-data/speech/release --only whisper-small-en --only whisper-small-en-guarded --no-sensitivity
    .venv/bin/python -m primer.speech.register --run-id <best_available run id from selection.json> --allow-below-target
    ```
    You should see `registered primer-speech version N as 'candidate' (gate_passing=false)`. No model meets WER 0.25 yet, so the registered version is a labelled demo; `register.py` refuses anything not better than the `production` version (KAN-145).

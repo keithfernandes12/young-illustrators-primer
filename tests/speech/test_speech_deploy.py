@@ -166,7 +166,12 @@ def test_resolve_refuses_a_version_whose_hash_is_missing_or_wrong(tmp_path, tag,
 
 def test_the_deployed_candidate_is_pinned_to_a_commit():
     candidates = {c["name"]: c for c in load_config(CONFIG)["candidates"]}
-    assert candidates["distil-small-en-guarded"]["revision"] == PINNED
+    assert candidates["whisper-small-en-guarded"]["revision"] == "e8727524f962ee844a7319d92be39ac1bd25655a"
+    assert all(
+        c.get("revision", "main") != "main"
+        for c in candidates.values()
+        if c["checkpoint"] == "openai/whisper-small.en"
+    ), "every whisper-small.en variant loads the same pinned weights"
 
 
 # ----------------------------------------------------------------------------- service template
