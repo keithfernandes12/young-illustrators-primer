@@ -350,7 +350,8 @@ in it is the drift job's to catch.
    the promoted revision serves 100% of traffic now. A later promotion or push deploy replaced it
    otherwise, and its record would make the next push deploy put the older choice back. The copy uses
    `--if-generation-match` with the generation read before that check, so a concurrent write makes
-   it fail instead of overwriting. A refused write is emailed ("record NOT written") and the run
+   it fail instead of overwriting. A failed copy is retried from the start, up to 3 times, so the
+   newest serving revision wins even if an older run copied first. A refused write is emailed ("record NOT written") and the run
    shows red. The record is left as is: check it against what serves before changing it by hand.
 
    The retrain's MLflow store (`mlflow.db`, the grid's runs) is uploaded with the run's artifacts,
