@@ -38,12 +38,21 @@ than that everywhere else** — about 1.6 cm on a dense tablet, 1.7 cm on the ph
 the rule and 104 is the exception that needs a reason, not a second number to design to freely.
 
 Pairing a ppi with the wrong DPR is the easy mistake here, and it is the one that makes the floor
-look generous: 326 ppi iPhones render at DPR 2, and the DPR 3 phones are 458–476 ppi, so there is
-no 326/3 device and no current phone anywhere near 86 px. Working the same arithmetic over the
-phones people actually hold puts 2 cm between about **105 and 128 px**: the low end is the
-401 ppi Plus-series panels at DPR 3 (401 / 3 = 134 CSS px per inch, so 0.787 in is 105 px), and
-the high end is a 326 ppi phone at DPR 2. Both are above the 104 floor — the low end by a single
-pixel, which is the real argument for 120 being the rule. The Figma idea board's "64px or more" is
+look generous: 326 ppi iPhones render at DPR 2, so there is no 326/3 device and no current phone
+anywhere near 86 px.
+
+The divisor is **physical device pixels per CSS pixel**, which is not always the DPR the browser
+reports. The 5.5-inch Plus phones are the trap: `devicePixelRatio` is 3 and they lay out at
+414 pt wide, but the 1242-pixel render is downsampled to a 1080-pixel panel, so the real divisor
+is 1080 / 414 = 2.61 and 401 ppi gives 154 CSS px per inch — 2 cm is **121 px**, the same as the
+iPhone row above, not the 105 px that dividing by 3 suggests. That arithmetic was in an earlier
+draft of this file and it was wrong.
+
+Which is why this section gives a rule and three sourced rows rather than a range over "every
+phone": on Android the DPR moves with the user's own display-size setting, so there is no figure
+that holds across the handsets in use. Measure the device you are worried about with
+`screen.width × devicePixelRatio` against its published panel size; do not assume the reported
+ratio is the physical one. The Figma idea board's "64px or more" is
 about **1.2 cm** on an iPad — well under the floor, and the one number from the mockup not to
 carry over.
 
@@ -75,6 +84,11 @@ browser's `speechSynthesis`, filter the voice list to `voice.localService === tr
 network-backed voices (Chrome's "Google …" set) send the utterance to a server, and the utterance
 is the child's story text and character name. That makes the voice picker a privacy decision, not
 a preference.
+
+If the filter leaves nothing — a device with no local voice — the tap stays, does its highlight,
+and is silent. It does not fall back to a network voice and it does not disappear: a control that
+vanishes on some devices is worse to learn than one that is quiet, and the highlight is still
+teaching which word was touched.
 
 **One primary action per screen.** The thing to do next is the biggest, highest-contrast element.
 Secondary actions are smaller and quieter; destructive ones are not on child screens at all.
@@ -116,12 +130,18 @@ itself; `StoryRequest.character_name` says only that it is never logged, so for 
 rest of the rule lives here and nowhere else.
 
 - **Never in a URL, a route, a query param, a log line, an analytics event or an object name:** the
-  child's name (`StoryRequest.character_name` — it may be the child's own name), the drawing, and
-  `Character.embedding`, `crop_ref`, `mask_ref` and `keypoints`. Keep that state in the session.
+  child's name (`StoryRequest.character_name` — it may be the child's own name), the drawing,
+  **a book's title, page text or description** — generated from the drawing and the name, and
+  about this child whether or not it repeats either — and `Character.embedding`, `crop_ref`,
+  `mask_ref` and `keypoints`. Keep that state in the session.
   Route on an opaque id or nothing at all.
 - **No third-party analytics, no ad SDK, no social embed, no font CDN.** Self-host fonts and assets.
   A request to another origin from a child's screen is a disclosure.
-- **Read-aloud is off by default** and the audio is never stored — strictly, never stored unless
+- **Read-aloud is off by default** — the *child reading aloud into the microphone*, which is
+  what `docs/project_scoping.md` §2.4 means by the term and the only sense in which it is a
+  default-off capture. **Not** the tap-to-speak narration above, which is the non-reading
+  child's only way into the story and ships on. Gating that behind this toggle would remove
+  the one path the 3–5 reader has. The audio is never stored — strictly, never stored unless
   the parent takes the separate storage opt-in that `docs/project_scoping.md` §2.4 describes. No
   slice builds that opt-in, so "never" is what to write components against today, and a PR that
   changes it has to change this line first. The parent panel must carry the promise "Speech is
