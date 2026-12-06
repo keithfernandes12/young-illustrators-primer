@@ -231,6 +231,46 @@ through a parent-authorized gateway route, or issue short-lived URLs after autho
 references cannot be used directly by a browser. This PR supplies the page client, not the gateway
 job/database implementation owned by KAN-136. KAN-105 consistency handling is still required.
 
+## Gateway integration handoff
+
+After KAN-105/#110 and its monitoring follow-up #111 land, the asynchronous book consumer can use:
+
+```python
+from primer.illustration.client import PageClient, RemoteIllustrator
+from primer.illustration.model import IllustratorModel
+
+# These are explicitly selected deployment settings, not browser-controlled request parameters.
+service_url = "https://yip-illustrate-gcrq5dtgma-uc.a.run.app"
+request_url = "https://canary---yip-illustrate-gcrq5dtgma-uc.a.run.app"
+config_sha = "24a20f3ffe0e7e26881952b3e4bb2fe0d2f761058997eb1cb78cb749859cedc5"
+book_scorer = IllustratorModel("/tmp/unused-illustration-output")
+illustrator = RemoteIllustrator(
+    PageClient(request_url, config_sha, audience=service_url),
+    consistency=book_scorer.consistency,
+)
+# Supply illustrator to build_book from the background job consumer, not a browser request.
+```
+
+The scoring-only model does not render or load diffusion weights; its `consistency` method owns
+the approved-reference policy and monitoring record. Configure `PRIMER_CONSISTENCY_SCORER` and
+cache its pinned CLIP/DINO weights on this **book consumer**, not on the page-only worker. Until
+KAN-105 lands, main's method raises; do not replace it with a made-up score to mark a book complete.
+
+Cloud Run requires the canonical service URL as the ID-token audience even when the request uses
+a traffic-tag URL ([service authentication](https://docs.cloud.google.com/run/docs/authenticating/service-to-service)).
+`PageClient.audience` defaults to its request URL for ordinary service calls; set it explicitly for
+a canary. Default token acquisition uses the consumer's attached service account, with no keys.
+Grant that actual account `roles/run.invoker` on the worker once the serving owner supplies it.
+An interactive user's successful token smoke does not verify the future gateway's IAM.
+
+The gateway must persist the upload/job before dispatch, store each returned `image_ref`, and
+return job status promptly. Only `gs://` references enter the page worker; the `sketch` and
+`characters` arguments stay local to book composition. This pretrained baseline still does not
+condition IP-Adapter identity. Read generated pages through a parent-authorized gateway route or
+authorize before issuing a short-lived image URL. Never place `gs://` in a browser image source.
+Do not add a second consistency log record in serving: #111 writes it once in the callback.
+No automatic generation retry is supplied: a timed-out call may already have stored a page.
+
 ## Retraining requirement
 
 Illustration is pretrained. Monitoring can detect aggregate quality decay or changed input shape,

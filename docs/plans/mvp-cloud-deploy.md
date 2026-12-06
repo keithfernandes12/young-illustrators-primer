@@ -1456,6 +1456,16 @@ load time, p50/p95 per page and cost per page on the L4, and record them under V
 An `Illustrator` that calls `/v1/pages:illustrate` with an identity token, for `yip-api` to pass to
 `build_book` (KAN-136), and the browser-facing form of `image_ref` (Open questions, 2026-12-05).
 
+`client.RemoteIllustrator` adapts `PageClient` to the complete `Illustrator` signature. It requires
+a durable `gs://` upload before making a page call; raw sketch bytes and character embeddings are
+not sent to the worker. A required book-consistency callback delegates to KAN-105's implementation,
+including its approval policy and single monitoring record, without copying the scorer. The
+caller may set a canonical token audience separately from the tagged canary URL. No fallback score
+or retry is supplied. Hermetic tests exercise `build_book` through the adapter and verify the exact
+reference/page/character handoff; this proves composition, not real-model quality. KAN-136 still
+owns persistent jobs, authorization and the browser media route, and KAN-105 must land before its
+real consistency callback is used.
+
 - **Depends on** — S7b-3, S9, KAN-105. **Jira** — KAN-42 with KAN-136.
 
 ### S8 · Narration v0
@@ -1563,7 +1573,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S7b-1 | merged | [#95](https://github.com/keithfernandes12/young-illustrators-primer/pull/95) | merged as `77347e7`; worker, routes and CUDA image; synthetic RTX smoke recorded below |
 | S7b-2 | merged; release acceptance open | [#96](https://github.com/keithfernandes12/young-illustrators-primer/pull/96) | merged as `7ff601c`; immutable package mirrored and checked; quality-approved registry publication awaits real evaluation |
 | S7b-3 | synthetic GPU smoke passed; acceptance open | [#97](https://github.com/keithfernandes12/young-illustrators-primer/pull/97) merged | RTX PRO 6000 canary verified 2026-12-06; 7.43 s single-page round trip; zero normal traffic, p95/full-book, quality gate and rollback still open |
-| S7b-4 | not started | | needs S7b-3, S9 (KAN-136) and KAN-105 |
+| S7b-4 | adapter implemented; integration open | | RemoteIllustrator and canonical token audience tested; KAN-136 jobs/media, caller IAM and KAN-105 remain dependencies |
 | S8 | not started | | |
 | S9 | not started | | |
 | S10 | not started | | |
