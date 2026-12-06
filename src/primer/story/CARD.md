@@ -18,6 +18,7 @@ young reading level, and free of the topics on the avoid-list. Plan:
 | Level | `fk_formula@1` (`levels.fk_grade`: whole story, clamped at 0, rounded to 0.5) |
 | Hardware | the owner's MacBook Air (Apple M4, 16 GB), MPS, fp16 |
 | Grid (hardware constraint) | **Reduced to 4 configurations on 20 requests**: both models × temperature {0.3, 0.7} × max_new_tokens {512}. The Air is fanless, so it heats and throttles over a long MPS run, and the full 2 × 3 × 2 grid on all 30 requests took ~75 min. Temperature 1.0 and max_new_tokens 256 are not measured in this submission. 512 was kept over 256 because a 4–6 page JSON story can be cut off at 256, which would score the token limit, not the model. The full grid runs where there is a GPU |
+| Deployed | **Best available, demo only, not gate-passing**: 1.5B at temperature 0.7 as `yip-story` on Cloud Run CPU (see "Deployment" below and `DEPLOY.md`) |
 | Owner | DiyaKaswa11 (member 2) |
 
 ## How it works
@@ -107,10 +108,29 @@ disparity is claimed from them.
 | Constrained decoding (KAN-39) | **Deferred** | M1 samples freely and retries on invalid JSON. Grammar-constrained decoding (`outlines` / `xgrammar`, plan S4) comes once the grid shows how often small models break the JSON |
 | `story_quality_mean` (gated) | **Deferred** | Needs an LLM-as-judge (plan open question 3). Listed in `metrics.json` under `not_measured`, never faked |
 | Push to Artifact / Model Registry | **Deferred** | Registration requires a golden-gate PASS and a run reproducible on Vertex (ADR `bounded-local-training-for-agents`); weights are pinned by Hugging Face revision meanwhile |
-| Docker | **Deferred** | `Dockerfile` is the area stub; a container cannot use the Mac's MPS, so this submission runs natively |
+| Docker | **Done for serving** | `serve.Dockerfile` (CPU, both pinned models baked in) serves the model on Cloud Run. `Dockerfile`, the training image, is still the area stub (KAN-146): a container cannot use the Mac's MPS |
 | CI/CD that triggers training and validation | **Partial** | CI runs every unit test here with a stub model. The real-model grid is manual on the Mac; a workflow change goes in its own `.github/` PR |
 | Automated bias detection that can block | **Not applicable yet** | No gated bias key exists in `contract.py`; adding one is a team change, not this stage's |
-| Notifications, rollback | **Deferred** | Both hang off registration and deployment (registry alias, Cloud Run revision), which come later |
+| Notifications, rollback | **Done for deployment** | Email on retrain triggered, model deployed, retrain rejected and deploy failed (`notify.py`); a failed canary smoke test rolls back. Registry aliases still wait on registration |
+
+## Deployment (course Model Deployment guidelines)
+
+**What is deployed is the best available configuration for a demo, and it does not pass the gate**:
+Qwen2.5-1.5B-Instruct at `989aa79…`, temperature 0.7, 512 new tokens, 3 attempts
+(`configs/story_serve.yaml`). It returns a story for about 20% of requests with 20% target-word
+inclusion (gate 0.95). `/health`, `DEPLOY.md` and the PR all say so. Runbook: `DEPLOY.md`.
+
+| Guideline | Status | Where |
+|---|---|---|
+| Deployment service | **Done** | Cloud Run, CPU, `yip-story` (private; `roles/run.invoker`), `POST /story` and `GET /health` (`serve.py`) |
+| Model choice for the hardware | **Done** | Locally on 4 CPU threads: 1.5B 35.5 s a story, 0.5B 16.5 s. On Cloud Run (8 vCPU, 5 requests, 2026-12-06): 1.5B median 69.9 s, max 109.8 s, 2 of 5 stories returned. **That is over the 60 s threshold set before measuring. 1.5B is kept anyway, overriding the threshold, for success rate**: 0.5B returned a story for 0-10% of requests in the grid against 1.5B's 20%. The 600 s timeout covers the measured maximum. Decision by Diya, 2026-12-06 (`DEPLOY.md`, "Model choice") |
+| Automated deployment scripts | **Done** | `deploy/cloudbuild.yaml` (build and push to Artifact Registry `yip`), `deploy/deploy.sh` (0% canary through the shared `deploy-cloud-run` scripts, smoke test of `/healthz`, `/health` and one `POST /story`, status log) |
+| CI/CD on code or config change | **Done** | `.github/workflows/story-deploy.yml`: push to `main` touching `src/primer/story/**` → tests → canary → smoke test → promote, or roll back. Workload Identity Federation, no keys |
+| Monitoring | **Done** | One JSON log line per request with no child text (`telemetry.py`); 4 log-based metrics, a dashboard and 3 alert policies as code (`deploy/monitoring/`) |
+| Data and model drift | **Done** | `drift.py`: Evidently over the request features, live against validation, plus decay of inclusion, success and valid-JSON rates; thresholds in `configs/story_monitor.yaml` |
+| Automated retraining and redeploy | **Done, on CPU** | `retrain.py` re-runs the zero-shot grid on the latest data and redeploys only a configuration that beats production on the same requests. **QLoRA needs a GPU** (plan S7) and is not in this loop |
+| Notifications | **Done** | `notify.py` via `primer.data.alerts` |
+| Rollback | **Done** | a failed canary is rolled back by CI; by hand with the shared `rollback.sh` |
 
 ## Limitations and trade-offs
 

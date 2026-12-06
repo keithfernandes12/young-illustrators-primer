@@ -2,6 +2,7 @@
 title: How CI works and the rules it enforces
 type: engineering
 created: 2026-10-25
+updated: 2026-12-05
 status: active
 author: rishiparekh
 tags: [ci, testing, github-actions, process, agents]
@@ -28,6 +29,8 @@ Each rule below is marked:
 | `ci.yml` / `test` | every PR, every push to `main` | `ruff check .` → `mypy src` → `pytest` (includes the hook tests, the no-GCS guard and the docs frontmatter check) | after `protect-main` requires it (framework plan, S3) |
 | `pr-rules.yml` / `pr-rules` | PR opened, edited, new commits | PR title and every commit subject match `type(scope): summary (KAN-<n>)`; PR body has a Jira key. Commits from before the format existed (up to `6240f42`, see `PRE_FORMAT_TIP` in `scripts/check_pr.py`) are not checked | same |
 | `checks-by-type.yml` / one job per file type | PRs and pushes to `main` that touch that type; everything on Mondays, on a manual run and when `checks-by-type.yml` itself changes | see [checks-by-type](#checks-by-type) below | no: warn-only (`continue-on-error`) on PRs, pushes and manual runs until its findings are fixed (principle 11); the Monday run fails on anything outside the known-red list (see below) |
+| `story-deploy.yml` / `test`, `deploy` | pushes to `main` that touch `src/primer/story/**` (not its `.md` files); manual run; called by `story-monitor.yml` | story tests, then build → 0% canary → smoke test → promote, or roll back | no: it runs after merge and deploys; see [Deploys that move traffic](#deploys-that-move-traffic) |
+| `story-monitor.yml` / `drift`, `retrain`, `redeploy` | daily schedule; manual run | yip-story drift and decay; on a trigger, re-runs the story grid and redeploys only a configuration that beats production | no: scheduled |
 
 The full suite takes about 13 seconds, so `ci.yml` runs everything on every PR; there is no
 "only affected tests" selection and none is needed at this size. Only the extra jobs in
@@ -139,6 +142,26 @@ hold at any size. Each says why, and how it applies here.
     that way, because a job its filter skips never reports (principles 1 and 2).
 12. **Flaky tests are fixed or quarantined, never retried away.** *Convention.* A test that sometimes
     fails teaches everyone to ignore red builds.
+
+## Deploys that move traffic
+
+Agents never move traffic: the `deploy-cloud-run` skill and `.claude/hooks/guard_cloud.py` leave
+promotion and rollback to a person. **`story-deploy.yml` is the one exception, and it is a CI path,
+not an agent action** (decided by Diya for KAN-39 on 2026-12-05; flagged for CODEOWNERS review in the
+PR that added it). It may promote because every input to it was reviewed by a person first:
+
+- it runs only on `main`, after a reviewed and merged PR (or a person's manual run), or when
+  `story-monitor.yml` redeploys a retrained configuration that beat production on the same requests;
+- it authenticates as `yip-ci` through Workload Identity Federation, with no service-account key;
+- it deploys a **0%-traffic canary** with the shared `deploy_canary.sh`, smoke-tests that exact
+  revision (`smoke_test.sh` plus a real `POST /story`), and only then runs the shared promotion script,
+  which promotes the recorded revision and refuses if the canary tag has moved; a failed smoke test
+  runs the shared rollback script instead;
+- its deploy job runs in the `yip-story` GitHub environment, so a person can add required reviewers
+  there to make every promotion a manual approval without a workflow change.
+
+Nothing about the guard changes: an agent session still cannot promote or roll back. A new workflow
+that moves traffic needs the same review and an entry here.
 
 ## Rules for developers and agents
 
