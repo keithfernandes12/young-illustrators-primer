@@ -31,11 +31,15 @@ selection:
 
 # Champion vs candidate (KAN-145, register.py): a new version replaces `production` only if it beats it.
 # The 500 test clips hold 2,759 reference words, so WER's standard error is about 0.009; a gain of 0.02 is
-# two standard errors, not noise. Misread F1 may not fall by more than 0.01, the runaway rate may not
-# rise, and the age-band gap may not widen.
+# two standard errors, not noise. Misread F1 may not fall by more than 0.01; the runaway rate and the
+# age-band gap get margins of their own below.
 promotion:
   min_wer_gain: 0.02
   max_f1_drop: 0.01
+  # One runaway clip in 500 is 0.002; two of them are within noise, a third is not.
+  max_runaway_rise: 0.004
+  # The age gap is a difference of two WERs, so it gets WER's own margin.
+  max_gap_widen: 0.02
 
 candidates:
   - {name: whisper-small-en, family: whisper, checkpoint: openai/whisper-small.en}

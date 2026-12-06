@@ -1,14 +1,24 @@
 # Model card: read-aloud ASR (speech, stage 8)
 
-**Proposed, pending team approval.** Numbers are from a 6 Dec 2026 re-run on a MacBook (Apple MPS)
-against real Speechocean762 audio, 500 test clips (280 children aged 6-8, 220 adults), output in
-`.local-data/speech/final-numfix/` on the owner's machine. **No candidate meets the 0.25 WER
-target**, so `train.py` selected none; `distil-small-en-guarded` is its `best_available`, recorded
-here and not as a pass.
+**Proposed, pending team approval, and not yet registrable.** Numbers are from a 6 Dec 2026 re-run on
+a MacBook (Apple MPS) against real Speechocean762 audio, 500 test clips (280 children aged 6-8, 220
+adults). **That run was not logged to MLflow** (`--no-mlflow`; output in
+`.local-data/speech/final-numfix/` on the owner's machine only), so no MLflow run carries these numbers
+or the `best_available` tag yet, and `register.py` cannot register the result. **Only three of the
+twelve configured candidates were re-measured** after the digit fix: `whisper-small-en`,
+`distil-small-en-guarded` and `wav2vec2-base-960h`. Among those three, no candidate meets the 0.25
+WER target, and `distil-small-en-guarded` was the `best_available`. The other nine (the guarded and
+prompted Whisper variants, base, tiny, distil unguarded, large-v3-turbo) have only 14 Nov numbers,
+which overstate WER, so this card makes no claim against them.
+
+**To close this (a person):** with the MLflow tunnel open (`docs/runbooks/mlflow-server.md`), re-run
+the grid with logging on, `python -m primer.speech.train --out .local-data/speech/release
+--no-sensitivity` (add `--only` for each candidate to leave out the two large-v3-turbo ones on a laptop,
+and say so here). Then replace these numbers with that run's and cite its run ids.
 
 **Numbers corrected on 6 Dec 2026.** The 14 Nov figures (WER 0.476 baseline, 0.335 chosen) were too
 high: Whisper writes spoken numbers as digits ("2648" for "two six four eight"), which matched no page
-word. `alignment.normalize` now spells digits out, and every number below was re-measured with it.
+word. `alignment.normalize` now spells digits out; the Metrics and Slices tables were re-measured with it.
 
 | Field | Value |
 |---|---|

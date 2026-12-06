@@ -21,11 +21,14 @@ of wall clock -- and never launches it as a cloud job (docs/adrs/bounded-local-t
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -181,11 +184,16 @@ def _numbers(prefix: str, values: Mapping[str, Any], into: dict[str, float]) -> 
             _put(into, f"{prefix}{metric_part(key)}", float(value))
 
 
-def run_tags(result: Mapping[str, Any], candidate: Mapping[str, Any], owner: str) -> dict[str, str]:
-    """The seven convention tags, plus what the run is and whether a gate may read it.
+def run_tags(
+    result: Mapping[str, Any], candidate: Mapping[str, Any], owner: str, batch: str = "unbatched"
+) -> dict[str, str]:
+    """The seven convention tags, plus what the run is, whether a gate may read it, and what it is comparable with.
 
     ``gate_eligible`` is always false: the shared contract has no ASR key yet (KAN-114), so no gate
     reads these numbers. ``git_dirty`` is "unknown" when git could not tell, never "none".
+    ``scoring_sha256`` and ``data_version`` say what the numbers were computed with and on; ``batch``
+    is shared by every candidate of one `train.py` call, and ``model_config_sha256`` names the exact
+    configuration, so `register.py` can find production re-measured beside a candidate.
     """
     if not owner.strip():
         raise ValueError("an owner is required with MLflow: runs from six machines are told apart by it")
@@ -201,6 +209,9 @@ def run_tags(result: Mapping[str, Any], candidate: Mapping[str, Any], owner: str
         "kind": "selection",
         "git_dirty": "unknown" if dirty is None else str(dirty).lower(),
         "gate_eligible": "false",
+        "scoring_sha256": str(result.get("scoring_sha256") or "unknown"),
+        "model_config_sha256": str(result.get("model_config_sha256") or "unknown"),
+        "batch": batch,
     }
 
 
@@ -237,13 +248,14 @@ def log_run(
     result: Mapping[str, Any],
     run_dir: Path,
     owner: str,
+    batch: str = "unbatched",
 ) -> str:
     """One MLflow run for one candidate. Returns the run id. Logs numbers and settings, never audio.
 
     Tags, params and metrics are all built before ``mlflow`` is imported or a run is opened, so a
     malformed result raises here instead of leaving a half-logged run on the shared server.
     """
-    tags = run_tags(result, candidate, owner)
+    tags = run_tags(result, candidate, owner, batch)
     params = run_params(candidate, data)
     metrics = run_metrics(result)
 
@@ -255,7 +267,23 @@ def log_run(
     if reconfigure is not None:
         reconfigure(errors="replace")
     mlflow.set_experiment(os.environ.get("MLFLOW_EXPERIMENT_NAME", EXPERIMENT))
-    with mlflow.start_run(run_name=name, tags=tags) as run:
+    # A dict display, so tests/test_conventions.py can read the seven required tags statically.
+    run_tags_literal = {
+        "stage": tags["stage"],
+        "owner": tags["owner"],
+        "data_version": tags["data_version"],
+        "git_sha": tags["git_sha"],
+        "base_model": tags["base_model"],
+        "gate_group": tags["gate_group"],
+        "where": tags["where"],
+        "kind": tags["kind"],
+        "git_dirty": tags["git_dirty"],
+        "gate_eligible": tags["gate_eligible"],
+        "scoring_sha256": tags["scoring_sha256"],
+        "model_config_sha256": tags["model_config_sha256"],
+        "batch": tags["batch"],
+    }
+    with mlflow.start_run(run_name=name, tags=run_tags_literal) as run:
         mlflow.log_params(params)
         mlflow.log_metrics(metrics)
         mlflow.log_artifacts(str(run_dir))
@@ -340,7 +368,10 @@ def _run_candidate(
     (run_dir / "metrics.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     (run_dir / "bias_report.md").write_text(bias_report(slices), encoding="utf-8")
     plot_slices(slices, run_dir / "bias_slices.png", GAP_METRIC)
-    (run_dir / "recognizer.json").write_text(json.dumps(dict(candidate), indent=2) + "\n", encoding="utf-8")
+    config = run_dir / "recognizer.json"
+    config.write_text(json.dumps(dict(candidate), indent=2) + "\n", encoding="utf-8")
+    # The hash register.py tags the version with, and the worker reports: the same file's bytes.
+    result["model_config_sha256"] = hashlib.sha256(config.read_bytes()).hexdigest()
     return result
 
 
@@ -409,6 +440,9 @@ def main(argv: list[str] | None = None) -> int:
 
     from primer.speech.model import RecognizerConfig, build
 
+    # Every run of this call shares it: `register.py` compares a candidate with production re-measured
+    # in the same batch, on the same clips and code, rather than with an older run.
+    batch = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
     results: dict[str, dict[str, Any]] = {}
     slice_results: dict[str, list[dict[str, Any]]] = {}
     recognizers: dict[str, SpeechRecognizer] = {}
@@ -425,7 +459,7 @@ def main(argv: list[str] | None = None) -> int:
         slice_results[name] = result["slices"]
         recognizers[name] = recognizer
         if use_mlflow:
-            run_ids[name] = log_run(name, asdict(settings), data, result, args.out / name, owner)
+            run_ids[name] = log_run(name, asdict(settings), data, result, args.out / name, owner, batch)
         print(
             f"  asr_wer={result['overall']['asr_wer']} asr_misread_f1={result['overall']['asr_misread_f1']}"
         )

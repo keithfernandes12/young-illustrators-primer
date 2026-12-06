@@ -20,6 +20,7 @@ Two things are measured, because they answer different questions:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import time
@@ -47,6 +48,10 @@ RUNAWAY_SLACK = 3
 
 #: The speech package's folder: where git state is read, so output files elsewhere do not count as dirty.
 PACKAGE = Path(__file__).resolve().parent
+
+#: The code that decides the numbers: how words are normalised and aligned, how metrics are counted,
+#: and how misread labels are made. Two runs are comparable only if these hash alike (KAN-145 review).
+SCORING_FILES = ("alignment.py", "evaluate.py", "data.py")
 
 #: The candidates config the CLIs read by default.
 CONFIG = Path(__file__).resolve().parent / "configs" / "speech_baseline.yaml"
@@ -234,6 +239,18 @@ def evaluate(
     return _metrics(rows), slices
 
 
+def scoring_sha256() -> str:
+    """SHA-256 over ``SCORING_FILES``: what a WER was computed with, so a comparison can refuse a mismatch.
+
+    The digit-spelling fix moved one model's WER from 0.335 to 0.291 with no change to the model; without
+    this, the same model re-scored by newer code would "beat" its own older run.
+    """
+    digest = hashlib.sha256()
+    for name in SCORING_FILES:
+        digest.update(name.encode() + b"\0" + (PACKAGE / name).read_bytes())
+    return digest.hexdigest()
+
+
 def metrics_file(
     *,
     model_uri: str,
@@ -255,6 +272,7 @@ def metrics_file(
         "data_version": data_version,
         "git_sha": git_sha,
         "git_dirty": git_dirty,
+        "scoring_sha256": scoring_sha256(),
         "overall": dict(overall),
         "baseline": dict(overall if baseline is None else baseline),
         "slices": [dict(s) for s in slices],

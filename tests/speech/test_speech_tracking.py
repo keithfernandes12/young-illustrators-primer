@@ -77,12 +77,23 @@ def fake_mlflow(monkeypatch):
 
 
 def test_a_malformed_result_opens_no_run(fake_mlflow, tmp_path):
-    """Gap 1: everything is built first, so a bad file leaves no half-logged run on the server."""
-    broken = result()
-    del broken["data_version"]
+    """Gap 1: everything is built first, so a bad file leaves no half-logged run on the server.
+
+    The break is in a slice, which the old code only read after `start_run`; a missing top-level key
+    was read before it there too, so it would not have shown the fix (review of #112, F1).
+    """
+    broken = result(slices=[{"key": "age_band", "value": "6-8", "n": 280}])  # no "metrics"
     with pytest.raises(KeyError):
         log_run("c", CANDIDATE, DATA, broken, tmp_path, owner="kush")
     assert fake_mlflow.logged("start_run") == []
+
+
+def test_the_run_is_tagged_with_every_tag_run_tags_builds(fake_mlflow, tmp_path):
+    """The literal passed to `start_run` (for the conventions check) must not drop a tag."""
+    log_run("c", CANDIDATE, DATA, result(scoring_sha256="s" * 64), tmp_path, owner="kush", batch="b1")
+    [tags] = fake_mlflow.logged("start_run")
+    assert tags == run_tags(result(scoring_sha256="s" * 64), CANDIDATE, owner="kush", batch="b1")
+    assert tags["batch"] == "b1" and tags["scoring_sha256"] == "s" * 64
 
 
 def test_a_flag_is_not_logged_as_a_number(fake_mlflow, tmp_path):
@@ -117,13 +128,27 @@ def test_an_empty_owner_is_refused_before_any_run(fake_mlflow, tmp_path):
     assert fake_mlflow.logged("start_run") == []
 
 
-def test_the_cli_refuses_an_empty_owner_before_reading_data(monkeypatch, tmp_path):
+def test_the_cli_refuses_an_empty_owner_before_reading_data(monkeypatch, tmp_path, capsys):
+    """An empty `owner` in the config, no flag: the check must run before any data is read.
+
+    Without a flag the test does not depend on `--owner` existing, which was why the earlier version
+    also passed on code without the check (review of #112, F10).
+    """
+    import yaml
+
+    from primer.speech.evaluate import CONFIG
+
+    config = yaml.safe_load(CONFIG.read_text(encoding="utf-8")) | {"owner": ""}
+    unowned = tmp_path / "unowned.yaml"
+    unowned.write_text(yaml.safe_dump(config), encoding="utf-8")
+
     def must_not_load(data):
         raise AssertionError("data was read before the owner was checked")
 
     monkeypatch.setattr("primer.speech.data.load_clips", must_not_load)
     with pytest.raises(SystemExit):
-        train.main(["--out", str(tmp_path), "--owner", "", "--only", "whisper-small-en"])
+        train.main(["--config", str(unowned), "--out", str(tmp_path / "out"), "--only", "whisper-small-en"])
+    assert "owner" in capsys.readouterr().err
 
 
 def test_tags_carry_the_seven_conventions_plus_what_the_run_is():

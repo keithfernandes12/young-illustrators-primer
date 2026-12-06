@@ -57,10 +57,6 @@ START_RUN_ALLOWED: dict[str, Allowed] = {
 #: later builds a literal is checked from then on.
 TAGS_UNCHECKED: dict[str, str] = {
     "primer/story/grid.py": "tags arrive as a parameter of MlflowLogger.log_run / log_files (KAN-39)",
-    "primer/speech/train.py": (
-        "tags are built by speech's run_tags before the run opens (KAN-128); "
-        "tests/speech/test_speech_tracking.py checks they carry the seven (KAN-131)"
-    ),
 }
 
 #: Git-state functions other than the shared one, as (file, function name).

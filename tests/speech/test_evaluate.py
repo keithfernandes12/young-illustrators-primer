@@ -176,11 +176,13 @@ def test_the_metrics_file_has_the_contract_shape_and_is_json():
         "data_version",
         "git_sha",
         "git_dirty",
+        "scoring_sha256",
         "overall",
         "baseline",
         "slices",
     }
     assert data["git_dirty"] is False
+    assert len(data["scoring_sha256"]) == 64, "what the numbers were computed with (review of #112, F3)"
     assert data["stage"] == "speech"
     assert data["baseline"] == {"asr_wer": 0.3}
     assert json.loads(json.dumps(data)) == data

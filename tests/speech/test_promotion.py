@@ -24,7 +24,7 @@ RULE = {
     "gap_key": "age_band",
     "max_slice_gap": 0.5,
 }
-PROMOTION = {"min_wer_gain": 0.02, "max_f1_drop": 0.01}
+PROMOTION = {"min_wer_gain": 0.02, "max_f1_drop": 0.01, "max_runaway_rise": 0.004, "max_gap_widen": 0.02}
 
 
 def ages(child: float, adult: float, n: int = 200) -> list[dict]:
@@ -72,7 +72,7 @@ def test_best_available_is_named_only_when_nothing_meets_the_target():
 def test_the_config_carries_the_bias_filter_and_the_promotion_rule():
     config = load_config(CONFIG)
     assert config["selection"]["max_slice_gap"] > 0
-    assert set(config["promotion"]) == {"min_wer_gain", "max_f1_drop"}
+    assert set(config["promotion"]) == {"min_wer_gain", "max_f1_drop", "max_runaway_rise", "max_gap_widen"}
 
 
 def test_the_slice_chart_is_skipped_when_no_slice_has_the_metric(tmp_path):
@@ -105,7 +105,7 @@ PROD = {"asr_wer": 0.335, "asr_misread_f1": 0.51, "asr_runaway_rate": 0.0, "gap/
     [
         (PROD | {"asr_wer": 0.325}, "gain"),
         (PROD | {"asr_wer": 0.30, "asr_misread_f1": 0.49}, "drops"),
-        (PROD | {"asr_wer": 0.30, "asr_runaway_rate": 0.01}, "runaway"),
+        (PROD | {"asr_wer": 0.30, "asr_runaway_rate": 0.006}, "runaway"),
         (PROD | {"asr_wer": 0.30, "gap/age_band/asr_wer": 0.40}, "wider"),
     ],
 )
@@ -118,45 +118,95 @@ def test_a_clearly_better_candidate_beats_production_and_missing_figures_are_not
     assert beats_production({"asr_wer": 0.30}, {"asr_wer": 0.335}, PROMOTION) is None
 
 
+def test_noise_sized_changes_in_runaways_and_the_age_gap_do_not_block_a_better_model():
+    """One extra runaway clip in 500 (0.002) or a gap 0.001 wider is sampling, not a worse model (F9)."""
+    nearly = PROD | {"asr_wer": 0.30, "asr_runaway_rate": 0.002, "gap/age_band/asr_wer": 0.366}
+    assert beats_production(nearly, PROD, PROMOTION) is None
+
+
 # ---------------------------------------------------------- register.main against a fake client
 
 
+class MlflowException(Exception):
+    def __init__(self, message, error_code="INTERNAL_ERROR"):
+        super().__init__(message)
+        self.error_code = error_code
+
+
+def run_record(run_id, metrics, tags):
+    info = types.SimpleNamespace(run_id=run_id, experiment_id="7")
+    return types.SimpleNamespace(
+        info=info, data=types.SimpleNamespace(metrics=dict(metrics), tags=dict(tags))
+    )
+
+
 class FakeClient:
-    def __init__(self, runs, production_run=None):
-        self.runs, self.production_run = runs, production_run
-        self.tags, self.aliases = {}, {}
+    """The registry and tracking calls register.py makes, in memory."""
+
+    def __init__(self, config_path):
+        self.config_path = config_path
+        self.runs: dict[str, types.SimpleNamespace] = {}
+        self.versions: dict[str, types.SimpleNamespace] = {}
+        self.aliases: dict[str, str] = {}
+        self.run_tags: dict[str, dict] = {}
+        self.dicts: dict[str, dict] = {}
+        self.alias_error: MlflowException | None = None
+
+    def add_run(self, run_id, metrics, **tags):
+        self.runs[run_id] = run_record(run_id, metrics, {"stage": "speech"} | tags)
+
+    def add_version(self, version, run_id, alias=None, **tags):
+        self.versions[version] = types.SimpleNamespace(version=version, run_id=run_id, tags=dict(tags))
+        if alias:
+            self.aliases[alias] = version
 
     def get_run(self, run_id):
-        metrics, tags = self.runs[run_id]
-        return types.SimpleNamespace(data=types.SimpleNamespace(metrics=metrics, tags=tags))
+        return self.runs[run_id]
 
     def download_artifacts(self, run_id, path):
         return str(self.config_path)
 
     def get_model_version_by_alias(self, name, alias):
-        if self.production_run is None:
-            raise MlflowException("no alias")
-        return types.SimpleNamespace(run_id=self.production_run)
+        if self.alias_error is not None:
+            raise self.alias_error
+        if alias not in self.aliases:
+            raise MlflowException(f"Registered model alias {alias} not found.", "INVALID_PARAMETER_VALUE")
+        return self.versions[self.aliases[alias]]
+
+    def search_runs(self, experiment_ids, filter_string, max_results):
+        wanted = dict(part.split(" = ") for part in filter_string.replace("tags.", "").split(" and "))
+        wanted = {k: v.strip("'") for k, v in wanted.items()}
+        return [r for r in self.runs.values() if all(r.data.tags.get(k) == v for k, v in wanted.items())]
 
     def set_model_version_tag(self, name, version, key, value):
-        self.tags[key] = value
+        self.versions.setdefault(version, types.SimpleNamespace(version=version, run_id=None, tags={}))
+        self.versions[version].tags[key] = value
 
     def set_registered_model_alias(self, name, alias, version):
         self.aliases[alias] = version
 
+    def log_dict(self, run_id, data, path):
+        self.dicts[f"{run_id}/{path}"] = data
 
-class MlflowException(Exception):
-    pass
+    def set_tag(self, run_id, key, value):
+        self.run_tags.setdefault(run_id, {})[key] = value
 
 
 @pytest.fixture
 def fake(monkeypatch, tmp_path):
-    client = FakeClient({})
-    client.config_path = tmp_path / "recognizer.json"
-    client.config_path.write_text(json.dumps({"revision": "a1b2c3d"}), encoding="utf-8")
+    config = tmp_path / "recognizer.json"
+    config.write_text(json.dumps({"revision": "a1b2c3d"}), encoding="utf-8")
+    client = FakeClient(config)
     registered = []
+
+    def register_model(uri, name):
+        registered.append(uri)
+        number = str(len(client.versions) + 1)
+        client.versions[number] = types.SimpleNamespace(version=number, run_id=uri.split("/")[1], tags={})
+        return types.SimpleNamespace(version=number)
+
     mlflow = types.ModuleType("mlflow")
-    mlflow.register_model = lambda uri, name: registered.append(uri) or types.SimpleNamespace(version="7")
+    mlflow.register_model = register_model
     tracking = types.ModuleType("mlflow.tracking")
     tracking.MlflowClient = lambda: client
     exceptions = types.ModuleType("mlflow.exceptions")
@@ -170,22 +220,89 @@ def fake(monkeypatch, tmp_path):
     return client, registered
 
 
-CANDIDATE_TAGS = SPEECH | {"best_available": "true"}
+SAME = {"data_version": "hf:so762@abc/test", "scoring_sha256": "new-code"}
+CANDIDATE_TAGS = {"best_available": "true", "batch": "b2", **SAME}
 
 
-def test_register_refuses_and_registers_nothing_when_the_candidate_is_not_better(fake):
+def test_register_records_a_demo_version_with_its_config_hash_and_verdict(fake):
     client, registered = fake
-    client.runs = {"new": (PROD | {"asr_wer": 0.33}, CANDIDATE_TAGS), "old": (PROD, SPEECH)}
-    client.production_run = "old"
-    assert register.main(["--run-id", "new", "--allow-below-target"]) == 1
-    assert registered == [] and client.aliases == {}
-
-
-def test_register_records_a_demo_version_with_its_config_hash(fake):
-    client, registered = fake
-    client.runs = {"new": (PROD, CANDIDATE_TAGS)}
+    client.add_run("new", PROD, **CANDIDATE_TAGS)
     assert register.main(["--run-id", "new", "--allow-below-target"]) == 0
     assert registered == ["runs:/new/recognizer.json"]
-    assert client.aliases == {"candidate": "7"}
-    assert client.tags["gate_passing"] == "false"
-    assert client.tags["model_config_sha256"] == register.config_sha256(client.config_path)
+    assert client.aliases == {"candidate": "1"}
+    assert client.versions["1"].tags["gate_passing"] == "false"
+    assert client.versions["1"].tags["model_config_sha256"] == register.config_sha256(client.config_path)
+    assert client.versions["1"].tags["alias.candidate.by"]
+    assert client.dicts["new/promotion/verdict.json"]["result"] == "registered"
+
+
+def test_a_candidate_that_is_not_better_is_refused_and_the_refusal_is_recorded(fake):
+    client, registered = fake
+    client.add_run("old", PROD, **SAME)
+    client.add_version("1", "old", alias="production", model_config_sha256="cfg-old")
+    client.add_run("new", PROD | {"asr_wer": 0.33}, **CANDIDATE_TAGS)
+    assert register.main(["--run-id", "new", "--allow-below-target"]) == 1
+    assert registered == [] and client.aliases == {"production": "1"}
+    assert client.run_tags["new"]["promotion.result"] == "refused"
+    assert client.run_tags["new"]["promotion.compared_with"] == "old"
+
+
+def test_production_rescored_by_newer_code_cannot_beat_itself(fake):
+    """F3: the digit fix moved the same model's WER from 0.335 to 0.291; that is not an improvement."""
+    client, registered = fake
+    client.add_run("old", PROD, data_version=SAME["data_version"], scoring_sha256="old-code")
+    client.add_version("1", "old", alias="production", model_config_sha256="cfg-distil")
+    client.add_run(
+        "rescored", PROD | {"asr_wer": 0.291}, **CANDIDATE_TAGS, model_config_sha256="cfg-distil-pinned"
+    )
+    assert register.main(["--run-id", "rescored", "--allow-below-target"]) == 1
+    assert registered == []
+    assert "other data or code" in client.dicts["rescored/promotion/verdict.json"]["reason"]
+
+
+def test_a_candidate_is_compared_with_production_re_measured_in_the_same_batch(fake):
+    client, _ = fake
+    client.add_run("old", PROD, data_version=SAME["data_version"], scoring_sha256="old-code")
+    client.add_version("1", "old", alias="production", model_config_sha256="cfg-distil")
+    client.add_run("again", PROD | {"asr_wer": 0.291}, batch="b2", model_config_sha256="cfg-distil", **SAME)
+    client.add_run("new", PROD | {"asr_wer": 0.25}, **CANDIDATE_TAGS)
+    assert register.main(["--run-id", "new", "--allow-below-target"]) == 0
+    assert client.run_tags["new"]["promotion.compared_with"] == "again"
+
+
+def test_a_registry_error_is_not_mistaken_for_an_empty_production(fake):
+    """F5: only "no model" or "no such alias" mean nothing is in production."""
+    client, registered = fake
+    client.add_run("new", PROD, **CANDIDATE_TAGS)
+    client.alias_error = MlflowException("caller lacks permission", "PERMISSION_DENIED")
+    with pytest.raises(MlflowException):
+        register.main(["--run-id", "new", "--allow-below-target", "--alias", "production", "--confirm"])
+    assert registered == []
+
+
+def test_promoting_keeps_the_old_production_on_rollback_and_rollback_swaps_back(fake):
+    """F4: one level of rollback, without a comparison the older model would always fail."""
+    client, _ = fake
+    client.add_run("old", PROD | {"asr_wer": 0.40}, **SAME)
+    client.add_version("1", "old", alias="production", model_config_sha256="cfg-old")
+    client.add_run("new", PROD | {"asr_wer": 0.30}, **CANDIDATE_TAGS)
+    assert (
+        register.main(["--run-id", "new", "--allow-below-target", "--alias", "production", "--confirm"]) == 0
+    )
+    assert client.aliases == {"production": "2", "rollback": "1"}
+    assert register.main(["--rollback", "--confirm"]) == 0
+    assert client.aliases == {"production": "1", "rollback": "2"}
+
+
+def test_rollback_needs_confirmation_and_a_version_to_go_back_to(fake):
+    with pytest.raises(SystemExit):
+        register.main(["--rollback"])
+    assert register.main(["--rollback", "--confirm"]) == 1
+
+
+def test_gate_passing_follows_the_fixed_target_not_the_cli_override(fake):
+    """F8: --max-wer 0.3 lets a 0.291 run register, but it still did not meet 0.25."""
+    client, _ = fake
+    client.add_run("new", PROD | {"asr_wer": 0.291}, selected="true", **SAME)
+    assert register.main(["--run-id", "new", "--max-wer", "0.3"]) == 0
+    assert client.versions["1"].tags["gate_passing"] == "false"
