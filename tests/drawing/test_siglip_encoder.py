@@ -26,8 +26,10 @@ from primer.drawing import model
 from primer.drawing.model import SiglipEncoder, flattened
 from primer.drawing.preprocess import default_prepare_config
 
-torch = pytest.importorskip("torch", reason="torch comes from the `drawing` extra; CI omits it")
-Image = pytest.importorskip("PIL.Image", reason="pillow comes from the `drawing` extra too")
+torch = pytest.importorskip(
+    "torch", reason="torch is in the `drawing` extra: ci.yml's test job omits it, checks-by-type has it"
+)
+Image = pytest.importorskip("PIL.Image", reason="needs Pillow, a base dependency")
 # `load()`'s test stubs the factories on this module, so it has to be importable here too --
 # without this the file errors rather than skipping wherever only part of the extra is installed.
 pytest.importorskip("transformers", reason="transformers comes from the `drawing` extra too")

@@ -46,8 +46,9 @@ MEASURED_TRANSFORMERS = "5.23.0"
 def test_the_drawing_extras_pin_transformers_to_the_version_the_numbers_were_measured_on():
     """Every recorded drawing number was measured on one transformers release (mvp-cloud-deploy).
 
-    The drawing extras are not in requirements.txt (CI never installs torch), so the pin lives in
-    pyproject.toml itself. A range would let a minor release move top-5 0.5436 without anyone
+    The drawing extras are not in requirements.txt (`ci.yml` never installs torch, and
+    `checks-by-type.yml` installs the extras from pyproject.toml), so the pin lives in pyproject.toml
+    itself. A range would let a minor release move top-5 0.5436 without anyone
     changing a line here. Moving the pin means re-measuring, so it also means editing this constant.
     """
     extras = _project()["optional-dependencies"]

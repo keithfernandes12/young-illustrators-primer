@@ -14,7 +14,9 @@ related: [ci, ai-coding-framework]
 ## Where things stand
 
 CI is two jobs added by the AI coding framework (`docs/plans/ai-coding-framework.md`, S1): `test`
-(`ruff check .` → `mypy src` → `pytest`) and `pr-rules` (title, commits, Jira key). The suite runs in
+(`ruff check .` → `mypy src` → `pytest`) and `pr-rules` (title, commits, Jira key). A third
+workflow, `checks-by-type.yml` (KAN-153), adds warn-only, path-gated checks for the other file
+types and the model extras; `ci.md` → checks-by-type lists them. The suite runs in
 about 13 seconds. Neither job is required yet (framework S3). The principles this plan implements,
 and what each slice changes for developers, are in `docs/engineering/ci.md`; update that document's
 "Enforced / Planned" markers in the same PR as each slice.
@@ -33,10 +35,13 @@ and what each slice changes for developers, are in `docs/engineering/ci.md`; upd
   superseded runs), runs on Linux and Windows, exposes one required check (`ci-pass`), and adds
   test-quality gates (changed-line coverage, "fix needs a test", no network in tests) after a
   warn-only period.
-- **Not doing** — merge queue, affected-only selection, auto-approval, Sonar/Codecov.
+- **Not doing** — merge queue, affected-only selection for the Python suite (`checks-by-type.yml`
+  path-gates only its heavy installs), auto-approval, Sonar/Codecov.
 - **Patterns to follow** — gates as small Python scripts under `scripts/` with tests in `tests/`, as
   `scripts/check_pr.py` is.
-- **Boundaries** — CI runs the same commands as `AGENTS.md` → Commands; no CI-only behaviour.
+- **Boundaries** — `ci.yml` runs the same commands as `AGENTS.md` → Commands; no CI-only behaviour.
+  `checks-by-type.yml` adds warn-only checks for other file types and the model extras; each has a
+  local command in `ci.md` → checks-by-type.
 - **Test plan** — script logic is unit-tested; workflow behaviour is proven on a throwaway PR (a
   deliberately failing commit must turn `ci-pass` red), recorded under Verified facts.
 
@@ -64,11 +69,24 @@ cancel-in-progress: true}` to both workflows; pin ruff to a range (`ruff>=0.17,<
 Run `test` as a matrix on `ubuntu-latest` and `windows-latest` (shell: bash, so the hooks run the way
 they do for teammates). Add a `ci-pass` job with `needs: [test, pr-rules]`, `if: always()`, that fails
 unless every needed job's result is `success`. Ask the admin to require `ci-pass` (instead of `test`
-and `pr-rules`) in `protect-main`.
+and `pr-rules`) in `protect-main`. When `checks-by-type.yml` jobs are promoted into `ci-pass`, it must
+accept `skipped` for a job its path filter did not select, fail when `changes` itself failed, and
+need jobs by their job id, since matrix jobs have names that change with the files and extras.
+`needs` only names jobs in the same workflow, so this holds only if `checks-by-type.yml`'s jobs are
+merged into `ci.yml`. If S2 instead calls it from `ci.yml` as a reusable workflow (`workflow_call`),
+`ci-pass` can need only the one calling job, whose result is the called run's overall result (a
+`continue-on-error` job or a filter skip does not fail it; a failed `changes` does). Then each job
+is promoted by removing its `continue-on-error`; the calling job (or `ci.yml`'s workflow-level
+`permissions`) must grant both `contents: read` and `pull-requests: read`, because a called workflow
+cannot have more permissions than its caller and a `permissions` block sets every scope it leaves
+out to `none`; `checks-by-type.yml` keeps only `schedule`, `workflow_dispatch` and `workflow_call`
+as triggers, or every job runs twice; and its concurrency group, which reads `github.workflow`, gets
+the caller's name.
 
 - **Why separate** — changes the required check name; needs an admin step.
-- **Touches** — `.github/workflows/ci.yml` (and `pr-rules` either moved into it or referenced via a
-  reusable workflow — required checks across workflows need care; prefer one workflow file).
+- **Touches** — `.github/workflows/ci.yml` (and `pr-rules` and `checks-by-type.yml` each either
+  moved into it or referenced via a reusable workflow — required checks across workflows need care;
+  prefer one workflow file).
 - **Acceptance** — on a scratch PR: a failing test on Windows only turns `ci-pass` red; all green turns
   it green. The Windows run executes `tests/agent_hooks/` (the POSIX-only launcher tests skip;
   everything else runs). Closes open question 2 of the framework plan for CI.

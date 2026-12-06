@@ -2,7 +2,7 @@
 title: MVP on Google Cloud — models v0, serving, deploy, gates and monitoring
 type: plan
 created: 2026-11-07
-updated: 2026-12-03
+updated: 2026-12-05
 status: active
 author: rishiparekh
 tags: [mvp, gcp, serving, models, deploy, loops]
@@ -67,8 +67,13 @@ There is no staging/prod pair: `docs/engineering/model-development.md` section 6
 is traffic rather than a project. Credits attach to a billing account, so member projects stay
 on personal billing until their credits are spent.
 
-- **Acceptance** — `terraform -chdir=infra validate` and `plan` are clean; a person runs `apply` for staging.
-- **Depends on** — nothing. **Jira** — to create.
+- **Acceptance** — `terraform -chdir=infra validate` and `plan` are clean, and `plan` shows no
+  destroy or replace for any resource imported from what people created by hand (the bucket
+  `yip-models`, Artifact Registry `yip`, the service accounts, the Workload Identity pool); a
+  person runs `apply`.
+- **Depends on** — nothing. **Jira** — KAN-165. Keith owns it (decided 2026-12-04, recorded in
+  `docs/runbooks/drawing-candidate-ci-setup.md` step 1), and it imports those resources rather
+  than recreating them.
 
 ### S2 · Golden set and gate
 
@@ -192,12 +197,12 @@ training-time augmentation that makes a rendered Quick, Draw! canvas look like a
 Settings in config, not in call sites.
 
 **Arrays in, arrays out. This module does not decode.** Decoding an upload means JPEG, which means
-Pillow, which lives in the `drawing` extra that CI does not install (`pyproject.toml`,
-`.github/workflows/ci.yml`). Keeping decode outside is what lets the module be `numpy`-only and
-therefore covered by CI — the same bargain S6b struck, and worth being exact about why: `render.py`
-is library-free because it only ever *encodes* PNG, and its one test that needs a real decoder is
-skipped wherever Pillow is absent. Decoding is the thing the renderer declined to do, not an
-example of what it did.
+Pillow. (When this was written Pillow was only in the `drawing` extra; it has been a base dependency
+since #13, so `ci.yml`'s test job has it too.) Keeping decode outside is what lets the module be
+`numpy`-only and therefore covered by CI whatever image library is installed — the same bargain
+S6b struck, and worth being exact about why: `render.py` is library-free because it
+only ever *encodes* PNG, and its one test that needs a real decoder is skipped wherever Pillow is
+absent. Decoding is the thing the renderer declined to do, not an example of what it did.
 
 Numbered between S6b and S6b2 because that is where it belongs in build order: S6b2 and S6c2 both
 need it and neither can start without it.
@@ -352,7 +357,9 @@ it — S6b3 ships the samplers, and S6b4 can only ever add a stratum.
   encoder independent of both candidates, or decide on the distinctive terms, which are neutral.
 - **Why person-only** — the full sweep is 178,000 images × 2 encoders ≈ **12 hours** on this
   machine's CPU wheel (0.12 s is S6a's measured warm `analyse` for SigLIP, **assumed** for DINOv2,
-  and counts forward passes only — not PNG decode, not reading ~48 GB), and captioning is
+  and counts forward passes only — not PNG decode, not reading ~48 GB). That estimate predates the
+  CUDA build (Verified facts, 2026-11-15), so re-estimate it before starting (Decisions,
+  2026-12-05). Captioning is
   autoregressive, so its per-image cost is well above a single forward pass and has **not been
   measured at all**. `bounded-local-training-for-agents.md` governs training and does not reach
   this, so it is precedent rather than rule. **An agent must not start the embedding sweep
@@ -391,7 +398,8 @@ it — S6b3 ships the samplers, and S6b4 can only ever add a stratum.
   Decision naming the encoder, the method, `k`, and the comparison agreed beforehand; or
   inconclusive against the budget above.
 - **Depends on** — S6b3 for the strata it is measured against, S6a for the SigLIP tower, KAN-24's
-  ingest, and the two external models above. **Jira** — KAN-117.
+  ingest, and the two external models above. **Jira** — KAN-166 (split from KAN-117 on
+  2026-12-05, when KAN-117 closed with S6b3).
 
 ### S6b2 · Rendered QuickDraw split for the recogniser
 
@@ -1441,7 +1449,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 
 | Slice | State | PR | Notes |
 |---|---|---|---|
-| S1 | not started | | person-only apply |
+| S1 | not started | | person-only apply. KAN-165 |
 | S2 | merged | [#11](https://github.com/keithfernandes12/young-illustrators-primer/pull/11) | golden set + runner + gate done on fakes; real-model evaluation still open. Unblocks S3–S6, S11 |
 | S3 | not started | | |
 | S4 | not started | | |
@@ -1451,7 +1459,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6b | merged | [#19](https://github.com/keithfernandes12/young-illustrators-primer/pull/19) | `render_strokes` + config + PNG; numpy only, so CI covers it. KAN-87 |
 | S6b1 | merged | [#31](https://github.com/keithfernandes12/young-illustrators-primer/pull/31) | `prepare_drawing` + `augment_canvas`, numpy only, wired into the encoder; binarising is local after two global thresholds failed on real drawings. Unblocks S6b2 and S6c2. KAN-31 |
 | S6b3 | merged | [#29](https://github.com/keithfernandes12/young-illustrators-primer/pull/29) | strata and two samplers, measured over the real 174,981 rows. KAN-117 |
-| S6b4 | not started | | **spike, person-only**: waits on S6b3, S6a and KAN-24, plus DINOv2 and a captioner that no slice supplies. Can only add a stratum. KAN-117 |
+| S6b4 | not started | | **spike, person-only**: waits on S6b3, S6a and KAN-24, plus DINOv2 and a captioner that no slice supplies. Can only add a stratum. KAN-166 |
 | S6b2 | merged | [#32](https://github.com/keithfernandes12/young-illustrators-primer/pull/32) | `data.py`: hashed 80/10/10 split of v1.1 (506k/63k/63k), rendered on demand through `render_strokes` → `augment_canvas` (train only) → `prepare_drawing`. Unblocks S6c |
 | S6c | merged | [#37](https://github.com/keithfernandes12/young-illustrators-primer/pull/37) | baseline `drawing_top5_acc` **0.5436** over all 63,310 rendered test drawings (GPU, bf16) under the prompt `a child's drawing of a {label}.` (switched 2026-11-16; was 0.4956 under the model card's prompt): gate FAIL against 0.85, chance 0.0145. MLflow run `b72bc442`, superseding `c2b68187`, in `yip-drawing`. The gate's number, not the product's. KAN-38 |
 | S6c2 | merged | [#33](https://github.com/keithfernandes12/young-illustrators-primer/pull/33) | 1,000 frozen drawings (unstratified), four variants: under the model card's prompt, top-1 moves 25% / 50% / 41% between adjacent variants and over half the drawings come out `squiggle`; under the shipped prompt (re-measured 2026-11-16) 34% / 66% / 50% and the most common answer is `The Great Wall of China`. Reproduces exactly. KAN-109 |
@@ -1661,6 +1669,12 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   No ticket was filed: the data function is not wrong for its own purpose. And the report reads
   rows written by S6c's scoring pass, never a second loop, so it cannot drift from the gated
   number.
+
+- **2026-12-05 — KAN-117 is split, and S6b4 moves to KAN-166.** KAN-117 closed because S6b3 merged
+  in #29. S6b4 has not started, so it would otherwise have read as done with it (the Open
+  question on splitting KAN-117). KAN-166 carries S6b4's rules from KAN-117 unchanged, with one
+  update: KAN-117's 12-hour sweep estimate was measured on the CPU wheel, and local GPU training
+  has worked since 2026-11-15, so the spike re-estimates before it starts.
 
 ## Verified facts
 
@@ -1942,7 +1956,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   code measures ink from the alpha channel (`img[:,:,3]`), which only works when every stroke is one
   colour on a transparent ground. It is still the only source found with drawings by real children
   **and** category labels: 37,770 drawings, ages 2–10, 48 categories of which 44 map onto our 345
-  (39 exact, 5 by clear synonym), checked against the same categories file. It carries no licence
+  (39 exact, 5 by clear synonym; corrected 2026-12-04: 46 map, see the note under the S6 kiddraw
+  row), checked against the same categories file. It carries no licence
   file and so cannot be ingested as it stands — KAN-110. No PNG was opened; the colour finding is
   from source code.
 
@@ -2953,6 +2968,14 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     baseline (`register comparison promote`, a person's; S6i would first need running with
     `--baseline-candidate` against S6d-2b's reports); registration (clause 4); whether a learning
     rate above 3e-5 is better, alone or crossed with step count.
+- **2026-12-05 — Pillow is a base dependency, so `ci.yml`'s test job installs it (KAN-160).**
+  `pyproject.toml` has listed `pillow>=10.3` under `dependencies` since #13 (merged 2026-11-15 UTC,
+  for illustration), and the test job of run `47592069345` on `main` installs `pillow-13.0.0`. This
+  corrects two entries above without editing them: the 2026-11-14 fact that the PNG decoder check
+  "is skipped wherever Pillow is absent, CI included" (it runs in CI), and the 2026-11-15
+  correction's "CI does not install" for Pillow. `torch`, `transformers`, `diffusers` and
+  `matplotlib` are still absent from that job; `checks-by-type.yml`'s `model-extras` job installs
+  each extra.
 
 ## Open questions
 
@@ -2974,9 +2997,12 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 - **Is Quick, Draw! `test` the right place to select on?** *Open.* "Beats" is decided on it alone,
   and the #80 candidate's 0.9249 top-5 scored 0.5679 on the kiddraw children's drawings (the `test`
   split by session, 7,100 drawings), measured 2026-12-03 in the `yip-drawing` MLflow experiment,
-  runs tagged `kind=r3-kiddraw-zeroshot`; that is not yet written up in this repo. S6i's verdict
+  runs tagged `kind=r3-kiddraw-zeroshot`; written up in `src/primer/drawing/CARD.md`. S6i's verdict
   file should carry a children's-drawing figure, reported only, once KAN-111's set exists. Tracked
   as KAN-157, which follows from KAN-111's outcome.
+  *Update 2026-12-05:* the kiddraw figure is now written up in `src/primer/drawing/CARD.md` (#87,
+  merged 2026-12-04), and KAN-130 is answered with it below. Still open: the verdict file's
+  reported-only children's figure (kiddraw now makes it possible) and whether "beats" should use it.
 - **~~S6g and S6d-1 (#75) both change `evaluate.py`'s write block and spell the hit rule.~~**
   **Answered 2026-12-03:** #45 and #74 merged first, so #75 merged `main` in (not a rebase, so the
   commits quoted in the Verified facts stay valid), dropped its own `write_json_atomic`, and
@@ -3100,11 +3126,13 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   before S6d. Not before S6b1: that module is specified to make greyscale optional, so it can be
   built either way, and S6c2 — which needs it — is what produces the number this decision wants.
   Deciding earlier would mean deciding without the measurement.
-- **Should KAN-117 be split in two?** It covers S6b3 — an ordinary slice an agent builds — and
+- **~~Should KAN-117 be split in two?~~** It covers S6b3 — an ordinary slice an agent builds — and
   S6b4, a person-only spike that may conclude "we tried and it did not help". Different
   actors, different risk, different definitions of done, and when S6b3 lands and the issue
   transitions, S6b4 silently reads as done. *Recommended:* split it, for the same reason the
   slice was split. *Decides:* whoever picks up S6b3 first, before they transition anything.
+  **Answered 2026-12-05 by Keith: split.** KAN-117 closed with S6b3 (#29), and S6b4 is now KAN-166
+  (Decisions, same date).
 - **Does the recogniser get a `humanoid` class?** **Tracked as KAN-111.** The 345 name no whole
   person while Amateur Drawings is ~178,000 drawings of human figures **whose label is free** — the
   corpus definition supplies it, so nothing needs hand-labelling. *Recommended:* add the class,
@@ -3144,13 +3172,17 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   |---|---|---|---|---|
   | Quick, Draw!, rendered | no — adults, 20s timer | drawn in a browser | all 345 | yes, and it is the gate's |
   | Amateur Drawings | yes | **uploads, mix unknown** | **none today** — human figures only | **only if the `humanoid` class above is accepted** |
-  | kiddraw (KAN-110) | yes, ages 2–10 | natively digital, museum kiosk | 44 of its 48 | yes, if the licence clears |
+  | kiddraw (KAN-110) | yes, ages 2–10 | natively digital, museum kiosk | 44 of its 48 (corrected below: 46) | yes, if the licence clears |
 
   The four kiddraw categories that fail to map are `bowl`, `person`, `lamp` and `bottle` — the
   output of the same check as the 44, recorded in the Verified fact above and in KAN-110. **`person`
   is one of them**, so kiddraw would answer the corpus problem and not this one: it supplies
   drawings by real children over subjects the vocabulary can name, and still cannot say what the
   recogniser should return for a child's drawing of a person.
+
+  *Corrected 2026-12-04 (KAN-38):* 46 of kiddraw's 48 categories map, not 44. `lamp` and `bottle`
+  map to narrower labels (`floor lamp`, `wine bottle`); only `person` and `bowl` have no label,
+  and the scoring adds them. The mapping and its counts are in `src/primer/drawing/CARD.md`.
 
   "Photographed" is not established for Amateur Drawings and this plan should stop implying it: the
   source docstring says Meta resized "the uploaded drawings" to 512 px, and `configs/sources.yaml`
@@ -3180,10 +3212,12 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   before S6e lands, rather than discovering it downstream. *Decides:* KAN-38 with KAN-42.
 
 
-- Should `tests/drawing/test_render.py`'s Pillow check be gated on a real extra rather than on
-  whether Pillow happens to be installed? Recommended: once S6a lands the `drawing` extra, add
+- ~~Should `tests/drawing/test_render.py`'s Pillow check be gated on a real extra rather than on
+  whether Pillow happens to be installed?~~ Recommended: once S6a lands the `drawing` extra, add
   `pillow` to it and point the skip at that, so the check can be opted into rather than only
-  arriving by accident through `transformers`. Whoever merges S6a.
+  arriving by accident through `transformers`. Whoever merges S6a. **Answered 2026-12-05: no
+  longer needed.** Pillow has been a base dependency since #13, so the check runs in `ci.yml`'s
+  test job and arrives by declaration, not by accident (Verified facts, same date).
 - **Half of S6b's acceptance is deferred to S6b2, and the acceptance line does not say so.** "Training
   and inference import the same function, asserted by a test" is asserted today as "defined exactly
   once and nothing else draws", because nothing imports it yet; and "`license` and `attribution`
@@ -3288,11 +3322,18 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   effect is the unmeasured mechanism behind the stability drop above. *Recommended:* before or
   inside S6d, try a label-aware article (or a template that avoids one), measure it on `val`, run
   S6c2's stability table, and score `test` once. *Decides:* the KAN-38 owner. *Tracked:* KAN-129.
-- **There is no accuracy measure for children's drawings.** The +4.8 is on rendered Quick, Draw!;
+- **~~There is no accuracy measure for children's drawings.~~** The +4.8 is on rendered Quick, Draw!;
   the recorded effect on the product's input is less stability and confidence near 1, and nothing
   gated says which way accuracy moved. *Recommended:* S6d's acceptance names a proxy (for example
   hand-labelled Amateur Drawings) so a gain can be told from a stability loss. *Decides:* the
   KAN-38 owner. *Tracked:* KAN-130.
+  **Answered 2026-12-05 by Keith: the proxy is kiddraw, reported beside Quick, Draw!, not gated.** On
+  kiddraw's children's drawings (7,100 held out, split by session) the S6d-2b candidate scores 0.5679 top-5,
+  and 0.5475 on ages 3 to 8, against the base model's 0.4123 on the same drawings; its rendered
+  Quick, Draw! figure is 0.9249. So the fine-tune's gain carries over to children's drawings and is
+  not only a stability effect. `src/primer/drawing/CARD.md` reports both figures together (#87).
+  Gating on it is the open question "Is Quick, Draw! `test` the right place to select on?"
+  (KAN-157); registering kiddraw as a source is KAN-110. KAN-130 closed on 2026-12-05.
 
 ## Out of scope
 
