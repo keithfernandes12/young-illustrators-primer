@@ -3,7 +3,8 @@
 Importing this module must stay cheap: the serving layer imports every area, and a test that
 imports it must not pull a checkpoint off disk or out of GCS. ``torch`` and ``transformers`` are
 imported only inside ``SiglipEncoder``, and only when the first drawing is analysed; they come from
-the ``drawing`` extra (``pip install -e ".[drawing]"``), which CI does not install.
+the ``drawing`` extra (``pip install -e ".[drawing]"``), which ``ci.yml``'s test job does not install;
+``checks-by-type.yml``'s ``model-extras`` job does.
 
 This is the pretrained baseline (KAN-38, plan slice S6a): SigLIP 2's image tower scores the 345
 Quick, Draw! categories zero-shot, filling one ``Character`` with ``label``, ``confidence``, the

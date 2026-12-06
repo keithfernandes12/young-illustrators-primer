@@ -2,7 +2,7 @@
 title: MVP on Google Cloud — models v0, serving, deploy, gates and monitoring
 type: plan
 created: 2026-11-07
-updated: 2026-12-03
+updated: 2026-12-05
 status: active
 author: rishiparekh
 tags: [mvp, gcp, serving, models, deploy, loops]
@@ -67,8 +67,13 @@ There is no staging/prod pair: `docs/engineering/model-development.md` section 6
 is traffic rather than a project. Credits attach to a billing account, so member projects stay
 on personal billing until their credits are spent.
 
-- **Acceptance** — `terraform -chdir=infra validate` and `plan` are clean; a person runs `apply` for staging.
-- **Depends on** — nothing. **Jira** — to create.
+- **Acceptance** — `terraform -chdir=infra validate` and `plan` are clean, and `plan` shows no
+  destroy or replace for any resource imported from what people created by hand (the bucket
+  `yip-models`, Artifact Registry `yip`, the service accounts, the Workload Identity pool); a
+  person runs `apply`.
+- **Depends on** — nothing. **Jira** — KAN-165. Keith owns it (decided 2026-12-04, recorded in
+  `docs/runbooks/drawing-candidate-ci-setup.md` step 1), and it imports those resources rather
+  than recreating them.
 
 ### S2 · Golden set and gate
 
@@ -192,12 +197,12 @@ training-time augmentation that makes a rendered Quick, Draw! canvas look like a
 Settings in config, not in call sites.
 
 **Arrays in, arrays out. This module does not decode.** Decoding an upload means JPEG, which means
-Pillow, which lives in the `drawing` extra that CI does not install (`pyproject.toml`,
-`.github/workflows/ci.yml`). Keeping decode outside is what lets the module be `numpy`-only and
-therefore covered by CI — the same bargain S6b struck, and worth being exact about why: `render.py`
-is library-free because it only ever *encodes* PNG, and its one test that needs a real decoder is
-skipped wherever Pillow is absent. Decoding is the thing the renderer declined to do, not an
-example of what it did.
+Pillow. (When this was written Pillow was only in the `drawing` extra; it has been a base dependency
+since #13, so `ci.yml`'s test job has it too.) Keeping decode outside is what lets the module be
+`numpy`-only and therefore covered by CI whatever image library is installed — the same bargain
+S6b struck, and worth being exact about why: `render.py` is library-free because it
+only ever *encodes* PNG, and its one test that needs a real decoder is skipped wherever Pillow is
+absent. Decoding is the thing the renderer declined to do, not an example of what it did.
 
 Numbered between S6b and S6b2 because that is where it belongs in build order: S6b2 and S6c2 both
 need it and neither can start without it.
@@ -352,7 +357,9 @@ it — S6b3 ships the samplers, and S6b4 can only ever add a stratum.
   encoder independent of both candidates, or decide on the distinctive terms, which are neutral.
 - **Why person-only** — the full sweep is 178,000 images × 2 encoders ≈ **12 hours** on this
   machine's CPU wheel (0.12 s is S6a's measured warm `analyse` for SigLIP, **assumed** for DINOv2,
-  and counts forward passes only — not PNG decode, not reading ~48 GB), and captioning is
+  and counts forward passes only — not PNG decode, not reading ~48 GB). That estimate predates the
+  CUDA build (Verified facts, 2026-11-15), so re-estimate it before starting (Decisions,
+  2026-12-05). Captioning is
   autoregressive, so its per-image cost is well above a single forward pass and has **not been
   measured at all**. `bounded-local-training-for-agents.md` governs training and does not reach
   this, so it is precedent rather than rule. **An agent must not start the embedding sweep
@@ -391,7 +398,8 @@ it — S6b3 ships the samplers, and S6b4 can only ever add a stratum.
   Decision naming the encoder, the method, `k`, and the comparison agreed beforehand; or
   inconclusive against the budget above.
 - **Depends on** — S6b3 for the strata it is measured against, S6a for the SigLIP tower, KAN-24's
-  ingest, and the two external models above. **Jira** — KAN-117.
+  ingest, and the two external models above. **Jira** — KAN-166 (split from KAN-117 on
+  2026-12-05, when KAN-117 closed with S6b3).
 
 ### S6b2 · Rendered QuickDraw split for the recogniser
 
@@ -1249,6 +1257,105 @@ Vertex job (training ADR, clauses 1–2); CI only evaluates and promotes.
   (clause 4). CI's promotion moves the *comparison baseline*, not the production alias, until that
   exists.
 
+### S6k · Tune the fine-tune, and measure what its settings do
+
+*Added 2026-12-04 at the KAN-38 owner's request.* These meet the course guidelines' §3
+(hyperparameter tuning, with the search space and process documented) and the hyperparameter half
+of §5 (sensitivity). S6f measured sensitivity to the *input*; nothing yet measures it to the
+*training settings*. S6d-2b trained one configuration (cap 0.25, 2,000 steps, learning rate 1e-5,
+weight decay 0.01), and `CARD.md` says no search has been run.
+
+**Decisions (the KAN-38 owner, 2026-12-04).**
+- **The search space is a grid of learning rate × weight decay:** learning rate {3e-6, 1e-5, 3e-5}
+  × weight decay {0, 0.01, 0.1}, 9 trials at 1,000 steps. Everything else stays as S6d-2b's
+  `drawing_train_candidate.yaml`. The best configuration is then trained at 2 more seeds, so that
+  the spread between seeds gives a noise floor to read every difference against.
+- **The country cap stays fixed at 0.25.** It is the bias mitigation (`CARD.md` Slices), not an
+  accuracy setting, so the search does not trade it away.
+- **Each trial is scored on 5,000 `val` drawings,** the same 5,000 for every trial (`val_seed`
+  fixed), so the trials compare on identical drawings. About ±0.4 points of standard error at
+  top-5 near 0.9. **Selection is on `val` only, never `test`.**
+- **The winner is retrained at 2,000 steps** (as S6d-2b was) and compared on `test` with S6i
+  against the pretrained baseline, beside S6d-2b's candidate. Promoting it stays a person's
+  `register comparison promote`.
+
+**Cost.** Each trial is one capped local run (training ADR, clause 2: `max_steps` plus a 30-minute
+clock), started as its own process so each gets its own clock. At about 0.6 s a step on the RTX
+4060, plus two 5,000-drawing `val` checks, a 1,000-step trial is about 13 minutes: 11 trials are
+about 2.4 GPU-hours, and the winner's retrain and comparison about 50 minutes more. No cloud spend.
+**The worst case is longer:** each of the 11 trials may use its whole 30-minute clock, so the
+sweep can run 11 × 30 minutes = **5.5 hours**, against the 2.4-hour estimate.
+
+**Decided 2026-12-05 (Rishi Parekh, in the KAN-38 working session): an agent may start a sweep,
+locally or on GCP, with the user's approval.** The approval is the user's, given in the session for
+that sweep, and it covers that sweep only. The earlier question was whether an agent may start the
+full sweep, or only a person, or a member's own-machine run under the ADR's clause 3. Clause 2 caps
+each *trial*, and the sweep chains 11 of them as separate processes, so no single run exceeds the
+cap while the whole is hours long; S6b4 had said an agent must not start a 28–80 minute embedding
+sweep, and this answer replaces that for sweeps generally.
+- **Local** needs only the user's approval: it is clause 2 (each trial capped) plus a person saying
+  yes to the whole.
+- **GCP is not yet possible for an agent.** The ADR's clause 1 (agents never launch a cloud training
+  job) and `guard_cloud.py` with the `deny` rules still stop it. Acting on this decision needs the ADR
+  amended and the enforcement changed to allow a launch only after the user's approval, which is a
+  separate change that touches a security control, so it is not made here. Until then a GCP sweep
+  is launched by a person.
+- Not done here: no `--max-trials` option, and `sweep.py`'s docstring still says the question is
+  open; both are for the change that amends the ADR.
+
+#### S6k-1 · `primer.drawing.sweep`: run the grid and read it
+
+- **What.** `python -m primer.drawing.sweep --sweep-config configs/drawing_sweep.yaml --data-version
+  v1.1 --out <folder> [--mlflow --owner NAME]`:
+  - expands the grid into trial configs (the base config with one setting changed each), written
+    beside each trial's output, so each trial's exact settings are on disk;
+  - runs each trial as `python -m primer.drawing.train` in its own process, with `--mlflow` passed
+    through, so every trial is a logged `train` run (if `--mlflow` is given on every invocation of a
+    sweep, and one sweep runs per `--out`);
+  - skips a trial whose `train.json` records the same settings (its `name` aside) *and*
+    `stopped_by: max_steps`, so a stopped sweep resumes; a trial the clock stopped (a laptop that
+    slept counts against it) is run again, its short folder kept aside as `.stale-N`; so is a trial
+    whose process did not exit 0, which is what a failed `--mlflow` log looks like (a marker
+    `<id>.unlogged` sits beside its folder until it does), because that record has no logged run;
+  - names each trial's `name` setting after the sweep and the trial, so the logged `train` runs
+    (param `train.name`) can be told apart;
+  - picks the best by `val_top5_end`, ties to the smaller learning rate, then the smaller weight
+    decay;
+  - trains the best at the replicate seeds, and reports their spread;
+  - writes `sweep.json`: every trial's settings and `val` top-5, the winner, the seed spread, and
+    the **main effect** of each setting (its mean `val` top-5 at each value, averaged over the
+    other), each read against the seed spread. Two flags travel with it: `balanced` (every grid
+    cell completed; if not, the effects are marked "unbalanced" and not read, since a missing cell
+    gives a value's mean a different mix of the other setting) and `winner_at_edge` (per setting,
+    whether the winner is the smallest or largest value tried, so the best may lie beyond the
+    grid). With fewer than two seeds the spread is unknown, not zero, and the sweep warns;
+  - writes the winner's config at the winning steps (2,000) for the retrain, and SVG charts (each
+    trial's `val` top-5 against the best; each setting's main effect);
+  - logs the sweep as a new `tracking.py` kind, `sweep`.
+- **Not doing.** Random or Bayesian search; tuning the cap, steps or batch size; any cloud job
+  (clause 1: Vertex hyperparameter-tuning jobs stay a person's); selecting on `test`.
+  **Why a grid and not Optuna,** which `docs/engineering/model-development.md` names for
+  hyperparameter tuning (sections 5 and 8): the space is a 3 × 3 grid, which needs no sampler, and
+  each trial must be its own process under clause 2's caps, which Optuna's default in-process
+  loop does not do without wrapping. `src/primer/story/CARD.md` ("Optuna arrives with QLoRA") is
+  precedent that a grid first is accepted.
+- **Proof.** Hermetic tests with a fake trial runner: the grid expands to the right configs; a
+  finished trial is not re-run, and one the clock stopped is; the selection and its tie-break; the
+  main effects and the seed spread on known numbers, and unknown (not zero) with one seed; the
+  `unbalanced` and `winner_at_edge` flags; a failed trial is reported, not selected; typos, a
+  `seed` or a fixed setting in an override, or a bad or empty `replicate_seeds`, are refused, and so is an `--out` inside the repository;
+  the `sweep` kind's metric and param names.
+- **Blocked by.** Nothing.
+
+#### S6k-2 · Run the sweep, retrain the winner, record it
+
+- **What.** Run S6k-1 on the GPU, logged to MLflow; retrain the winner at 2,000 steps; run S6i's
+  `compare` against the pretrained baseline. Record the grid, the winner, the seed spread, the
+  main effects and the comparison in this plan's Verified facts, and in `CARD.md` (a
+  hyperparameter part of Sensitivity, and the tuned candidate's row if it is kept).
+- **Not doing.** Promoting or registering anything; that stays a person's.
+- **Blocked by.** S6k-1. The MLflow tunnel open for the run.
+
 ### S6l · The drawing image, and a Vertex run of the tuned candidate
 
 *Added 2026-12-04 at the KAN-38 owner's request.* The training ADR's clause 4 admits to the
@@ -1309,18 +1416,100 @@ install it, and the tests use a recording fake pipeline.
 
 ### S7b · Illustration worker on Cloud Run
 
-*size: medium*
+*size: medium, split into S7b-1 to S7b-4 on 2026-12-05 (Decisions)*
 
 S7a's model behind a GPU worker: pages written to GCS, a container for Cloud Run with an L4 GPU.
 
 **Before `build_book` can use `IllustratorModel`, `consistency()` must work.** `build_book` calls it on
 every book, and in S7a it raises `NotImplementedError`, so wiring the model in now would fail every
 book even though `isinstance(model, Illustrator)` passes. Stage 6's `ConsistencyScorer` exists.
-KAN-105 tracks wiring it into `IllustratorModel.consistency()`.
+KAN-105 tracks wiring it into `IllustratorModel.consistency()`. **2026-12-06:** wired by KAN-105's PR.
+`consistency()` scores pages against parent-approved references only. A book without one scores 0.0
+with no verdict and loads no embedder, and `build_book` completes a book with `IllustratorModel`
+(`tests/illustration/test_illustrator_model.py`). The deployment uses the registered `scorer.json` named
+by `$PRIMER_CONSISTENCY_SCORER`, or else the pinned CLIP B/32 baseline with no threshold.
 
-- **Acceptance** — `clip_consistency` reported; p95 time per page measured on staging.
+- **Acceptance (all of S7b)** — `clip_consistency` reported; p95 time per page measured on staging.
 - **Depends on** — S1, S7a, a working `consistency()` (above), and KAN-94 before any real child's
   drawing is illustrated. **Jira** — KAN-42.
+
+#### S7b-1 · The worker and its GPU image, proved locally
+
+*size: small*
+
+`src/primer/illustration/worker.py`: `yip-illustrate`'s HTTP contract, with no cloud. `GET /healthz`
+(liveness; 503 once the weights failed to load), `GET /readyz` (the startup probe; 503 while loading,
+then 200 with the `ModelVersion`), and `POST /v1/pages:illustrate`, one page per request:
+
+```
+request   {page_index: 0..31, page_text, drawing_ref: "gs://…", style?: "crayon", subject?}
+200       {illustration: Illustration, model: ModelVersion, generate_ms}
+400 bad request · 413 body over 16 KiB · 422 unusable drawing · 503 not ready · 500 generation failed
+```
+
+The drawing travels by reference only; a `sketch` field is refused by name. `file://` refs are
+refused unless the worker is started with `--allow-file-refs` (local development). `IllustratorModel`
+writes pages under a `gs://` prefix as well as a local folder. `ModelVersion` is the settings file's
+SHA-256 plus the pinned revisions, the stage's versioned artifact (it trains nothing). One JSON log
+line per page request (route, status, latency, config hash; never the text, subject or reference),
+which S12's log-based metrics read. The `Dockerfile` becomes the CUDA image: drawing's shared torch
+layer, `.[illustration,consistency]`, the worker as the default command.
+
+- **Acceptance** — `tests/illustration/test_worker.py` passes with no weights, bucket or network
+  beyond loopback; the worker serves a real page from the cached weights locally (Verified facts).
+- **Not in this slice** — the weights mirror and registration (S7b-2), any cloud resource (S7b-3), the
+  `yip-api` client and image URLs for the browser (S7b-4), `consistency()` (KAN-105), the image
+  safety check (KAN-94).
+- **Depends on** — S7a. **Jira** — KAN-42 (the Dockerfile half of KAN-143).
+
+#### S7b-2 · Weights in the registry
+
+*size: small*
+
+Mirror the two pinned Hugging Face snapshots to `gs://$YIP_ARTIFACT_BUCKET/models/illustration/<config
+sha256>/hf/` and register the config in MLflow as `primer-illustration` with the `candidate`,
+`production` and `rollback` aliases, as `speech/register.py` does for its pinned pretrained
+weights. `register.py` stops being a stub. Cloud Run mounts the mirror read-only at `/hf` through
+Cloud Storage FUSE with `HF_HUB_OFFLINE=1`, so a cold start never reaches the Hub and the served
+weights are exactly the registered ones.
+
+- **Acceptance** — `register.py` tested hermetically; the worker loads offline from a read-only
+  copy of the cache (to verify: whether `huggingface_hub` writes lock files under a read-only `HF_HOME`).
+- **Depends on** — S7b-1; the upload and the alias moves are a person's (bucket writes), as in S6h.
+  **Jira** — KAN-42.
+
+#### S7b-3 · `yip-illustrate` on staging
+
+*size: medium*
+
+Build the image into Artifact Registry `yip`, have a person create the first revision (private, L4,
+`--concurrency 1`, `--min-instances 0`, `--max-instances` under the quota, startup probe on `/readyz`,
+the FUSE mount from S7b-2), then canary later revisions with `deploy_canary.sh`. `smoke_test.sh`
+gains a page request for `yip-illustrate` against a synthetic sketch in the drawings bucket. Measure
+load time, p50/p95 per page and cost per page on the L4, and record them under Verified facts.
+
+- **Acceptance** — one canary, smoke PASS, promotion and rollback, each run once and recorded.
+- **Depends on** — S7b-2, the cloud prerequisites (Open questions, 2026-12-05), KAN-94 before any real
+  child's drawing. **Jira** — KAN-42.
+
+#### S7b-4 · `yip-api` calls the worker
+
+*size: small*
+
+An `Illustrator` that calls `/v1/pages:illustrate` with an identity token, for `yip-api` to pass to
+`build_book` (KAN-136), and the browser-facing form of `image_ref` (Open questions, 2026-12-05).
+
+`client.RemoteIllustrator` adapts `PageClient` to the complete `Illustrator` signature. It requires
+a durable `gs://` upload before making a page call; raw sketch bytes and character embeddings are
+not sent to the worker. A required book-consistency callback delegates to KAN-105's implementation,
+including its approval policy and single monitoring record, without copying the scorer. The
+caller may set a canonical token audience separately from the tagged canary URL. No fallback score
+or retry is supplied. Hermetic tests exercise `build_book` through the adapter and verify the exact
+reference/page/character handoff; this proves composition, not real-model quality. KAN-136 still
+owns persistent jobs, authorization and the browser media route, and KAN-105 must land before its
+real consistency callback is used.
+
+- **Depends on** — S7b-3, S9, KAN-105. **Jira** — KAN-42 with KAN-136.
 
 ### S8 · Narration v0
 
@@ -1393,7 +1582,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 
 | Slice | State | PR | Notes |
 |---|---|---|---|
-| S1 | not started | | person-only apply |
+| S1 | not started | | person-only apply. KAN-165 |
 | S2 | merged | [#11](https://github.com/keithfernandes12/young-illustrators-primer/pull/11) | golden set + runner + gate done on fakes; real-model evaluation still open. Unblocks S3–S6, S11 |
 | S3 | not started | | |
 | S4 | not started | | |
@@ -1403,7 +1592,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6b | merged | [#19](https://github.com/keithfernandes12/young-illustrators-primer/pull/19) | `render_strokes` + config + PNG; numpy only, so CI covers it. KAN-87 |
 | S6b1 | merged | [#31](https://github.com/keithfernandes12/young-illustrators-primer/pull/31) | `prepare_drawing` + `augment_canvas`, numpy only, wired into the encoder; binarising is local after two global thresholds failed on real drawings. Unblocks S6b2 and S6c2. KAN-31 |
 | S6b3 | merged | [#29](https://github.com/keithfernandes12/young-illustrators-primer/pull/29) | strata and two samplers, measured over the real 174,981 rows. KAN-117 |
-| S6b4 | not started | | **spike, person-only**: waits on S6b3, S6a and KAN-24, plus DINOv2 and a captioner that no slice supplies. Can only add a stratum. KAN-117 |
+| S6b4 | not started | | **spike, person-only**: waits on S6b3, S6a and KAN-24, plus DINOv2 and a captioner that no slice supplies. Can only add a stratum. KAN-166 |
 | S6b2 | merged | [#32](https://github.com/keithfernandes12/young-illustrators-primer/pull/32) | `data.py`: hashed 80/10/10 split of v1.1 (506k/63k/63k), rendered on demand through `render_strokes` → `augment_canvas` (train only) → `prepare_drawing`. Unblocks S6c |
 | S6c | merged | [#37](https://github.com/keithfernandes12/young-illustrators-primer/pull/37) | baseline `drawing_top5_acc` **0.5436** over all 63,310 rendered test drawings (GPU, bf16) under the prompt `a child's drawing of a {label}.` (switched 2026-11-16; was 0.4956 under the model card's prompt): gate FAIL against 0.85, chance 0.0145. MLflow run `b72bc442`, superseding `c2b68187`, in `yip-drawing`. The gate's number, not the product's. KAN-38 |
 | S6c2 | merged | [#33](https://github.com/keithfernandes12/young-illustrators-primer/pull/33) | 1,000 frozen drawings (unstratified), four variants: under the model card's prompt, top-1 moves 25% / 50% / 41% between adjacent variants and over half the drawings come out `squiggle`; under the shipped prompt (re-measured 2026-11-16) 34% / 66% / 50% and the most common answer is `The Great Wall of China`. Reproduces exactly. KAN-109 |
@@ -1421,9 +1610,14 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6h | merged | [#85](https://github.com/keithfernandes12/young-illustrators-primer/pull/85) | merged 2026-12-04 as `7078542`; S6i gained `--baseline-candidate` so a promoted candidate's own reports are the next baseline. `register.py`: candidate weights and manifest to `gs://yip-models`; `challenger` / `baseline` / `previous-baseline` comparison aliases in `models/drawing/aliases.json`. Built and tested hermetically; nothing is in the bucket yet: the seed and first upload are a person's. KAN-38 |
 | S6i | merged | [#82](https://github.com/keithfernandes12/young-illustrators-primer/pull/82) | merged 2026-12-04 as `f38a15b`. verdict on the real candidate: PROMOTE (top-5 0.9249 vs 0.5436, bias bar passes; MLflow `555654bd`). `primer.drawing.compare`: test top-5 + stability + bias bar against the baseline, one verdict file, comparison plots, MLflow. KAN-38 |
 | S6j | not started | | CI workflow running S6i as a Cloud Run L4 job (about $0.35–0.47 a run, idle under $1 a month); promotes on a strictly higher top-5 and a passing bias bar, after owner approval. Blocked by S6h, S6i, CI credentials, GPU quota, the drawing container. KAN-38 |
+| S6k-1 | merged | [#88](https://github.com/keithfernandes12/young-illustrators-primer/pull/88) | merged 2026-12-06 UTC as `e2e761d`. `primer.drawing.sweep`: learning rate × weight decay grid (9 trials at 1,000 steps), 2 seed replicates, selection on 5,000 `val` drawings, main effects, `sweep` tracking kind. KAN-38 |
+| S6k-2 | in review | [#89](https://github.com/keithfernandes12/young-illustrators-primer/pull/89) | builds on [#88](https://github.com/keithfernandes12/young-illustrators-primer/pull/88) (merged). sweep run (`06948932`): at 1,000 steps learning rate is the setting (8.9 `val` points against a 0.96-point seed range), no clear weight-decay effect detected in this grid (0.09); winner lr 3e-5 / wd 0.1, at the grid's edge. Retrained at 2,000 steps: **`drawing_top5_acc` 0.9440** on `test` (S6d-2b 0.9249: +1.9 points, one seed each, most plausibly the learning rate with step count; no clear weight-decay effect was detected at these budgets), bias bar passes (only SA named), PROMOTE **against the zero-shot baseline**; S6i was not run against S6d-2b, so the bias bar against it is not checked; kiddraw 0.5713 (S6d-2b 0.5679); `yoga` concentration 36% (S6d-2b 31%), reported. KAN-38 |
 | S6l | in progress | branch `feat/KAN-38-drawing-image` | the real drawing image (torch 2.14.1+cu130), `cloud_train` (train, stamp `where`, upload; log later), the tuned config, a one-L4 Vertex job spec and its runbook. Image `16a1be2` (10.7 GB) trains in a container on the local GPU: 300 steps, val top-5 0.5527 to 0.8320, as S6d-1 on the laptop. The launch is a person's, blocked on the launcher's `roles/aiplatform.user` and on the shared-project setup landing. KAN-38 |
-| S7a | in progress | branch `feat/KAN-42-controlnet-baseline` | pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
-| S7b | not started | | needs S1, GPU quota in region, a working `consistency()`, and KAN-94 |
+| S7a | merged | [#13](https://github.com/keithfernandes12/young-illustrators-primer/pull/13) | merged 2026-11-14 as `741d798`. pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
+| S7b-1 | merged | [#95](https://github.com/keithfernandes12/young-illustrators-primer/pull/95) | merged as `77347e7`; worker, routes and CUDA image; synthetic RTX smoke recorded below |
+| S7b-2 | merged; release acceptance open | [#96](https://github.com/keithfernandes12/young-illustrators-primer/pull/96) | merged as `7ff601c`; immutable package mirrored and checked; quality-approved registry publication awaits real evaluation |
+| S7b-3 | synthetic staging procedure verified; release gate open | [#97](https://github.com/keithfernandes12/young-illustrators-primer/pull/97) merged; [#117](https://github.com/keithfernandes12/young-illustrators-primer/pull/117) follow-up | RTX six-page sample 15 s, slowest page 8.228 s (n=6 nearest-rank p95, the cold first page); staging promotion/rollback verified with a drain step; quality/full-book acceptance and ongoing release budget open |
+| S7b-4 | adapter in review; integration open | [#119](https://github.com/keithfernandes12/young-illustrators-primer/pull/119) | RemoteIllustrator and canonical token audience tested; KAN-136 jobs/media, caller IAM and KAN-105 remain dependencies |
 | S8 | not started | | |
 | S9 | not started | | |
 | S10 | not started | | |
@@ -1612,6 +1806,30 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   No ticket was filed: the data function is not wrong for its own purpose. And the report reads
   rows written by S6c's scoring pass, never a second loop, so it cannot drift from the gated
   number.
+
+- **2026-12-05 — KAN-117 is split, and S6b4 moves to KAN-166.** KAN-117 closed because S6b3 merged
+  in #29. S6b4 has not started, so it would otherwise have read as done with it (the Open
+  question on splitting KAN-117). KAN-166 carries S6b4's rules from KAN-117 unchanged, with one
+  update: KAN-117's 12-hour sweep estimate was measured on the CPU wheel, and local GPU training
+  has worked since 2026-11-15, so the spike re-estimates before it starts.
+- **2026-12-05 — S7b split into S7b-1 to S7b-4** (Adit Vakil, the KAN-42 owner, who also holds the GPU
+  container and the Cloud Run GPU deploy, `model-development.md` section 4). S7b-1 needs no cloud
+  resource, so it can land while S1 and the GPU quota are outstanding.
+- **2026-12-05 — The worker uses the standard library's HTTP server, not FastAPI.** It serves one page
+  at a time on one GPU (Cloud Run concurrency 1) and is never public, so it needs no framework, and
+  CI can test its real routes without adding a web stack to the `dev` extra that `requirements.txt`
+  pins. `yip-api` (KAN-136) is where FastAPI belongs. Revisit if the two should share middleware.
+- **2026-12-05 — A page request names the drawing by `drawing_ref`; bytes never go over the wire.**
+  The interface already describes `drawing_ref` as the handle "to avoid holding bytes across a
+  queue", and a Pub/Sub push (scoping §9) carries a reference the same way. Only `gs://` is accepted
+  on Cloud Run: a `file://` ref would let a caller make the worker read its own filesystem.
+- **2026-12-05 — The illustration stage's versioned artifact is its config, identified by SHA-256.**
+  Nothing is trained, and the weights are pinned Hugging Face revisions, so the same file pins
+  weights, seed and sampler. S7b-2 registers that file (as `speech/register.py` does) and mirrors
+  the weights it names.
+- **2026-12-05 — The image shares the drawing image's torch layer** (`python:3.13-slim`,
+  `torch==2.14.1` from the cu130 index), so Artifact Registry stores the 3 GB layer once. S7a was
+  measured on torch 2.15.0 on MPS; S7b-3 measures the served numbers on this image and the L4.
 
 ## Verified facts
 
@@ -1893,7 +2111,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   code measures ink from the alpha channel (`img[:,:,3]`), which only works when every stroke is one
   colour on a transparent ground. It is still the only source found with drawings by real children
   **and** category labels: 37,770 drawings, ages 2–10, 48 categories of which 44 map onto our 345
-  (39 exact, 5 by clear synonym), checked against the same categories file. It carries no licence
+  (39 exact, 5 by clear synonym; corrected 2026-12-04: 46 map, see the note under the S6 kiddraw
+  row), checked against the same categories file. It carries no licence
   file and so cannot be ingested as it stands — KAN-110. No PNG was opened; the colour finding is
   from source code.
 
@@ -2810,6 +3029,170 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   - **No plotting library.** `matplotlib` is not in the venv and installing it would be a download,
     so the charts are written as SVG directly, which CI can render and test.
 
+- **2026-12-04 — S6k-2: the learning rate × weight decay sweep, its winner retrained and compared.**
+  Agent's capped local runs (clause 2), all in `yip-drawing-scratch`, owner `rishiparekh`; they can
+  motivate a registration, never be one (clause 4).
+  - **The sweep: MLflow `069489322738476c852f853f679608b0`** (kind `sweep`), from `sweep.py` at
+    `b72b977`. By each trial's `train.json`, eight grid trials and the two seed replicates (ten
+    in all) ran from clean `4207327` and one grid trial, `lr1e-05-wd0-s0`, from clean `b72b977`.
+    That trial was first stopped by the clock at 861 steps when the laptop slept from 5:34 to 12:43
+    under memory pressure (a 15.6 GB OneDrive process, not the trial); the stopped attempt survives
+    as `lr1e-05-wd0-s0.stale-1` (861 steps, 26,662 s on the clock, `val` top-5 0.8888) with its
+    `train.json`, and the re-run is at `b72b977`, whose only change is the sweep's resume and its
+    balance and edge flags. The first sweep run, `515824cb`, read unbalanced effects and is
+    superseded.
+  - **`val` top-5 over the same 5,000 drawings** (start 0.5364 for every trial):
+
+    | | wd 0 | wd 0.01 | wd 0.1 | mean |
+    |---|---|---|---|---|
+    | lr 3e-6 | 0.8364 | 0.8366 | 0.8354 | 0.836 |
+    | lr 1e-5 | 0.8906 | 0.8898 | 0.8894 | 0.890 |
+    | lr 3e-5 | 0.9224 | 0.9254 | **0.9272** | 0.925 |
+    | mean | 0.8831 | 0.8839 | 0.8840 | |
+
+  - **The noise floor:** the winner `lr3e-05-wd0.1` at seeds 0 / 1 / 2 scored 0.9272 / 0.9284 /
+    0.9188, a range of 0.96 points (sd 0.52).
+  - **Sensitivity (§5):** at 1,000 steps learning rate moves `val` top-5 by **8.9 points**, larger
+    than the seed range; weight decay by **0.09 points**, within it. The 8.9 points are the range
+    at a 1,000-step budget, not a property of the rate alone: at 2,000 steps the S6d-2b-to-winner
+    difference (lr 1e-5 → 3e-5) on `test` is **1.9 points** (0.9249 → 0.9440), and doubling the
+    steps at lr 3e-5 took `val` from 0.9272 to 0.9438 on the same 5,000 drawings. Learning rate and
+    step count largely substitute: S6d-2b (lr 1e-5, 2,000 steps) ended at `val` 0.9258, close to
+    the sweep's lr 3e-5 at 1,000 steps (0.9272), though S6d-2b's `val` was a 512-drawing sample
+    (its start was 0.5547, against 0.5364; standard error about 1.2 points, against 0.4 for
+    5,000), so that is suggestive only. The winner sits at the top of the learning-rate range
+    (`winner_at_edge`), so the grid did not bracket the best value: at 1,000 steps a higher rate
+    may be better still, and at 2,000 steps what a rate above 3e-5 would add is untested. Weight
+    decay's edge is less telling, since no clear weight-decay effect was detected in the grid.
+  - **On kiddraw's 7,100 held-out children's drawings** (reported only; R5: experiment
+    `yip-drawing-scratch`, tag `kind=s6k-kiddraw`, 26 runs, being `r5_results.json`'s 24 and
+    `r5_winner_results.json`'s 2 (the 11 trials, the winner and the S6d-2b re-score, each at the
+    347 labels and a 48-label vocabulary); the same encoder path, split and 347 labels as R3, which
+    re-scored #80 at exactly 0.5679 as a check): the same order, compressed. By main-effect means,
+    top-5 is 0.5464 at lr 3e-6, 0.5586 at 1e-5 and 0.5605 at 3e-5 (cells 0.5459–0.5618); the
+    winner's seeds give 0.5618 / 0.5617 / 0.5572 (a 0.46-point range). The learning-rate effect is
+    1.4 points (the 8.9-point `val` effect, compressed), larger than the 0.46-point kiddraw seed
+    range, so it still registers on kiddraw; only 1e-5 against 3e-5 (0.19 points) is within it.
+    (The winner against the worst cell, 0.5618 against 0.5459, is 1.6 points.)
+  - **The winner retrained at 2,000 steps** (`winner.yaml`: lr 3e-5, wd 0.1, cap 0.25, warm-up 100):
+    MLflow `583b4aefd9d9498a94faa64a2d69542e`, from clean `b72b977`, 1,428 s, `val` top-5 0.9438.
+  - **Peak VRAM for this candidate (AGENTS.md's measured figure), 2026-12-04:** 5,269,107,712 B
+    (5.27 GB, `max_memory_allocated`, batch 32) on the retrain, 1,428 s for 2,000 steps (64,000
+    drawings seen), from `s6k-winner/train.json`; every sweep trial's `train.json` records the
+    same peak, and it matches S6d-1's 5.27 GB.
+  - **S6i's comparison on all 63,310 `test` drawings: PROMOTE against the zero-shot baseline**
+    (MLflow `a273b92eac80475fa73f2bc8b0069365`; accuracy `8eda2e78`, stability `34ffe207`, bias
+    `744a8206`). `verdict.json` has `baseline_top5` 0.5436 and `baseline_candidate` null, so this
+    says nothing about replacing S6d-2b: S6i was **not** run with `--baseline-candidate` against
+    S6d-2b's reports (no such verdict is in `.local-data/`). Top-5 0.9440 against 0.9249 is
+    strictly higher, but the bias bar against S6d-2b is not checked.
+    - **`drawing_top5_acc` 0.9440**, against the pretrained 0.5436 and S6d-2b's 0.9249 (+1.9
+      points, one seed against one seed). Steps (2,000), cap (0.25) and data (`v1.1`) are the
+      same, but the retrain also changed lr 1e-5 → 3e-5, wd 0.01 → 0.1, and the code and its `val`
+      monitor (`b96c069` → `b72b977`; `val_size` 512 → 5,000), none isolated by a one-factor run.
+      The gain is most plausibly the learning rate, with step count (above). wd 0.1 was picked
+      among values that cannot be told apart (at lr 3e-5, 0.9272 against 0.9254 for wd 0.01, 0.18
+      points; standard error about 0.37 points per score on 5,000 drawings), so no clear effect of
+      weight decay was detected in this grid at the tested step budget. Decoupled decay's direct
+      shrinkage, roughly lr × wd × steps ≈ 3e-5 × 0.1 × 1,000 ≈ 0.3%, does not bound its effect
+      through the rest of the optimisation (Adit's review of #89).
+    - **The bias bar passes, against the zero-shot baseline.** Gaps in points, zero-shot →
+      S6d-2b → tuned: US −2.5 → −0.5 → −0.0, GB −3.2 → −0.8 → −0.6, RO −6.9 → −2.4 → −0.5, SA
+      −6.4 → −4.0 → −2.9; all held. Only SA is still named, −2.9 (Holm p 0.048). Relative
+      disparity (miss rate over the label mix's), zero-shot → S6d-2b → tuned: US 1.056 → 1.067 →
+      1.003, GB 1.072 → 1.105 → 1.102, RO 1.151 → 1.345 → 1.106, SA 1.142 → 1.544 → 1.527. S6d-2b
+      worsened all four; the tuned candidate is better than zero-shot for US and RO and worse for
+      GB and SA, and about S6d-2b's for GB and SA. The ratio rises mechanically as the miss rate
+      falls (the label mix's expected miss rate fell from about 0.45 to about 0.055 as accuracy
+      rose from 0.54 to 0.94), so GB and SA must be read with the point gaps, which both shrank
+      (SA −6.4 → −2.9, GB −3.2 → −0.6). The US and RO moves are single-seed. US's, GB's and RO's
+      tuned 95% intervals include zero (RO −0.0055, [−0.026, +0.015], on 452 drawings; US −0.0001,
+      [−0.0038, +0.0035]; GB −0.0057, [−0.0125, +0.0011]); SA's, [−0.0464, −0.0120], is the one
+      named.
+    - **Concentration on S6c2's children's drawings rose again** (reported, not judged): `yoga`
+      is 36% of top answers (S6d-2b 31%, base 18%), 86 distinct answers (100, 159), and the median
+      top-1 confidence fell to 0.377 (0.531, 0.926). As for S6d-2b, the acceptance's rule only
+      names a signature (stability rising while confidence rises and margins widen), so its
+      absence does not clear the candidate, and concentration is what collapse would look like.
+      The evidence moved the wrong way against S6d-2b on three counts: the share 0.311 → 0.360,
+      distinct answers 100 → 86, and the binarised variant's share 0.244 → 0.26.
+    - **On kiddraw: 0.5713** top-5 (347 labels, 95% interval [0.5522, 0.5908]), against S6d-2b's
+      0.5679: within the seed range. The tuning gain is a Quick, Draw! gain.
+  - **Where the files are:** the main checkout's gitignored `.local-data/` (`s6k-sweep/`,
+    `s6k-winner/` with the weights, `s6k-compare/`, `r3/r5_*`).
+  - **What this does not settle.** Whether the tuned candidate replaces S6d-2b as the comparison
+    baseline (`register comparison promote`, a person's; S6i would first need running with
+    `--baseline-candidate` against S6d-2b's reports); registration (clause 4); whether a learning
+    rate above 3e-5 is better, alone or crossed with step count.
+- **2026-12-05 — S7b-1's worker serves real pages locally** (Apple M4, MPS, torch 2.15.0, diffusers
+  0.43.0, transformers 5.23.0, the pinned weights from the local cache with `HF_HUB_OFFLINE=1`; agent
+  run on the uncommitted S7b-1 tree over `987d571`, synthetic house sketch only).
+  - `/readyz` answered 503 while loading, then 200 with `config_sha256` `24a20f3f…cedc5`; the worker
+    logged `load_ms` 11768.
+  - Two `POST /v1/pages:illustrate` requests: 200, `generate_ms` 40904 and 39126 (S7a measured
+    39.8–44.2 s), 512×512 pages that follow the sketch. An `https://` `drawing_ref` was refused
+    with 400.
+  - Each page request logged one JSON line with route, status, latency and the config hash, and
+    nothing else.
+  - **Not verified:** the Docker image was not built (a linux/amd64 CUDA image on this arm64 Mac).
+    The first build is part of S7b-3, or a member's `docker build` on a Windows GPU machine.
+
+- **2026-12-05 — S7b-2/S7b-3 deployment preparation (PR #97).** Agent run; no Cloud Run service,
+  IAM change or GPU inference.
+  - Cloud Build `c8de09cf-ca6c-4364-b2b3-77f4960ef1c3` built the CUDA image and passed library/worker
+    imports. It built uncommitted snapshot `6c12f0672930`, not the final release branch. No GPU
+    inference or Cloud Run endpoint was verified by that build.
+  - `illustration-deployment.md` is the runbook for packaging, candidate evidence checks, immutable
+    config selection, build, private canary, smoke, monitoring and person-run rollback.
+  - This work prepares an authenticated page client; the serving owner still supplies asynchronous
+    job persistence and authorized browser image delivery. The frontend timeout remains an integration
+    decision until L4/full-book latency is measured.
+  - Automated retraining/redeployment is not complete. Illustration's train/evaluate modules remain
+    stubs, and the approved consistency threshold is unset. The monitoring command emits a retraining
+    request; it does not mislabel settings tuning as training. KAN-94 and KAN-105 remain dependencies.
+  - No runtime service account `yip-illustrate` existed when queried. Cloud IAM/bootstrap is a
+    person's operation under the deploy-cloud-run skill. The $5 budget authorized a bounded test,
+    not an always-on deployment or automatic future builds; the trigger template remains disabled.
+- **2026-12-06 — S7b-3 RTX GPU canary verified.** L4 serving quota remained denied in Iowa and
+  Northern Virginia, but Google approved one RTX PRO 6000 in Iowa. The owner confirmed the
+  20-CPU/80-GiB configuration under the existing total $5 test budget. Private zero-traffic revision
+  `yip-illustrate-00003-kix` returned a synthetic page in 7.43 s (7304 ms generation), with CUDA,
+  the exact selected config hash and sketch conditioning. The PNG was read back and opened.
+  This resolves the GPU-capacity/single-page smoke blocker, not the remaining quality evaluation,
+  full-book/p95, Stage 6 weights, gateway job/media integration, safety or promotion/rollback work.
+  The current ordinary URL still targets CPU; no production promotion was performed. Replication
+  and cost limits are recorded in `docs/runbooks/illustration-deployment.md`.
+- **2026-12-05 — S7b-3 synthetic CPU staging, after runtime bootstrap.** Keith created the runtime
+  account and granted scoped model/input reads and output creates. Cloud Build
+  `3da3602b-bfab-4503-93b9-a43065f14f11` built commit `1be0f0d`; the immutable digest and exact
+  replication steps are in `docs/runbooks/illustration-deployment.md`. Google denied Cloud Run's
+  L4 serving quota in `us-central1`; Vertex training quota is separate. Under the owner's explicit
+  temporary CPU authorization, the private service generated a stored PNG in 594.8 seconds, but
+  its client timed out, so end-to-end smoke failed. A zero-traffic canary bounds CPU threads;
+  its server logged another generated page in 601.5 seconds, without a prompt client response.
+  This fallback does not meet the book latency target and must not be promoted.
+  Monitoring metric/error alert and staging lifecycle are configured. Real quality evaluation,
+  retraining, KAN-94 safety, KAN-105 consistency, gateway integration and rollback remain open.
+- **2026-12-05 — Pillow is a base dependency, so `ci.yml`'s test job installs it (KAN-160).**
+  `pyproject.toml` has listed `pillow>=10.3` under `dependencies` since #13 (merged 2026-11-15 UTC,
+  for illustration), and the test job of run `47592069345` on `main` installs `pillow-13.0.0`. This
+  corrects two entries above without editing them: the 2026-11-14 fact that the PNG decoder check
+  "is skipped wherever Pillow is absent, CI included" (it runs in CI), and the 2026-11-15
+  correction's "CI does not install" for Pillow. `torch`, `transformers`, `diffusers` and
+  `matplotlib` are still absent from that job; `checks-by-type.yml`'s `model-extras` job installs
+  each extra.
+
+- **2026-12-06 — S7b staging procedure and remote adapter.** Six sequential synthetic illustration
+  pages completed in 15.0 s; sample p50 response 1.062 s and nearest-rank p95 8.228 s (the slowest, cold first page; n=6, one
+  sketch, not a whole-book or production SLO measurement). Private staging promotion to
+  `00004-muk` returned a verified PNG in 2.252 s. Rollback to tested GPU `00003-kix` initially hit
+  429 until the newer canary tag was removed; its subsequent page/PNG smoke passed in 8.539 s.
+  With the test finished, original CPU routing `00001-6sw` was restored and GPU tags removed.
+  Shared MLflow `yip-illustration` run `bbd8cf74a899458fb240c856881f3187` records the measurements
+  and config as synthetic deployment evidence, not quality evaluation or retraining. PR #119 adds
+  the remote Illustrator contract and canonical audience with an explicit Stage 6 callback;
+  persistent gateway jobs/media and actual caller IAM remain KAN-136's integration work.
+
 ## Open questions
 
 - **Where do S6h's comparison aliases live, and who hosts and bills `yip-eval`?** *Open, 2026-12-03,
@@ -2830,9 +3213,12 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 - **Is Quick, Draw! `test` the right place to select on?** *Open.* "Beats" is decided on it alone,
   and the #80 candidate's 0.9249 top-5 scored 0.5679 on the kiddraw children's drawings (the `test`
   split by session, 7,100 drawings), measured 2026-12-03 in the `yip-drawing` MLflow experiment,
-  runs tagged `kind=r3-kiddraw-zeroshot`; that is not yet written up in this repo. S6i's verdict
+  runs tagged `kind=r3-kiddraw-zeroshot`; written up in `src/primer/drawing/CARD.md`. S6i's verdict
   file should carry a children's-drawing figure, reported only, once KAN-111's set exists. Tracked
   as KAN-157, which follows from KAN-111's outcome.
+  *Update 2026-12-05:* the kiddraw figure is now written up in `src/primer/drawing/CARD.md` (#87,
+  merged 2026-12-04), and KAN-130 is answered with it below. Still open: the verdict file's
+  reported-only children's figure (kiddraw now makes it possible) and whether "beats" should use it.
 - **~~S6g and S6d-1 (#75) both change `evaluate.py`'s write block and spell the hit rule.~~**
   **Answered 2026-12-03:** #45 and #74 merged first, so #75 merged `main` in (not a rebase, so the
   commits quoted in the Verified facts stay valid), dropped its own `write_json_atomic`, and
@@ -2956,11 +3342,13 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   before S6d. Not before S6b1: that module is specified to make greyscale optional, so it can be
   built either way, and S6c2 — which needs it — is what produces the number this decision wants.
   Deciding earlier would mean deciding without the measurement.
-- **Should KAN-117 be split in two?** It covers S6b3 — an ordinary slice an agent builds — and
+- **~~Should KAN-117 be split in two?~~** It covers S6b3 — an ordinary slice an agent builds — and
   S6b4, a person-only spike that may conclude "we tried and it did not help". Different
   actors, different risk, different definitions of done, and when S6b3 lands and the issue
   transitions, S6b4 silently reads as done. *Recommended:* split it, for the same reason the
   slice was split. *Decides:* whoever picks up S6b3 first, before they transition anything.
+  **Answered 2026-12-05 by Keith: split.** KAN-117 closed with S6b3 (#29), and S6b4 is now KAN-166
+  (Decisions, same date).
 - **Does the recogniser get a `humanoid` class?** **Tracked as KAN-111.** The 345 name no whole
   person while Amateur Drawings is ~178,000 drawings of human figures **whose label is free** — the
   corpus definition supplies it, so nothing needs hand-labelling. *Recommended:* add the class,
@@ -3000,13 +3388,17 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   |---|---|---|---|---|
   | Quick, Draw!, rendered | no — adults, 20s timer | drawn in a browser | all 345 | yes, and it is the gate's |
   | Amateur Drawings | yes | **uploads, mix unknown** | **none today** — human figures only | **only if the `humanoid` class above is accepted** |
-  | kiddraw (KAN-110) | yes, ages 2–10 | natively digital, museum kiosk | 44 of its 48 | yes, if the licence clears |
+  | kiddraw (KAN-110) | yes, ages 2–10 | natively digital, museum kiosk | 44 of its 48 (corrected below: 46) | yes, if the licence clears |
 
   The four kiddraw categories that fail to map are `bowl`, `person`, `lamp` and `bottle` — the
   output of the same check as the 44, recorded in the Verified fact above and in KAN-110. **`person`
   is one of them**, so kiddraw would answer the corpus problem and not this one: it supplies
   drawings by real children over subjects the vocabulary can name, and still cannot say what the
   recogniser should return for a child's drawing of a person.
+
+  *Corrected 2026-12-04 (KAN-38):* 46 of kiddraw's 48 categories map, not 44. `lamp` and `bottle`
+  map to narrower labels (`floor lamp`, `wine bottle`); only `person` and `bowl` have no label,
+  and the scoring adds them. The mapping and its counts are in `src/primer/drawing/CARD.md`.
 
   "Photographed" is not established for Amateur Drawings and this plan should stop implying it: the
   source docstring says Meta resized "the uploaded drawings" to 512 px, and `configs/sources.yaml`
@@ -3036,10 +3428,12 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   before S6e lands, rather than discovering it downstream. *Decides:* KAN-38 with KAN-42.
 
 
-- Should `tests/drawing/test_render.py`'s Pillow check be gated on a real extra rather than on
-  whether Pillow happens to be installed? Recommended: once S6a lands the `drawing` extra, add
+- ~~Should `tests/drawing/test_render.py`'s Pillow check be gated on a real extra rather than on
+  whether Pillow happens to be installed?~~ Recommended: once S6a lands the `drawing` extra, add
   `pillow` to it and point the skip at that, so the check can be opted into rather than only
-  arriving by accident through `transformers`. Whoever merges S6a.
+  arriving by accident through `transformers`. Whoever merges S6a. **Answered 2026-12-05: no
+  longer needed.** Pillow has been a base dependency since #13, so the check runs in `ci.yml`'s
+  test job and arrives by declaration, not by accident (Verified facts, same date).
 - **Half of S6b's acceptance is deferred to S6b2, and the acceptance line does not say so.** "Training
   and inference import the same function, asserted by a test" is asserted today as "defined exactly
   once and nothing else draws", because nothing imports it yet; and "`license` and `attribution`
@@ -3144,11 +3538,36 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   effect is the unmeasured mechanism behind the stability drop above. *Recommended:* before or
   inside S6d, try a label-aware article (or a template that avoids one), measure it on `val`, run
   S6c2's stability table, and score `test` once. *Decides:* the KAN-38 owner. *Tracked:* KAN-129.
-- **There is no accuracy measure for children's drawings.** The +4.8 is on rendered Quick, Draw!;
+- **~~There is no accuracy measure for children's drawings.~~** The +4.8 is on rendered Quick, Draw!;
   the recorded effect on the product's input is less stability and confidence near 1, and nothing
   gated says which way accuracy moved. *Recommended:* S6d's acceptance names a proxy (for example
   hand-labelled Amateur Drawings) so a gain can be told from a stability loss. *Decides:* the
   KAN-38 owner. *Tracked:* KAN-130.
+  **Answered 2026-12-05 by Keith: the proxy is kiddraw, reported beside Quick, Draw!, not gated.** On
+  kiddraw's children's drawings (7,100 held out, split by session) the S6d-2b candidate scores 0.5679 top-5,
+  and 0.5475 on ages 3 to 8, against the base model's 0.4123 on the same drawings; its rendered
+  Quick, Draw! figure is 0.9249. So the fine-tune's gain carries over to children's drawings and is
+  not only a stability effect. `src/primer/drawing/CARD.md` reports both figures together (#87).
+  Gating on it is the open question "Is Quick, Draw! `test` the right place to select on?"
+  (KAN-157); registering kiddraw as a source is KAN-110. KAN-130 closed on 2026-12-05.
+
+- **2026-12-05 — The frontend's single 90-second `buildBook` call cannot hold a whole illustrated
+  book.** `app/js/api.js` (PR #94) waits at most 90 s for one call. A page took 39.8–44.2 s on M4;
+  the L4 figure is unmeasured, and §7 targets 20 s for the first page and 120 s for the book.
+  *Options:* `yip-api` returns the book's text at once and pages as each finishes (status polling or
+  streaming, which is what KAN-50 and S9's "status" endpoint describe); or a few-step sampler
+  (LCM/Turbo) first. *Recommended:* the first, with the second as the latency work. *Decides:* the
+  KAN-136 owner with the KAN-42 and KAN-163 owners.
+- **2026-12-05 — A browser cannot open a `gs://` `image_ref`.** *Options:* `yip-api` returns
+  short-lived signed URLs; or it proxies the bytes. *Recommended:* signed URLs minted by `yip-api` at
+  read time, with `Illustration.image_ref` staying a `gs://` reference in storage. *Decides:* the
+  KAN-136 owner.
+- **2026-12-05 — Cloud prerequisites for S7b-3, all a person's.** In the shared project
+  `young-illustrators-primer`, `us-central1`: the Artifact Registry API and repo `yip`; a pages
+  bucket or prefix and a runtime service account `yip-illustrate` (read on the drawings and model
+  prefixes, write on the pages prefix); L4 quota for Cloud Run services (not only jobs); `yip-api`'s
+  service account granted `roles/run.invoker` on `yip-illustrate`; a budget alert. *Decides:* the
+  S1 owner (Keith Fernandes).
 
 ## Out of scope
 

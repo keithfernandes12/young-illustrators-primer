@@ -1,8 +1,8 @@
 """The synthetic books for `consistency()` mean what they claim.
 
-`IllustratorModel.consistency()` still raises until it calls the stage 6 scorer (KAN-105). These
-tests pin the fixtures that wiring will be tested on, so that when a score comes out wrong it is the
-scorer under suspicion and not the book. They check pixels, not embeddings: no weights, no network.
+These tests pin the fixtures `IllustratorModel.consistency()` is tested on
+(`test_consistency_wiring.py`, KAN-105), so that when a score comes out wrong it is the scorer under
+suspicion and not the book. They check pixels, not embeddings: no weights, no network.
 """
 
 import io
@@ -13,9 +13,8 @@ from urllib.request import url2pathname
 import pytest
 from PIL import Image
 
-from primer.illustration.model import IllustratorModel
-
-#: (expect_pass, weakest_page) for every book. None for expect_pass: undecided until KAN-105.
+#: (expect_pass, weakest_page) for every book. None for expect_pass: not judged, because the book has
+#: no parent-approved reference to hold the character to (decided in KAN-105).
 VERDICTS = {
     "consistent": (True, None),
     "wrong_character": (False, None),
@@ -155,11 +154,3 @@ def test_file_uris_with_encoded_characters_resolve(tmp_path):
     path.write_bytes(b"page")
     ref = path.as_uri()
     assert "%20" in ref and _path(ref) == path and _read(ref) == b"page"
-
-
-def test_consistency_still_raises_until_the_scorer_is_wired(synthetic_books, tmp_path):
-    # The books are ready; the score is not. This flips when KAN-105 lands.
-    model = IllustratorModel(tmp_path / "pages", pipeline=lambda request: None)
-    book = synthetic_books["consistent"]
-    with pytest.raises(NotImplementedError, match="stage 6"):
-        model.consistency(book.illustrations, book.characters)
