@@ -31,9 +31,13 @@ steps:
 images:
   - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${_TAG}
   - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:latest
+# A build-only identity (push to `yip`, write logs, read the uploaded source), not the default
+# compute account: that one holds project Editor, and whoever submits a build must be able to act as
+# the build's account, so using it would hand CI Editor. DEPLOY.md, "One-time setup", creates it.
+serviceAccount: projects/${PROJECT_ID}/serviceAccounts/yip-story-build@${PROJECT_ID}.iam.gserviceaccount.com
 options:
-  # Logs in Cloud Logging only, so the CI service account can stream them with logging.viewer rather
-  # than needing Viewer on the whole project for the default logs bucket.
+  # Required with a user-specified build account. It also lets the CI account stream the build's logs
+  # with logging.viewer instead of Viewer on the whole project for the default logs bucket.
   logging: CLOUD_LOGGING_ONLY
   machineType: E2_HIGHCPU_8
   diskSizeGb: 100
