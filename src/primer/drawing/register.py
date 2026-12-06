@@ -158,6 +158,17 @@ def put_reports(store: Store, model: str, files: Mapping[str, Path]) -> dict[str
     return written
 
 
+def put_file(store: Store, source: Path, rel: str) -> None:
+    """Copy a local file to ``rel`` in ``store``, streamed: the weights are a third of a gigabyte.
+
+    The one copy of this idiom: a candidate's upload here and `cloud_train`'s run upload both use it.
+    """
+    target = store.path(rel)
+    if store.is_local:
+        store.fs.makedirs(target.rsplit("/", 1)[0], exist_ok=True)
+    store.fs.put_file(str(source), target)
+
+
 def upload(store: Store, folder: Path, config: DrawingConfig, by: str) -> dict[str, Any]:
     """Upload an S6d candidate and point the ``challenger`` comparison alias at it.
 
@@ -173,10 +184,7 @@ def upload(store: Store, folder: Path, config: DrawingConfig, by: str) -> dict[s
     if record is None:
         base = f"{MODELS}/{model}"
         weights = f"{base}/{identity['weights']}"
-        if store.is_local:
-            store.fs.makedirs(store.path(base), exist_ok=True)
-        # put_file streams the file: the weights are a third of a gigabyte.
-        store.fs.put_file(str(folder / identity["weights"]), store.path(weights))
+        put_file(store, folder / identity["weights"], weights)
         store.write_bytes(f"{base}/{CANDIDATE_MANIFEST}", (folder / CANDIDATE_MANIFEST).read_bytes())
         record = {
             "model": model,
