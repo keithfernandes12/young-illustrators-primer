@@ -199,3 +199,35 @@ def test_explicit_cpu_timeout_reaches_transport_without_retrying():
     for invalid in (True, 0, 901, 1.5):
         with pytest.raises(ValueError, match="timeout"):
             PageClient("https://worker.example", "selected", timeout=invalid)
+
+
+def test_cpu_smoke_uses_selected_timeout_and_reads_stored_png(monkeypatch):
+    import io
+    import json
+
+    from primer.illustration import release, sketch
+
+    calls = []
+    ready = {"model": {"config_sha256": "selected"}}
+    page = {
+        **ready,
+        "generate_ms": 600000,
+        "illustration": {"image_ref": "gs://synthetic/page.png", "conditioned_on_sketch": True},
+    }
+
+    def send(request, *, timeout):
+        calls.append(timeout)
+        return io.BytesIO(json.dumps(page if request.data else ready).encode())
+
+    reads = []
+
+    def read(ref):
+        reads.append(ref)
+        return b"\x89PNG\r\n\x1a\n"
+
+    monkeypatch.setattr(release, "authenticated_transport", send)
+    monkeypatch.setattr(sketch, "load_drawing", read)
+    result = release.smoke("https://worker.example", "fake", "gs://synthetic/sketch.png", "selected", timeout=900)
+    assert result["result"] == "PASS"
+    assert calls == [900, 900, 900]
+    assert reads == ["gs://synthetic/page.png"]

@@ -30,8 +30,10 @@ training quota does not cover Cloud Run. GPU deployment remains blocked. An expl
 private CPU demo uses four CPUs, 16 GiB, minimum zero and maximum one instance, with the same
 pinned model. The first revision, `yip-illustrate-00001-6sw`, generated and stored a valid 512x512 PNG
 in 594.8 seconds, but the client timed out without its response. That is not an end-to-end PASS.
-Revision `yip-illustrate-00002-ruh` is a zero-traffic canary with four OpenMP/MKL threads; its
-complete inference smoke is pending. Do not assume this CPU fallback meets the frontend's timeout.
+Revision `yip-illustrate-00002-ruh` is a zero-traffic canary with four OpenMP/MKL threads. Its
+server logged HTTP 200 after 601.5 seconds; the client did not receive that response promptly.
+Thread limits did not improve latency. Do not promote this CPU fallback or assume it meets the
+frontend's timeout. No complete request/response smoke PASS is recorded for it.
 
 Runtime access and the 30-day lifecycle for `illustration-staging/pages/` are configured. The
 latency log metric and a 2% server-error alert with an owner email channel are installed; notification

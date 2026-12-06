@@ -2999,7 +2999,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   L4 serving quota in `us-central1`; Vertex training quota is separate. Under the owner's explicit
   temporary CPU authorization, the private service generated a stored PNG in 594.8 seconds, but
   its client timed out, so end-to-end smoke failed. A zero-traffic canary bounds CPU threads;
-  complete inference verification is still pending. This does not meet the book latency target.
+  its server logged another generated page in 601.5 seconds, without a prompt client response.
+  This fallback does not meet the book latency target and must not be promoted.
   Monitoring metric/error alert and staging lifecycle are configured. Real quality evaluation,
   retraining, KAN-94 safety, KAN-105 consistency, gateway integration and rollback remain open.
 - **2026-12-05 — Pillow is a base dependency, so `ci.yml`'s test job installs it (KAN-160).**
