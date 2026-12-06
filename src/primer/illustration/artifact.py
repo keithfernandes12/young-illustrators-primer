@@ -37,7 +37,8 @@ BASE_FILES = [
 ]
 CONTROLNET_FILES = ["config.json", "diffusion_pytorch_model.fp16.safetensors"]
 
-#: ``(repo_id, revision, allow_patterns, local_dir) -> None``; huggingface_hub.snapshot_download in use.
+#: The files every package must hold: ``package`` will not build one without them, and ``open_model``
+#: refuses a manifest that omits them.
 REQUIRED_FILES = (
     "base/model_index.json",
     "base/scheduler/scheduler_config.json",
@@ -59,6 +60,7 @@ REQUIRED_FILES = (
     "controlnet/diffusion_pytorch_model.fp16.safetensors",
 )
 
+#: ``(repo_id, revision, allow_patterns, local_dir) -> None``; huggingface_hub.snapshot_download in use.
 Downloader = Callable[[str, str, list[str], Path], None]
 
 
