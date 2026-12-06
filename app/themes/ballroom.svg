@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" preserveAspectRatio="xMidYMax slice" role="img" aria-label="A grand hall with tall windows, chandeliers and fireworks outside">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4a1733"/>
+      <stop offset="100%" stop-color="#26101f"/>
+    </linearGradient>
+    <radialGradient id="lamp" cx="28%" cy="14%" r="55%">
+      <stop offset="0%" stop-color="#ffd9b0" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#ffd9b0" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#sky)"/>
+  <rect width="1600" height="900" fill="url(#lamp)"/>
+
+    <g fill="#ffd9b0" opacity="0.55">
+      <circle cx="1180" cy="170" r="5"/><circle cx="1240" cy="128" r="4"/>
+      <circle cx="1310" cy="192" r="6"/><circle cx="1120" cy="236" r="4"/>
+      <path d="M1240 128 l0 -46 M1240 128 l40 22 M1240 128 l-40 22 M1240 128 l0 46"
+            stroke="#ffd9b0" stroke-width="3" opacity="0.5"/>
+      <path d="M1310 192 l0 -40 M1310 192 l36 20 M1310 192 l-36 20"
+            stroke="#ffd9b0" stroke-width="3" opacity="0.45"/>
+    </g>
+    <g fill="#38172c">
+      <path d="M120 900 L120 300 Q 220 180 320 300 L320 900 Z"/>
+      <path d="M560 900 L560 300 Q 660 180 760 300 L760 900 Z"/>
+      <path d="M1000 900 L1000 300 Q 1100 180 1200 300 L1200 900 Z"/>
+    </g>
+    <g fill="#1d0a18" opacity="0.8">
+      <path d="M150 900 L150 320 Q 220 220 290 320 L290 900 Z"/>
+      <path d="M590 900 L590 320 Q 660 220 730 320 L730 900 Z"/>
+      <path d="M1030 900 L1030 320 Q 1100 220 1170 320 L1170 900 Z"/>
+    </g>
+    <g transform="translate(440 0)">
+      <path d="M0 0 L0 150" stroke="#8a6a46" stroke-width="6"/>
+      <path d="M-70 150 q 70 70 140 0 Z" fill="#c9a269" opacity="0.9"/>
+      <g fill="#ffe9c8">
+        <rect x="-58" y="150" width="14" height="34" rx="7"/>
+        <rect x="-16" y="156" width="14" height="38" rx="7"/>
+        <rect x="30" y="150" width="14" height="34" rx="7"/>
+      </g>
+    </g>
+    <g transform="translate(900 -20)">
+      <path d="M0 0 L0 120" stroke="#8a6a46" stroke-width="5"/>
+      <path d="M-52 120 q 52 54 104 0 Z" fill="#c9a269" opacity="0.85"/>
+      <g fill="#ffe9c8">
+        <rect x="-42" y="120" width="12" height="28" rx="6"/>
+        <rect x="-6" y="124" width="12" height="30" rx="6"/>
+        <rect x="28" y="120" width="12" height="28" rx="6"/>
+      </g>
+    </g>
+    <path d="M0 760 L1600 760 L1600 900 L0 900 Z" fill="#2a0c1e"/>
+    <path d="M620 760 L980 760 L1120 900 L480 900 Z" fill="#8e2342" opacity="0.75"/>
+    <path d="M660 760 L940 760 L1060 900 L540 900 Z" fill="#a62c4e" opacity="0.6"/>
+  <!-- The scrim. The child's drawing is the art direction; the room is the room. Baked into the
+       file rather than laid over it in CSS, because a fixed overlay needs every page's content to
+       opt into a stacking context and one page forgetting is a page nobody can read. -->
+  <rect width="1600" height="900" fill="#26101f" opacity="0.34"/>
+</svg>

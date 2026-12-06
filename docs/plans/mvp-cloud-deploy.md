@@ -1389,7 +1389,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S10 | not started | | |
 | S11 | not started | | |
 | S12 | not started | | |
-| S13 | not started | | |
+| S13 | in review | KAN-163, KAN-164 | The web app and its demo harness (PR #101). Built without S9: `app/js/api.js` calls `/v1/...` and `tools/demo/` answers it over SQLite with mock models, so the surfaces exist before the API does. Any work on `app/` goes through the `kids-ux` and `web-design-guidelines` skills. |
 | S14 | not started | | |
 
 ## Decisions

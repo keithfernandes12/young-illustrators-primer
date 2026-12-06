@@ -28,6 +28,10 @@ dependencies = [
 dashboard = ["streamlit>=1.40"]
 dvc = ["dvc[gs]>=3.50"]
 dev = ["pytest>=8.0", "ruff>=0.6", "mypy>=1.10"]
+# `tools/demo/`, the harness that runs app/ without any model. Not a runtime dependency of
+# anything shipped, but CI installs it: `tests/app/test_demo_harness.py` skips itself when it
+# is absent, and those tests are what hold the consent, gate and deletion rules in place.
+demo = ["fastapi>=0.110", "uvicorn>=0.29", "httpx>=0.27"]
 # The diffusion stack for illustration/model.py. Gigabytes with CUDA wheels, so CI does not install it:
 # the tests use a fake pipeline, and only the smoke run and the GPU worker need the real one.
 illustration = [
@@ -39,7 +43,8 @@ illustration = [
 ]
 # The drawing recogniser's weights. Deliberately not in `dependencies`: CI never installs torch,
 # and `tests/drawing/` runs against a fake encoder instead. requirements.txt does not pin these --
-# tests/test_requirements.py covers the dependencies, dev and dvc sets, which CI installs.
+# tests/test_requirements.py covers the dependencies, dev and dvc sets, which is what
+# requirements.txt is compiled from; CI resolves from pyproject.toml, not from that lock.
 # 5.x is the `transformers` API the encoder was written and run against: it returns a
 # `BaseModelOutputWithPooling` from `get_text_features`, where the model card's 4.x example shows a
 # bare tensor. `model.pooled` handles both, but only the 5.x path has been exercised.

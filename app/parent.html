@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#16101f" />
+    <meta name="description" content="Set the stories your child gets: length, reading level, what to avoid, read-aloud practice, and what is stored." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2316101f'/%3E%3Ccircle cx='32' cy='30' r='18' fill='%23ffc247'/%3E%3Ccircle cx='25' cy='27' r='6' fill='%2316101f'/%3E%3Ccircle cx='39' cy='27' r='6' fill='%2316101f'/%3E%3Cpath d='M27 41 L32 46 L37 41 Z' fill='%2316101f'/%3E%3C/svg%3E" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Learning plan · Young Illustrator's Primer" />
+    <meta property="og:description" content="Set the stories your child gets: length, reading level, what to avoid, read-aloud practice, and what is stored." />
+    <meta name="twitter:card" content="summary" />
+    <title>Learning plan · Young Illustrator's Primer</title>
+    <link rel="stylesheet" href="css/tokens.css" />
+    <link rel="stylesheet" href="css/app.css" />
+    <link rel="stylesheet" href="css/parent.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to the settings</a>
+    <p class="sr-only" role="status" aria-live="polite" id="announce"></p>
+
+    <header class="bar">
+      <a class="bar-back" href="dashboard.html">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5" /><path d="M12 19l-7-7 7-7" /></svg>
+        Back to the dashboard
+      </a>
+      <nav class="bar-nav" aria-label="Other views">
+        <a href="dev.html">Model health</a>
+      </nav>
+    </header>
+
+    <main id="main" class="sheet" tabindex="-1">
+      <h1>Learning plan for <span id="plan-for">…</span></h1>
+      <p class="lede">Settings for the stories the Primer makes for this child. Changes apply to the next story.</p>
+
+      <!-- Story settings ------------------------------------------------------------- -->
+      <section class="card" aria-labelledby="settings-title">
+        <h2 id="settings-title">Story settings</h2>
+
+        <div class="field">
+          <label for="pages">Pages per story</label>
+          <div class="field-row">
+            <!-- 4-6 because that is what the age mode allows: presets.py's LEARN_TO_READ sets
+                 min_pages 4 and max_pages 6, and it is the only mode built. Offering 10 let a
+                 parent ask for ten pages and silently receive six. The range belongs to the
+                 mode, so when grow_vocabulary lands this should come from the API, not here. -->
+            <input type="range" id="pages" name="pages" min="4" max="6" step="1" autocomplete="off" />
+            <output for="pages" id="pages-out" class="field-value">6</output>
+          </div>
+        </div>
+
+        <fieldset class="field">
+          <legend>Age mode</legend>
+          <div class="radios">
+            <label class="radio">
+              <input type="radio" name="ageMode" value="learn_to_read" />
+              <span>
+                <strong>Learn to read</strong>
+                <small>Ages 3–5. Short pages, sight words, one picture per page.</small>
+              </span>
+            </label>
+            <label class="radio is-disabled">
+              <input type="radio" name="ageMode" value="grow_vocabulary" disabled />
+              <span>
+                <strong>Grow vocabulary</strong>
+                <small>Ages 5–8. Longer stories with a glossary.</small>
+                <span class="not-built">Not built yet — the story writer only makes 3–5 stories</span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+
+        <div class="field">
+          <span class="label-ish">Narrator voice</span>
+          <p class="hint">
+            <span class="not-built">No voice of ours yet — narration has no owner (KAN-43)</span>
+          </p>
+          <p class="hint">
+            Until then the reader uses a voice already on your device. Nothing is sent anywhere:
+            voices that would reach a server are filtered out, so if your device has none, tapping
+            a word highlights it silently.
+          </p>
+        </div>
+      </section>
+
+      <!-- Words ---------------------------------------------------------------------- -->
+      <section class="card" aria-labelledby="words-title">
+        <h2 id="words-title">Words</h2>
+        <div class="empty">
+          <p><strong>No words tracked yet.</strong></p>
+          <p>
+            Word tracking needs somewhere to store a child's progress, which arrives with parent
+            accounts. Until then each story starts fresh and nothing is kept.
+          </p>
+        </div>
+      </section>
+
+      <!-- Avoid ---------------------------------------------------------------------- -->
+      <section class="card" aria-labelledby="avoid-title">
+        <h2 id="avoid-title">Keep stories away from</h2>
+        <p class="hint">The writer is told to avoid these. The safety gate is a separate check.</p>
+        <ul class="tags" id="avoid-list"></ul>
+        <form class="add-row" id="avoid-form">
+          <label class="sr-only" for="avoid-input">Something to avoid</label>
+          <input
+            type="text"
+            id="avoid-input"
+            name="avoid"
+            placeholder="loud storms…"
+            autocomplete="off"
+            spellcheck="false"
+            maxlength="40"
+          />
+          <button type="submit" class="btn">Add to the list</button>
+        </form>
+        <p class="field-error" id="avoid-error" role="alert" hidden></p>
+      </section>
+
+      <!-- Read aloud ----------------------------------------------------------------- -->
+      <section class="card" aria-labelledby="aloud-title">
+        <h2 id="aloud-title">Read-aloud practice</h2>
+        <div class="switch-row">
+          <label class="switch">
+            <input type="checkbox" id="read-aloud" name="readAloud" />
+            <span class="switch-track" aria-hidden="true"><span class="switch-dot"></span></span>
+            <span class="switch-label">Let your child read pages aloud</span>
+          </label>
+        </div>
+        <p class="hint">
+          Speech is processed as it is spoken and discarded immediately. Nothing is recorded, stored
+          or sent anywhere. Off by default.
+        </p>
+        <p class="hint">
+          <span class="not-built">Not wired yet — no speech model met its accuracy target</span>
+        </p>
+      </section>
+
+      <!-- Privacy -------------------------------------------------------------------- -->
+      <section class="card card--privacy" aria-labelledby="privacy-title">
+        <h2 id="privacy-title">Privacy &amp; data</h2>
+        <p class="hint">
+          Split into what this build actually does today and what is still a commitment. A privacy
+          promise the code does not keep is worse than no promise, so the two are not mixed.
+        </p>
+
+        <h3 class="sub-head">True of this build</h3>
+        <ul class="ticks">
+          <li>No ads, no sharing, no third-party analytics, no fonts or code from anyone else.</li>
+          <li>Your child's nickname and drawings never appear in a web address, a log or a file name.</li>
+          <li>Nothing is processed until you have said yes, and the server refuses before it reads a drawing.</li>
+          <li>Every story is read by you before your child sees it.</li>
+          <li>Read-aloud is off, and the browser is told to refuse the microphone outright.</li>
+        </ul>
+
+        <h3 class="sub-head">Not real yet</h3>
+        <ul class="ticks ticks--todo">
+          <li>
+            The models. Every answer comes from a stand-in, not from a trained model
+            <span class="not-built">demo harness</span>
+          </li>
+          <li>
+            A verifiable consent check. A tickbox is not one, and the record says so
+            <span class="not-built">needs a signed form or a card check</span>
+          </li>
+          <li>
+            Storage you control. This runs on a database file on one machine
+            <span class="not-built">needs the serving API (S9)</span>
+          </li>
+        </ul>
+
+        <div class="button-row">
+          <button type="button" class="btn" id="download">Download these settings</button>
+          <button type="button" class="btn btn--danger" id="delete">Delete this profile</button>
+        </div>
+        <p class="hint" id="privacy-note">
+          Deleting the profile takes their settings, their drawings and their books with it. The
+          drawings are written to a deletion record first, which is what keeps them out of any
+          future training data — the record holds no name and nothing about you.
+        </p>
+      </section>
+    </main>
+
+    <script type="module" src="js/parent.js"></script>
+  </body>
+</html>
