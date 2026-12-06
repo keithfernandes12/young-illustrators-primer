@@ -648,10 +648,13 @@ class Store:
         diverge; here they are one call for that reason. Withdrawal is a new record, never an
         edit, so the history stays intact.
         """
-        for scope in scopes:
-            # `consents` is append-only and designed to outlive erasure, so an invented scope
-            # written here is a row nothing ever removes. SCOPES is the list; this reads it.
-            one_of("scope", scope, SCOPES)
+        # Every scope is checked before the first INSERT, not as each row is written.
+        # `consents` is append-only and designed to outlive erasure, so a row written before
+        # a later scope raises is permanent -- and `server.py` passes a *set*, so which rows
+        # landed first was not even the same twice. `tuple` first because an exhausted
+        # generator would otherwise leave a child marked consented with no records at all.
+        wanted = [one_of("scope", scope, SCOPES) for scope in tuple(scopes)]
+        for scope in wanted:
             self.run(
                 "INSERT INTO consents (consent_id, uid, child_id, scope, state, method,"
                 " evidence_ref, actor_uid, occurred_at, policy_version)"
@@ -845,8 +848,11 @@ class Store:
                 book_id,
             ),
         )
-        kept = {thumb_object, *(p.get("illustration_object") for p in pages)}
-        self.drop_objects(sorted(superseded - kept - {None}))  # type: ignore[arg-type]
+        # A page with no illustration contributes None, which is not an object name; dropping
+        # the falsy entries here is what makes the set a set of names, and is clearer than
+        # subtracting `{None}` afterwards and silencing the type error it leaves behind.
+        kept = {name for name in (thumb_object, *(p.get("illustration_object") for p in pages)) if name}
+        self.drop_objects(sorted(superseded - kept))
 
     def approve_book(self, book_id: str) -> None:
         """Feedback is dropped to null, not kept.
@@ -907,10 +913,17 @@ class Store:
         self.run("DELETE FROM books WHERE book_id = ?", (book_id,))
 
     def reviews_for(self, uid: str) -> list[dict[str, Any]]:
-        """Access pattern 16, "what needs me": across every child of this parent."""
+        """Access pattern 16, "what needs me": across every child of this parent.
+
+        `status` as well as `review_state`, because the two are separate axes and only their
+        combination means "waiting for a person". A refused build carries no story to read,
+        so it must never reach this queue -- the route that could put one here is closed now,
+        but the query should say what the table means rather than rely on that.
+        """
         rows = self.all(
             "SELECT b.* FROM books b JOIN children c ON c.child_id = b.child_id"
-            " WHERE c.uid = ? AND b.review_state IN ('awaiting_review', 'changes_requested')"
+            " WHERE c.uid = ? AND b.status = 'ready'"
+            " AND b.review_state IN ('awaiting_review', 'changes_requested')"
             " ORDER BY b.created_at",
             (uid,),
         )
@@ -936,8 +949,15 @@ class Store:
         return self.all("SELECT * FROM outbox WHERE uid = ? ORDER BY sent_at DESC", (uid,))
 
 
+def demo_db_path() -> Path:
+    """The database the demo uses. `PRIMER_DEMO_DB` lets a test point at a temporary file.
+
+    A function rather than a constant because the variable is read per call: `seed.py` resolves
+    it at the moment it deletes a file, and resolving it anywhere else meant `--reset` could
+    unlink the developer's database while seeding a temporary one.
+    """
+    return Path(os.environ.get("PRIMER_DEMO_DB") or DB_PATH)
+
+
 def open_store(path: Path | None = None) -> Store:
-    """The database the demo uses. `PRIMER_DEMO_DB` lets a test point at a temporary file."""
-    if path is None:
-        path = Path(os.environ.get("PRIMER_DEMO_DB") or DB_PATH)
-    return Store(path)
+    return Store(path if path is not None else demo_db_path())

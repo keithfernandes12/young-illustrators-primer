@@ -140,9 +140,13 @@ def _describe(label: str, rng: random.Random) -> str:
 
 # --- the writer ------------------------------------------------------------------------------
 
-#: One opening, middle and closing shape per age mode. `learn_to_read` keeps sentences to about
-#: five words with Dolch sight words; `grow_vocabulary` is allowed longer sentences and carries
-#: the target word. The real presets live in `src/primer/story/presets.py`.
+#: Sentences per age mode, about five words each with Dolch sight words. The real presets live
+#: in `src/primer/story/presets.py`.
+#:
+#: Only built modes belong here. `grow_vocabulary` had an entry no caller could reach --
+#: `store.AGE_MODES` refuses the mode, so `SHAPES.get(age_mode, ...)` always took the fallback.
+#: It read as a second voice the demo could speak in, and the demo cannot. It comes back when
+#: the mode does.
 SHAPES = {
     "learn_to_read": [
         "This is {name} the {label}.",
@@ -153,16 +157,6 @@ SHAPES = {
         "Now {name} can rest. Good night.",
         "The sun is warm and yellow.",
         "{name} says hello to the tree.",
-    ],
-    "grow_vocabulary": [
-        "{name} the {label} lived at the edge of a quiet meadow.",
-        "Every morning {name} set out to find something {target}.",
-        "The path wound past a pond where the frogs argued loudly.",
-        "{name} discovered a door that nobody had opened in years.",
-        "Behind it was a room full of {target} things, stacked to the ceiling.",
-        "{name} carried one home and put it on the windowsill.",
-        "The neighbours came to look, and stayed to talk.",
-        "That night {name} slept well, which is how good days end.",
     ],
 }
 

@@ -23,10 +23,9 @@ import argparse
 import struct
 import sys
 import zlib
-from pathlib import Path
 
 from tools.demo import mocks
-from tools.demo.store import DB_PATH
+from tools.demo.store import demo_db_path
 
 EMAIL = "grown-up@example.invalid"
 #: Guards a local demo database and nothing else. Written down in `README.md` on purpose:
@@ -87,9 +86,10 @@ def build_now(book_id: str, uid: str) -> None:
 
 
 def seed(reset: bool) -> None:
-    if reset and DB_PATH.exists():
-        DB_PATH.unlink()
-        print(f"removed {DB_PATH}")
+    path = demo_db_path()
+    if reset and path.exists():
+        path.unlink()
+        print(f"removed {path}")
 
     # The server module's own connection, not a second one: the seed writes the same rows the
     # running server would, through the same object.
@@ -122,7 +122,12 @@ def seed(reset: bool) -> None:
     make_book(uid, wren, "wren", "Marmalade", pages=5)
 
     # --- Bramble: older, mid-revision ---------------------------------------------------------
-    bramble = store.create_child(uid, "Bramble", "fox", "comicboom", 8, "grow_vocabulary")
+    # Eight years old and still `learn_to_read`: it is the only mode with a pipeline behind it
+    # (`story/interface.py`), which is why `store.AGE_MODES` holds one value and `parent.html`
+    # ships the other radio disabled. Asking for `grow_vocabulary` here raised `NotAllowed` and
+    # left the database half-seeded -- no Bramble, no revision, no refusal -- from the commit
+    # that made the declared sets real. Nothing ran the seed, so nothing said so.
+    bramble = store.create_child(uid, "Bramble", "fox", "comicboom", 8, "learn_to_read")
     store.record_consent(
         uid, bramble, mocks_scopes(), "granted", "demo_checkbox_not_verifiable", "demo-2026-12-05"
     )
@@ -189,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reset", action="store_true", help="delete the database first")
     args = parser.parse_args(argv)
-    Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
+    demo_db_path().parent.mkdir(parents=True, exist_ok=True)
     seed(args.reset)
     return 0
 

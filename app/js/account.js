@@ -138,11 +138,11 @@ if (resuming) {
 }
 
 /* Already signed in and verified? Then this screen has nothing left to offer. */
-import("./api.js").then(async ({ me }) => {
+(async () => {
   try {
     const who = await me();
     if (who.verified) location.replace("dashboard.html");
   } catch {
     /* not signed in, which is the normal case here */
   }
-});
+})();

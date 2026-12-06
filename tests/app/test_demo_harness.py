@@ -497,3 +497,97 @@ def test_an_invented_consent_scope_is_refused(client):
         f"/v1/children/{child_id}:grantConsent", json={"scopes": ["make_me_admin"]}
     )
     assert granted.status_code == 400, granted.text
+
+
+# --- the demo starts, and what it writes is whole ---------------------------------------------
+
+
+def test_the_seed_runs_and_leaves_the_states_it_promises(demo):
+    """Nothing ran `seed.py`, so enforcing the declared sets broke it and the suite stayed green.
+
+    The seed asked for `grow_vocabulary`, which `AGE_MODES` had just stopped allowing, so it
+    raised after creating the parent and one child's books -- a half-seeded database with almost
+    none of the states its module docstring says are its reason to exist, and `tools/demo/
+    README.md`'s first command is this. The assertions below are that docstring, which is what
+    makes this a test of the seed rather than of whether it happens to raise today.
+    """
+    from tools.demo import seed as seed_module
+
+    # `reset=False` because this fixture's server already holds the database open, and Windows
+    # will not unlink a file in use. The tmp database is empty anyway; what `--reset` deletes is
+    # the test below.
+    seed_module.seed(reset=False)
+
+    parent = demo.store.parent_by_email(seed_module.EMAIL)
+    assert parent, "the seed created no parent"
+    children = {c["nickname"]: c for c in demo.store.children(parent["uid"])}
+    assert set(children) == {"Wren", "Bramble", "Sprig"}
+
+    # The mode is what broke: eight years old and still the one mode with a pipeline behind it.
+    assert children["Bramble"]["age_mode"] == "learn_to_read"
+    assert children["Wren"]["consent_state"] == "active"
+    assert children["Sprig"]["consent_state"] == "pending_consent"
+
+    books = [b for c in children.values() for b in demo.store.books_for(c["child_id"])]
+    states = [b["review_state"] for b in books]
+    assert "awaiting_review" in states, "no book is waiting for the parent, so the queue is empty"
+    assert "archived" in states, "nothing is archived, so the shelf's filters do nothing"
+    assert any(b["status"] == "refused" for b in books), "the calm screen is unreachable"
+    assert any(b["revision"] > 0 for b in books), "no book was ever asked to change"
+
+
+def test_the_seed_resolves_the_same_database_the_store_does(tmp_path, monkeypatch):
+    """`--reset` unlinks a file, and it read `DB_PATH` rather than asking where the store is.
+
+    With `PRIMER_DEMO_DB` set -- which is how every test and any second demo runs -- it deleted
+    the developer's database and then seeded the temporary one. One resolver, read at the moment
+    of use, because the environment can change between import and call.
+    """
+    monkeypatch.syspath_prepend(str(REPO_ROOT))
+    monkeypatch.setenv("PRIMER_DEMO_DB", str(tmp_path / "elsewhere.db"))
+    from tools.demo.store import demo_db_path
+
+    assert demo_db_path() == tmp_path / "elsewhere.db"
+    monkeypatch.delenv("PRIMER_DEMO_DB")
+    assert demo_db_path().name == "primer-demo.db"
+
+def test_a_consent_write_is_all_or_nothing(demo, client):
+    """`consents` is append-only and designed to outlive erasure, so a half-written grant stays.
+
+    The check ran inside the insert loop, so a scope before the bad one was already a permanent
+    row -- and `server.py` passes a *set*, so which rows landed before the raise was not even the
+    same twice. Called on the store directly for that reason: a list pins the order the bug needs.
+    """
+    child_id = a_child(client)
+    parent = demo.store.parent_by_email(EMAIL)
+    with pytest.raises(demo.NotAllowed):
+        demo.store.record_consent(
+            parent["uid"],
+            child_id,
+            ["store_drawings", "make_me_admin", "core_processing"],
+            "granted",
+            "a_test",
+            "test-policy",
+        )
+    assert demo.store.granted_scopes(child_id) == set(), "a scope was written before the refusal"
+    assert demo.store.child(child_id)["consent_state"] == "pending_consent"
+
+
+def test_the_gate_closes_when_a_child_surface_loads_without_being_asked_to(demo, client):
+    """Brief section 7 drops the gate the moment a child surface opens.
+
+    That was a `DELETE /v1/gate` from the browser whose failure was swallowed, so one request
+    that never arrived left the gate open on a tablet now in a child's hands. This test never
+    sends it: loading the shelf is the whole interaction.
+    """
+    child_id = a_child(client)
+    consented(client, child_id)
+    a_book(demo, client, child_id)
+    unlock(client)
+    assert client.get("/v1/reviews").status_code == 200
+
+    assert client.get(f"/v1/children/{child_id}/books").status_code == 200
+
+    assert client.get("/v1/reviews").status_code == 403
+    assert client.get(f"/v1/children/{child_id}/books?all=1").status_code == 403
+    assert demo.store.gate_session(client.cookies.get(demo.GATE_COOKIE) or "") is None

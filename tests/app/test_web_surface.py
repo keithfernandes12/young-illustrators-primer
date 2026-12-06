@@ -22,6 +22,12 @@ STYLES = sorted((APP / "css").glob("*.css"))
 SCRIPTS = sorted((APP / "js").glob("*.js"))
 FIXTURES = sorted((APP / "fixtures").glob("*.json"))
 
+#: Stage ids whose figure was measured in a pull request this branch does not carry yet, each
+#: with the PR that closes the exemption. Here rather than read out of `stages.json`, because a
+#: number must not be able to excuse itself. Empty is the goal; the test fails once the figure
+#: it waits for is in the tree, which is what makes the entry temporary.
+AWAITING_MERGE = {"drawing": "PR #89"}
+
 #: The one http(s) string that is not a network request: SVG's namespace, which is an identifier.
 SVG_NS = "http://www.w3.org/2000/svg"
 URL = re.compile(r"https?://[^\s\"')]+")
@@ -465,8 +471,11 @@ def test_every_dev_number_is_in_the_file_it_cites():
     card, so it passed for `41.0` -- a value in no committed file, on a page whose own words are
     "Nothing here is estimated". Naming a source is not the same as agreeing with it.
 
-    A figure sourced to an open pull request cannot be checked against this tree, so those are
-    exempted deliberately and must say which PR, rather than falling through unnoticed.
+    A figure measured in a pull request that is not merged here yet cannot be checked against
+    this tree. Those are exempt, but the exemption lives in `AWAITING_MERGE` rather than in the
+    `source` string: the first version of this test read the string, so any figure could exempt
+    itself by appending "PR #999" to its own provenance -- which is the shape of the defect the
+    test was written for. The list closes itself when the merge arrives.
     """
     stages = json.loads(read(APP / "fixtures" / "stages.json"))["stages"]
     for stage in stages:
@@ -479,21 +488,45 @@ def test_every_dev_number_is_in_the_file_it_cites():
             if part.strip().rstrip(",;").endswith((".md", ".py")) or "docs/" in part
         ]
         shown = f"{stage['value']:g}"
-        # A figure measured in an open pull request is not in this tree yet, by definition. Those
-        # are exempt and must say which PR -- the exemption is the point: it makes "this number
-        # is not checkable here" visible instead of letting it pass as though it were.
-        if re.search(r"PR #\d+", source):
-            continue
         if not cited:
-            raise AssertionError(
-                f"{stage['id']}: {source!r} names neither a file in the tree nor a PR"
-            )
-        bodies = []
-        for name in cited:
-            path = REPO_ROOT / name
-            if path.is_file():
-                bodies.append(read(path))
+            raise AssertionError(f"{stage['id']}: {source!r} names no file in the tree")
+        bodies = [read(REPO_ROOT / name) for name in cited if (REPO_ROOT / name).is_file()]
         assert bodies, f"{stage['id']}: {cited} is not in the tree"
-        assert any(shown in body for body in bodies), (
-            f"{stage['id']}: the page shows {shown} and {cited} does not contain it"
-        )
+        present = any(shown in body for body in bodies)
+        awaited = AWAITING_MERGE.get(stage["id"])
+        if awaited:
+            assert awaited in source, (
+                f"{stage['id']} is exempt pending {awaited}; its source must say so, and says"
+                f" {source!r}"
+            )
+            assert not present, (
+                f"{stage['id']}: {shown} is in {cited} now -- delete its line from"
+                " AWAITING_MERGE so the figure is checked like every other one"
+            )
+            continue
+        assert present, f"{stage['id']}: the page shows {shown} and {cited} does not contain it"
+
+
+def test_no_script_keeps_a_credential_in_web_storage():
+    """`account.js` kept the parent's password in `sessionStorage` so a later step could sign in.
+
+    That step had already signed in, so the copy bought nothing, and it was cleared on exactly
+    one path -- abandoning the verification screen left a plain-text password on the device the
+    parent gate exists to defend. Web storage is readable by every script on the page and has no
+    expiry; the session cookie is the credential, and anything that needs to know asks the server.
+
+    Statement-level rather than line-level: the original wrote `JSON.stringify({ email, password })`
+    on one line, and the next version of that mistake will not be on one line.
+    """
+    forbidden = re.compile(r"password|secret|credential|\btoken\b", re.IGNORECASE)
+    offenders = []
+    for path in SCRIPTS:
+        body = read(path)
+        for match in re.finditer(r"(?:session|local)Storage\.setItem\(", body):
+            found = forbidden.search(body[match.start() : match.start() + 200])
+            if found:
+                line = body.count("\n", 0, match.start()) + 1
+                offenders.append(f"{path.name}:{line} puts {found.group(0)!r} into web storage")
+    assert offenders == [], (
+        "keep it in the session cookie instead:\n  " + "\n  ".join(offenders)
+    )

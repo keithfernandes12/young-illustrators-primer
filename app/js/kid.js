@@ -801,7 +801,15 @@ async function openBook(bookId) {
   state.page = 0;
   state.drawing = book.drawing_ref;
   document.getElementById("read-title").textContent = book.story.title;
-  document.getElementById("page-art").src = book.drawing_ref || "";
+  /* A book survives the withdrawal of the drawing it was built from -- that is the point of
+   * keeping it with `drawing_id` null -- so this is a real state, not a defensive branch.
+   * `src = ""` resolves to the document URL, fetches the HTML, fails, and leaves a broken
+   * image where the child's own picture used to be. `library.js` already guards its two
+   * tiles the same way; the story is theirs to read either way, the picture is not. */
+  const hero = document.getElementById("page-art");
+  hero.hidden = !book.drawing_ref;
+  if (book.drawing_ref) hero.src = book.drawing_ref;
+  else hero.removeAttribute("src");
   renderPage({ silent: true });
   show("read", {
     announcement: `${book.story.title}. ${book.story.pages.length} pages.`,
