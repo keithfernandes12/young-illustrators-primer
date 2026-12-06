@@ -105,5 +105,5 @@ Record on a machine with nothing installed: the clone and install above, sign-in
 
 ## Limits
 
-- Accuracy: WER 0.291 on Speechocean762 (0.440 on children aged 6-8), short of the 0.25 target; served as a labelled demo (`gate_passing=false`). See `src/primer/speech/CARD.md`.
+- Accuracy: WER 0.260 on Speechocean762 (0.400 on children aged 6-8), short of the 0.25 target; served as a labelled demo (`gate_passing=false`). See `src/primer/speech/CARD.md`.
 - Monitoring of drift and the retraining trigger are KAN-196; the GitHub Actions that run this on a push are KAN-197.
