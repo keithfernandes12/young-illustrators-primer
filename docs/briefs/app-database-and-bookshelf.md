@@ -2,15 +2,31 @@
 title: The app database — accounts, books, themes, consent, deletion, and the bookshelf
 type: brief
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-06
 status: draft
 author: rishiparekh
 jira: [KAN-164]
-tags: [serving, persistence, firestore, privacy, coppa, deletion, auth, themes]
-related: [mvp-cloud-deploy, model-stages-and-data-coverage]
+tags: [serving, persistence, postgres, firestore, privacy, coppa, deletion, auth, themes]
+related: [app-store-postgres-and-identity-platform, mvp-cloud-deploy, model-stages-and-data-coverage]
 ---
 
 # The app database — accounts, books, themes, consent, deletion, and the bookshelf
+
+> **The store question was decided on 2026-12-06, against this brief.**
+> See `app-store-postgres-and-identity-platform`.
+> The app's operational data lives in **Postgres** with Alembic migrations, and **Identity
+> Platform** holds the parent credential (Question 13: yes) and sends a built-in
+> verification **link** rather than a six-digit code (Question 15). The text below is kept
+> as written, because the argument it makes for Firestore is a real one and the ADR
+> answers it rather than pretending it was never made.
+>
+> What to re-read, and how: section 3's verdict is superseded — read its *costs* list, which
+> is what decided it. The parent-owned subtree of sections 1, 3 and 4 is now tables keyed on
+> `uid` and `child_id`, exactly as `tools/demo/store.py` already has them. Sections 2 (where
+> the bytes live), 5 (deletion), 6 (consent), 8 (the review gate) and 9 (themes) are
+> unaffected: none of them turned on the store. Section 7 loses its one-time code, its
+> hashing, its attempt counter and its resend limiter, and keeps the parent gate entirely —
+> the gate is the part no identity provider does for us.
 
 ## Problem
 
@@ -1510,12 +1526,19 @@ years — yes). Questions 15–21 are new.
     *Recommended:* whichever gives the pipeline read access with **no** access to books — verify
     what Firestore named databases plus IAM conditions actually allow before choosing.
     *Decides:* the S9 owner with the S1 owner.
+    **Narrowed (2026-12-06, by the ADR above):** on Postgres this is a per-table `GRANT`
+    to a role holding no privilege on the book tables, so it needs no second database.
+    What is still open is whether the ledger should nonetheless live outside the app's
+    database so that it outlives a restore of it.
 13. **Is Firebase Auth the identity provider for parent accounts?** No document in the repo says
     so, and this design assumes it (the `uid` key, and "the email lives in Auth, not in
     Firestore"). The owner's email-and-password flow makes this urgent rather than theoretical:
     §7's whole "we never see a password" claim rests on it. *Recommended:* yes — it is the
     cheapest way to not store a password, and it keeps the one piece of parent PII out of our
     database. *Decides:* the S9 owner.
+    **Decided (the product owner, 2026-12-06):** yes — Google Identity Platform, and it
+    is the only place a parent credential exists. The demo's `password_hash` column is
+    deleted rather than migrated.
 14. **Who changes `primer-data` so a contribution corpus can be frozen and expired separately?**
     The tool freezes everything in one `processed/` zone under one tag, and tags cannot be
     overwritten, so Option D(3) does not work as the code stands. *Recommended:* only do this if
@@ -1527,6 +1550,12 @@ years — yes). Questions 15–21 are new.
     `verifications/{uid}`, the hashing, the attempt counter and the whole rate-limiting surface
     from our code. Build the code in §7 only if the owner specifically wants the six digits.
     *Decides:* the S9 owner.
+    **Decided (the product owner, 2026-12-06):** the built-in link. The owner's
+    requirement was email verification, not the six digits; confirmed against the
+    provider's documentation that its built-in email flows are links and that Google sends them, so no
+    mail provider and no sender domain are needed. The cost accepted with it: the sender
+    reads `noreply@<project>.firebaseapp.com` and the link lands on a Google-hosted page
+    until someone configures a custom action handler and a domain.
 16. **PIN or password for the parent gate (Option I)?** *Recommended:* a 4-digit PIN with
     server-side backoff, password as the fallback and recovery path — a password on a shared
     tablet is autofilled and is typed in front of the child (§7). This is a change to what the
@@ -1570,9 +1599,12 @@ Ordered so that what cannot be changed later comes first.
 2. **S-db2 · Firestore and `gs://yip-user-content` in Terraform** (folded into S1). Location,
    versioning off, soft-delete minimum, uniform access, one service account per consumer, and the
    ledger's home per Question 12. **First, because none of it can be changed later.**
-3. **S-db3 · The Firestore implementation of the Protocol**, with the emulator in tests. Access
-   patterns 1, 3, 5, 6, 7, and the one composite index pattern 1 now needs.
-4. **S-db4 · Parent accounts**: Firebase Auth wiring, the one-time code per Question 15, the
+3. **S-db3 · The Postgres implementation of the Protocol** *(was: Firestore, with the
+   emulator in tests — 2026-12-06)*, against a disposable database in tests. Access
+   patterns 1, 3, 5, 6, 7, and the index pattern 1 needs — which here is an ordinary
+   two-column index, not a declared composite one.
+4. **S-db4 · Parent accounts**: Identity Platform wiring, the built-in verification link per
+   Question 15 *(was: the one-time code — 2026-12-06)*, the
    unverified sweep, and the parent gate (Option I) **including the server-side recency check on
    every parent endpoint** — not just the screen. Before any child profile can be created, because
    §6's state machine starts at the account.
@@ -1598,6 +1630,22 @@ Ordered so that what cannot be changed later comes first.
     yes, only after S-db9, and only once Question 14's `primer-data` change exists. This slice
     belongs to the data area, not to serving.
 
+Two slices the 2026-12-06 decision adds:
+
+13. **S-db13 · Models, migrations and a developer's database.** SQLAlchemy models over the
+    schema `tools/demo/store.py` already carries, Alembic with the first migration, a
+    compose file beside `infra/mlflow/docker-compose.yml`, and a seed script whose team
+    accounts are read from an uncommitted file — this repository is public, and real
+    addresses in a committed seed would publish them. **Sits before S-db3**, which it
+    replaces the Firestore half of S-db2 for; the Terraform half of S-db2 becomes one Cloud
+    SQL instance instead of a Firestore database.
+14. **S-db14 · Staff, roles and the admin boundary.** The `staff` table, mirroring the role
+    into a custom claim, revoking refresh tokens when a role is withdrawn, the admin check
+    in front of the model-health and app-tracking surfaces, the roles page, and the
+    person-run script that creates the first deployed admin — a roles page cannot bootstrap
+    its own first admin. Needs a test that fails if the staff role can read a child row.
+    **After S-db4**, because it keys on the same provider UID.
+
 ## Recommendation
 
 Build S-db1 and S-db2 next, in that order, and do not write a document to Firestore until
@@ -1613,6 +1661,11 @@ worth keeping sharp, so here it is explicitly:
 | **5** The nickname field's form and label | A field shipped as "Child's name (required)" cannot be walked back once parents have typed real names into it. **The owner has answered that there is a name; the wording is what still gates.** |
 | **12** Where the deletion ledger lives | It must outlive everything it describes and be readable by a service account with no access to books. |
 | *Not gating:* 15–21 | A PIN can replace a password, a theme is five static files, an email provider can be swapped, a rating scale can change, and a review state machine can gain a state. All of them are code, none of them is a one-way door. **One near-miss:** Question 21 — if rating is ever for evaluation, `model_versions` must be written **from the first book**, because it cannot be reconstructed afterwards. |
+
+**Superseded on 2026-12-06 by `app-store-postgres-and-identity-platform`** — the paragraph below is the 2026-12-05 verdict,
+kept because its final two sentences still hold: what Firestore does badly lands on the
+deletion path and the ledger, and those are the two places Postgres turns from application
+code into a constraint and a `GRANT`.
 
 The store question itself is still settled: **Firestore, with the parent-owned subcollection
 layout**, because every request-path access is a key-path read into one parent's subtree. The
