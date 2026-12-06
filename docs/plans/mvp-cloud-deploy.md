@@ -1562,7 +1562,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S7a | merged | [#13](https://github.com/keithfernandes12/young-illustrators-primer/pull/13) | merged 2026-11-14 as `741d798`. pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b-1 | in review | [#95](https://github.com/keithfernandes12/young-illustrators-primer/pull/95) | the worker, its routes and the CUDA image, local only |
 | S7b-2 | in review | [#96](https://github.com/keithfernandes12/young-illustrators-primer/pull/96), stacked on #95 | local immutable packaging and registry checks; cloud publication awaits real evaluation |
-| S7b-3 | in review; GPU blocked | [#97](https://github.com/keithfernandes12/young-illustrators-primer/pull/97) | CUDA image built, synthetic CPU staging created; L4 serving quota denied, complete smoke/latency and quality gate still required |
+| S7b-3 | synthetic GPU smoke passed; acceptance open | [#97](https://github.com/keithfernandes12/young-illustrators-primer/pull/97) merged | RTX PRO 6000 canary verified 2026-12-06; 7.43 s single-page round trip; zero normal traffic, p95/full-book, quality gate and rollback still open |
 | S7b-4 | not started | | needs S7b-3, S9 (KAN-136) and KAN-105 |
 | S8 | not started | | |
 | S9 | not started | | |
@@ -3099,6 +3099,15 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   - No runtime service account `yip-illustrate` existed when queried. Cloud IAM/bootstrap is a
     person's operation under the deploy-cloud-run skill. The $5 budget authorized a bounded test,
     not an always-on deployment or automatic future builds; the trigger template remains disabled.
+- **2026-12-06 — S7b-3 RTX GPU canary verified.** L4 serving quota remained denied in Iowa and
+  Northern Virginia, but Google approved one RTX PRO 6000 in Iowa. The owner confirmed the
+  20-CPU/80-GiB configuration under the existing total $5 test budget. Private zero-traffic revision
+  `yip-illustrate-00003-kix` returned a synthetic page in 7.43 s (7304 ms generation), with CUDA,
+  the exact selected config hash and sketch conditioning. The PNG was read back and opened.
+  This resolves the GPU-capacity/single-page smoke blocker, not the remaining quality evaluation,
+  full-book/p95, Stage 6 weights, gateway job/media integration, safety or promotion/rollback work.
+  The current ordinary URL still targets CPU; no production promotion was performed. Replication
+  and cost limits are recorded in `docs/runbooks/illustration-deployment.md`.
 - **2026-12-05 — S7b-3 synthetic CPU staging, after runtime bootstrap.** Keith created the runtime
   account and granted scoped model/input reads and output creates. Cloud Build
   `3da3602b-bfab-4503-93b9-a43065f14f11` built commit `1be0f0d`; the immutable digest and exact

@@ -227,7 +227,39 @@ def test_cpu_smoke_uses_selected_timeout_and_reads_stored_png(monkeypatch):
 
     monkeypatch.setattr(release, "authenticated_transport", send)
     monkeypatch.setattr(sketch, "load_drawing", read)
-    result = release.smoke("https://worker.example", "fake", "gs://synthetic/sketch.png", "selected", timeout=900)
+    result = release.smoke(
+        "https://worker.example", "fake", "gs://synthetic/sketch.png", "selected", timeout=900
+    )
     assert result["result"] == "PASS"
     assert calls == [900, 900, 900]
     assert reads == ["gs://synthetic/page.png"]
+
+
+def test_rtx_service_uses_required_resources_and_global_single_instance_cap(load_script):
+    import yaml
+
+    prepare = load_script("infra/illustration/prepare_service.py", "rtx_service_template")
+    args = (
+        "us-central1-docker.pkg.dev/team/yip/illustrate@sha256:" + "a" * 64,
+        "b" * 64,
+        "worker@team.iam.gserviceaccount.com",
+        "models-bucket",
+        "models/illustration/" + "b" * 16,
+        "gs://pages-bucket/staging",
+    )
+    service = yaml.safe_load(prepare.render(*args, gpu_type="nvidia-rtx-pro-6000"))
+    assert service["metadata"]["annotations"]["run.googleapis.com/maxScale"] == "1"
+    revision = service["spec"]["template"]
+    assert revision["metadata"]["annotations"]["autoscaling.knative.dev/maxScale"] == "1"
+    spec = revision["spec"]
+    assert spec["nodeSelector"]["run.googleapis.com/accelerator"] == "nvidia-rtx-pro-6000"
+    assert spec["containers"][0]["resources"]["limits"] == {
+        "cpu": "20",
+        "memory": "80Gi",
+        "nvidia.com/gpu": "1",
+    }
+    assert "--allow-cpu" not in spec["containers"][0]["args"]
+    with pytest.raises(ValueError, match="CPU demo"):
+        prepare.render(*args, gpu_type="nvidia-rtx-pro-6000", cpu_demo=True)
+    with pytest.raises(ValueError, match="GPU type"):
+        prepare.render(*args, gpu_type="unsupported")

@@ -5,6 +5,8 @@ kind: Service
 metadata:
   name: yip-illustrate
   annotations:
+    # Service-wide as well as revision-wide: otherwise a default of 3 can exceed RTX CPU/RAM quota.
+    run.googleapis.com/maxScale: '1'
     # Private by IAM, not by network: never grant allUsers run.invoker. Ingress stays "all" because the
     # person running the smoke test calls the tagged canary URL from their own machine, which
     # "internal" would refuse. Revisit when yip-api reaches the worker over a VPC connector.

@@ -2,6 +2,7 @@
 title: Deploy and verify the private illustration worker
 type: runbook
 created: 2026-12-05
+updated: 2026-12-06
 status: active
 author: Adit-Vakil
 jira: [KAN-42, KAN-94, KAN-105]
@@ -26,7 +27,9 @@ $0.44 in build compute, excluding storage/logs and the CPU demo; actual billing 
 The authorized test budget is $5 total.
 
 Google denied the requested Cloud Run L4 serving quota in `us-central1`. The approved Vertex
-training quota does not cover Cloud Run. GPU deployment remains blocked. An explicitly authorized,
+training quota does not cover Cloud Run. The alternative L4 request in `us-east4` was also denied.
+On Dec 6, Google approved 1000 milliGPU (one full GPU) of Cloud Run RTX PRO 6000 quota in
+`us-central1`. An explicitly authorized,
 private CPU demo uses four CPUs, 16 GiB, minimum zero and maximum one instance, with the same
 pinned model. The first revision, `yip-illustrate-00001-6sw`, generated and stored a valid 512x512 PNG
 in 594.8 seconds, but the client timed out without its response. That is not an end-to-end PASS.
@@ -40,6 +43,47 @@ latency log metric and a 2% server-error alert with an owner email channel are i
 delivery has not been tested. IAM contains no public invoker grant. Gateway invocation still needs
 the gateway's actual service-account identity. Quality validation, real retraining, production
 promotion/rollback, and the recorded fresh-environment demonstration remain open.
+
+## Verified RTX staging canary
+
+Under the owner's explicit approval, revision `yip-illustrate-00003-kix` uses one
+`nvidia-rtx-pro-6000`, 20 CPUs and 80 GiB in `us-central1`, with the immutable image and package
+above, the existing runtime account, and the same synthetic input/output prefixes. It has no
+`--allow-cpu` flag. CUDA readiness passed. An IAM-authenticated synthetic house page returned
+HTTP 200 in **7.43 seconds**, with **7304 ms** generation; the response's config SHA matched the
+selected package and `conditioned_on_sketch` was true. The stored PNG was downloaded, checked for
+its PNG signature and visually opened. End-to-end single-page GPU smoke: PASS. This is one page,
+not a p95, a quality evaluation or a full-book measurement.
+
+The canary URL is `https://canary---yip-illustrate-gcrq5dtgma-uc.a.run.app`; it requires IAM and
+receives zero normal traffic. The ordinary service URL still targets the old CPU revision and
+must not be handed to the frontend as a verified GPU endpoint. No production promotion or
+rollback was performed. All invocations remain synthetic until the safety gate is implemented.
+
+For replication, pass `--gpu-type nvidia-rtx-pro-6000` to the renderer; L4 remains the default.
+Both the service-wide and revision-wide maxima must be one. A leftover service maximum of three
+caused resource validation to request 60 CPUs/240 GiB and fail despite the revision maximum being
+one. For subsequent deployment through the existing canary script, explicitly use:
+
+```bash
+YIP_SHARED_PROJECT=young-illustrators-primer YIP_REGION=us-central1 \
+  bash .claude/skills/deploy-cloud-run/scripts/deploy_canary.sh yip-illustrate "$IMAGE_BY_DIGEST" \
+  --gpu=1 --gpu-type=nvidia-rtx-pro-6000 --cpu=20 --memory=80Gi \
+  --no-gpu-zonal-redundancy --no-cpu-throttling --min=0 --max=1 \
+  --min-instances=0 --max-instances=1 --timeout=300 \
+  --args=primer.illustration.worker,--config,/models/config.yaml,--config-sha256,"$CONFIG_SHA256",--weights-dir,/models
+```
+
+The explicit args remove the CPU fallback flag if a previous revision was a CPU demo. Preserve
+the private IAM policy, model mount, output prefix and offline environment. This image is the
+already built `1be0f0d` snapshot, not a claim that newer unbuilt source or the Stage 6 stack was
+deployed. Before scoring complete books offline, mirror the selected consistency embedder too;
+the current SD/ControlNet package does not include its CLIP/DINO weights.
+
+At published Iowa on-demand rates, GPU + 20 CPUs + 80 GiB cost approximately $3.19 per allocated
+instance-hour ($0.80 per 15 minutes), before storage/logs and discounts. Minimum zero allows idle
+scale-down but is not a hard spending cap. The authorized test budget remains $5 total; no ongoing
+traffic or automatic paid builds are authorized.
 
 ## Temporary CPU demo
 
