@@ -1,0 +1,29 @@
+# The S6k hyperparameter sweep (KAN-38, plan slice S6k): `python -m primer.drawing.sweep`.
+#
+# Decided by the KAN-38 owner on 2026-12-04:
+# - the search space is learning rate x weight decay, a 3 x 3 grid at 1,000 steps;
+# - the country cap stays at the base's 0.25: it is the bias mitigation, not an accuracy setting,
+#   so `sweep.py` refuses to vary it (with `val_seed` and the clock, which keep trials comparable);
+# - every trial is scored on the same 5,000 `val` drawings (`val_seed` fixed), and selection is on
+#   `val` only, never `test`;
+# - the winner is trained again at two more seeds, for the noise floor, then retrained at 2,000
+#   steps, as S6d-2b was, for S6i's comparison.
+#
+# Each trial is one capped local run (training ADR, clause 2), about 13 minutes on the RTX 4060.
+name: drawing-sweep-lr-wd
+# Relative to src/primer/drawing/configs/: the S6d-2b candidate's settings.
+base: drawing_train_candidate.yaml
+grid:
+  learning_rate: [3.0e-6, 1.0e-5, 3.0e-5]
+  weight_decay: [0.0, 0.01, 0.1]
+trial:
+  max_steps: 1000
+  # 5% of the steps, as the base's 100 of 2,000.
+  warmup_steps: 50
+  val_size: 5000
+# The base's seed is 0; these must differ from it.
+replicate_seeds: [1, 2]
+winner:
+  max_steps: 2000
+  warmup_steps: 100
+  val_size: 5000
