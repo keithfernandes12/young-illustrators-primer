@@ -118,6 +118,9 @@ Where the mapping is: `SYNONYMS` and `ADDED` are in `code/r3_eval.py`, an artifa
 `r3-kiddraw/<model>/347/ours/test`, and the 0.5679 is `r3-kiddraw/candidate-s6d2b/347/ours/test`.
 The cut table is in the separate run `r3-kiddraw/supplement`, and the fp32/bf16 figures are in that
 run's `eval/r3_results.json` artifact, key `precision_check`. The script is not in this repository.
+The S6k runs (`kind=s6k-kiddraw`, experiment `yip-drawing-scratch`) use the same mapping: their
+scorer, the artifact `code/r5_sweep_kiddraw.py`, imports `r3_eval` and first re-scores the S6d-2b
+candidate against the 0.5679 above.
 
 kiddraw: Long, Fan, Huey, Chai & Frank, *Nature Communications* 15:1191 (2024),
 doi:10.1038/s41467-023-44529-9 (OSF `qymjr`). Used with the data owner's written permission for this

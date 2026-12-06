@@ -1284,13 +1284,22 @@ about 2.4 GPU-hours, and the winner's retrain and comparison about 50 minutes mo
 **The worst case is longer:** each of the 11 trials may use its whole 30-minute clock, so the
 sweep can run 11 × 30 minutes = **5.5 hours**, against the 2.4-hour estimate.
 
-**OPEN (for the KAN-38 owner): may an agent start the full sweep, or only a person, or a member's
-own-machine run under the ADR's clause 3?** Clause 2 caps each *trial*, and the sweep chains 11 of
-them as separate processes, so no single run exceeds the cap while the whole is hours long. Nothing
-in the Decisions of 2026-12-04 says an agent may start a multi-hour sweep, and S6b4 is a precedent
-the other way: it says an agent must not start a 28–80 minute embedding sweep. This slice builds
-the command and decides nothing about who starts it; no `--max-trials` option is added and nothing
-is marked person-only until the owner answers.
+**Decided 2026-12-05 (Rishi Parekh, in the KAN-38 working session): an agent may start a sweep,
+locally or on GCP, with the user's approval.** The approval is the user's, given in the session for
+that sweep, and it covers that sweep only. The earlier question was whether an agent may start the
+full sweep, or only a person, or a member's own-machine run under the ADR's clause 3. Clause 2 caps
+each *trial*, and the sweep chains 11 of them as separate processes, so no single run exceeds the
+cap while the whole is hours long; S6b4 had said an agent must not start a 28–80 minute embedding
+sweep, and this answer replaces that for sweeps generally.
+- **Local** needs only the user's approval: it is clause 2 (each trial capped) plus a person saying
+  yes to the whole.
+- **GCP is not yet possible for an agent.** The ADR's clause 1 (agents never launch a cloud training
+  job) and `guard_cloud.py` with the `deny` rules still stop it. Acting on this decision needs the ADR
+  amended and the enforcement changed to allow a launch only after the user's approval, which is a
+  separate change that touches a security control, so it is not made here. Until then a GCP sweep
+  is launched by a person.
+- Not done here: no `--max-trials` option, and `sweep.py`'s docstring still says the question is
+  open; both are for the change that amends the ADR.
 
 #### S6k-1 · `primer.drawing.sweep`: run the grid and read it
 
