@@ -1640,9 +1640,8 @@ Ordered so that what cannot be changed later comes first.
    schema itself is S-db13, which comes before S-db3.
 3. **S-db3 · The Postgres implementation of the Protocol** *(was: Firestore, with the
    emulator in tests — 2026-12-06)*, against a disposable database in tests. Access
-   patterns 1, 3, 5, 6, 7, and the index pattern 1 needs — which here is an ordinary
-   ordinary btree index — `(child_id, review_state, approved_at DESC)` — not a declared
-   composite one.
+   patterns 1, 3, 5, 6, 7, and the index pattern 1 needs — which here is an ordinary btree
+   index, `(child_id, review_state, approved_at DESC)`, not a declared composite one.
 4. **S-db4 · Parent accounts**: Identity Platform wiring, the built-in verification link per
    Question 15 *(was: the one-time code — 2026-12-06)*, the
    unverified sweep, and the parent gate (Option I) **including the server-side recency check on
@@ -1680,10 +1679,14 @@ Two slices the 2026-12-06 decision adds:
     replaces the Firestore half of S-db2 for; the Terraform half of S-db2 becomes one Cloud
     SQL instance instead of a Firestore database.
 14. **S-db14 · Staff, roles and the admin boundary.** The `staff` table, mirroring the role
-    into a custom claim, revoking refresh tokens when a role is withdrawn, the admin check
-    in front of the model-health and app-tracking surfaces, the roles page, and the
-    person-run script that creates the first deployed admin — a roles page cannot bootstrap
-    its own first admin. Needs a test that fails if the staff role can read a child row.
+    into a custom claim **as a UI hint only** *(was: revoking refresh tokens when a role is
+    withdrawn — 2026-12-06; the ADR's Decision 5 has why that does not work)*, every
+    authorization decision reading `staff` in Postgres, the admin check in front of the
+    model-health and app-tracking surfaces, the roles page, and the person-run script that
+    creates the first deployed admin — a roles page cannot bootstrap its own first admin.
+    Needs **two** tests: one that fails if the staff role can read a child row, and one that
+    fails if a role withdrawn in Postgres is still honoured on the next request. The first
+    is the data boundary, the second is the window; neither covers the other.
     **After S-db4**, because it keys on the same provider UID.
 
 ## Recommendation

@@ -89,9 +89,8 @@ five-person team on a course deadline, credential security is the wrong thing to
 request, runnable in CI against a throwaway database, runnable on deploy. A database per developer
 costs one compose file — `postgres:16` is already in `infra/mlflow/docker-compose.yml` — and needs
 no Node, no JDK and no network. `tools/demo/store.py` stops being a parallel implementation and
-becomes the **reference** the product's schema is written from — not the store itself, for the
-four reasons given above: it is SQLite, it has no migrations, no row-level security and no
-concurrent writers. A transactional cascade turns **one** of section 3's stated costs into
+becomes the **reference** the product's schema is written from — not the store itself, because
+it is SQLite, has no migrations, no row-level security and no concurrent writers. A transactional cascade turns **one** of section 3's stated costs into
 a constraint — not two: §5's Option C orphaning also sets `source_deleted_at` and marks the book
 not-rebuildable, which `ON DELETE SET NULL` does not do, so that rule stays application code plus
 the test §3 asked for. Per-table `GRANT`s let the deletion ledger be readable by a role with no
@@ -157,23 +156,25 @@ Decided by the product owner on 2026-12-06, and `status: accepted` because of it
    source of truth, and **every authorization decision reads it**; the provider's custom claim
    is a hint for the UI and nothing else.
 
-   An earlier version of this clause said that revoking a role revokes refresh tokens rather
-   than waiting for one to expire. That is wrong, and it was the only provider claim here
-   without a *(verify)* beside it. Firebase's own pages, read 2026-12-06: setting a claim
-   revokes nothing — *"The new custom claims will propagate to the user's ID token the next
-   time a new one is issued"*; *"Firebase ID tokens are short lived and last for an hour"*;
-   `revokeRefreshTokens` is a separate call against refresh tokens; and even after it, *"the
-   additional `checkRevoked` boolean flag has to be passed to `verifyIdToken`"* or the
-   outstanding token still passes. So a withdrawn staff role would have stayed live for up to
-   an hour, and S-db14's proposed test — can the staff role read a child row — would not have
-   caught it, because it tests the grant and not the window.
+   **Withdrawing a role cannot be left to the provider**, which is why the claim is only a
+   hint. Firebase's own pages, read 2026-12-06: setting a claim revokes nothing — *"The new
+   custom claims will propagate to the user's ID token the next time a new one is issued"*;
+   *"Firebase ID tokens are short lived and last for an hour"*; `revokeRefreshTokens` is a
+   separate call against refresh tokens; and even after it, *"the additional `checkRevoked`
+   boolean flag has to be passed to `verifyIdToken`"* or the outstanding token still passes.
+   Anything that waits for the provider therefore leaves a withdrawn staff role live for up
+   to an hour.
    (<https://firebase.google.com/docs/auth/admin/custom-claims>,
    <https://firebase.google.com/docs/auth/admin/manage-sessions>.)
 
    Authorizing off `staff` on every request closes the window without depending on any of
-   that, which is what "Postgres is the source of truth" was supposed to mean. S-db14's test
-   becomes: a role withdrawn in Postgres is refused on the **next** request, holding the
-   provider's token unchanged.
+   that, which is what "Postgres is the source of truth" was supposed to mean. S-db14 needs a
+   **second** test for it: a role withdrawn in Postgres is refused on the next request, with
+   the provider's token unchanged. Not a replacement for the one it already has — "the staff
+   role cannot read a child row" is the only proof of the separate rule below, that the admin
+   pages never read children, drawings or books. A role can be revoked correctly on the next
+   request and still read a child row for as long as it is valid; the two tests fail for
+   different reasons and neither covers the other.
 6. **There is no second GCP project.** "Dev" is a developer's own machine; "prod" is the single
    deployed environment `mvp-cloud-deploy` S1 provisions, which that plan deliberately does not
    pair with a staging project. **One** Cloud SQL instance, in the shared project, for the deployed
@@ -181,7 +182,10 @@ Decided by the product owner on 2026-12-06, and `status: accepted` because of it
    not twice. Identity Platform holds one set of credentials for the deployed environment and one
    for development, both in the shared project — whether development is a separate GCIP **tenant**
    (multi-tenancy is a billed feature and is not in the cost above) or simply a second set of test
-   users is for S-db4 to settle, and the cheaper answer is the default *(verify)*. The development
+   users is **for S-db4 to settle, and this ADR names no default** *(verify)*. Naming one would
+   decide it: the cheaper answer puts seeded test families in the same Identity Platform pool as
+   real parents' credentials, which is a privacy question wearing a billing question's clothes.
+   S-db4 weighs the tenant's cost against that. The development
    credentials are shared by the team, because what needs per-developer isolation is the data, not
    the credentials — and that is what removes the emulator, and with it the Node dependency.
 
