@@ -2,11 +2,11 @@
 title: MVP on Google Cloud — models v0, serving, deploy, gates and monitoring
 type: plan
 created: 2026-11-07
-updated: 2026-12-05
+updated: 2026-12-06
 status: active
 author: rishiparekh
 tags: [mvp, gcp, serving, models, deploy, loops]
-related: [ai-coding-framework, ci-hardening, autonomous-loops, story-generation-llm]
+related: [app-store-postgres-and-identity-platform, ai-coding-framework, ci-hardening, autonomous-loops, story-generation-llm]
 ---
 
 # MVP on Google Cloud — models v0, serving, deploy, gates and monitoring
@@ -57,7 +57,9 @@ deliberately small v0: the bar is "end-to-end and measured", not "best model".
 
 `infra/` Terraform for the topology this project actually uses: **one shared team project**
 (`$YIP_SHARED_PROJECT`) holding every durable thing -- APIs, Artifact Registry `yip`, models
-bucket (separate from `gs://young-illustrators-primer-data`), Firestore, Pub/Sub topics, Secret
+bucket (separate from `gs://young-illustrators-primer-data`), **one Cloud SQL for PostgreSQL
+instance** (2026-12-06: was Firestore -- see the ADR in `related`; its region is fixed at
+creation, so it is a one-way door like the bucket's location), Pub/Sub topics, Secret
 Manager, service accounts per service, Workload Identity Federation for GitHub Actions, MLflow,
 and a budget with 50/90/100% email alerts -- plus **one compute project per member**
 (`$YIP_COMPUTE_PROJECT`) that runs Vertex AI jobs and nothing else (bar the two owner exceptions
@@ -1487,7 +1489,8 @@ real consistency callback is used.
 *size: large (split if review needs it)*
 
 `src/primer/serving/`: FastAPI `yip-api` (parent settings, book request, status, `/healthz`,
-`/v1/books:dryRun`), Pub/Sub fan-out to the workers, Firestore for books and settings. Adds
+`/v1/books:dryRun`), Pub/Sub fan-out to the workers, **Postgres for books and settings**
+(2026-12-06: was Firestore), reached through the schema and migrations S-db13 owns. Adds
 `src/primer/serving/AGENTS.md` (what must never be logged), the later slice listed in
 `ai-coding-framework`.
 
@@ -1588,6 +1591,16 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S14 | not started | | |
 
 ## Decisions
+
+- **2026-12-06** — the app's operational store is **Postgres**, with Alembic migrations and
+  Google Identity Platform holding the parent credential (`app-store-postgres-and-identity-platform`). This plan said Firestore
+  in S1 and S9 and both are corrected above. What changes here: S1 provisions one Cloud SQL
+  instance instead of a Firestore database, and its **region** inherits the one-way-door
+  status the Firestore location had; S9 reads and writes tables. The schema and the first
+  migration are S-db13 in `app-database-and-bookshelf`, which comes before S-db3. The
+  connection path from Cloud Run (the Python Connector, an Auth Proxy sidecar, or a capped
+  `max_instances`) is **not yet decided** and belongs to S-db13 — a shared-core instance has
+  a low connection cap and scale-out is the ordinary way to exhaust it.
 
 - **2026-11-14** — S6a takes **`google/siglip2-base-patch16-224`**, pinned at revision
   `75de2d55…`, as the recogniser's tower. The brief rates SigLIP 2 highest of the Apache-2.0
