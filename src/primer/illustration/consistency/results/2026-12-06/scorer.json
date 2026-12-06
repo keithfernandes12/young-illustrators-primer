@@ -9,6 +9,6 @@
   "identity_weight": 1.0,
   "aggregate": "mean",
   "data_version": "v1.1",
-  "git_sha": "e3e7bbe",
+  "git_sha": "610ec17",
   "test_roc_auc": 0.8429
 }

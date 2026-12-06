@@ -182,7 +182,7 @@ This slice closes the course-audit gaps in KAN-144, before S2's run, so that run
 | Slice | State | PR | Notes |
 |---|---|---|---|
 | S1 | merged 2026-11-14 | [#24](https://github.com/keithfernandes12/young-illustrators-primer/pull/24) | KAN-103; merged by kushpatel02 (`61cf4e4`) |
-| S2 | in review | | KAN-104; run 2026-12-06 by rutvijsurti (results in `consistency/results/2026-12-06/`); PR opens when #109 merges (stack limit 3) |
+| S2 | in review | | KAN-104; run 2026-12-06 by rutvijsurti, registered as `primer-consistency` v1 (`candidate`); PR opens when #109 merges (stack limit 3) |
 | S3 | in review | [#110](https://github.com/keithfernandes12/young-illustrators-primer/pull/110) | KAN-105; `IllustratorModel.consistency()` wired (stacked on S4). Golden-set `clip_consistency` from generated books, and re-setting the threshold from them, wait on S2 and on rendered references |
 | S4 | in review | [#109](https://github.com/keithfernandes12/young-illustrators-primer/pull/109) | KAN-144; per-candidate `revision` after review #109-F1 |
 | S5 | in review | [#111](https://github.com/keithfernandes12/young-illustrators-primer/pull/111) | KAN-198; stacked on S3; review #111-F1 to F3 fixed |
@@ -273,8 +273,11 @@ test 993 from 324), CLIP B/32 against DINOv2-small, CPU, git `e3e7bbe`:
   0.822 against 0.864, FPR 0.217 against 0.144). Language has one group (English only).
 - **Sensitivity:** downscale −0.055, greyscale −0.049, crop −0.026, JPEG −0.021.
 - **Evidence:** `consistency_report.json`, `scorer.json` (pinned, registrable) and `slice_roc_auc.png`
-  are committed under `src/primer/illustration/consistency/results/2026-12-06/`. The run was not
-  logged to MLflow, so it has no run id yet.
+  are committed under `src/primer/illustration/consistency/results/2026-12-06/`.
+- **MLflow:** the run was repeated with `--mlflow` through the IAP tunnel, with identical numbers.
+  The runs are `bb9b477e…` (CLIP B/32) and `77d0a61f…` (DINOv2) in `yip-illustration`. `register.py`
+  registered `primer-consistency` version 1 as `candidate` against the 2.17 server, so f6e2dfb's
+  `create_model_version` path works live.
 
 ## Open questions
 

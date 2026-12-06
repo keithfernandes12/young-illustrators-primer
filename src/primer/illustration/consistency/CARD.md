@@ -9,7 +9,7 @@ Pretrained, never trained. The tuned values are the threshold and the choice of 
 | Stage | 6 · character consistency, inside `illustration/` (owns no gated key of its own: `clip_consistency` belongs to `illustration` in `contract.METRIC_OWNERS`) |
 | Purpose | Score each book: do the pages look like the character the child drew? One score per book, in the request path |
 | Base model | Baseline **`clip-vit-b32`** (`openai/clip-vit-base-patch32`, image tower). Candidates `clip-vit-l14`, `dinov2-small` must beat it on val ROC-AUC without widening its worst val slice gap (see Slices) |
-| Registry | `primer-consistency` in the MLflow Model Registry: the selected run's `scorer.json` (embedder, pinned revision, threshold, scorer settings), registered by `python -m primer.illustration.consistency.register --run-id <run>`. Moving `production` or `rollback` needs `--confirm`. `embedders.load_scorer()` rebuilds the scorer from that file. _Not registered yet:_ the KAN-104 run wrote a registrable `scorer.json` (pinned revision, threshold, test ROC-AUC 0.843 ≥ the 0.70 floor) but was not logged to the shared MLflow server, so there is no run id to register. Re-run with `--mlflow` once the server is reachable, then `register.py --run-id`. |
+| Registry | `primer-consistency` in the MLflow Model Registry: the selected run's `scorer.json` (embedder, pinned revision, threshold, scorer settings), registered by `python -m primer.illustration.consistency.register --run-id <run>`. Moving `production` or `rollback` needs `--confirm`. `embedders.load_scorer()` rebuilds the scorer from that file. **Registered 2026-12-06: `primer-consistency` version 1, alias `candidate`**, from run `bb9b477e76224f2282aac883a3bcfb5d` (experiment `yip-illustration`, id 5) on the shared server. `production` is not set; moving it needs the team's OK on the threshold and `--confirm`. |
 | Weights revision | `clip-vit-b32` at `3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268` (`dinov2-small` at `ed25f3a3…`), pinned per candidate in `configs/consistency.yaml` |
 | Data version | `v1.1` (`storybook_pages`) |
 | Threshold | **0.6883** (Youden's J on val). Proposed as `clip_consistency ≥ 0.69` for the team to approve; `thresholds.json` stays `null` until it does |
@@ -34,8 +34,11 @@ so it is a latency cache key only.
 
 ## Metrics
 
-Run: 2026-12-06, data `v1.1`, git `e3e7bbe`, 1,000 pairs per split (val 997 pairs from 350 books, test
-993 from 324), local CPU, not logged to MLflow. Each candidate's threshold is set on its own val pairs.
+Run: 2026-12-06, data `v1.1`, git `610ec17`, 1,000 pairs per split (val 997 pairs from 350 books, test
+993 from 324), local CPU, logged to the shared MLflow in experiment `yip-illustration`. The runs are
+`bb9b477e76224f2282aac883a3bcfb5d` (`clip-vit-b32`, selected, registered as version 1) and
+`77d0a61f53794f1c9d16806ff212a723` (`dinov2-small`). The same pairs gave identical numbers in an earlier
+unlogged run at `e3e7bbe`. Each candidate's threshold is set on its own val pairs.
 
 | Metric | Split | Selected: `clip-vit-b32` (baseline) | Challenger: `dinov2-small` |
 |---|---|---|---|
