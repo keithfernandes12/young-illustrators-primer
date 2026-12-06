@@ -564,3 +564,72 @@ def test_scorer_json_carries_the_selected_candidates_own_revision():
 def test_shipped_config_pins_the_baseline_weights():
     loaded = exp.load_config()
     assert exp.revision_for(loaded, loaded.baseline) == "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268"
+
+
+# ------------------------------------------------------------------ register.py against a 2.17-style server
+
+
+class _RegistryError(Exception):
+    def __init__(self, error_code):
+        super().__init__(error_code)
+        self.error_code = error_code
+
+
+def _registry_mlflow(monkeypatch, tmp_path, calls, exists=False):
+    """A fake `mlflow` with only the 2.x registry REST calls; `register_model` refuses, as on 2.17."""
+    import json as _json
+    import sys
+    import types
+
+    scorer = tmp_path / "scorer.json"
+    scorer.write_text(_json.dumps({"threshold": 0.69, "revision": "3d74acf9"}), encoding="utf-8")
+
+    class Client:
+        def get_run(self, run_id):
+            return types.SimpleNamespace(
+                info=types.SimpleNamespace(artifact_uri=f"mlflow-artifacts:/1/{run_id}/artifacts"),
+                data=types.SimpleNamespace(
+                    tags={"stage": "illustration", "component": "consistency", "selected": "true"},
+                    metrics={"test_roc_auc": 0.843}))
+
+        def download_artifacts(self, run_id, path):
+            return str(scorer)
+
+        def create_registered_model(self, name):
+            calls.append(("create_model", name))
+            if exists:
+                raise _RegistryError("RESOURCE_ALREADY_EXISTS")
+
+        def create_model_version(self, name, source, run_id):
+            calls.append(("create_version", name, source, run_id))
+            return types.SimpleNamespace(version="1")
+
+        def set_registered_model_alias(self, name, alias, version):
+            calls.append(("alias", name, alias, version))
+
+    def no_logged_models(*args, **kwargs):
+        raise AssertionError("register_model needs the 3.x logged-model API, which the 2.17 server lacks")
+
+    mlflow = types.ModuleType("mlflow")
+    mlflow.register_model = no_logged_models
+    tracking = types.ModuleType("mlflow.tracking")
+    tracking.MlflowClient = Client
+    exceptions = types.ModuleType("mlflow.exceptions")
+    exceptions.MlflowException = _RegistryError
+    mlflow.tracking, mlflow.exceptions = tracking, exceptions
+    for name, module in (("mlflow", mlflow), ("mlflow.tracking", tracking), ("mlflow.exceptions", exceptions)):
+        monkeypatch.setitem(sys.modules, name, module)
+
+
+@pytest.mark.parametrize("exists", [False, True])
+def test_register_creates_a_version_from_the_runs_scorer_file(monkeypatch, tmp_path, exists):
+    from primer.illustration.consistency import register
+
+    calls = []
+    _registry_mlflow(monkeypatch, tmp_path, calls, exists=exists)
+    assert register.main(["--run-id", "abc"]) == 0
+    assert calls == [
+        ("create_model", "primer-consistency"),
+        ("create_version", "primer-consistency", "mlflow-artifacts:/1/abc/artifacts/scorer.json", "abc"),
+        ("alias", "primer-consistency", "candidate", "1"),
+    ]
