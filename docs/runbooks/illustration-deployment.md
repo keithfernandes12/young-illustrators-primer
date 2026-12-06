@@ -13,15 +13,43 @@ related: [mvp-cloud-deploy, model-development]
 
 ## Current evidence
 
-On Dec 5 the CPU build host in Cloud Build built the Linux CUDA image and imported the worker,
-PyTorch, diffusers, and transformers. Build `c8de09cf-ca6c-4364-b2b3-77f4960ef1c3` succeeded in
-9 minutes. Image digest `sha256:a55fafb99000b32d44904d26b10ab794dea81b36792122971eff7728e2bb246c`
-is an uncommitted source snapshot, not this branch's final image. No Cloud Run service was created.
-The build used no GPU and did not run inference. Separately, the immutable model package
+On Dec 5 (America/New_York), Cloud Build produced and import-tested the CUDA container from commit
+`1be0f0d1db5ffaa7ddefe145cb9c4cfeafde4b2c`. Build
+`3da3602b-bfab-4503-93b9-a43065f14f11` succeeded in about 10 minutes. Its immutable image is
+`us-central1-docker.pkg.dev/young-illustrators-primer/yip/yip-illustrate@sha256:034787bd56ec2a7d2137722ec9fd9eb5d523506c932da2a83abfebf3d917aa5c`.
+The build used no GPU. Later source fixes are not contained in that image: rebuild and repeat smoke
+before releasing a different source revision. The immutable model package
 `24a20f3ffe0e7e26` was materialized from the local cache, file hashes checked, files made read-only,
 and one page generated with networking disabled. CPU load was 8.79 s and generation 80.39 s.
-This validates offline packaging/loading on CPU, not L4 performance. Estimated build compute was $0.14, excluding
-storage/logs; actual billing was inaccessible. The authorized test budget is $5 total.
+This validates offline packaging/loading on CPU, not L4 performance. Three builds cost an estimated
+$0.44 in build compute, excluding storage/logs and the CPU demo; actual billing was inaccessible.
+The authorized test budget is $5 total.
+
+Google denied the requested Cloud Run L4 serving quota in `us-central1`. The approved Vertex
+training quota does not cover Cloud Run. GPU deployment remains blocked. An explicitly authorized,
+private CPU demo uses four CPUs, 16 GiB, minimum zero and maximum one instance, with the same
+pinned model. The first revision, `yip-illustrate-00001-6sw`, generated and stored a valid 512x512 PNG
+in 594.8 seconds, but the client timed out without its response. That is not an end-to-end PASS.
+Revision `yip-illustrate-00002-ruh` is a zero-traffic canary with four OpenMP/MKL threads; its
+complete inference smoke is pending. Do not assume this CPU fallback meets the frontend's timeout.
+
+Runtime access and the 30-day lifecycle for `illustration-staging/pages/` are configured. The
+latency log metric and a 2% server-error alert with an owner email channel are installed; notification
+delivery has not been tested. IAM contains no public invoker grant. Gateway invocation still needs
+the gateway's actual service-account identity. Quality validation, real retraining, production
+promotion/rollback, and the recorded fresh-environment demonstration remain open.
+
+## Temporary CPU demo
+
+Pass `--cpu-demo` to `prepare_service.py` only for the synthetic fallback. It removes GPU requests,
+adds `--allow-cpu`, limits CPU threads to four, labels the service `yip-mode=cpu-demo`, and sets the
+server request deadline to 900 seconds. The normal template remains GPU-only. Use the explicit
+`--timeout 900` option with the release smoke command for this demo; `PageClient(..., timeout=900)`
+is available to an asynchronous job consumer. Neither setting changes the browser's timeout or
+establishes acceptable latency. A timed-out generation is not automatically retried because its
+image may already have been stored. Do not run CPU generation inside a synchronous book request.
+Use the team's existing gateway job/database work under KAN-136; it must return job status promptly
+and authorize page image access before production integration.
 
 ## Before you start
 

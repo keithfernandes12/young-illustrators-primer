@@ -42,6 +42,7 @@ class PageClient:
         *,
         token: Callable[[str], str] = identity_token,
         transport: Callable[..., Any] = authenticated_transport,
+        timeout: int = 300,
     ) -> None:
         parsed = urlparse(url)
         if (
@@ -58,6 +59,9 @@ class PageClient:
         self.config_sha256 = config_sha256
         self.token = token
         self.transport = transport
+        if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= 900:
+            raise ValueError("worker timeout must be an integer from 1 to 900 seconds")
+        self.timeout = timeout
 
     def illustrate(
         self, page_index: int, page_text: str, style: str, *, drawing_ref: str, subject: str | None = None
@@ -77,7 +81,7 @@ class PageClient:
                 "Content-Type": "application/json",
             },
         )
-        with self.transport(request, timeout=300) as response:
+        with self.transport(request, timeout=self.timeout) as response:
             result = json.load(response)
         if result.get("model", {}).get("config_sha256") != self.config_sha256:
             raise ValueError("worker returned a different model version")

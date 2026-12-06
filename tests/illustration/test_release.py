@@ -154,3 +154,48 @@ def test_monitor_reads_page_quality_records_from_a_cloud_logging_export():
     ]
     assert rows(export) == [signals]
     assert rows([signals]) == [signals], "plain rows pass through unchanged"
+
+
+def test_cpu_demo_is_explicit_and_keeps_the_default_gpu_template(load_script):
+    import yaml
+
+    prepare = load_script("infra/illustration/prepare_service.py", "cpu_demo_service_template")
+    args = (
+        "us-central1-docker.pkg.dev/team/yip/illustrate@sha256:" + "a" * 64,
+        "b" * 64,
+        "worker@team.iam.gserviceaccount.com",
+        "models-bucket",
+        "models/illustration/" + "b" * 16,
+        "gs://pages-bucket/staging",
+    )
+    gpu = yaml.safe_load(prepare.render(*args))
+    cpu = yaml.safe_load(prepare.render(*args, cpu_demo=True))
+    assert gpu["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["nvidia.com/gpu"] == "1"
+    assert cpu["metadata"]["labels"]["yip-mode"] == "cpu-demo"
+    spec = cpu["spec"]["template"]["spec"]
+    assert "nodeSelector" not in spec
+    assert "nvidia.com/gpu" not in spec["containers"][0]["resources"]["limits"]
+    assert "--allow-cpu" in spec["containers"][0]["args"]
+    assert spec["timeoutSeconds"] == 900
+    env = {item["name"]: item["value"] for item in spec["containers"][0]["env"]}
+    assert env["OMP_NUM_THREADS"] == env["MKL_NUM_THREADS"] == "4"
+
+
+def test_explicit_cpu_timeout_reaches_transport_without_retrying():
+    from primer.illustration.client import PageClient
+
+    calls = []
+
+    def fail(request, *, timeout):
+        calls.append(timeout)
+        raise TimeoutError("synthetic timeout")
+
+    client = PageClient(
+        "https://worker.example", "selected", token=lambda _: "fake", transport=fail, timeout=900
+    )
+    with pytest.raises(TimeoutError):
+        client.illustrate(0, "house", "crayon", drawing_ref="gs://synthetic/house.png")
+    assert calls == [900], "a retry can duplicate a billed generation whose response was lost"
+    for invalid in (True, 0, 901, 1.5):
+        with pytest.raises(ValueError, match="timeout"):
+            PageClient("https://worker.example", "selected", timeout=invalid)

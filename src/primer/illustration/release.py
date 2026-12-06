@@ -41,7 +41,7 @@ def verify_page(ready: dict[str, Any], page: dict[str, Any], expected: str) -> d
     return {"result": "PASS", "model_config": expected, "generate_ms": elapsed}
 
 
-def smoke(url: str, token: str, drawing: str, expected: str) -> dict[str, Any]:
+def smoke(url: str, token: str, drawing: str, expected: str, *, timeout: int = 300) -> dict[str, Any]:
     """One synthetic page; caller obtains its identity token outside this process."""
     target = urlparse(url)
     if target.scheme != "https" or not target.netloc or target.query or target.fragment:
@@ -50,6 +50,8 @@ def smoke(url: str, token: str, drawing: str, expected: str) -> dict[str, Any]:
         raise ValueError("canary URL must be an HTTPS origin")
     if not token.strip():
         raise ValueError("an identity token is required")
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= 900:
+        raise ValueError("worker timeout must be an integer from 1 to 900 seconds")
     ref = urlparse(drawing)
     if ref.scheme != "gs" or not ref.netloc or not ref.path.strip("/"):
         raise ValueError("synthetic drawing must have a gs:// reference")
@@ -61,7 +63,7 @@ def smoke(url: str, token: str, drawing: str, expected: str) -> dict[str, Any]:
             headers=headers,
             data=json.dumps(body).encode() if body is not None else None,
         )
-        with authenticated_transport(request, timeout=300) as response:
+        with authenticated_transport(request, timeout=timeout) as response:
             return json.load(response)
 
     call("/healthz")
@@ -91,9 +93,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--token-file", required=True, type=Path)
     parser.add_argument("--drawing-ref", required=True, help="synthetic drawing only")
     parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--timeout", type=int, default=300, help="request seconds, up to 900 for CPU demo")
     args = parser.parse_args(argv)
     expected = ModelVersion.from_yaml(args.config).config_sha256
-    result = smoke(args.url, args.token_file.read_text(), args.drawing_ref, expected)
+    result = smoke(args.url, args.token_file.read_text(), args.drawing_ref, expected, timeout=args.timeout)
     print(json.dumps(result))
     return 0
 

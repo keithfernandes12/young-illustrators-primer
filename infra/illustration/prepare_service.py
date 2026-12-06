@@ -18,6 +18,8 @@ def render(
     model_bucket: str,
     model_prefix: str,
     output_uri: str,
+    *,
+    cpu_demo: bool = False,
 ) -> str:
     if not re.fullmatch(r"[a-z0-9.-]+-docker.pkg.dev/[a-z0-9_./-]+@sha256:[a-f0-9]{64}", image):
         raise ValueError("select an Artifact Registry image by immutable SHA256 digest")
@@ -42,13 +44,30 @@ def render(
         "OUTPUT_GS_PREFIX": output_uri,
     }.items():
         text = text.replace(key, value)
-    return yaml.safe_dump(yaml.safe_load(text), sort_keys=False)
+    service = yaml.safe_load(text)
+    if cpu_demo:
+        service["metadata"].setdefault("labels", {})["yip-mode"] = "cpu-demo"
+        revision = service["spec"]["template"]
+        revision["metadata"]["annotations"].pop("run.googleapis.com/gpu-zonal-redundancy-disabled", None)
+        revision["spec"].pop("nodeSelector", None)
+        revision["spec"]["timeoutSeconds"] = 900
+        container = revision["spec"]["containers"][0]
+        container["resources"]["limits"].pop("nvidia.com/gpu", None)
+        container["args"].append("--allow-cpu")
+        container["env"] += [
+            {"name": "OMP_NUM_THREADS", "value": "4"},
+            {"name": "MKL_NUM_THREADS", "value": "4"},
+        ]
+    return yaml.safe_dump(service, sort_keys=False)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     for flag in ("image", "config-sha256", "service-account", "model-bucket", "model-prefix", "output-uri"):
         parser.add_argument("--" + flag, required=True)
+    parser.add_argument(
+        "--cpu-demo", action="store_true", help="explicit slow synthetic demo, preserves GPU default"
+    )
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     text = render(
@@ -58,6 +77,7 @@ def main() -> None:
         args.model_bucket,
         args.model_prefix,
         args.output_uri,
+        cpu_demo=args.cpu_demo,
     )
     with args.out.open("x") as handle:
         handle.write(text)
