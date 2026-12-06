@@ -541,3 +541,26 @@ def test_register_needs_exactly_one_of_run_id_and_version():
         register.main([])
     with pytest.raises(SystemExit):
         register.main(["--run-id", "r", "--version", "3"])
+
+
+# ------------------------------------------------------------------ KAN-104: per-candidate revisions
+
+
+def test_revision_is_one_commit_or_one_per_candidate():
+    assert exp.revision_for(config(revision="abc"), "strong") == "abc"
+    pinned = config(revision={"strong": "abc"})
+    assert exp.revision_for(pinned, "strong") == "abc"
+    assert exp.revision_for(pinned, "weak") == "main"  # unlisted: unpinned, so register.py refuses it
+
+
+def test_scorer_json_carries_the_selected_candidates_own_revision():
+    pages, images = books()
+    report = exp.run(config(revision={"strong": "abc1234", "weak": "def5678"}), pages,
+                     {"weak": WeakEmbedder(), "strong": FakeEmbedder(dimensions=256)}, images.__getitem__,
+                     perturbations={})
+    assert exp.scorer_config(report)["revision"] == "abc1234"
+
+
+def test_shipped_config_pins_the_baseline_weights():
+    loaded = exp.load_config()
+    assert exp.revision_for(loaded, loaded.baseline) == "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268"

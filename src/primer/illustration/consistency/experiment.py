@@ -71,11 +71,20 @@ class ExperimentConfig:
     val_fraction: float = 0.5
     seed: int = 0
     batch_size: int = 32
-    revision: str = "main"
+    #: The weights commit: one for every candidate, or a mapping ``{candidate: commit}``. A candidate
+    #: missing from the mapping uses ``main``, which ``register.py`` refuses until it is pinned.
+    revision: str | Mapping[str, str] = "main"
     slice_keys: tuple[str, ...] = ("source", "language")
     perturbations: tuple[str, ...] = field(default_factory=tuple)
     #: How much wider than the baseline's a challenger's worst val slice gap may be. 0 means no wider.
     max_gap_increase: float = 0.0
+
+
+def revision_for(config: ExperimentConfig, name: str) -> str:
+    """The weights commit configured for one candidate."""
+    if isinstance(config.revision, str):
+        return config.revision
+    return config.revision.get(name, "main")
 
 
 def load_config(path: Path = CONFIG) -> ExperimentConfig:
@@ -528,7 +537,8 @@ def scorer_config(report: Mapping[str, Any]) -> dict[str, Any]:
         "component": report["component"],
         "embedder": name,
         "model_id": MODELS[name][1] if name in MODELS else None,
-        "revision": report["config"]["revision"],
+        "revision": (report["config"]["revision"] if isinstance(report["config"]["revision"], str)
+                     else report["config"]["revision"].get(name, "main")),
         "resolved_revision": (report.get("revisions") or {}).get(name),
         "threshold": report["threshold"],
         # The scorer's defaults, written out so a registered version cannot drift if they change.
@@ -639,7 +649,7 @@ def main(argv: list[str] | None = None) -> int:
     from primer.illustration.consistency.embedders import load_embedder
 
     pages = read_dataset("storybook_pages", version=config.data_version)
-    embedders = {name: load_embedder(name, revision=config.revision, batch_size=config.batch_size)
+    embedders = {name: load_embedder(name, revision=revision_for(config, name), batch_size=config.batch_size)
                  for name in config.candidates}
     report = run(config, pages, embedders, CachedReader(args.out / "images"))
     report["revisions"] = {name: getattr(embedder, "resolved_revision", None) for name, embedder in embedders.items()}
