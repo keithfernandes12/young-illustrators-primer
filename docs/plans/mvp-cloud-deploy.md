@@ -60,7 +60,8 @@ deliberately small v0: the bar is "end-to-end and measured", not "best model".
 bucket (separate from `gs://young-illustrators-primer-data`), Firestore, Pub/Sub topics, Secret
 Manager, service accounts per service, Workload Identity Federation for GitHub Actions, MLflow,
 and a budget with 50/90/100% email alerts -- plus **one compute project per member**
-(`$YIP_COMPUTE_PROJECT`) that runs Vertex AI jobs and nothing else.
+(`$YIP_COMPUTE_PROJECT`) that runs Vertex AI jobs and nothing else (bar the two owner exceptions
+in the shared project; see the 2026-12-04 decision under "Decisions").
 
 There is no staging/prod pair: `docs/engineering/model-development.md` section 6 and
 `.claude/hooks/guard_cloud.py` both assume shared-plus-compute, and the live/not-live boundary
@@ -1591,7 +1592,10 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   - It runs as `yip-trainer`.
   - The setup and the grants (write on `gs://yip-models` only under `runs/drawing/`) are in
     `drawing-candidate-ci-setup.md` step 4, "The training service account".
-  - The launch and the MLflow logging are in `drawing-vertex-training.md` (PR #91).
+  - The launch and the MLflow logging are in `drawing-vertex-training.md`.
+  - **The run bills the team's account, not the launching member's credits.** It is one job of
+    about 30 minutes on one `g2-standard-8` with one L4; price that machine before launching, as
+    `drawing-vertex-training.md` says. S1's team budget (50/90/100% email alerts) is what warns of it.
 - **2026-12-05 — KAN-117 is split, and S6b4 moves to KAN-166.** KAN-117 closed because S6b3 merged
   in #29. S6b4 has not started, so it would otherwise have read as done with it (the Open
   question on splitting KAN-117). KAN-166 carries S6b4's rules from KAN-117 unchanged, with one
@@ -3068,7 +3072,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   project.** The Vertex AI quota "Custom model training Nvidia L4 GPUs per region" in
   `us-central1` was requested from 0 to 1 on 2026-12-04 and granted: the Cloud Quotas API showed
   1 granted on 2026-12-06 (last updated 2026-12-05 01:59 UTC). One L4, because `train.py`'s
-  30-minute clock rules out a T4. Cloud Run's L4 quota is separate and was not granted (S7b-3).
+  30-minute clock rules out a T4. Cloud Run's L4 quota is separate and was not granted (S7b).
   See the 2026-12-04 decision on where that run happens.
   S7b and S5b are still not answered here.
 - Does the course's GCP credit cover Claude models on Vertex AI? Recommended: check the billing account's

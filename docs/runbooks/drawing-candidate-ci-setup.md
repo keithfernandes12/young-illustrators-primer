@@ -48,8 +48,9 @@ runs is **under $1 a month**. The figures and sources are in the plan's S6h–S6
   ```
 
 - **Check every flag** against `gcloud <command> --help` before you run it. These lines were written
-  on 2026-12-03 and checked against no live command, except step 6's address and subnet, which were
-  read on 2026-12-04.
+  on 2026-12-03 and most were checked against no live command. Applied on 2026-12-04: step 6's
+  address and subnet (read back), and step 4's training account and grants. The first real upload
+  under those grants has not run.
 
 ## Steps
 
@@ -84,8 +85,8 @@ person has created it by hand (see below), and S1 must import it.
   `bounded-local-training-for-agents` clause 4 requires before a drawing model is registered: one
   hand-launched job, nothing on a schedule. It writes to `gs://yip-models`, which is already here.
   Every other Vertex training run still goes in a member's `$YIP_COMPUTE_PROJECT`. How to build
-  the image, launch the job and log it to MLflow is `docs/runbooks/drawing-vertex-training.md`
-  (PR #91, not merged yet); its job spec is about 30 minutes on one `g2-standard-8` with one L4.
+  the image, launch the job and log it to MLflow is `docs/runbooks/drawing-vertex-training.md`;
+  its job spec is about 30 minutes on one `g2-standard-8` with one L4.
   The job's service account and its grants are under "The training service account" in step 4,
   and its quota is in step 7. **One L4, not a T4:** `train.py` stops every run at 30 minutes, and
   `drawing-vertex-training.md` says a T4 is too slow to finish inside that clock.
@@ -198,8 +199,8 @@ and not the project.
 
 Step 1 puts the drawing registration run in this project. It runs as `yip-trainer`, which the
 Vertex job spec in `drawing-vertex-training.md` names as `TRAINING_SERVICE_ACCOUNT`. **A person runs
-all of this** (IAM writes; `guard_cloud.py` refuses them). The first two blocks below were applied
-on 2026-12-04.
+the IAM grants** (`guard_cloud.py` refuses IAM writes); enabling the API and creating the account
+need a person's go-ahead too. The first two blocks below were applied on 2026-12-04.
 
 ```bash
 gcloud services enable aiplatform.googleapis.com --project=$PROJECT
@@ -232,6 +233,17 @@ gcloud storage buckets add-iam-policy-binding gs://$ARTIFACT_BUCKET \
 This has not been tested against a real upload. If the first job fails writing to `runs/drawing/`
 with a 403, read the error before widening the grant.
 
+**Then the launcher's grant (not applied).** Starting the job needs `aiplatform.customJobs.create`
+in this project, which `roles/iam.serviceAccountUser` above does not carry. Unless the member
+launching already holds Owner or Editor on the project (read `gcloud projects get-iam-policy
+$PROJECT` first), a person grants `roles/aiplatform.user` to the same account. This was not
+checked against live IAM.
+
+```bash
+gcloud projects add-iam-policy-binding $PROJECT \
+  --member=user:<launching member's Google account> --role=roles/aiplatform.user
+```
+
 **History, not a step to repeat.** On 2026-12-04 the account was first given `objectAdmin` on the
 whole of `gs://yip-models`, and the same day the two grants above replaced it. The command below
 removed it; run it only if `get-iam-policy` still lists `yip-trainer` under `objectAdmin`, because
@@ -251,7 +263,7 @@ gcloud storage buckets remove-iam-policy-binding gs://$ARTIFACT_BUCKET \
   prints nothing.
 - **Undo:** remove each binding above with `remove-iam-policy-binding`, using the same member and
   role, and the same `--condition` where one was set (`--condition=None` for a binding without
-  one). Then
+  one). Remove the launcher's `roles/aiplatform.user` binding the same way. Then
   `gcloud iam service-accounts delete yip-trainer@$PROJECT.iam.gserviceaccount.com --project=$PROJECT`.
   Leave the API on: other jobs may use it, and it costs nothing while idle.
 

@@ -427,7 +427,8 @@ rather than the run. Cloud Run with `min-instances=0`. Cloud Build's free daily 
 a member may train on their own machine; any run that is *registered* must be reproducible from the
 area's container on Vertex AI, with the same frozen data version and the run logged to the shared
 MLflow. So the thing credits pay for is the registration, not the laptop experiment that motivated it —
-and each member spends their own credits in their own `YIP_COMPUTE_PROJECT`. Local GPU work runs from
+and each member spends their own credits in their own `YIP_COMPUTE_PROJECT`, except the drawing
+model's registered run, which the owner put in the shared project (section 6). Local GPU work runs from
 Git Bash as well as WSL; `model-containers-on-windows.md` has the recipe.
 
 A rough split per member: about $40 held back for the shared deploy and demo window, leaving about $60

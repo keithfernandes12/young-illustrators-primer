@@ -50,7 +50,9 @@ drawing model's registered Vertex run (as `yip-trainer`). Both are recorded in
 
 ## Option A: Vertex AI custom job (preferred for training)
 
-Write `infra/vertex/<run>.yaml` (template in `job_template.yaml` next to this file), then:
+Write `infra/vertex/<run>.yaml` (template in `job_template.yaml` next to this file), then (the
+drawing registered run is the exception: its commands name `$YIP_SHARED_PROJECT`, as
+`docs/runbooks/drawing-vertex-training.md` gives them):
 
 ```bash
 gcloud help ai custom-jobs create        # validate flags first, per the gcloud skill
@@ -68,6 +70,9 @@ steps and can resume; confirm the current field name with `gcloud help ai custom
 and the Vertex docs before relying on it. Check GPU quota in the region first.
 
 ## Option B: Cloud Run GPU job (short evals, batch illustration, small fine-tunes)
+
+The example below is for your own compute project. The drawing CI eval job named `yip-eval` is the
+exception: it runs in `$YIP_SHARED_PROJECT`, set up by `docs/runbooks/drawing-candidate-ci-setup.md`.
 
 ```bash
 gcloud run jobs create yip-eval --project "$YIP_COMPUTE_PROJECT" --region "${YIP_REGION:-us-central1}" \
