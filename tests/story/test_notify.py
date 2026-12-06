@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from primer.story import notify
 
 VERDICT = {"decision": "keep", "reasons": ["target_word_inclusion gain +0.000 < 0.020"], "selection_passing": False,
@@ -60,6 +62,19 @@ def test_a_promotion_whose_record_failed_says_it_serves_and_how_to_record_it(mon
     subject, body = calls[0]
     assert subject == "yip-story deployed but NOT recorded: yip-story-00009"
     assert "serves 100% of traffic" in body and "production.json" in body and "kept" not in body
+
+
+@pytest.mark.parametrize(("why", "phrase"), [("stale", "now serves yip-story-00011"),
+                                            ("conflict", "changed while this run was writing")])
+def test_a_refused_record_write_is_emailed_with_its_cause(monkeypatch, tmp_path, why, phrase):
+    calls = sent(monkeypatch)
+    verdict = tmp_path / "verdict.json"
+    verdict.write_text(json.dumps(VERDICT), encoding="utf-8")
+    notify.main(["record-skipped", "--revision", "yip-story-00009", "--serving", "yip-story-00011",
+                 "--why", why, "--verdict", str(verdict), "--run-url", "u"])
+    subject, body = calls[0]
+    assert subject == f"yip-story record NOT written ({why}): yip-story-00009"
+    assert phrase in body and "left as is" in body and "Do not copy" in body
 
 
 def test_a_smoke_failure_reason_replaces_the_verdict_reasons():

@@ -6,6 +6,8 @@
     python -m primer.story.notify deployed  --revision <rev> [--verdict verdict.json] --reason push|retrain --run-url <url>
     python -m primer.story.notify deploy-failed --revision <rev> --reason push|retrain --run-url <url>
     python -m primer.story.notify unrecorded --revision <rev> --verdict verdict.json --run-url <url>
+    python -m primer.story.notify record-skipped --revision <rev> --serving <rev> --why stale|conflict \
+        --verdict verdict.json --run-url <url>
 
 Three events from the brief -- retraining triggered, a new model deployed, a retrain rejected -- plus
 a retrain's proposal, which waits for a person to approve its promotion (nothing promotes by itself),
@@ -105,6 +107,29 @@ def unrecorded(revision: str, verdict: dict[str, Any], run_url: str) -> tuple[st
     return f"yip-story deployed but NOT recorded: {revision}", "\n".join(lines)
 
 
+def record_skipped(revision: str, serving: str, why: str, verdict: dict[str, Any],
+                   run_url: str) -> tuple[str, str]:
+    """The record write was refused (`primer.story.record`): writing it would have been stale or would
+    have overwritten a concurrent write. The record is left as is, and a person checks it."""
+    cand = verdict.get("candidate", {})
+    if why == "stale":
+        cause = [f"yip-story now serves {serving or 'no single revision at 100%'}, a later deploy, not this",
+                 "revision. Writing this record would make the next push deploy put the older choice back."]
+    else:
+        cause = ["The record changed while this run was writing it: another run recorded at the same time.",
+                 "This write was refused rather than overwrite it."]
+    lines = [f"CHECK: yip-story revision {revision} ({_choice(cand)}) was approved and promoted, but the",
+             "production record was NOT written, on purpose.", "", *cause, "",
+             "The record was left as is. Check that it names the choice of the revision serving 100% now:",
+             ("  gcloud storage cat gs://yip-models/models/story/production.json "
+              "--project young-illustrators-primer"),
+             ("  gcloud run services describe yip-story --region us-central1 "
+              "--project young-illustrators-primer --format='value(status.traffic)'"),
+             "Do not copy this run's candidate_record.json over it unless this revision serves.", "",
+             f"Run: {run_url}"]
+    return f"yip-story record NOT written ({why}): {revision}", "\n".join(lines)
+
+
 def deploy_failed(revision: str, reason: str, run_url: str) -> tuple[str, str]:
     body = (f"The yip-story deploy ({reason}) did not promote. Canary revision: {revision}.\n"
             "Traffic only moves after a passing smoke test and a person's approval, so callers kept the\n"
@@ -116,12 +141,13 @@ def deploy_failed(revision: str, reason: str, run_url: str) -> tuple[str, str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("event", choices=["triggered", "proposed", "rejected", "deployed", "deploy-failed",
-                                          "unrecorded"])
+                                          "unrecorded", "record-skipped"])
     parser.add_argument("--decision", type=Path)
     parser.add_argument("--verdict", type=Path)
     parser.add_argument("--revision", default="unknown")
     parser.add_argument("--reason", default="push")
     parser.add_argument("--why")
+    parser.add_argument("--serving", default="")
     parser.add_argument("--run-url", default="")
     args = parser.parse_args(argv)
 
@@ -136,6 +162,9 @@ def main(argv: list[str] | None = None) -> int:
         subject, body = rejected(load(args.verdict), args.run_url, args.why)
     elif args.event == "unrecorded":
         subject, body = unrecorded(args.revision, load(args.verdict), args.run_url)
+    elif args.event == "record-skipped":
+        subject, body = record_skipped(args.revision, args.serving, args.why or "stale", load(args.verdict),
+                                       args.run_url)
     elif args.event == "deployed":
         subject, body = deployed(args.revision, args.reason, args.run_url, load(args.verdict) or None)
     else:
