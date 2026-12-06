@@ -170,15 +170,20 @@ def smoke(
     return verify_score(ready, score, expected)
 
 
-def gcloud_identity_token(audience: str) -> str:
-    """An identity token for `audience` from the person's own gcloud login. Never called in tests."""
-    completed = subprocess.run(
-        ["gcloud", "auth", "print-identity-token", f"--audiences={audience}"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return completed.stdout.strip()
+def gcloud_identity_token(audience: str, run: Callable[..., Any] = subprocess.run) -> str:
+    """An identity token from the caller's gcloud login, for `audience`. Never runs gcloud in tests.
+
+    ``--audiences`` works only for a service account (CI, KAN-197). A person signed in to gcloud is
+    refused it, and Cloud Run accepts their plain identity token instead -- the shared
+    ``smoke_test.sh`` relies on that -- so the plain form is the fallback.
+    """
+    for extra in ([f"--audiences={audience}"], []):
+        completed = run(
+            ["gcloud", "auth", "print-identity-token", *extra], check=False, capture_output=True, text=True
+        )
+        if completed.returncode == 0 and completed.stdout.strip():
+            return str(completed.stdout.strip())
+    raise ValueError("gcloud could not mint an identity token: sign in to gcloud first")
 
 
 def main(argv: list[str] | None = None, *, token: Callable[[str], str] = gcloud_identity_token) -> int:

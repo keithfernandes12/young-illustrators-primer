@@ -8,6 +8,7 @@ import base64
 import io
 import json
 import threading
+import types
 import wave
 
 import numpy as np
@@ -170,3 +171,26 @@ def test_the_request_sends_a_tone_and_the_synthetic_page_with_the_token():
     body = json.loads(sent[-1].data)
     assert body["page_text"] == release.SMOKE_PAGE
     assert base64.b64decode(body["audio_wav_base64"]) == release.tone_wav()
+
+
+# ------------------------------------------------------------------------------- smoke identity
+
+
+def test_the_smoke_token_falls_back_to_a_persons_plain_identity_token():
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command[3:])
+        refused = any(arg.startswith("--audiences") for arg in command)
+        return types.SimpleNamespace(returncode=1 if refused else 0, stdout="" if refused else "tok\n")
+
+    assert release.gcloud_identity_token("https://yip-asr.run.app", run=run) == "tok"
+    assert calls == [["--audiences=https://yip-asr.run.app"], []]
+
+
+def test_no_token_at_all_is_a_clear_failure():
+    def run(command, **kwargs):
+        return types.SimpleNamespace(returncode=1, stdout="")
+
+    with pytest.raises(ValueError, match="sign in"):
+        release.gcloud_identity_token("https://yip-asr.run.app", run=run)
