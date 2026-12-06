@@ -40,5 +40,6 @@ workerPoolSpecs:
           value: us-central1-docker.pkg.dev/young-illustrators-primer/yip/drawing:GIT_SHA
         - name: PRIMER_DATA_URI
           value: gs://young-illustrators-primer-data
-# Reads the data bucket and writes gs://yip-models/runs/drawing/; nothing else.
+# Reads the data bucket and gs://yip-models, writes only under gs://yip-models/runs/drawing/, and
+# writes logs (drawing-candidate-ci-setup.md, step 4).
 serviceAccount: yip-trainer@young-illustrators-primer.iam.gserviceaccount.com

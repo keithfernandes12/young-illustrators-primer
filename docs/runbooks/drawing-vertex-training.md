@@ -33,8 +33,9 @@ project owner must have set up:
 - `roles/aiplatform.user` for you on the project (unless you are an Owner or Editor), to start the
   job, and `roles/iam.serviceAccountUser` on `yip-trainer`;
 - the service account `yip-trainer@young-illustrators-primer.iam.gserviceaccount.com`, which can
-  **read** `gs://young-illustrators-primer-data` and **write** `gs://yip-models/runs/drawing/`,
-  and nothing else;
+  **read** `gs://young-illustrators-primer-data` and `gs://yip-models`, **write** only under
+  `gs://yip-models/runs/drawing/`, and write logs (step 4 of the setup runbook sets it up this way;
+  the read on `yip-models` is what lets the upload check for an existing run first);
 - the Vertex AI API enabled (`gcloud services enable aiplatform.googleapis.com`);
 - custom-training quota for **one NVIDIA L4** in us-central1.
 
@@ -43,8 +44,9 @@ for everyone). The same config took 1,428 s on an RTX 4060 laptop GPU; a T4 is s
 stopped before 2,000 steps. A run the clock stops trains less than the config says and is not the
 run S6k selected.
 
-**Cost.** One job is about 30 minutes of one `g2-standard-8` with one L4. Check the current Vertex
-AI custom-training price for that machine before launching; nothing is billed when no job runs.
+**Cost.** One job is about 30 minutes of one `g2-standard-8` with one L4, billed to the shared
+project. It is **unpriced here**: check the current Vertex AI custom-training price for that machine
+before launching, and tell the owner the figure. Nothing is billed when no job runs.
 
 ```bash
 export PROJECT=young-illustrators-primer

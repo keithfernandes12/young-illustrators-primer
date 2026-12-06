@@ -61,10 +61,14 @@ def test_a_run_logged_later_from_a_laptop_keeps_where_it_ran(tmp_path, fake_trai
     assert tracking.run_tags(record, owner="p", kind="train")["where"] == "vertex"
 
 
-def test_a_destination_that_already_holds_weights_is_refused(tmp_path, fake_train):
+def test_a_destination_that_already_holds_weights_is_refused_before_training(tmp_path, fake_train):
     run(tmp_path)
+    assert len(fake_train) == 1
+
     code, _ = run(tmp_path)
+
     assert code == 2
+    assert len(fake_train) == 1, "the retry must not pay for a second training run"
 
 
 def test_the_data_bucket_is_refused_before_training(tmp_path, fake_train):

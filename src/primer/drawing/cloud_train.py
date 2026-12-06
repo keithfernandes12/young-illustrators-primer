@@ -44,6 +44,7 @@ from primer.drawing.register import artifact_uri
 #: ``wall_clock``, which is clean for a laptop experiment and a failed run here.
 COMPLETE = "max_steps"
 INCOMPLETE = 3
+_HOLDS_WEIGHTS = "{uri} already holds {name}; name a new folder for this run"
 
 
 def destination(uri: str, environ: Mapping[str, str]) -> Store:
@@ -66,7 +67,7 @@ def stamp(record_path: Path, environ: Mapping[str, str]) -> dict:
 def upload(folder: Path, store: Store) -> list[str]:
     """Copy every file in ``folder`` to ``store``; refuse if it already holds a run's weights."""
     if store.exists(train.WEIGHTS):
-        raise ValueError(f"{store.uri} already holds {train.WEIGHTS}; name a new folder for this run")
+        raise ValueError(_HOLDS_WEIGHTS.format(uri=store.uri, name=train.WEIGHTS))
     written = []
     for path in sorted(p for p in folder.iterdir() if p.is_file()):
         if store.is_local:
@@ -79,6 +80,10 @@ def upload(folder: Path, store: Store) -> list[str]:
 
 def run(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     store = destination(args.upload_to, environ)  # refused before an hour of training, not after
+    if store.exists(train.WEIGHTS):
+        # Before `train.main`, not only in `upload`: a same-day retry of the default run name would
+        # otherwise pay for a full run on the shared account and then be refused.
+        raise ValueError(_HOLDS_WEIGHTS.format(uri=store.uri, name=train.WEIGHTS))
     with tempfile.TemporaryDirectory(prefix="drawing-train-") as tmp:
         out = Path(tmp) / "out"
         argv = [
