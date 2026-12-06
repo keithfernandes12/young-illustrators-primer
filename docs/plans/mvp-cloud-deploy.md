@@ -1550,7 +1550,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S7a | merged | [#13](https://github.com/keithfernandes12/young-illustrators-primer/pull/13) | merged 2026-11-14 as `741d798`. pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b-1 | in review | [#95](https://github.com/keithfernandes12/young-illustrators-primer/pull/95) | the worker, its routes and the CUDA image, local only |
 | S7b-2 | in review | [#96](https://github.com/keithfernandes12/young-illustrators-primer/pull/96), stacked on #95 | local immutable packaging and registry checks; cloud publication awaits real evaluation |
-| S7b-3 | not started | | needs the cloud prerequisites (Open questions, 2026-12-05) and KAN-94 |
+| S7b-3 | in review; GPU blocked | [#97](https://github.com/keithfernandes12/young-illustrators-primer/pull/97) | CUDA image built, synthetic CPU staging created; L4 serving quota denied, complete smoke/latency and quality gate still required |
 | S7b-4 | not started | | needs S7b-3, S9 (KAN-136) and KAN-105 |
 | S8 | not started | | |
 | S9 | not started | | |
@@ -2992,6 +2992,16 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   - No runtime service account `yip-illustrate` existed when queried. Cloud IAM/bootstrap is a
     person's operation under the deploy-cloud-run skill. The $5 budget authorized a bounded test,
     not an always-on deployment or automatic future builds; the trigger template remains disabled.
+- **2026-12-05 — S7b-3 synthetic CPU staging, after runtime bootstrap.** Keith created the runtime
+  account and granted scoped model/input reads and output creates. Cloud Build
+  `3da3602b-bfab-4503-93b9-a43065f14f11` built commit `1be0f0d`; the immutable digest and exact
+  replication steps are in `docs/runbooks/illustration-deployment.md`. Google denied Cloud Run's
+  L4 serving quota in `us-central1`; Vertex training quota is separate. Under the owner's explicit
+  temporary CPU authorization, the private service generated a stored PNG in 594.8 seconds, but
+  its client timed out, so end-to-end smoke failed. A zero-traffic canary bounds CPU threads;
+  complete inference verification is still pending. This does not meet the book latency target.
+  Monitoring metric/error alert and staging lifecycle are configured. Real quality evaluation,
+  retraining, KAN-94 safety, KAN-105 consistency, gateway integration and rollback remain open.
 - **2026-12-05 — Pillow is a base dependency, so `ci.yml`'s test job installs it (KAN-160).**
   `pyproject.toml` has listed `pillow>=10.3` under `dependencies` since #13 (merged 2026-11-15 UTC,
   for illustration), and the test job of run `47592069345` on `main` installs `pillow-13.0.0`. This
