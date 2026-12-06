@@ -39,8 +39,11 @@ the rule and 104 is the exception that needs a reason, not a second number to de
 
 Pairing a ppi with the wrong DPR is the easy mistake here, and it is the one that makes the floor
 look generous: 326 ppi iPhones render at DPR 2, and the DPR 3 phones are 458–476 ppi, so there is
-no 326/3 device and no current phone anywhere near 86 px. Every phone in use lands between about
-112 and 128 px for 2 cm — above the floor, not below it. The Figma idea board's "64px or more" is
+no 326/3 device and no current phone anywhere near 86 px. Working the same arithmetic over the
+phones people actually hold puts 2 cm between about **105 and 128 px**: the low end is the
+401 ppi Plus-series panels at DPR 3 (401 / 3 = 134 CSS px per inch, so 0.787 in is 105 px), and
+the high end is a 326 ppi phone at DPR 2. Both are above the 104 floor — the low end by a single
+pixel, which is the real argument for 120 being the rule. The Figma idea board's "64px or more" is
 about **1.2 cm** on an iPad — well under the floor, and the one number from the mockup not to
 carry over.
 
