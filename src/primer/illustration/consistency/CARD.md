@@ -8,7 +8,8 @@ Pretrained, never trained. The tuned values are the threshold and the choice of 
 |---|---|
 | Stage | 6 · character consistency, inside `illustration/` (owns no gated key of its own: `clip_consistency` belongs to `illustration` in `contract.METRIC_OWNERS`) |
 | Purpose | Score each book: do the pages look like the character the child drew? One score per book, in the request path |
-| Base model | Baseline **`clip-vit-b32`** (`openai/clip-vit-base-patch32`, image tower). Candidates `clip-vit-l14`, `dinov2-small` must beat it on val ROC-AUC |
+| Base model | Baseline **`clip-vit-b32`** (`openai/clip-vit-base-patch32`, image tower). Candidates `clip-vit-l14`, `dinov2-small` must beat it on val ROC-AUC without widening its worst val slice gap (see Slices) |
+| Registry | `primer-consistency` in the MLflow Model Registry: the selected run's `scorer.json` (embedder, pinned revision, threshold, scorer settings), registered by `python -m primer.illustration.consistency.register --run-id <run>`. Moving `production` or `rollback` needs `--confirm`. `embedders.load_scorer()` rebuilds the scorer from that file. _No version registered yet (needs KAN-104's run)._ |
 | Weights revision | _pending_: pin the commit from the report's `revisions` into `configs/consistency.yaml` |
 | Data version | `v1.1` (`storybook_pages`) |
 | Threshold | _pending_. `thresholds.json` keeps `null` until the team agrees a value (KAN-42 needs human approval for it) |
@@ -42,15 +43,26 @@ so it is a latency cache key only.
 
 ## Slices
 
-Reported per `source` (picture-book origin: African Storybook, StoryWeaver) and `language`. Slices under
-`primer.data.bias.SMALL_SLICE` (100) pairs are listed but not judged. Record the largest ROC-AUC gap
-from the report's `slice_gaps`, and what was done about it:
+Every metric is computed per `source` (picture-book origin: African Storybook, StoryWeaver) and per
+`language` with a Fairlearn `MetricFrame`, the same tool `primer.data.bias` and the drawing bias
+report use. Slices under `primer.data.bias.SMALL_SLICE` (100) pairs are listed but not judged.
+`slice_roc_auc.png` charts test ROC-AUC per slice, with unjudged slices hatched in grey. It is
+written to `--out` and attached to the selected MLflow run, and the per-slice numbers are logged
+as `slice/<key>/<value>/<metric>`. Record the largest ROC-AUC gap from the report's `slice_gaps`
+here:
 
 - _pending_
 
-Proposed mitigation if one origin or language separates worse: a per-slice threshold, which the
-experiment can compute from the same val pairs. Rejected by default, because serving does not know a
-generated book's "origin". The more likely fix is a better embedder.
+**Applied mitigation: selection after the bias check.** A candidate that beats the baseline on val
+ROC-AUC is still rejected if it widens the worst judged val slice gap beyond the baseline's by more
+than `max_gap_increase` (0 in `configs/consistency.yaml`). Each candidate's verdict and reason are in
+the report and on its MLflow run as the `verdict` tag. The trade-off: a model that is better on
+average but worse for one origin or language does not ship. If every challenger is rejected that way,
+the baseline stays.
+
+**Considered and not applied:** a per-slice threshold, computed from the same val pairs. Serving does
+not know a generated book's "origin", so it could not choose which threshold to use. A better embedder,
+chosen under the rule above, is the fix that serving can actually use.
 
 ## Sensitivity
 

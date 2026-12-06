@@ -57,12 +57,13 @@ drawing = ["torch>=2.4", "transformers==5.23.0", "mlflow>=2.14", "safetensors>=0
 # the local-GPU reinstall that matches the two is in AGENTS.md -> Commands. Not pinned in
 # requirements.txt, for the same reason as `drawing`.
 sheet = ["torch>=2.4", "transformers==5.23.0", "torchvision>=0.19"]
-# Stage 6 character consistency: pretrained CLIP / DINOv2, and MLflow for the threshold experiment.
+# Stage 6 character consistency: pretrained CLIP / DINOv2, and MLflow and matplotlib (the per-slice
+# chart) for the threshold experiment.
 # The same torch floor as `drawing` and a 5.x transformers range (`drawing` pins 5.23.0 exactly
 # for its recorded numbers; this experiment has no such pin yet). The 5.x `get_image_features`
 # output is the path that has been run (embedders.py also accepts 4.x's bare tensor). Not pinned
 # in requirements.txt, for the same reason as `drawing`.
-consistency = ["torch>=2.4", "transformers>=5.0,<6", "mlflow>=2.14"]
+consistency = ["torch>=2.4", "transformers>=5.0,<6", "mlflow>=2.14", "matplotlib>=3.8"]
 # Story generation (src/primer/story): small pretrained instruct models on the member's Mac (MPS), the
 # grid's MLflow runs and its comparison charts. Not needed for tests, which drive the writer with a stub
 # model; ci.yml's test job does not install it, checks-by-type.yml does. Same torch floor as `drawing`, with transformers in 5.x

@@ -4,10 +4,12 @@ name: consistency-baseline
 data_version: v1.1          # the team's frozen version; bumping it is a team decision
 baseline: clip-vit-b32      # the named frozen configuration every candidate must beat on val ROC-AUC
 candidates: [clip-vit-b32, clip-vit-l14, dinov2-small]
-revision: main              # pin to the commit in consistency_report.json "revisions" after the first run
+revision:                   # weights commit per candidate; unlisted ones use main, which register.py refuses
+  clip-vit-b32: 3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268   # the commit the 2026-12-06 KAN-104 run resolved
 pairs_per_split: 1000       # half positive (same book), half hard negative (other book, same source)
 val_fraction: 0.5           # by book: val picks the embedder and threshold, test only reports
 seed: 7
 batch_size: 32
 slice_keys: [source, language]
 perturbations: [greyscale, downscale, centre_crop, jpeg]
+max_gap_increase: 0.0     # a challenger may not widen the worst val slice gap beyond the baseline's (KAN-144)

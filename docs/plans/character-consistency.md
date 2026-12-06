@@ -111,13 +111,46 @@ re-set from the spread of real generated books, not picture books.
 - **Depends on**: S1, KAN-42 generating pages, and KAN-38's `reference_image_ref`.
 - **Jira**: KAN-105 (sub-task of KAN-48), with KAN-42.
 
+### S4 · Fairlearn slices with a chart, bias-aware selection, and registering the scorer
+
+*size: medium*
+
+This slice closes the course-audit gaps in KAN-144, before S2's run, so that run produces them.
+
+- **Slices**: computed with a Fairlearn `MetricFrame`, the way `primer.data.bias` and
+  `drawing/bias_report.py` do.
+- **Chart**: a per-slice ROC-AUC bar chart, written next to the report and logged to MLflow.
+- **Selection**: a challenger must beat the baseline on val ROC-AUC, as before, **and** must not
+  widen the worst judged val slice gap beyond the baseline's.
+- **Registration**: the selected run logs `scorer.json` (embedder, pinned revision, threshold and
+  scorer settings). `consistency/register.py` registers that file as `primer-consistency`, following
+  `speech/register.py`. It refuses an unselected run, a `main` revision and a run with no threshold.
+  `embedders.load_scorer()` rebuilds a scorer from the file, for S3.
+- **Metric names**: slice metrics are logged as `slice/<key>/<value>/<metric>`, the form
+  `model-development.md` fixes. The `:` that fails on Windows clients is gone (seams-2026-11-24 N3).
+
+- **Why separate**: it changes what the experiment decides and records. Nothing in it needs the
+  bucket, so it can land before S2.
+- **Touches**: `consistency/experiment.py`, a new `consistency/register.py`, `embedders.py`,
+  `CARD.md`, the `consistency` extra (adds `matplotlib`) and `tests/models/test_consistency.py`.
+- **Acceptance**:
+  - The slices match the hand-computed numbers.
+  - A challenger with a better val ROC-AUC but a wider worst-slice gap is rejected, and the report
+    says why.
+  - The chart file exists when matplotlib is installed, and the run still completes without it.
+  - `register.refusal()` refuses each bad run, with its reason.
+  - `load_scorer()` round-trips the `scorer.json` the experiment writes.
+- **Depends on**: S1.
+- **Jira**: KAN-144 (under KAN-48).
+
 ## Status
 
 | Slice | State | PR | Notes |
 |---|---|---|---|
-| S1 | in review | [#24](https://github.com/keithfernandes12/young-illustrators-primer/pull/24) | KAN-103; draft, needs a reviewer |
-| S2 | not started | | KAN-104; a person runs it |
-| S3 | not started | | KAN-105; blocked on KAN-42 pages and KAN-38 references |
+| S1 | merged 2026-11-14 | [#24](https://github.com/keithfernandes12/young-illustrators-primer/pull/24) | KAN-103; merged by kushpatel02 (`61cf4e4`) |
+| S2 | not started | | KAN-104; a person runs it, after S4 so the run records the new outputs |
+| S3 | not started | | KAN-105; the reference is now settled on `main`; waits on S2's threshold |
+| S4 | in review | [#109](https://github.com/keithfernandes12/young-illustrators-primer/pull/109) | KAN-144; per-candidate `revision` after review #109-F1 |
 
 ## Decisions
 
@@ -133,6 +166,21 @@ from the same source), because no generated books exist yet. It is a starting va
 it. Page-to-page similarity scores six identical pages of the wrong character at 1.0
 (`model-development.md`). The experiment calibrates on page pairs, which is what identity measures. A
 0.75/0.25 blend was tried first and dropped, because of the smoke-test result below.
+
+**2026-12-06** (S4, KAN-144): Selection is bias-aware. A challenger that beats the baseline's val
+ROC-AUC but widens the worst judged val slice gap (beyond `max_gap_increase`, 0 by default) is
+rejected. A better average bought by getting worse for one origin or language is not an improvement,
+and §8.6 of the course guidelines asks for selection after the bias check. A per-slice threshold was
+considered and not applied: serving does not know a generated book's origin, so it could not pick one.
+
+**2026-12-06** (S4): What is registered is `scorer.json`, the frozen configuration, not weights. This
+follows `speech/register.py`. The weights stay on Hugging Face at the pinned revision, so registration
+refuses `revision: main`. The `MIN_ROC_AUC` floor of 0.70 is not a target; KAN-104 may raise it.
+
+**2026-12-06** (S4): The slice-name and metric-name helpers are a local copy of `drawing/tracking.py`'s
+rule, not an import of it, because model areas do not import each other. Generalising
+`tracking.py` into a shared logger (seams-2026-11-24 N2) would remove the copy; that is a
+cross-area decision, not this slice's.
 
 ## Verified facts
 
@@ -155,6 +203,13 @@ parent-approved storybook render), after checking `has_approved_reference`. It s
 `crop_ref` (raw crayon) or `embedding` (a cache key in a different space from this score). The same
 image is the scorer's reference. `Illustration.character_embedding` became `identity` (an opaque key);
 this package never read it. Checked by reading the diff when `main` was merged in (`8e49be5`).
+
+**2026-12-06** (S4): The Fairlearn `MetricFrame` slices equal `classification()` on each group's rows,
+including `roc_auc: None` for a one-class group (`test_fairlearn_slices_match_classification_on_each_group`).
+Real `clip-vit-b32` runs through the S4 path on CPU on synthetic shapes. It writes
+`consistency_report.json`, `scorer.json` and `slice_roc_auc.png`, logs slice metrics as
+`slice/<key>/<value>/<metric>` with no `:`, and `load_scorer()` rebuilds the scorer from the written
+file. Checked with a scratch script; synthetic images, not the dataset.
 
 ## Open questions
 

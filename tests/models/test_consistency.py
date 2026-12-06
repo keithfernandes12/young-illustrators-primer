@@ -4,6 +4,7 @@ Everything runs on ``FakeEmbedder`` and in-memory bytes: no weights, no network,
 are byte strings whose mix of values stands in for what a character looks like.
 """
 
+import json
 import subprocess
 import sys
 
@@ -313,3 +314,277 @@ def test_config_must_name_a_baseline_among_its_candidates(tmp_path):
     path.write_text("name: x\ndata_version: v1\nbaseline: nope\ncandidates: [a]\n", encoding="utf-8")
     with pytest.raises(ValueError, match="baseline"):
         exp.load_config(path)
+
+
+# ------------------------------------------------------------------ KAN-144: Fairlearn slices, bias-aware
+# selection, the chart, and registration
+
+
+def test_fairlearn_slices_match_classification_on_each_group():
+    """The MetricFrame numbers are the same metrics `classification` computes on each group's rows."""
+    rng = np.random.default_rng(4)
+    pairs = pd.DataFrame({"label": rng.integers(0, 2, 300), "source": rng.choice(["asb", "sw", "tiny"], 300)})
+    pairs.loc[pairs["source"] == "tiny", "label"] = 1  # one class only: ROC-AUC is undefined there
+    similarity = rng.random(300)
+    rows = {row["value"]: row for row in exp.slice_metrics(pairs, similarity, 0.5, ["source"])}
+    for value, row in rows.items():
+        mask = (pairs["source"] == value).to_numpy()
+        expected = exp.classification(similarity[mask], pairs["label"].to_numpy()[mask], 0.5)
+        assert row["metrics"] == expected, value
+        assert row["n"] == int(mask.sum())
+    assert rows["tiny"]["metrics"]["roc_auc"] is None
+
+
+def test_worst_gap_is_the_widest_key_and_none_without_two_judged_slices():
+    assert exp.worst_gap({"source": {"gap": 0.05}, "language": {"gap": 0.12}}) == 0.12
+    assert exp.worst_gap({}) is None
+
+
+def test_a_challenger_that_widens_the_worst_slice_gap_is_rejected():
+    """It wins on average by getting worse for one group, so the baseline stays."""
+    val = {"base": {"roc_auc": 0.80, "worst_gap": 0.05}, "wide": {"roc_auc": 0.90, "worst_gap": 0.20}}
+    selected, verdicts = exp.select_candidate("base", val)
+    assert selected == "base"
+    assert verdicts["wide"].startswith("rejected: widens the worst val slice gap to 0.2")
+    assert verdicts["base"].startswith("selected (baseline")
+
+
+def test_the_best_challenger_that_keeps_the_gap_is_selected():
+    val = {
+        "base": {"roc_auc": 0.80, "worst_gap": 0.10},
+        "wide": {"roc_auc": 0.95, "worst_gap": 0.30},
+        "fair": {"roc_auc": 0.88, "worst_gap": 0.08},
+        "weak": {"roc_auc": 0.70, "worst_gap": 0.01},
+    }
+    selected, verdicts = exp.select_candidate("base", val)
+    assert selected == "fair"
+    assert verdicts == {
+        "base": "replaced",
+        "wide": verdicts["wide"],
+        "fair": "selected",
+        "weak": verdicts["weak"],
+    }
+    assert verdicts["wide"].startswith("rejected: widens")
+    assert verdicts["weak"].startswith("rejected: val ROC-AUC")
+
+
+def test_max_gap_increase_allows_a_small_widening():
+    val = {"base": {"roc_auc": 0.80, "worst_gap": 0.10}, "close": {"roc_auc": 0.85, "worst_gap": 0.12}}
+    assert exp.select_candidate("base", val)[0] == "base"
+    assert exp.select_candidate("base", val, max_gap_increase=0.05)[0] == "close"
+
+
+def test_a_lone_baseline_is_not_described_as_beating_challengers():
+    selected, verdicts = exp.select_candidate("base", {"base": {"roc_auc": 0.8, "worst_gap": None}})
+    assert (selected, verdicts["base"]) == ("base", "selected (baseline, the only candidate)")
+
+
+def test_an_unmeasurable_gap_blocks_no_one():
+    val = {"base": {"roc_auc": 0.80, "worst_gap": None}, "better": {"roc_auc": 0.85, "worst_gap": None}}
+    assert exp.select_candidate("base", val)[0] == "better"
+
+
+def test_run_records_each_candidates_gap_and_verdict():
+    pages, images = books()
+    embedders = {"weak": WeakEmbedder(), "strong": FakeEmbedder(dimensions=256)}
+    report = exp.run(config(), pages, embedders, images.__getitem__, perturbations={})
+    for name in ("weak", "strong"):
+        assert "val_worst_gap" in report["candidates"][name]
+        assert report["candidates"][name]["verdict"]
+    assert report["candidates"]["strong"]["verdict"] == "selected"
+    assert "worst val slice gap" in report["selection_rule"]
+
+
+def test_slice_metric_names_have_no_colon_or_equals():
+    """`slice/<key>:<value>/<metric>` failed for anyone logging from Windows (seams-2026-11-24 N3)."""
+    pages, images = books()
+    report = exp.run(config(), pages, {"weak": WeakEmbedder(), "strong": FakeEmbedder(dimensions=256)},
+                     images.__getitem__, perturbations={"reverse": lambda image: image[::-1]})
+    names = exp.candidate_metrics(report, report["selected"])
+    assert not [name for name in names if ":" in name or "=" in name]
+    assert "slice/language/Kiswahili/roc_auc" in names
+    assert "sensitivity/reverse/roc_auc" in names
+    assert exp.slice_metric_name("lang", "a:b=c", "f1") == "slice/lang/a_b_c/f1"
+    # The unselected candidate logs only its own split numbers.
+    other = "weak" if report["selected"] == "strong" else "strong"
+    assert not [name for name in exp.candidate_metrics(report, other) if name.startswith("slice/")]
+
+
+def test_two_sources_that_clean_to_one_name_are_refused():
+    report = {"selected": "x", "slices": [], "sensitivity": {"a:b": {"roc_auc": 0.5}, "a_b": {"roc_auc": 0.6}},
+              "candidates": {"x": {"threshold": 0.9, "val": {}, "test": {}}}}
+    with pytest.raises(ValueError, match="both be logged"):
+        exp.candidate_metrics(report, "x")
+
+
+def test_chart_is_skipped_without_matplotlib(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "matplotlib", None)  # makes `import matplotlib` raise ImportError
+    slices = [{"key": "source", "value": "asb", "n": 200, "too_small": False, "metrics": {"roc_auc": 0.9}}]
+    assert exp.slice_chart(slices, tmp_path / "chart.png") is False
+    assert not (tmp_path / "chart.png").exists()
+
+
+def test_chart_is_written_with_matplotlib(tmp_path):
+    pytest.importorskip("matplotlib", reason="matplotlib comes from the `consistency` extra")
+    slices = [
+        {"key": "source", "value": "asb", "n": 200, "too_small": False, "metrics": {"roc_auc": 0.9}},
+        {"key": "source", "value": "tiny", "n": 12, "too_small": True, "metrics": {"roc_auc": None}},
+        {"key": "language", "value": "English", "n": 300, "too_small": False, "metrics": {"roc_auc": 0.8}},
+    ]
+    path = tmp_path / "out" / "chart.png"
+    assert exp.slice_chart(slices, path, title="t") is True
+    assert path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_write_outputs_writes_the_report_and_a_scorer_that_round_trips(tmp_path):
+    from primer.illustration.consistency.embedders import load_scorer
+
+    pages, images = books()
+    report = exp.run(config(), pages, {"weak": WeakEmbedder(), "strong": FakeEmbedder(dimensions=256)},
+                     images.__getitem__, perturbations={})
+    report["revisions"] = {"strong": "abc1234"}
+    written = {path.name for path in exp.write_outputs(report, tmp_path)}
+    assert {exp.REPORT_FILE, exp.SCORER_FILE} <= written
+    scorer_file = json.loads((tmp_path / exp.SCORER_FILE).read_text(encoding="utf-8"))
+    assert scorer_file["embedder"] == "strong"
+    assert scorer_file["threshold"] == report["threshold"]
+    assert scorer_file["resolved_revision"] == "abc1234"
+    # A real candidate name rebuilds a real (lazily loaded) scorer: no weights are fetched here.
+    scorer_file |= {"embedder": "clip-vit-b32", "revision": "3d74acf9"}
+    scorer = load_scorer(scorer_file)
+    assert scorer.threshold == report["threshold"]
+    assert scorer.embedder.name == "clip-vit-b32"
+    assert scorer.embedder.revision == "3d74acf9"
+    assert scorer.identity_weight == 1.0 and scorer.aggregate == "mean"
+
+
+# ------------------------------------------------------------------ register.py
+
+
+def _good_run():
+    tags = {"stage": "illustration", "component": "consistency", "selected": "true"}
+    return tags, {"test_roc_auc": 0.82}, {"threshold": 0.91, "revision": "3d74acf9"}
+
+
+def test_register_accepts_a_selected_pinned_run():
+    from primer.illustration.consistency.register import refusal
+
+    assert refusal(*_good_run()) is None
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (lambda t, m, s: t.update(component="drawing"), "not a consistency experiment run"),
+        (lambda t, m, s: t.update(selected="false"), "not selected"),
+        (lambda t, m, s: m.pop("test_roc_auc"), "no test_roc_auc"),
+        (lambda t, m, s: m.update(test_roc_auc=0.6), "below the 0.7 floor"),
+        (lambda t, m, s: s.update(threshold=None), "no threshold"),
+        (lambda t, m, s: s.update(revision="main"), "'main', which moves"),
+    ],
+)
+def test_register_refuses_each_bad_run(change, reason):
+    from primer.illustration.consistency.register import refusal
+
+    tags, metrics, scorer = _good_run()
+    change(tags, metrics, scorer)
+    assert reason in (refusal(tags, metrics, scorer) or "")
+
+
+def test_register_cli_needs_confirm_to_move_production():
+    from primer.illustration.consistency import register
+
+    with pytest.raises(SystemExit):
+        register.main(["--run-id", "r", "--alias", "production"])
+
+
+# ------------------------------------------------------------------ KAN-104: per-candidate revisions
+
+
+def test_revision_is_one_commit_or_one_per_candidate():
+    assert exp.revision_for(config(revision="abc"), "strong") == "abc"
+    pinned = config(revision={"strong": "abc"})
+    assert exp.revision_for(pinned, "strong") == "abc"
+    assert exp.revision_for(pinned, "weak") == "main"  # unlisted: unpinned, so register.py refuses it
+
+
+def test_scorer_json_carries_the_selected_candidates_own_revision():
+    pages, images = books()
+    report = exp.run(config(revision={"strong": "abc1234", "weak": "def5678"}), pages,
+                     {"weak": WeakEmbedder(), "strong": FakeEmbedder(dimensions=256)}, images.__getitem__,
+                     perturbations={})
+    assert exp.scorer_config(report)["revision"] == "abc1234"
+
+
+def test_shipped_config_pins_the_baseline_weights():
+    loaded = exp.load_config()
+    assert exp.revision_for(loaded, loaded.baseline) == "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268"
+
+
+# ------------------------------------------------------------------ register.py against a 2.17-style server
+
+
+class _RegistryError(Exception):
+    def __init__(self, error_code):
+        super().__init__(error_code)
+        self.error_code = error_code
+
+
+def _registry_mlflow(monkeypatch, tmp_path, calls, exists=False):
+    """A fake `mlflow` with only the 2.x registry REST calls; `register_model` refuses, as on 2.17."""
+    import json as _json
+    import sys
+    import types
+
+    scorer = tmp_path / "scorer.json"
+    scorer.write_text(_json.dumps({"threshold": 0.69, "revision": "3d74acf9"}), encoding="utf-8")
+
+    class Client:
+        def get_run(self, run_id):
+            return types.SimpleNamespace(
+                info=types.SimpleNamespace(artifact_uri=f"mlflow-artifacts:/1/{run_id}/artifacts"),
+                data=types.SimpleNamespace(
+                    tags={"stage": "illustration", "component": "consistency", "selected": "true"},
+                    metrics={"test_roc_auc": 0.843}))
+
+        def download_artifacts(self, run_id, path):
+            return str(scorer)
+
+        def create_registered_model(self, name):
+            calls.append(("create_model", name))
+            if exists:
+                raise _RegistryError("RESOURCE_ALREADY_EXISTS")
+
+        def create_model_version(self, name, source, run_id):
+            calls.append(("create_version", name, source, run_id))
+            return types.SimpleNamespace(version="1")
+
+        def set_registered_model_alias(self, name, alias, version):
+            calls.append(("alias", name, alias, version))
+
+    def no_logged_models(*args, **kwargs):
+        raise AssertionError("register_model needs the 3.x logged-model API, which the 2.17 server lacks")
+
+    mlflow = types.ModuleType("mlflow")
+    mlflow.register_model = no_logged_models
+    tracking = types.ModuleType("mlflow.tracking")
+    tracking.MlflowClient = Client
+    exceptions = types.ModuleType("mlflow.exceptions")
+    exceptions.MlflowException = _RegistryError
+    mlflow.tracking, mlflow.exceptions = tracking, exceptions
+    for name, module in (("mlflow", mlflow), ("mlflow.tracking", tracking), ("mlflow.exceptions", exceptions)):
+        monkeypatch.setitem(sys.modules, name, module)
+
+
+@pytest.mark.parametrize("exists", [False, True])
+def test_register_creates_a_version_from_the_runs_scorer_file(monkeypatch, tmp_path, exists):
+    from primer.illustration.consistency import register
+
+    calls = []
+    _registry_mlflow(monkeypatch, tmp_path, calls, exists=exists)
+    assert register.main(["--run-id", "abc"]) == 0
+    assert calls == [
+        ("create_model", "primer-consistency"),
+        ("create_version", "primer-consistency", "mlflow-artifacts:/1/abc/artifacts/scorer.json", "abc"),
+        ("alias", "primer-consistency", "candidate", "1"),
+    ]
