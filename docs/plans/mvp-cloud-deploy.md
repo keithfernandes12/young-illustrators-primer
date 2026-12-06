@@ -352,7 +352,9 @@ it — S6b3 ships the samplers, and S6b4 can only ever add a stratum.
   encoder independent of both candidates, or decide on the distinctive terms, which are neutral.
 - **Why person-only** — the full sweep is 178,000 images × 2 encoders ≈ **12 hours** on this
   machine's CPU wheel (0.12 s is S6a's measured warm `analyse` for SigLIP, **assumed** for DINOv2,
-  and counts forward passes only — not PNG decode, not reading ~48 GB), and captioning is
+  and counts forward passes only — not PNG decode, not reading ~48 GB). That estimate predates the
+  CUDA build (Verified facts, 2026-11-15), so re-estimate it before starting (Decisions,
+  2026-12-05). Captioning is
   autoregressive, so its per-image cost is well above a single forward pass and has **not been
   measured at all**. `bounded-local-training-for-agents.md` governs training and does not reach
   this, so it is precedent rather than rule. **An agent must not start the embedding sweep
@@ -2928,7 +2930,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   actors, different risk, different definitions of done, and when S6b3 lands and the issue
   transitions, S6b4 silently reads as done. *Recommended:* split it, for the same reason the
   slice was split. *Decides:* whoever picks up S6b3 first, before they transition anything.
-  **Answered 2026-12-05: split.** KAN-117 closed with S6b3 (#29), and S6b4 is now KAN-166
+  **Answered 2026-12-05 by Keith: split.** KAN-117 closed with S6b3 (#29), and S6b4 is now KAN-166
   (Decisions, same date).
 - **Does the recogniser get a `humanoid` class?** **Tracked as KAN-111.** The 345 name no whole
   person while Amateur Drawings is ~178,000 drawings of human figures **whose label is free** — the
