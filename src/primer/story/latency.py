@@ -12,6 +12,12 @@ A laptop core is not a Cloud Run vCPU, so the local run ranks the models and bou
 measures the deployed service itself: the same requests POSTed to `/story` with the caller's identity
 token, timed by the service (`latency_s`) and end to end. That is the number the model choice is made
 on; DEPLOY.md records both.
+
+`--log` logs a saved `--url` result to MLflow, the shared server by default (open the IAP tunnel first,
+`docs/runbooks/mlflow-server.md`), so the comparison the model choice rests on is logged:
+
+    python -m primer.story.latency --log src/primer/story/deploy/latency_cloudrun_2026-12-06.json \\
+        --owner <github-user> --data-version v1.1
 """
 
 from __future__ import annotations
@@ -24,6 +30,8 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from primer.story.data import read_requests
 from primer.story.model import HFChatBackend
@@ -89,6 +97,38 @@ def measure_url(url: str, requests: list[Any], token: str) -> dict[str, Any]:
             "success": statuses.count("ok"), "statuses": statuses}
 
 
+def url_run(result: dict[str, Any], owner: str, sha: str, data_version: str,
+            request_tags: dict[str, str]) -> tuple[str, dict[str, str], dict[str, Any], dict[str, float]]:
+    """A `--url` result as one MLflow run (name, tags, params, metrics), tagged as `model-development`
+    section 2 asks, so the model choice made on it is logged rather than remembered."""
+    served = result["served"]
+    models = pinned_models(Path(__file__).parent / "configs" / "story_grid.yaml")
+    spec = models[served["model"]]
+    tags = {"stage": "story", "owner": owner, "data_version": data_version, "git_sha": sha,
+            "base_model": f"{spec.repo}@{served['model_revision']}", "gate_group": "story",
+            "where": "cloud-run", "kind": "latency", "label": str(served["label"]), **request_tags}
+    n = int(result["per_story_served"]["n"])
+    params = {"model": served["model"], "url": result["url"], "max_attempts": served["max_attempts"],
+              "n_requests": n}
+    metrics = {f"{part}_{stat}": float(result[part][stat])
+               for part in ("per_story_served", "per_story_wall") for stat in ("mean_s", "median_s", "max_s")}
+    metrics["success_rate"] = round(int(result["success"]) / n, 4)
+    return f"latency-cloudrun-{served['model']}", tags, params, metrics
+
+
+def log_url_result(path: Path, tracking_uri: str, owner: str, data_version: str, requests_file: Path,
+                   logger_for: Any = None) -> str:
+    """Log a saved `--url` result to MLflow (the shared server, through the IAP tunnel). Returns the run id."""
+    from primer.story.grid import MlflowLogger, git_sha, requests_tags
+
+    result = json.loads(path.read_text(encoding="utf-8"))
+    raw = yaml.safe_load((Path(__file__).parent / "configs" / "story_grid.yaml").read_text(encoding="utf-8"))
+    logger = (logger_for or MlflowLogger)(tracking_uri, str(raw["experiment"]))
+    name, tags, params, metrics = url_run(result, owner, git_sha(), data_version,
+                                          requests_tags(requests_file, int(result["per_story_served"]["n"])))
+    return str(logger.log_run(name, tags, params, metrics, result))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--threads", type=int, default=4)
@@ -97,7 +137,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--models", nargs="*", help="default: every pinned model")
     parser.add_argument("--out", type=Path, default=Path(".local-data/story/latency.json"))
     parser.add_argument("--url", help="measure a deployed yip-story (its canary or service URL) instead")
+    parser.add_argument("--log", type=Path, help="log a saved --url result to MLflow instead of measuring")
+    parser.add_argument("--mlflow-uri", default="http://localhost:5000",
+                        help="with --log: the tracking server (default: the shared one, through the IAP tunnel)")
+    parser.add_argument("--owner", help="with --log: GitHub username, for the `owner` tag")
+    parser.add_argument("--data-version", help="with --log: the data version the requests were built from")
     args = parser.parse_args(argv)
+
+    if args.log:
+        if not (args.owner and args.data_version):
+            parser.error("--log needs --owner and --data-version")
+        run_id = log_url_result(args.log, args.mlflow_uri, args.owner, args.data_version, args.requests_file)
+        print(f"MLFLOW_RUN: {run_id}")
+        return 0
 
     if args.url:
         result = measure_url(args.url, read_requests(args.requests_file)[: args.requests], identity_token())
@@ -115,10 +167,11 @@ def main(argv: list[str] | None = None) -> int:
     report: dict[str, Any] = {"threads": args.threads, "machine": platform.platform(), "processor": platform.processor(),
                               "settings": cfg.describe(), "models": {}}
     for name in args.models or list(models):
-        backend = TimedBackend(HFChatBackend(models[name], device="cpu"))
+        model = HFChatBackend(models[name], device="cpu")
         load_start = time.perf_counter()
-        backend.inner._load()  # type: ignore[attr-defined]
+        model._load()
         load_s = time.perf_counter() - load_start
+        backend = TimedBackend(model)
         writer = LLMStoryWriter(backend=backend, settings=cfg.settings, max_attempts=cfg.max_attempts)
         stories, ok = [], 0
         for item in requests:
