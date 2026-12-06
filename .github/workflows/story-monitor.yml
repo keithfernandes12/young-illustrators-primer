@@ -33,9 +33,10 @@ defaults:
   run:
     shell: bash
 
-concurrency:
-  group: yip-story-monitor
-  cancel-in-progress: false
+# Concurrency is per job, not per run (PR #121 review F4): a run whose redeploy waits for approval
+# (up to 30 days) must not hold back the next day's drift check. Drift and retrain have separate
+# groups, because GitHub cancels a pending job when a newer one joins its group, and a day's drift
+# check must not cancel a queued retrain.
 
 env:
   YIP_SHARED_PROJECT: ${{ vars.YIP_SHARED_PROJECT || 'young-illustrators-primer' }}
@@ -49,6 +50,9 @@ env:
 
 jobs:
   drift:
+    concurrency:
+      group: yip-story-monitor-drift
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -124,6 +128,9 @@ jobs:
   retrain:
     needs: drift
     if: needs.drift.outputs.retrain == 'true'
+    concurrency:
+      group: yip-story-monitor-retrain
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     # The 6 h job limit, less a margin. The configured grid (30 requests x 4 configurations, ~120
     # stories) is estimated at ~3 h on this runner, not measured; a timeout is emailed below.
@@ -218,6 +225,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      actions: read   # story-deploy's promote reads the environment's protection rules
     uses: ./.github/workflows/story-deploy.yml
     with:
       story_model: ${{ needs.retrain.outputs.model }}

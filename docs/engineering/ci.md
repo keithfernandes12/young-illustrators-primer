@@ -155,7 +155,9 @@ a passing smoke test alone. Every traffic move still has a person behind it:
   on the same requests.
   Agents cannot start it or approve it. `guard_bash.py` refuses `gh workflow run`. It also refuses
   writes to the `.../dispatches`, `.../pending_deployments` and run or job re-run APIs, and the
-  GraphQL deployment-review mutations. `.claude/settings.json` also denies `gh workflow run`.
+  GraphQL deployment-review mutations (and any GraphQL call with `--input`). Nor can they change the
+  approval: it refuses every write under `.../environments/`. Paths are matched ignoring case.
+  `.claude/settings.json` also denies `gh workflow run`.
 - **What runs unattended.** It authenticates as `yip-story-deployer` through Workload Identity
   Federation, with no key. That account is usable from `main` only, and its Cloud Run role is on the
   `yip-story` service alone. It deploys a **0%-traffic canary** with the shared `deploy_canary.sh`
@@ -167,9 +169,11 @@ a passing smoke test alone. Every traffic move still has a person behind it:
   revision, which refuses if the canary tag has moved. A failed smoke test promotes nothing. The
   canary never held traffic, so nothing is rolled back.
 
-The environment is created by a person (`src/primer/story/DEPLOY.md`, step 5) **before** the PR that
-adds the workflow merges. Otherwise the first run would create it with no reviewers. A new workflow
-that moves traffic needs the same: an environment with required reviewers, and an entry here.
+The environment is created by a person with repo admin (`src/primer/story/DEPLOY.md`, step 5)
+**before** the PR that adds the workflow merges. GitHub would otherwise create it on the first run
+with no reviewers, so `promote`'s first step reads the environment and stops unless it has required
+reviewers. A new workflow that moves traffic needs the same: an environment with required
+reviewers, that check, and an entry here.
 
 ## Rules for developers and agents
 
