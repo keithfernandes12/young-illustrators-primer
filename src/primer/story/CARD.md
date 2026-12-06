@@ -38,7 +38,11 @@ is KAN-121). Page and sentence limits and the reading level are measured, not re
   stories use innocently (kick, beat, arrow, shut) are left out on purpose, so they never flag a good
   story.
 - **An independent second check** stays in serving (`build_book` runs member 3's `SafetyClassifier`
-  after `write`). `returned_safety_violation_rate` is zero by construction under the writer's own
+  after `write`). **Not on the deployed `yip-story` `/story` endpoint**, which is called directly, not
+  through `build_book`, and `primer.safety`'s model is still a stub. There the avoid-list is the only
+  check, on both sides: the request's free text (prompt, name, setting, target words) is refused with
+  `422 refused_input` before the model runs, and every draft passes the writer's guardrail. That is
+  one reason the service stays private (`roles/run.invoker` only) until a safety model exists. `returned_safety_violation_rate` is zero by construction under the writer's own
   guardrail, so it only means something when measured with a *different* classifier; the evaluation
   takes one (`judge=`) for that reason.
 - **Privacy.** The character's name goes into the prompt only. Attempt logs, results and MLflow
@@ -128,7 +132,7 @@ inclusion (gate 0.95). `/health`, `DEPLOY.md` and the PR all say so. Runbook: `D
 | CI/CD on code or config change | **In the CI-only PR** | `.github/workflows/story-deploy.yml`: push to `main` touching what the image holds → tests → canary at 0% → smoke test → **a person approves** on the `yip-story` environment → promote. A failed smoke test promotes nothing. Workload Identity Federation as `yip-story-deployer` (main only, Cloud Run role on this service only), no keys. Until it merges, deploys are by hand (`DEPLOY.md`) |
 | Monitoring | **Done** | One JSON log line per request with no child text (`telemetry.py`); 4 log-based metrics, a dashboard and 3 alert policies as code (`deploy/monitoring/`) |
 | Data and model drift | **Done** | `drift.py`: Evidently over the request features, live against validation, plus decay of inclusion, success and valid-JSON rates; thresholds in `configs/story_monitor.yaml` |
-| Automated retraining and redeploy | **Done, on CPU; promotion by a person** | `retrain.py` re-runs the zero-shot grid on all 30 latest validation requests. It **proposes** a configuration only when that beats production on the same requests by at least 0.15 inclusion (about 2 SDs of the noise). A proposal is emailed and canaried; a person approves its promotion. Nothing in this loop is release-gated. **QLoRA needs a GPU** (plan S7) and is not in this loop |
+| Automated retraining and redeploy | **Done on CPU as re-selection, not training; promotion by a person** | Nothing is trained: no weights change. Drift in the requests cannot change the weights either; it can only change which pinned model and settings serve best. `retrain.py` re-runs the zero-shot grid on all 30 latest validation requests. It **proposes** a configuration only when that beats production on the same requests by at least 0.15 inclusion (about 2 SDs of the noise). A proposal is emailed and canaried; a person approves its promotion. Nothing in this loop is release-gated. **QLoRA needs a GPU** (plan S7) and is not in this loop |
 | Notifications | **Done** | `notify.py` via `primer.data.alerts`: retrain triggered, retrain proposal (approval needed), deployed, rejected, deploy failed |
 | Experiment tracking of deploy decisions | **Partial** | The Cloud Run latency run behind the model choice is committed (`deploy/latency_cloudrun_2026-12-06.json`). `latency --log` logs it to the shared MLflow; a person runs it through the IAP tunnel, and it has not run yet. A retrain's grid runs go to an MLflow store uploaded as a workflow artifact, since a runner cannot reach the IAP-only server |
 | Rollback | **Done** | A canary that fails its smoke test never gets traffic (it is deployed at 0%), so nothing is rolled back automatically. A person rolls back a promoted revision with the shared `rollback.sh` |

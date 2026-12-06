@@ -75,3 +75,35 @@ def test_a_writer_crash_is_a_500_logged_without_its_message():
     # The demo label is on failures too, like the 200 and 422 bodies; the message never is.
     assert r.json()["label"] == "best available, demo only, not gate-passing" and "Zip" not in r.text
     assert json.loads(lines[0])["error"] == "RuntimeError" and "Zip" not in lines[0]
+
+
+@pytest.mark.parametrize("field", [
+    {"prompt": "a story where they fight"},
+    {"character_name": "Kill"},
+    {"setting": "a battle field"},
+    {"target_words": ["cat", "bomb"]},
+])
+def test_avoid_list_words_in_any_request_field_are_refused_before_the_model_runs(field):
+    """Rutvij's #104-F6: /story bypasses build_book, so its own input check is the only one."""
+    class Untouchable:
+        def generate(self, messages, settings):
+            raise AssertionError("the model must not see a refused request")
+
+    lines: list[str] = []
+    app = create_app(config=load_serve_config(env={}), log=lines.append,
+                     writer_factory=lambda cfg: LLMStoryWriter(backend=Untouchable()))
+    with TestClient(app) as c:
+        r = c.post("/story", json={"age": 4, **field})
+    assert r.status_code == 422 and r.json()["status"] == "refused_input"
+    assert r.json()["category"] == "violence" and "demo only" in r.json()["label"]
+    line = json.loads(lines[0])
+    assert line["status"] == "refused_input" and line["refused_category"] == "violence"
+    # Neither the body nor the log repeats what was asked.
+    for word in ("fight", "Kill", "battle", "bomb"):
+        assert word not in r.text and word not in lines[0]
+
+
+def test_a_clean_request_still_reaches_the_model():
+    c, _ = client(story_json(GOOD_PAGES))
+    with c:
+        assert c.post("/story", json={"age": 4, "character_name": "Zip", "setting": "the garden"}).status_code == 200

@@ -40,6 +40,10 @@ POST /story   {"age": 4, "target_words": ["cat", "sun"], "reading_level": 0.5,
 - `422` `{"status": "generation_failed", "attempts": [{"outcome": "invalid_json" | "missing_words" | "unsafe"}...]}`:
   no attempt passed the writer's three checks. The writer never returns a story that failed one.
   A `422` with a `detail` field instead is input validation: ages are 3-5 only (Learn to Read).
+- `422` `{"status": "refused_input", "category", "label", "model"}`: an avoid-list word in the prompt,
+  name, setting or target words. Refused before the model runs; the log line names the category, never
+  the word. The avoid-list is the only check on this endpoint (`CARD.md`, "Safety guardrails"). Refused requests
+  are left out of the drift job's rates, since the model never saw them.
 - `500` `{"status": "error", "request_id", "label", "model"}`: a crash, logged with the exception class only.
 
 ## Model choice: 1.5B, and how it was checked against Cloud Run CPU
@@ -346,7 +350,7 @@ in it is the drift job's to catch.
 ## Notifications
 
 `notify.py` emails through `primer.data.alerts` (`PRIMER_ALERT_EMAILS`, `PRIMER_SMTP_USER`,
-`PRIMER_SMTP_PASSWORD`, set as repository secrets): **retraining triggered** (with the reasons),
+`PRIMER_SMTP_PASSWORD`, set as repository secrets): **retraining triggered** (re-selection on CPU; with the reasons),
 **retrain proposal** (approval needed: both configurations' numbers, and the run to approve it in),
 **new model deployed** (revision, configuration, metrics, what it replaced), **retrain rejected**
 (candidate against production, and why, including a failed canary), and **deploy failed** for push
