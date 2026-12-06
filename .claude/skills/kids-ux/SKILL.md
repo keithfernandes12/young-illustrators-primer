@@ -24,7 +24,9 @@ after watching children fail to hit small controls.
 Converting that to CSS pixels is where this goes wrong, so do it carefully. The `1in = 96px` of the
 CSS spec is a print ratio; on a touch screen a CSS pixel is physically smaller, because the device
 pixel ratio is chosen for legibility rather than to preserve inches. What matters is CSS px per
-physical inch, which is the panel's ppi divided by its DPR:
+physical inch: the panel's ppi divided by its **physical** device pixels per CSS pixel. On the
+three devices below that is the ratio the browser reports; it is not always, and the paragraph
+after the table is about the one that catches people.
 
 | Device | ppi / DPR | CSS px per inch | 2 cm is |
 |---|---|---|---|
@@ -34,8 +36,13 @@ physical inch, which is the panel's ppi divided by its DPR:
 
 So 120 px clears 2 cm on a standard iPad and sits just under it on a dense tablet and a current
 phone, which is the right side of the line to be on. **104 is 2 cm on a standard iPad and less
-than that everywhere else** — about 1.6 cm on a dense tablet, 1.7 cm on the phone row. So 120 is
-the rule and 104 is the exception that needs a reason, not a second number to design to freely.
+than that everywhere else** — about 1.6 cm on a dense tablet, 1.7 cm on the phone row.
+
+So the two numbers are not a range to pick from. The screen's **one primary action** takes 120,
+which is the hard rule above and the "one primary action per screen" rule below saying the same
+thing from two directions; every other thing a child taps takes 104, which is a floor and not a
+target. Going under 104 is the exception that needs a reason, and there is no reason in this
+product today.
 
 Pairing a ppi with the wrong DPR is the easy mistake here, and it is the one that makes the floor
 look generous: 326 ppi iPhones render at DPR 2, so there is no 326/3 device and no current phone
@@ -45,14 +52,14 @@ The divisor is **physical device pixels per CSS pixel**, which is not always the
 reports. The 5.5-inch Plus phones are the trap: `devicePixelRatio` is 3 and they lay out at
 414 pt wide, but the 1242-pixel render is downsampled to a 1080-pixel panel, so the real divisor
 is 1080 / 414 = 2.61 and 401 ppi gives 154 CSS px per inch — 2 cm is **121 px**, the same as the
-iPhone row above, not the 105 px that dividing by 3 suggests. That arithmetic was in an earlier
-draft of this file and it was wrong.
+iPhone row above, not the 105 px that dividing by 3 suggests.
 
-Which is why this section gives a rule and three sourced rows rather than a range over "every
-phone": on Android the DPR moves with the user's own display-size setting, so there is no figure
-that holds across the handsets in use. Measure the device you are worried about with
-`screen.width × devicePixelRatio` against its published panel size; do not assume the reported
-ratio is the physical one. The Figma idea board's "64px or more" is
+Which is why this section gives a rule and three rows rather than a range over "every phone":
+on Android the DPR moves with the user's own display-size setting, so there is no figure that
+holds across the handsets in use. Measure the device you are worried about — compare
+`screen.width × devicePixelRatio` with the **native pixel count** in its published specs, and if
+they disagree the reported ratio is not the physical one. On the Plus that is 1242 against a
+panel of 1080; on an iPhone 15 it is 1179 against 1179. The Figma idea board's "64px or more" is
 about **1.2 cm** on an iPad — well under the floor, and the one number from the mockup not to
 carry over.
 
@@ -181,6 +188,11 @@ a layout that only works at desktop width has not been tested.
 
 ## Sources
 
+- Apple's published tech specs, for the panel figures above:
+  [iPhone 15](https://support.apple.com/en-us/111831) (2556-by-1179 at 460 ppi) and
+  [iPhone 8 Plus](https://support.apple.com/en-us/111950) (1920-by-1080 at 401 ppi), both read
+  2026-12-06. The two iPad rows come from the same place and have **not** been re-read; if one
+  of them ever decides something, open it first.
 - Nielsen Norman Group, [Children's UX: Physical Development](https://www.nngroup.com/articles/children-ux-physical-development/)
   (the 2 cm target figure) and [Kids' Cognition](https://www.nngroup.com/articles/kids-cognition/).
 - The team's Figma, *Young Illustrator's Primer — Mockup Ideas*, 00 Idea board — the principles
