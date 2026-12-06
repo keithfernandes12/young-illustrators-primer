@@ -1,0 +1,233 @@
+"""Release evidence must identify the actual model and a persisted, conditioned page."""
+
+from pathlib import Path
+
+import pytest
+
+from primer.illustration.release import verify_page
+
+
+def test_smoke_requires_persistence_conditioning_and_selected_version():
+    ready = {"model": {"config_sha256": "selected"}}
+    page = {
+        "model": ready["model"],
+        "generate_ms": 1000,
+        "illustration": {"image_ref": "gs://pages/generated.png", "conditioned_on_sketch": True},
+    }
+    assert verify_page(ready, page, "selected")["result"] == "PASS"
+    with pytest.raises(ValueError, match="model"):
+        verify_page(ready, page, "another")
+    for change in ({"image_ref": "file:///tmp/page.png"}, {"conditioned_on_sketch": False}):
+        broken = {**page, "illustration": {**page["illustration"], **change}}
+        with pytest.raises(ValueError):
+            verify_page(ready, broken, "selected")
+
+
+def test_page_client_refreshes_token_and_checks_model_and_page():
+    import io
+    import json
+
+    from primer.illustration.client import PageClient
+
+    calls = []
+
+    def send(request, **kwargs):
+        calls.append(request)
+        payload = json.loads(request.data)
+        return io.BytesIO(
+            json.dumps(
+                {
+                    "model": {"config_sha256": "selected"},
+                    "illustration": {
+                        "page_index": payload["page_index"],
+                        "image_ref": "gs://pages/page.png",
+                        "alt_text": "A house",
+                        "conditioned_on_sketch": True,
+                    },
+                }
+            ).encode()
+        )
+
+    audiences = []
+
+    def token(url):
+        audiences.append(url)
+        return "synthetic-token"
+
+    client = PageClient("https://worker.example", "selected", token=token, transport=send)
+    page = client.illustrate(2, "A house", "crayon", drawing_ref="gs://drawings/synthetic.png")
+    assert page.page_index == 2
+    assert audiences == ["https://worker.example"]
+    assert calls[0].get_header("Authorization") == "Bearer synthetic-token"
+    client.config_sha256 = "different"
+    with pytest.raises(ValueError, match="version"):
+        client.illustrate(2, "A house", "crayon", drawing_ref="gs://drawings/synthetic.png")
+
+
+def test_monitor_distinguishes_insufficient_data_decay_and_positive_quality_change():
+    from primer.illustration.monitor import assess
+
+    base = [{"sketch_lift": 0.5, "stroke_share": 0.1, "bbox_share": 0.4}] * 3
+    policy = {"min_samples": 3, "mean_shift": dict.fromkeys(base[0], 0.1)}
+    assert assess(base, base[:1], **policy)["status"] == "INSUFFICIENT_DATA"
+    assert assess(base, base, **policy)["status"] == "PASS"
+    worse = [{**base[0], "sketch_lift": 0.2}] * 3
+    assert assess(base, worse, **policy)["retraining_requested"] is True
+    better = [{**base[0], "sketch_lift": 0.8}] * 3
+    assert assess(base, better, **policy)["status"] == "PASS"
+    shifted = [{**base[0], "stroke_share": 0.7}] * 3
+    assert "stroke_share" in assess(base, shifted, **policy)["shifts"]
+
+
+def test_quality_never_records_image_content():
+    from PIL import Image
+
+    from primer.illustration.quality import page_quality
+
+    control = Image.new("L", (64, 64), 0)
+    control.paste(255, (8, 8, 24, 24))
+    page = Image.new("RGB", (64, 64), "white")
+    page.paste("black", (8, 8, 24, 24))
+    quality = page_quality(control, page)
+    assert quality.sketch_lift > 0
+    assert set(quality.as_dict()) == {
+        "edge_recall",
+        "control_recall",
+        "sketch_lift",
+        "stroke_share",
+        "bbox_share",
+    }
+
+
+def test_service_template_pins_image_model_and_staging_limits(load_script):
+    import yaml
+
+    prepare = load_script("infra/illustration/prepare_service.py", "illustration_service_template")
+    image = "us-central1-docker.pkg.dev/team/yip/illustrate@sha256:" + "a" * 64
+    text = prepare.render(
+        image,
+        "b" * 64,
+        "worker@team.iam.gserviceaccount.com",
+        "models-bucket",
+        "models/illustration/" + "b" * 16,
+        "gs://pages-bucket/staging",
+    )
+    spec = yaml.safe_load(text)["spec"]["template"]
+    assert spec["metadata"]["annotations"]["autoscaling.knative.dev/maxScale"] == "1"
+    assert spec["spec"]["containers"][0]["image"] == image
+    assert spec["spec"]["volumes"][0]["csi"]["readOnly"] is True
+    with pytest.raises(ValueError, match="immutable"):
+        prepare.render(
+            "moving:latest",
+            "b" * 64,
+            "worker@team.iam.gserviceaccount.com",
+            "models-bucket",
+            "models/illustration/" + "b" * 16,
+            "gs://pages-bucket/staging",
+        )
+
+
+def test_prepared_runtime_can_list_fuse_mount_without_unscoped_object_reads():
+    import shlex
+
+    root = Path(__file__).resolve().parents[2]
+    script = (root / "infra/illustration/bootstrap-runtime.sh").read_text().replace("\\\n", " ")
+    grants = [
+        shlex.split(line)
+        for line in script.splitlines()
+        if line.startswith("gcloud storage buckets add-iam-policy-binding")
+    ]
+    roles = {args[args.index("--role") + 1]: args for args in grants}
+    assert "roles/storage.legacyBucketReader" in roles
+    assert "--condition=None" in roles["roles/storage.legacyBucketReader"]
+    assert "--condition" in roles["roles/storage.objectViewer"]
+    assert "--condition" in roles["roles/storage.objectCreator"]
+
+
+def test_monitor_reads_page_quality_records_from_a_cloud_logging_export():
+    from primer.illustration.monitor import rows
+
+    signals = {"sketch_lift": 0.4, "stroke_share": 0.1, "bbox_share": 0.5}
+    export = [
+        {"jsonPayload": {"message": "request", "route": "/v1/pages:illustrate", "status": 200}},
+        {"jsonPayload": {"message": "page quality", "edge_recall": 0.6, **signals}},
+    ]
+    assert rows(export) == [signals]
+    assert rows([signals]) == [signals], "plain rows pass through unchanged"
+
+
+def test_cpu_demo_is_explicit_and_keeps_the_default_gpu_template(load_script):
+    import yaml
+
+    prepare = load_script("infra/illustration/prepare_service.py", "cpu_demo_service_template")
+    args = (
+        "us-central1-docker.pkg.dev/team/yip/illustrate@sha256:" + "a" * 64,
+        "b" * 64,
+        "worker@team.iam.gserviceaccount.com",
+        "models-bucket",
+        "models/illustration/" + "b" * 16,
+        "gs://pages-bucket/staging",
+    )
+    gpu = yaml.safe_load(prepare.render(*args))
+    cpu = yaml.safe_load(prepare.render(*args, cpu_demo=True))
+    assert gpu["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["nvidia.com/gpu"] == "1"
+    assert cpu["metadata"]["labels"]["yip-mode"] == "cpu-demo"
+    spec = cpu["spec"]["template"]["spec"]
+    assert "nodeSelector" not in spec
+    assert "nvidia.com/gpu" not in spec["containers"][0]["resources"]["limits"]
+    assert "--allow-cpu" in spec["containers"][0]["args"]
+    assert spec["timeoutSeconds"] == 900
+    env = {item["name"]: item["value"] for item in spec["containers"][0]["env"]}
+    assert env["OMP_NUM_THREADS"] == env["MKL_NUM_THREADS"] == "4"
+
+
+def test_explicit_cpu_timeout_reaches_transport_without_retrying():
+    from primer.illustration.client import PageClient
+
+    calls = []
+
+    def fail(request, *, timeout):
+        calls.append(timeout)
+        raise TimeoutError("synthetic timeout")
+
+    client = PageClient(
+        "https://worker.example", "selected", token=lambda _: "fake", transport=fail, timeout=900
+    )
+    with pytest.raises(TimeoutError):
+        client.illustrate(0, "house", "crayon", drawing_ref="gs://synthetic/house.png")
+    assert calls == [900], "a retry can duplicate a billed generation whose response was lost"
+    for invalid in (True, 0, 901, 1.5):
+        with pytest.raises(ValueError, match="timeout"):
+            PageClient("https://worker.example", "selected", timeout=invalid)
+
+
+def test_cpu_smoke_uses_selected_timeout_and_reads_stored_png(monkeypatch):
+    import io
+    import json
+
+    from primer.illustration import release, sketch
+
+    calls = []
+    ready = {"model": {"config_sha256": "selected"}}
+    page = {
+        **ready,
+        "generate_ms": 600000,
+        "illustration": {"image_ref": "gs://synthetic/page.png", "conditioned_on_sketch": True},
+    }
+
+    def send(request, *, timeout):
+        calls.append(timeout)
+        return io.BytesIO(json.dumps(page if request.data else ready).encode())
+
+    reads = []
+
+    def read(ref):
+        reads.append(ref)
+        return b"\x89PNG\r\n\x1a\n"
+
+    monkeypatch.setattr(release, "authenticated_transport", send)
+    monkeypatch.setattr(sketch, "load_drawing", read)
+    result = release.smoke("https://worker.example", "fake", "gs://synthetic/sketch.png", "selected", timeout=900)
+    assert result["result"] == "PASS"
+    assert calls == [900, 900, 900]
+    assert reads == ["gs://synthetic/page.png"]

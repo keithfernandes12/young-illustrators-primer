@@ -388,10 +388,40 @@ def build_report(rows: pd.DataFrame, metrics: Mapping[str, Any]) -> dict[str, An
     }
 
 
+def mitigation(largest: str, share: float, scored_candidate: bool) -> str:
+    """The country finding's mitigation sentence: proposed for a zero-shot report, held to for a candidate's.
+
+    A zero-shot model has nothing to reweight, so its report proposes the cap. A candidate's report
+    must not say the mitigation is "not applied here": the cap is a training setting, recorded in the
+    candidate's ``train.json`` and not in these metrics, so the report says where to read it and
+    keeps the bar the candidate is held to.
+    """
+    bar = (
+        "For a country named below its label mix (in the baseline or the candidate), reject a candidate "
+        "whose difference falls by more than the baseline's 95% half-width (`difference_low` to "
+        "`difference_high`, not adjusted for the number of countries); for one above its label mix, "
+        "report the move and do not reject on it. A yardstick, not a test: S6d may tighten it."
+    )
+    if scored_candidate:
+        return (
+            f"*Mitigation, for a candidate:* whether a country cap was applied in training is in the "
+            f"candidate's `train.json` (`train_config.max_country_share`, null when there was no cap), "
+            f"not in this report. {bar}"
+        )
+    return (
+        "*Mitigation, proposed for S6d, not applied here* (a zero-shot model has nothing to reweight): "
+        "cap any one country's share of the training sample (`capped_weights` in `primer.data.bias`), so a "
+        f"fine-tune on a split as {largest}-heavy as this one ({largest} is {share:.0%} of the drawings "
+        f"scored here) cannot buy {largest}'s accuracy with the other countries'; then re-run this report "
+        f"on the candidate. {bar}"
+    )
+
+
 def findings(report: Mapping[str, Any]) -> list[str]:
     """The verdicts, each derived from the numbers, plus the mitigation proposed or ruled out."""
     country = report["country"]
     tests = country["tests"]
+    scored_candidate = bool((report.get("provenance") or {}).get("candidate"))
     out = []
     if country["named"]:
 
@@ -412,16 +442,7 @@ def findings(report: Mapping[str, Any]) -> list[str]:
         out.append(
             f"**Country disparity named** after controlling for label mix, at a family-wise {ALPHA:.0%} "
             f"(Holm, {country['judged']} judged countries). Below what their label mix predicts: {listed(below)}. "
-            f"Above it: {listed(above)}. "
-            "*Mitigation, proposed for S6d, not applied here* (a zero-shot model has nothing to reweight): "
-            "cap any one country's share of the training sample (`capped_weights` in `primer.data.bias`), so a "
-            f"fine-tune on a split as {largest}-heavy as this one ({largest} is {share:.0%} of the drawings "
-            f"scored here) cannot buy {largest}'s accuracy with the other countries'; then re-run this report "
-            "on the candidate. For a country named below its label mix (in the baseline or the candidate), "
-            "reject a candidate whose difference "
-            "falls by more than the baseline's 95% half-width (`difference_low` to `difference_high`, not "
-            "adjusted for the number of countries); for one above its label mix, report the move and do not "
-            "reject on it. A yardstick, not a test: S6d may tighten it."
+            f"Above it: {listed(above)}. " + mitigation(largest, share, scored_candidate)
         )
     else:
         out.append(
@@ -429,9 +450,20 @@ def findings(report: Mapping[str, Any]) -> list[str]:
             f"(Holm, {country['judged']} judged countries). "
             f"Without that control, {len(country['raw_named'])} would have been named "
             f"({', '.join(country['raw_named']) or 'none'}). "
-            "*Mitigation ruled out* for country at this sample size, which is not the same as no gap: "
-            "a gap smaller than these intervals could remain. S6d re-runs this report on the "
-            "fine-tuned model, since fine-tuning on a US-heavy split could open a gap the baseline lacks."
+            + (
+                "No country gap is named at this sample size"
+                if scored_candidate
+                else "*Mitigation ruled out* for country at this sample size"
+            )
+            + ", which is not the same as no gap: "
+            "a gap smaller than these intervals could remain. "
+            + (
+                "This is a fine-tuned model's report: read it against the baseline's, since fine-tuning "
+                "on a US-heavy split could open a gap the baseline lacks."
+                if scored_candidate
+                else "S6d re-runs this report on the fine-tuned model, since fine-tuning on a US-heavy "
+                "split could open a gap the baseline lacks."
+            )
         )
     left_out = int(tests["no_outside_label"].sum())
     if left_out:
@@ -469,8 +501,13 @@ def findings(report: Mapping[str, Any]) -> list[str]:
         f"**Category accuracy spans {low:.2f} to {high:.2f}** across {report['category']['judged']} judged "
         f"categories. That is per-class difficulty, not a fairness gap, but it is where the model fails: the "
         f"hardest are {', '.join(f'{label} ({rate:.2f})' for label, rate in hardest['top5'].head(5).items())}. "
-        "*Mitigation, proposed for S6d:* report per-category accuracy for every candidate, and do not accept a "
-        "fine-tune whose gain comes only from categories already above the median."
+        + (
+            "*Mitigation, for a candidate:* compare per-category accuracy with the baseline's, and do not "
+            "accept a fine-tune whose gain comes only from categories already above the median."
+            if scored_candidate
+            else "*Mitigation, proposed for S6d:* report per-category accuracy for every candidate, and do not "
+            "accept a fine-tune whose gain comes only from categories already above the median."
+        )
     )
     return out
 
