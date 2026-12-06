@@ -41,14 +41,19 @@ def config(**overrides):
 class FakeTrain:
     """Stands in for ``python -m primer.drawing.train``: records each call, writes ``train.json``."""
 
-    def __init__(self, scores=SCORES, fail=(), stopped_by="max_steps", clock_stopped=()):
+    def __init__(self, scores=SCORES, fail=(), stopped_by="max_steps", clock_stopped=(), log_fail=()):
         self.scores, self.fail, self.stopped_by, self.calls = scores, set(fail), stopped_by, []
+        # These write `train.json` and then exit 1, as `train.py` does when its MLflow log raises.
+        self.log_fail = set(log_fail)
+        # Whether the `.unlogged` marker was already beside the trial's folder when each call started.
+        self.marker_at_start: list[bool] = []
         # These (lr, wd, seed) stop by the clock; the rest by `stopped_by`.
         self.clock_stopped = set(clock_stopped)
 
     def __call__(self, argv):
         settings = yaml.safe_load(Path(argv[argv.index("--train-config") + 1]).read_text(encoding="utf-8"))
         out = Path(argv[argv.index("--out") + 1])
+        self.marker_at_start.append(out.with_name(out.name + sweep.UNLOGGED).exists())
         key = (settings["learning_rate"], settings["weight_decay"], settings["seed"])
         self.calls.append((key, list(argv)))
         if key in self.fail:
@@ -67,6 +72,8 @@ class FakeTrain:
             "history": [[50, 3.0], [settings["max_steps"], 1.5]],
         }
         (out / "train.json").write_text(json.dumps(record), encoding="utf-8")
+        if key in self.log_fail:
+            return 1
         return 0  # train.py exits 0 on both clean stops, max_steps and wall_clock
 
 
@@ -325,6 +332,80 @@ def test_a_trial_the_clock_stopped_is_run_again_on_resume(run):
     )
     result = json.loads((out / "sweep.json").read_text(encoding="utf-8"))
     assert result["failed"] == []
+
+
+def test_a_trial_whose_log_failed_after_training_is_run_again_not_reused(run):
+    """`train.py` writes `train.json`, then logs it: a non-zero exit after it is a failed log."""
+    go, out = run
+    key = (1.0e-5, 0.01, 0)
+    marker = out / "trials" / f"lr1e-05-wd0.01-s0{sweep.UNLOGGED}"
+    go(FakeTrain(log_fail={key}))
+    assert marker.is_file(), "a process that did not exit 0 leaves its marker beside the folder"
+    first = json.loads((out / "sweep.json").read_text(encoding="utf-8"))
+    assert "lr1e-05-wd0.01-s0" in first["failed"], "reported failed, never selected, in the run it failed in"
+
+    fake = FakeTrain()
+    assert go(fake) == 0
+
+    assert [c for c in fake.calls if c[0] == key], "its record said finished but was never logged: run again"
+    assert (out / "trials" / "lr1e-05-wd0.01-s0.stale-1" / "train.json").is_file(), "old folder kept aside"
+    assert not marker.exists(), "a clean run removes the marker"
+    assert json.loads((out / "sweep.json").read_text(encoding="utf-8"))["failed"] == []
+
+    again = FakeTrain()
+    go(again)
+    assert again.calls == [], "once logged cleanly it is reused like any finished trial"
+
+
+def test_a_sweep_that_died_mid_trial_does_not_reuse_that_trials_record(run):
+    """The parent can die after `train.json` is written and before it is logged: the marker is already there."""
+    go, out = run
+    go(FakeTrain())
+    marker = out / "trials" / f"lr3e-06-wd0-s0{sweep.UNLOGGED}"
+    marker.write_text("left by a parent that died\n", encoding="utf-8")
+    fake = FakeTrain()
+
+    go(fake)
+
+    assert [c[0] for c in fake.calls] == [(3.0e-6, 0.0, 0)], "only the marked trial runs again"
+    assert not marker.exists()
+
+
+def test_the_marker_is_beside_every_trial_before_its_process_starts(run):
+    go, _ = run
+    fake = FakeTrain()
+    go(fake)
+    assert len(fake.marker_at_start) == 11 and all(fake.marker_at_start)
+
+
+class DiesAfterTheRecord(FakeTrain):
+    """`train.py` has written `train.json` and the parent is killed before it can look at the exit code."""
+
+    def __call__(self, argv):
+        super().__call__(argv)
+        raise KeyboardInterrupt
+
+
+def test_a_parent_killed_after_the_record_is_written_leaves_the_marker_and_the_trial_runs_again(run):
+    go, out = run
+    first = (3.0e-6, 0.0, 0)
+    with pytest.raises(KeyboardInterrupt):
+        go(DiesAfterTheRecord())
+    marker = out / "trials" / f"lr3e-06-wd0-s0{sweep.UNLOGGED}"
+    assert marker.is_file(), "written before the run, so it is there although nothing looked at the exit code"
+    assert (out / "trials" / "lr3e-06-wd0-s0" / "train.json").is_file()
+    fake = FakeTrain()
+
+    go(fake)
+
+    assert first in [c[0] for c in fake.calls], "the trial whose parent died is run again, not read back"
+    assert not marker.exists()
+
+
+def test_a_clean_sweep_leaves_no_marker_behind(run):
+    go, out = run
+    go(FakeTrain())
+    assert list((out / "trials").glob(f"*{sweep.UNLOGGED}")) == []
 
 
 def test_effects_from_an_unbalanced_grid_are_flagged_not_read(run):
