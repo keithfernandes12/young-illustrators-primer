@@ -51,6 +51,17 @@ def test_a_selection_passing_candidate_is_labelled_as_such_not_as_gate_passing()
     assert notify.SELECTED_LABEL in body and "gate-passing)" not in body
 
 
+def test_a_promotion_whose_record_failed_says_it_serves_and_how_to_record_it(monkeypatch, tmp_path):
+    """rutvijsurti's #104-F5: not "production kept", which would be untrue."""
+    calls = sent(monkeypatch)
+    verdict = tmp_path / "verdict.json"
+    verdict.write_text(json.dumps({**VERDICT, "decision": "propose"}))
+    notify.main(["unrecorded", "--revision", "yip-story-00009", "--verdict", str(verdict), "--run-url", "u"])
+    subject, body = calls[0]
+    assert subject == "yip-story deployed but NOT recorded: yip-story-00009"
+    assert "serves 100% of traffic" in body and "production.json" in body and "kept" not in body
+
+
 def test_a_smoke_failure_reason_replaces_the_verdict_reasons():
     _, body = notify.rejected(VERDICT, "u", why="canary failed the smoke test")
     assert "canary failed the smoke test" in body and "gain" not in body

@@ -5,6 +5,7 @@
     python -m primer.story.notify rejected  --verdict work/retrain/verdict.json [--why "..."] --run-url <url>
     python -m primer.story.notify deployed  --revision <rev> [--verdict verdict.json] --reason push|retrain --run-url <url>
     python -m primer.story.notify deploy-failed --revision <rev> --reason push|retrain --run-url <url>
+    python -m primer.story.notify unrecorded --revision <rev> --verdict verdict.json --run-url <url>
 
 Three events from the brief -- retraining triggered, a new model deployed, a retrain rejected -- plus
 a retrain's proposal, which waits for a person to approve its promotion (nothing promotes by itself),
@@ -90,6 +91,20 @@ def deployed(revision: str, reason: str, run_url: str, verdict: dict[str, Any] |
     return f"yip-story deployed: {revision}", "\n".join(lines)
 
 
+def unrecorded(revision: str, verdict: dict[str, Any], run_url: str) -> tuple[str, str]:
+    """A retrained choice was approved and promoted, but writing the production record failed. It serves
+    now, and the next push deploy, which reads the record, would quietly put the old choice back."""
+    cand = verdict.get("candidate", {})
+    lines = [f"ACTION NEEDED: yip-story revision {revision} serves 100% of traffic ({_choice(cand)}), but the",
+             "production record was not written. The next push deploy reads the record and would serve the",
+             "previous choice again.", "",
+             "Write the record by hand from the run's story-retrain artifact (DEPLOY.md, \"Drift and retraining\"):",
+             ("  gcloud storage cp candidate_record.json gs://yip-models/models/story/production.json "
+              "--project young-illustrators-primer"), "",
+             f"Run: {run_url}"]
+    return f"yip-story deployed but NOT recorded: {revision}", "\n".join(lines)
+
+
 def deploy_failed(revision: str, reason: str, run_url: str) -> tuple[str, str]:
     body = (f"The yip-story deploy ({reason}) did not promote. Canary revision: {revision}.\n"
             "Traffic only moves after a passing smoke test and a person's approval, so callers kept the\n"
@@ -100,7 +115,8 @@ def deploy_failed(revision: str, reason: str, run_url: str) -> tuple[str, str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("event", choices=["triggered", "proposed", "rejected", "deployed", "deploy-failed"])
+    parser.add_argument("event", choices=["triggered", "proposed", "rejected", "deployed", "deploy-failed",
+                                          "unrecorded"])
     parser.add_argument("--decision", type=Path)
     parser.add_argument("--verdict", type=Path)
     parser.add_argument("--revision", default="unknown")
@@ -118,6 +134,8 @@ def main(argv: list[str] | None = None) -> int:
         subject, body = proposed(load(args.verdict), args.run_url)
     elif args.event == "rejected":
         subject, body = rejected(load(args.verdict), args.run_url, args.why)
+    elif args.event == "unrecorded":
+        subject, body = unrecorded(args.revision, load(args.verdict), args.run_url)
     elif args.event == "deployed":
         subject, body = deployed(args.revision, args.reason, args.run_url, load(args.verdict) or None)
     else:
