@@ -28,16 +28,19 @@ values; its range is compared with the seed spread.
 effects), ``winner.yaml`` (the winner's settings at the ``winner`` steps, for the retrain, which
 this command does not run), and three SVG charts. A stopped sweep resumes: a trial whose
 ``train.json`` records the same settings (``name`` aside) *and* stopped by ``max_steps`` is read, not
-re-run: a trial the clock stopped is run again, and its short folder kept aside as ``.stale-N``.
+re-run: a trial the clock stopped is run again, and its short folder kept aside as ``.stale-N``. So is
+one whose process exited non-zero after training (marked ``unlogged.txt``), which is what a failed
+``--mlflow`` log looks like.
 Besides the winner, ``sweep.json`` says whether the grid was ``balanced`` (every cell completed; if not,
 the main effects are not read) and, per setting, whether the winner sits at the edge of its range
 (``winner_at_edge``: the best value may lie beyond the grid).
 
 **Cost, and who may start it.** Each of the 11 trials (9 grid, 2 replicates) is capped by the
 training ADR's clause 2 at ``max_steps`` and a 30-minute clock, so the worst case is 11 x 30 minutes =
-**5.5 hours**; the plan estimates about 13 minutes a trial, **about 2.4 GPU-hours** in all. Whether an
-agent may start the whole sweep is an open question for the KAN-38 owner (plan, S6k, Cost); this
-command does not decide it.
+**5.5 hours**; the plan estimates about 13 minutes a trial, **about 2.4 GPU-hours** in all. An agent
+may start a sweep, locally or on GCP, with the user's approval for that sweep (decided 2026-12-05;
+plan, S6k, Cost). A GCP launch by an agent is still stopped by the training ADR's clause 1 and
+``guard_cloud.py`` until they are amended, so for now a person launches that.
 """
 
 from __future__ import annotations
@@ -81,6 +84,10 @@ SWEEP_OWNED = ("seed", "name")
 COMPLETE = "max_steps"
 #: How a trial is started: the arguments after ``python -m primer.drawing.train``; returns its exit code.
 Runner = Callable[[Sequence[str]], int]
+#: Written into a trial's folder when ``train.py`` exited non-zero after it had trained every step.
+#: ``train.py`` writes ``train.json`` and then logs it, so that exit is a logging failure: the record
+#: reads as a finished trial, but with ``--mlflow`` there is no logged run. A resume must not reuse it.
+UNLOGGED = "unlogged.txt"
 
 
 def subprocess_runner(argv: Sequence[str]) -> int:
@@ -225,11 +232,13 @@ def run_trial(
     record_path = folder / RECORD
     existing = read_record(record_path)
     # Reused only if it ran these settings *and* trained every step: a trial the clock stopped (a
-    # laptop that slept counts against the clock) is run again, not kept as a shorter trial.
+    # laptop that slept counts against the clock) is run again, not kept as a shorter trial. A trial
+    # whose process exited non-zero after training (its MLflow logging failed) is run again too.
     if (
         existing is not None
         and comparable_settings(existing.get("train_config", {})) == comparable_settings(trial.settings)
         and existing.get("stopped_by") == COMPLETE
+        and not (folder / UNLOGGED).exists()
     ):
         return row(trial, existing, TRIAL_COMPLETE)
     if folder.exists():
@@ -253,6 +262,10 @@ def run_trial(
         ]
     )
     record = read_record(record_path)
+    if code != 0 and record is not None and record.get("stopped_by") == COMPLETE:
+        (folder / UNLOGGED).write_text(
+            f"train.py exited {code} after training every step\n", encoding="utf-8"
+        )
     if code != 0 or record is None:
         return row(trial, None, f"failed (exit {code})")
     status = (

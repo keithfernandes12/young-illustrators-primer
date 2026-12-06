@@ -887,6 +887,19 @@ CANDIDATE = {
 }
 
 
+def test_a_candidates_report_does_not_say_the_mitigation_is_not_applied(world):
+    rows, metrics = world
+
+    base = bias_report.findings(build_report(rows, metrics))[0]
+    candidate = bias_report.findings(build_report(rows, metrics | {"candidate": CANDIDATE}))[0]
+
+    assert "not applied here" in base and "then re-run this report on the candidate" in base
+    assert "not applied here" not in candidate and "re-run this report" not in candidate
+    assert "max_country_share" in candidate, "says where the cap is recorded"
+    assert "difference_low" in candidate, "the bar the candidate is held to stays"
+    assert " is 44% of the drawings" in candidate
+
+
 def test_a_candidates_identity_is_in_the_provenance_and_the_markdown_summary(world):
     rows, metrics = world
 

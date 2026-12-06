@@ -41,8 +41,10 @@ def config(**overrides):
 class FakeTrain:
     """Stands in for ``python -m primer.drawing.train``: records each call, writes ``train.json``."""
 
-    def __init__(self, scores=SCORES, fail=(), stopped_by="max_steps", clock_stopped=()):
+    def __init__(self, scores=SCORES, fail=(), stopped_by="max_steps", clock_stopped=(), log_fail=()):
         self.scores, self.fail, self.stopped_by, self.calls = scores, set(fail), stopped_by, []
+        # These write `train.json` and then exit 1, as `train.py` does when its MLflow log raises.
+        self.log_fail = set(log_fail)
         # These (lr, wd, seed) stop by the clock; the rest by `stopped_by`.
         self.clock_stopped = set(clock_stopped)
 
@@ -67,6 +69,8 @@ class FakeTrain:
             "history": [[50, 3.0], [settings["max_steps"], 1.5]],
         }
         (out / "train.json").write_text(json.dumps(record), encoding="utf-8")
+        if key in self.log_fail:
+            return 1
         return 0  # train.py exits 0 on both clean stops, max_steps and wall_clock
 
 
@@ -325,6 +329,31 @@ def test_a_trial_the_clock_stopped_is_run_again_on_resume(run):
     )
     result = json.loads((out / "sweep.json").read_text(encoding="utf-8"))
     assert result["failed"] == []
+
+
+def test_a_trial_whose_log_failed_after_training_is_run_again_not_reused(run):
+    """`train.py` writes `train.json`, then logs it: a non-zero exit with a complete record is a failed log."""
+    go, out = run
+    key = (1.0e-5, 0.01, 0)
+    go(FakeTrain(log_fail={key}))
+    folder = out / "trials" / "lr1e-05-wd0.01-s0"
+    assert (folder / sweep.UNLOGGED).is_file(), "the failed log is marked in the trial's folder"
+    first = json.loads((out / "sweep.json").read_text(encoding="utf-8"))
+    assert "lr1e-05-wd0.01-s0" in first["failed"], (
+        "reported as failed, never selected, in the run it failed in"
+    )
+
+    fake = FakeTrain()
+    assert go(fake) == 0
+
+    assert [c for c in fake.calls if c[0] == key], (
+        "its record said finished, but it was never logged: run again"
+    )
+    assert (out / "trials" / "lr1e-05-wd0.01-s0.stale-1" / sweep.UNLOGGED).is_file(), (
+        "the old folder is kept aside"
+    )
+    assert not (folder / sweep.UNLOGGED).exists()
+    assert json.loads((out / "sweep.json").read_text(encoding="utf-8"))["failed"] == []
 
 
 def test_effects_from_an_unbalanced_grid_are_flagged_not_read(run):

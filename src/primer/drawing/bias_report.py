@@ -388,6 +388,35 @@ def build_report(rows: pd.DataFrame, metrics: Mapping[str, Any]) -> dict[str, An
     }
 
 
+def mitigation(largest: str, share: float, scored_candidate: bool) -> str:
+    """The mitigation sentence of the country finding: proposed for a zero-shot report, held to for a candidate's.
+
+    A zero-shot model has nothing to reweight, so its report proposes the cap. A candidate's report
+    must not say the mitigation is "not applied here": the cap is a training setting, recorded in the
+    candidate's ``train.json`` and not in these metrics, so the report says where to read it and
+    keeps the bar the candidate is held to.
+    """
+    bar = (
+        "For a country named below its label mix (in the baseline or the candidate), reject a candidate "
+        "whose difference falls by more than the baseline's 95% half-width (`difference_low` to "
+        "`difference_high`, not adjusted for the number of countries); for one above its label mix, "
+        "report the move and do not reject on it. A yardstick, not a test: S6d may tighten it."
+    )
+    if scored_candidate:
+        return (
+            f"*Mitigation, for a candidate:* whether a country cap was applied in training is in the "
+            f"candidate's `train.json` (`max_country_share`), not in this report; {largest} is {share:.0%} "
+            f"of the drawings scored here. {bar}"
+        )
+    return (
+        "*Mitigation, proposed for S6d, not applied here* (a zero-shot model has nothing to reweight): "
+        "cap any one country's share of the training sample (`capped_weights` in `primer.data.bias`), so a "
+        f"fine-tune on a split as {largest}-heavy as this one ({largest} is {share:.0%} of the drawings "
+        f"scored here) cannot buy {largest}'s accuracy with the other countries'; then re-run this report "
+        f"on the candidate. {bar}"
+    )
+
+
 def findings(report: Mapping[str, Any]) -> list[str]:
     """The verdicts, each derived from the numbers, plus the mitigation proposed or ruled out."""
     country = report["country"]
@@ -408,20 +437,12 @@ def findings(report: Mapping[str, Any]) -> list[str]:
         above = [c for c in country["named"] if tests.loc[c, "difference"] > 0]
         sizes = country["by_group"]["drawings"]
         largest = str(sizes.idxmax())
+        scored_candidate = bool((report.get("provenance") or {}).get("candidate"))
         share = sizes.max() / sizes.sum()
         out.append(
             f"**Country disparity named** after controlling for label mix, at a family-wise {ALPHA:.0%} "
             f"(Holm, {country['judged']} judged countries). Below what their label mix predicts: {listed(below)}. "
-            f"Above it: {listed(above)}. "
-            "*Mitigation, proposed for S6d, not applied here* (a zero-shot model has nothing to reweight): "
-            "cap any one country's share of the training sample (`capped_weights` in `primer.data.bias`), so a "
-            f"fine-tune on a split as {largest}-heavy as this one ({largest} is {share:.0%} of the drawings "
-            f"scored here) cannot buy {largest}'s accuracy with the other countries'; then re-run this report "
-            "on the candidate. For a country named below its label mix (in the baseline or the candidate), "
-            "reject a candidate whose difference "
-            "falls by more than the baseline's 95% half-width (`difference_low` to `difference_high`, not "
-            "adjusted for the number of countries); for one above its label mix, report the move and do not "
-            "reject on it. A yardstick, not a test: S6d may tighten it."
+            f"Above it: {listed(above)}. " + mitigation(largest, share, scored_candidate)
         )
     else:
         out.append(
