@@ -3,7 +3,8 @@
 Importing this module must stay cheap: the serving layer imports every area, and a test that
 imports it must not pull a checkpoint off disk or out of GCS. ``torch`` and ``diffusers`` are
 imported only inside ``DiffusersPipeline``, and only when the first page is generated; they come
-from the ``illustration`` extra (``pip install -e ".[illustration]"``), which CI does not install.
+from the ``illustration`` extra (``pip install -e ".[illustration]"``), which ``ci.yml``'s test job
+does not install; ``checks-by-type.yml``'s ``model-extras`` job does.
 
 This is the pretrained baseline (KAN-42, plan slice S7a): Stable Diffusion 1.5 conditioned on the
 child's sketch through ControlNet-Scribble, one image per page, written to a local folder or a
