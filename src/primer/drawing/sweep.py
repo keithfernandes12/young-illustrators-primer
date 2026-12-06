@@ -28,16 +28,21 @@ values; its range is compared with the seed spread.
 effects), ``winner.yaml`` (the winner's settings at the ``winner`` steps, for the retrain, which
 this command does not run), and three SVG charts. A stopped sweep resumes: a trial whose
 ``train.json`` records the same settings (``name`` aside) *and* stopped by ``max_steps`` is read, not
-re-run: a trial the clock stopped is run again, and its short folder kept aside as ``.stale-N``.
+re-run: a trial the clock stopped is run again, and its short folder kept aside as ``.stale-N``. So is
+one whose process did not exit 0 (marked ``<id>.unlogged`` beside its folder until it does), which is
+what a failed ``--mlflow`` log looks like. The marker says the process did not exit 0, not that the trial
+was logged, so pass ``--mlflow`` on every invocation of a sweep (a resume without it clears the marker
+unlogged), and run one sweep per ``--out``: two sharing one folder share each trial's marker.
 Besides the winner, ``sweep.json`` says whether the grid was ``balanced`` (every cell completed; if not,
 the main effects are not read) and, per setting, whether the winner sits at the edge of its range
 (``winner_at_edge``: the best value may lie beyond the grid).
 
 **Cost, and who may start it.** Each of the 11 trials (9 grid, 2 replicates) is capped by the
 training ADR's clause 2 at ``max_steps`` and a 30-minute clock, so the worst case is 11 x 30 minutes =
-**5.5 hours**; the plan estimates about 13 minutes a trial, **about 2.4 GPU-hours** in all. Whether an
-agent may start the whole sweep is an open question for the KAN-38 owner (plan, S6k, Cost); this
-command does not decide it.
+**5.5 hours**; the plan estimates about 13 minutes a trial, **about 2.4 GPU-hours** in all. An agent
+may start a sweep, locally or on GCP, with the user's approval for that sweep (decided 2026-12-05;
+plan, S6k, Cost). A GCP launch by an agent is still stopped by the training ADR's clause 1 and
+``guard_cloud.py`` until they are amended, so for now a person launches that.
 """
 
 from __future__ import annotations
@@ -81,6 +86,14 @@ SWEEP_OWNED = ("seed", "name")
 COMPLETE = "max_steps"
 #: How a trial is started: the arguments after ``python -m primer.drawing.train``; returns its exit code.
 Runner = Callable[[Sequence[str]], int]
+#: A marker beside a trial's folder (``<id>.unlogged``), written before ``train.py`` starts and removed
+#: when it exits 0. ``train.py`` writes ``train.json`` and then logs it, so a non-zero exit after the
+#: record is a logging failure: the record reads as a finished trial but, with ``--mlflow``, there is no
+#: logged run. A marker still there means the process did not finish cleanly (it may also be a parent
+#: that died mid-run), so a resume must not reuse the record. It records that the process did not exit
+#: 0, not that the trial was logged: a resume without ``--mlflow`` re-runs the trial, exits 0 and clears
+#: it, and a later resume with ``--mlflow`` then reuses it unlogged. Pass ``--mlflow`` on every invocation.
+UNLOGGED = ".unlogged"
 
 
 def subprocess_runner(argv: Sequence[str]) -> int:
@@ -222,14 +235,18 @@ def run_trial(
 ) -> dict[str, Any]:
     """Run one trial, or read it back if it already ran with these settings. Returns its row."""
     folder, config_path = out / "trials" / trial.id, out / "configs" / f"{trial.id}.yaml"
+    marker = folder.with_name(f"{trial.id}{UNLOGGED}")
     record_path = folder / RECORD
     existing = read_record(record_path)
     # Reused only if it ran these settings *and* trained every step: a trial the clock stopped (a
-    # laptop that slept counts against the clock) is run again, not kept as a shorter trial.
+    # laptop that slept counts against the clock) is run again, not kept as a shorter trial. A trial
+    # whose process did not exit 0 (its MLflow logging failed, or the sweep died mid-run) is run again
+    # too, which the marker beside its folder says. Folders from sweeps before the marker have none.
     if (
         existing is not None
         and comparable_settings(existing.get("train_config", {})) == comparable_settings(trial.settings)
         and existing.get("stopped_by") == COMPLETE
+        and not marker.exists()
     ):
         return row(trial, existing, TRIAL_COMPLETE)
     if folder.exists():
@@ -241,6 +258,8 @@ def run_trial(
         folder.rename(folder.with_name(f"{trial.id}.stale-{attempt}"))
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(yaml.safe_dump(trial.settings, sort_keys=False), encoding="utf-8")
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("removed when train.py exits 0\n", encoding="utf-8")
     code = runner(
         [
             "--train-config",
@@ -253,6 +272,8 @@ def run_trial(
         ]
     )
     record = read_record(record_path)
+    if code == 0:
+        marker.unlink(missing_ok=True)
     if code != 0 or record is None:
         return row(trial, None, f"failed (exit {code})")
     status = (

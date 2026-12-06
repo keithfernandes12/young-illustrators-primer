@@ -1308,10 +1308,13 @@ sweep, and this answer replaces that for sweeps generally.
   - expands the grid into trial configs (the base config with one setting changed each), written
     beside each trial's output, so each trial's exact settings are on disk;
   - runs each trial as `python -m primer.drawing.train` in its own process, with `--mlflow` passed
-    through, so every trial is a logged `train` run;
+    through, so every trial is a logged `train` run (if `--mlflow` is given on every invocation of a
+    sweep, and one sweep runs per `--out`);
   - skips a trial whose `train.json` records the same settings (its `name` aside) *and*
     `stopped_by: max_steps`, so a stopped sweep resumes; a trial the clock stopped (a laptop that
-    slept counts against it) is run again, its short folder kept aside as `.stale-N`;
+    slept counts against it) is run again, its short folder kept aside as `.stale-N`; so is a trial
+    whose process did not exit 0, which is what a failed `--mlflow` log looks like (a marker
+    `<id>.unlogged` sits beside its folder until it does), because that record has no logged run;
   - names each trial's `name` setting after the sweep and the trial, so the logged `train` runs
     (param `train.name`) can be told apart;
   - picks the best by `val_top5_end`, ties to the smaller learning rate, then the smaller weight
