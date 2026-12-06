@@ -60,10 +60,6 @@ defaults:
   run:
     shell: bash
 
-concurrency:
-  group: yip-story-deploy
-  cancel-in-progress: false   # never cancel a deploy half way through
-
 env:
   YIP_SHARED_PROJECT: ${{ vars.YIP_SHARED_PROJECT || 'young-illustrators-primer' }}
   YIP_REGION: us-central1
@@ -84,6 +80,13 @@ jobs:
   deploy:
     # Build, 0% canary, smoke test. No traffic moves here, so it needs no approval.
     needs: test
+    # One canary at a time, on this job only. A run-wide group would hold through the wait for
+    # approval (up to 30 days), and GitHub cancels all but the newest pending run in a group, so a
+    # waiting promotion would block or silently drop later deploys. A promote job approved after a
+    # newer canary exists is refused by the promotion script (the canary tag has moved).
+    concurrency:
+      group: yip-story-canary
+      cancel-in-progress: false   # never cancel a canary half way through
     runs-on: ubuntu-latest
     timeout-minutes: 90   # the first build downloads ~4 GB of weights; later builds reuse the layer
     permissions:

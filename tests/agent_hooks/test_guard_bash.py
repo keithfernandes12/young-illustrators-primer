@@ -34,6 +34,16 @@ REFUSED = [
     "gh api repos/{owner}/{repo}/actions/runs/42/pending_deployments -F environment_ids[]=1 -f state=approved -f comment=ok",
     "gh api --method=POST repos/{owner}/{repo}/actions/runs/42/pending_deployments --input approve.json",
     "gh api -X POST repos/{owner}/{repo}/actions/runs/42/rerun",
+    # ...in the spellings an independent review got past the first version with
+    "gh api repos/{owner}/{repo}/actions/workflows/1/dispatches -fref=main",
+    "gh api repos/{owner}/{repo}/actions/runs/42/pending_deployments -Fenvironment_ids[]=1 -fstate=approved",
+    "gh api 'repos/{owner}/{repo}/actions/workflows/1/dispatches?' -f ref=main",
+    "gh api repos/{owner}/{repo}/actions/workflows/1/dispatches#x -f ref=main",
+    "gh api -XPOST repos/{owner}/{repo}/actions/runs/42/rerun",
+    "gh api repos/{owner}/{repo}/actions/jobs/7/rerun -X POST",
+    "gh api repos/{owner}/{repo}/actions/runs/42/rerun-failed-jobs --method POST",
+    "gh api graphql -f query='mutation { approveDeployments(input: {workflowRunId: \"x\", environmentIds: [\"y\"]}) { clientMutationId } }'",
+    "gh api graphql -F query=@missing-query.graphql",
     # PR creation rules
     # A label written inside the title is not a label
     "gh pr create --draft --label needs-reviewer --title \"--label agent-authored\" --body-file body.md",

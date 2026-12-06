@@ -152,9 +152,9 @@ a passing smoke test alone. Every traffic move still has a person behind it:
 
 - **Who starts it.** It runs only on `main`: after a reviewed and merged PR, a person's manual run, or
   `story-monitor.yml` proposing a retrained configuration that beat production on the same requests.
-  Agents cannot start it or approve it. `guard_bash.py` refuses `gh workflow run`, the
-  `.../dispatches` API and the `.../pending_deployments` API, and `.claude/settings.json` denies them
-  too.
+  Agents cannot start it or approve it. `guard_bash.py` refuses `gh workflow run`. It also refuses
+  writes to the `.../dispatches`, `.../pending_deployments` and run or job re-run APIs, and the
+  GraphQL deployment-review mutations. `.claude/settings.json` also denies `gh workflow run`.
 - **What runs unattended.** It authenticates as `yip-story-deployer` through Workload Identity
   Federation, with no key. That account is usable from `main` only, and its Cloud Run role is on the
   `yip-story` service alone. It deploys a **0%-traffic canary** with the shared `deploy_canary.sh`

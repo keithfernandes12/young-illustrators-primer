@@ -125,7 +125,9 @@ jobs:
     needs: drift
     if: needs.drift.outputs.retrain == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 340   # the 6 h job limit, less a margin; the configured grid takes about an hour
+    # The 6 h job limit, less a margin. The configured grid (30 requests x 4 configurations, ~120
+    # stories) is estimated at ~3 h on this runner, not measured; a timeout is emailed below.
+    timeout-minutes: 340
     permissions:
       contents: read
       id-token: write
@@ -186,6 +188,13 @@ jobs:
       - name: Email — retrain proposal, approval needed
         if: steps.verdict.outputs.decision == 'propose'
         run: python -m primer.story.notify proposed --verdict work/retrain/verdict.json --run-url "$RUN_URL"
+
+      # A crash or a timeout leaves no verdict, so nothing downstream would email. Production is unchanged.
+      - name: Email — retrain failed
+        if: failure()
+        run: |
+          python -m primer.story.notify rejected --verdict work/retrain/verdict.json --run-url "$RUN_URL" \
+            --why "the retrain job failed or timed out before deciding; production kept. See the run log."
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
