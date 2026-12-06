@@ -551,6 +551,7 @@ def test_the_seed_resolves_the_same_database_the_store_does(tmp_path, monkeypatc
     monkeypatch.delenv("PRIMER_DEMO_DB")
     assert demo_db_path().name == "primer-demo.db"
 
+
 def test_a_consent_write_is_all_or_nothing(demo, client):
     """`consents` is append-only and designed to outlive erasure, so a half-written grant stays.
 
@@ -591,3 +592,39 @@ def test_the_gate_closes_when_a_child_surface_loads_without_being_asked_to(demo,
     assert client.get("/v1/reviews").status_code == 403
     assert client.get(f"/v1/children/{child_id}/books?all=1").status_code == 403
     assert demo.store.gate_session(client.cookies.get(demo.GATE_COOKIE) or "") is None
+
+
+def test_a_book_being_rewritten_stays_in_the_parents_queue(demo, client):
+    """The two axes again, and this time the mistake was mine in the other direction.
+
+    `request_changes` writes `changes_requested` **and** `status = building` together, so a
+    filter of `status = 'ready'` -- added to keep a refused build out of the queue -- hid every
+    book that was being rewritten. Four GPU-minutes at this product's own numbers, starting the
+    moment the parent pressed send: they ask for a change and the item disappears from "what
+    needs me". §8's table defines `changes_requested` as exactly that state.
+
+    Set directly rather than driven through the route, because `PRIMER_DEMO_PACE=0` finishes the
+    rebuild before an assertion can run -- which is also why the original probe missed it.
+    """
+    child_id = a_child(client)
+    consented(client, child_id)
+    book_id = a_book(demo, client, child_id)
+    parent = demo.store.parent_by_email(EMAIL)
+
+    def queued():
+        return [b["book_id"] for b in demo.store.reviews_for(parent["uid"])]
+
+    for status, review_state, expected in [
+        ("ready", "awaiting_review", True),
+        ("building", "changes_requested", True),
+        ("refused", "changes_requested", False),
+        ("failed", "awaiting_review", False),
+        ("ready", "approved", False),
+    ]:
+        demo.store.run(
+            "UPDATE books SET status = ?, review_state = ? WHERE book_id = ?",
+            (status, review_state, book_id),
+        )
+        assert (book_id in queued()) is expected, (
+            f"{status} + {review_state} should {'' if expected else 'not '}be in the queue"
+        )

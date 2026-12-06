@@ -151,7 +151,11 @@ SHAPES = {
     "learn_to_read": [
         "This is {name} the {label}.",
         "{name} can run and jump.",
-        "Look! {name} sees a friend.",
+        # The one sentence carrying the parent's target word. Without it `target_words` --
+        # which the settings screen collects and the seed fills in -- reached no story text
+        # anywhere, because the only templates that used `{{target}}` were the unreachable
+        # `grow_vocabulary` ones. Nothing flagged it: `target` was still passed to `.format`.
+        "Look! {name} sees something {target}.",
         "They go up the big hill.",
         "{name} is not afraid.",
         "Now {name} can rest. Good night.",

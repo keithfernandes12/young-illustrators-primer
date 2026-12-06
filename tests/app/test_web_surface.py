@@ -515,18 +515,51 @@ def test_no_script_keeps_a_credential_in_web_storage():
     parent gate exists to defend. Web storage is readable by every script on the page and has no
     expiry; the session cookie is the credential, and anything that needs to know asks the server.
 
-    Statement-level rather than line-level: the original wrote `JSON.stringify({ email, password })`
-    on one line, and the next version of that mistake will not be on one line.
+    Both ways from the call, not forward only: the original wrote `JSON.stringify({ email,
+    password })` inside the call, but `const resume = { email, password };` on the line above is
+    the same mistake and a forward-only window reads straight past it. Whole lines rather than a
+    character window, because a character window starts mid-line and cannot tell whether what it
+    landed in is code or the comment explaining this rule -- `account.js` has to name the
+    password to say why it is gone. It is a text scan standing in for a test runner this project
+    does not have, so it catches the shape and does not prove the absence.
     """
     forbidden = re.compile(r"password|secret|credential|\btoken\b", re.IGNORECASE)
     offenders = []
     for path in SCRIPTS:
-        body = read(path)
-        for match in re.finditer(r"(?:session|local)Storage\.setItem\(", body):
-            found = forbidden.search(body[match.start() : match.start() + 200])
+        lines = read(path).splitlines()
+        for number, line in enumerate(lines):
+            if not re.search(r"(?:session|local)Storage\.setItem\(", line):
+                continue
+            near = lines[max(0, number - 3) : number + 4]
+            code = [one for one in near if not one.strip().startswith(("*", "//", "/*"))]
+            found = forbidden.search("\n".join(code))
             if found:
-                line = body.count("\n", 0, match.start()) + 1
-                offenders.append(f"{path.name}:{line} puts {found.group(0)!r} into web storage")
+                offenders.append(
+                    f"{path.name}:{number + 1} puts {found.group(0)!r} into web storage"
+                )
     assert offenders == [], (
         "keep it in the session cookie instead:\n  " + "\n  ".join(offenders)
+    )
+
+
+def test_no_script_sets_an_image_source_to_an_empty_string():
+    """`<img src="">` resolves to the document URL, fetches the HTML and fails as an image.
+
+    `kid.js` reached for `book.drawing_ref || ""` on the reading screen, and the deletion work in
+    this PR made that a state the product advertises rather than a defensive branch: withdrawing
+    consent nulls `drawing_ref` on every surviving book, and the consent screen invites exactly
+    that. The result was a broken-image icon where the child's own picture had been. `library.js`
+    guards its two tiles by not creating the element; the reader hides it.
+    """
+    offenders = []
+    for path in SCRIPTS:
+        for number, line in enumerate(read(path).splitlines(), 1):
+            stripped = line.strip()
+            if stripped.startswith(("*", "//", "/*")):
+                continue  # the note explaining this rule quotes the thing it forbids
+            if re.search(r"\.src\s*=.*\|\|\s*(\"\"|'')", line):
+                offenders.append(f"{path.name}:{number} {stripped[:70]}")
+    assert offenders == [], (
+        "an empty src is a request for the page itself; hide the element instead:\n  "
+        + "\n  ".join(offenders)
     )

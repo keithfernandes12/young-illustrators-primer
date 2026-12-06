@@ -915,14 +915,23 @@ class Store:
     def reviews_for(self, uid: str) -> list[dict[str, Any]]:
         """Access pattern 16, "what needs me": across every child of this parent.
 
-        `status` as well as `review_state`, because the two are separate axes and only their
-        combination means "waiting for a person". A refused build carries no story to read,
-        so it must never reach this queue -- the route that could put one here is closed now,
-        but the query should say what the table means rather than rely on that.
+        Both axes, because neither alone says it. `review_state` alone let a *refused* build
+        into a parent's queue, where there is no story to read. `status = "ready"` -- the
+        first attempt at the other half -- was worse: `request_changes` writes
+        `changes_requested` **and** `building` together, so a book being rewritten vanished
+        from the queue for the whole rebuild. Four GPU-minutes by this product's own numbers,
+        starting the moment the parent pressed send: they ask for a change and the item
+        disappears. §8's table defines `changes_requested` as exactly that state, and access
+        pattern 16 names no status at all.
+
+        So the hazard is not "not ready", it is "nothing a person can act on": a refusal has
+        its own calm screen and a failure is ours to fix. Excluding those two keeps both
+        reachable pairs -- ready/awaiting_review and building/changes_requested -- which is
+        what the two-axis design is for.
         """
         rows = self.all(
             "SELECT b.* FROM books b JOIN children c ON c.child_id = b.child_id"
-            " WHERE c.uid = ? AND b.status = 'ready'"
+            " WHERE c.uid = ? AND b.status NOT IN ('refused', 'failed')"
             " AND b.review_state IN ('awaiting_review', 'changes_requested')"
             " ORDER BY b.created_at",
             (uid,),
