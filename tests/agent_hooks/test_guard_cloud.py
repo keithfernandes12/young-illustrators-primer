@@ -244,6 +244,29 @@ def test_deployment_helpers_are_refused_by_name(guard_cloud, command):
     assert guard_cloud.check(command, SPLIT_ENV), command
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "bash infra/speech/deploy.sh",
+        "bash infra/speech/deploy.sh --first",
+        "./infra/speech/deploy.sh --alias production",
+        "bash /c/Users/x/young-illustrators-primer/infra/speech/deploy.sh",
+        "DEPLOYER_MEMBER=user:x@example.com bash infra/speech/bootstrap-runtime.sh",
+        "bash infra/illustration/bootstrap-runtime.sh",
+        "REVIEWERS=a,b bash infra/speech/setup_ci.sh",
+        "bash src/primer/story/deploy/setup_ci.sh",
+    ],
+)
+def test_the_speech_deploy_and_iam_scripts_are_refused(guard_cloud, command):
+    """Review of #114, F1: `deploy.sh --first` routes all traffic and the bootstrap writes IAM."""
+    assert guard_cloud.check(command, SPLIT_ENV), command
+
+
+def test_a_deploy_script_of_another_name_is_not_caught_by_the_speech_path(guard_cloud):
+    """`deploy.sh` alone is generic; only the speech path is refused, so other tools still run."""
+    assert guard_cloud.check("bash scripts/docs/deploy.sh", SPLIT_ENV) is None
+
+
 def test_a_nested_shell_does_not_launder_the_command(guard_cloud):
     inner = f"gcloud run services update-traffic yip-api --project {PROJECT} --to-latest"
     assert guard_cloud.check(f"bash -c '{inner}'", SPLIT_ENV)

@@ -8,6 +8,8 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
+import shutil
 import subprocess
 import types
 from pathlib import Path
@@ -226,11 +228,85 @@ def test_the_metrics_and_alert_watch_yip_asr():
     assert 'service_name=\\"yip-asr\\"' in json.dumps(alert)
 
 
+def find_bash() -> str | None:
+    """Git Bash on Windows (bare `bash` there is the WSL launcher, review of #114 F6), bash elsewhere."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    candidates = [shutil.which("git") and str(Path(shutil.which("git")).parents[1] / "bin" / "bash.exe")]
+    candidates += [r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files (x86)\Git\bin\bash.exe"]
+    return next((c for c in candidates if c and Path(c).is_file()), None)
+
+
+BASH = find_bash()
+needs_bash = pytest.mark.skipif(BASH is None, reason="needs bash (Git Bash on Windows)")
+
+
+@needs_bash
 @pytest.mark.parametrize("script", ["deploy.sh", "bootstrap-runtime.sh"])
 def test_the_scripts_parse_and_are_executable(script):
     path = INFRA / script
-    assert subprocess.run(["bash", "-n", str(path)], check=False).returncode == 0
-    assert path.stat().st_mode & 0o111, f"{script} must be executable"
+    assert subprocess.run([BASH, "-n", str(path)], check=False).returncode == 0
+    if os.name != "nt":
+        assert path.stat().st_mode & 0o111, f"{script} must be executable"
+
+
+FAKE_GCLOUD = """#!/usr/bin/env bash
+echo "$*" >> "$FAKE_LOG"
+case "$*" in
+  "run services describe"*) echo "$DESCRIBE_OUT"; exit "$DESCRIBE_CODE" ;;
+esac
+exit 0
+"""
+
+
+def run_first(tmp_path: Path, describe_out: str, describe_code: int):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "gcloud"
+    fake.write_text(FAKE_GCLOUD, encoding="utf-8")
+    fake.chmod(0o755)
+    log = tmp_path / "gcloud.log"
+    env = os.environ | {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "FAKE_LOG": str(log),
+        "DESCRIBE_OUT": describe_out,
+        "DESCRIBE_CODE": str(describe_code),
+        "YIP_SHARED_PROJECT": "young-illustrators-primer",
+    }
+    missing = tmp_path / "no-such-recognizer.json"  # stops the script at the next step if it gets there
+    done = subprocess.run(
+        [BASH, str(INFRA / "deploy.sh"), "--first", "--recognizer", str(missing)],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done, log.read_text(encoding="utf-8") if log.exists() else ""
+
+
+@needs_bash
+@pytest.mark.skipif(os.name == "nt", reason="the fake gcloud is a POSIX script")
+def test_first_refuses_a_service_that_already_exists(tmp_path):
+    """Review of #114, F4: --first on an existing service would send all traffic to an untested revision."""
+    done, calls = run_first(tmp_path, "yip-asr", 0)
+    assert done.returncode == 1 and "already exists" in done.stderr
+    assert "builds submit" not in calls and "services replace" not in calls
+
+
+@needs_bash
+@pytest.mark.skipif(os.name == "nt", reason="the fake gcloud is a POSIX script")
+def test_first_refuses_when_it_cannot_tell_whether_the_service_exists(tmp_path):
+    done, calls = run_first(tmp_path, "ERROR: PERMISSION_DENIED", 1)
+    assert done.returncode == 1 and "could not tell" in done.stderr
+    assert "builds submit" not in calls
+
+
+@needs_bash
+@pytest.mark.skipif(os.name == "nt", reason="the fake gcloud is a POSIX script")
+def test_first_goes_on_when_the_service_does_not_exist(tmp_path):
+    done, _ = run_first(tmp_path, "ERROR: Cannot find service [yip-asr]", 1)
+    assert "refusing --first" not in done.stderr
 
 
 def test_deploy_never_moves_traffic_or_opens_the_service():

@@ -53,7 +53,7 @@ To put a registered read-aloud recogniser on Cloud Run, from a fresh machine, or
 
 ### Register the model (a person, on the machine with the data)
 
-3. **Measure and register.** `distil-small-en-guarded` is pinned to Hub commit `9e4a67ca…` in `src/primer/speech/configs/speech_baseline.yaml`. Run it against MLflow, then register the run `selection.json` names:
+3. **Measure and register.** Needs #112 merged: its `register.py` writes the `model_config_sha256` tag that step 5's registry pull checks, and adds `--allow-below-target`. `distil-small-en-guarded` is pinned to Hub commit `9e4a67ca…` in `src/primer/speech/configs/speech_baseline.yaml`. Open the MLflow tunnel, run it with logging on, then register the run `selection.json` names:
    ```bash
    .venv/bin/python -m primer.speech.train --out .local-data/speech/release --only whisper-small-en --only distil-small-en-guarded --no-sensitivity
    .venv/bin/python -m primer.speech.register --run-id <best_available run id from selection.json> --allow-below-target
@@ -95,7 +95,7 @@ To put a registered read-aloud recogniser on Cloud Run, from a fresh machine, or
 ## If something goes wrong
 
 - **A step failed:** `deploy.sh` logs `result=failed` for that step and stops. Nothing it did before moves traffic: the canary takes 0%, the package and image are immutable and reused next time.
-- **Roll back** after a promote (a person): `bash .claude/skills/deploy-cloud-run/scripts/rollback.sh yip-asr`, which returns traffic to the revision `deploy.sh` saved in `.local-data/deploy/yip-asr.prev`. To roll back the model, point `production` at the earlier registry version (`register.py --alias production --confirm`) and redeploy with `--alias production`.
+- **Roll back** after a promote (a person): `bash .claude/skills/deploy-cloud-run/scripts/rollback.sh yip-asr`, which returns traffic to the revision `deploy.sh` saved in `.local-data/deploy/yip-asr.prev`. To roll back the model, swap the registry's `production` and `rollback` aliases (`python -m primer.speech.register --rollback --confirm`; promoting to `production` always keeps the version it replaced on `rollback`), then redeploy it with `bash infra/speech/deploy.sh --alias production` and promote that canary. Pointing `production` at an older version with `--alias production` does not work: `register.py` refuses any model that is not better than production.
 - **Startup probe fails:** the weights did not mount. Check the runtime account's bucket access (step 1) and that `gs://yip-models/models/speech/<id>/manifest.json` exists.
 - **Cannot be undone:** a pushed image tag and an uploaded package are kept on purpose (immutable). Deleting them is a person's choice and breaks rollback to them.
 

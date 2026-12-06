@@ -46,6 +46,19 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# `--first` renders a service with no traffic block, so on an existing service `services replace` would
+# route everything to a revision nobody tested. Only "the service does not exist" lets it through: any
+# other answer, a permission error included, refuses.
+if [[ $FIRST -eq 1 ]]; then
+  if DESCRIBED="$(gcloud run services describe "$SERVICE" "${G[@]}" --format='value(metadata.name)' 2>&1)"; then
+    echo "[yip-asr] refusing --first: $SERVICE already exists ($DESCRIBED); deploy a canary without --first" >&2
+    exit 1
+  elif ! grep -qi "cannot find service\|not found" <<<"$DESCRIBED"; then
+    echo "[yip-asr] refusing --first: could not tell whether $SERVICE exists: $DESCRIBED" >&2
+    exit 1
+  fi
+fi
+
 GIT_SHA="$(git -C "$ROOT" rev-parse --short HEAD)"
 if [[ -n "$(git -C "$ROOT" status --porcelain -- src/primer/speech infra/speech)" ]]; then
   echo "[yip-asr] refusing: src/primer/speech or infra/speech has uncommitted changes; the image would not match $GIT_SHA" >&2
