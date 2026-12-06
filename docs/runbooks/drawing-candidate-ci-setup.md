@@ -358,9 +358,10 @@ below it:
 - **If it reads 0,** request an increase there.
 - **The registration run's quota is a different one.** Vertex AI custom training has its own
   quota, separate from Cloud Run's: "Custom model training Nvidia L4 GPUs per region", region
-  `us-central1`. It was requested from 0 to 1 on 2026-12-04 and is pending. If it is refused, do
-  not switch to a T4 (step 1 says why). Ask again, or try another region where
-  `g2-standard-8` with an L4 is offered.
+  `us-central1`. It was requested from 0 to 1 on 2026-12-04 and granted: the Cloud Quotas API
+  showed 1 granted on 2026-12-06. Granting it did not raise Cloud Run's L4 quota, which is still
+  0. If a later request is refused, do not switch to a T4 (step 1 says why). Ask again, or try
+  another region where `g2-standard-8` with an L4 is offered.
 
 ### 8. The job definition
 

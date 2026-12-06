@@ -3066,8 +3066,9 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   from", is the story side of it and is not answered here.
   **Answered 2026-12-04 for the drawing stage's registered run: `us-central1`, in the shared
   project.** The Vertex AI quota "Custom model training Nvidia L4 GPUs per region" in
-  `us-central1` was requested from 0 to 1 and is pending. One L4, because `train.py`'s 30-minute
-  clock rules out a T4. See the 2026-12-04 decision on where that run happens.
+  `us-central1` was requested from 0 to 1 on 2026-12-04 and granted: the Cloud Quotas API showed
+  1 granted on 2026-12-06 (last updated 2026-12-05 01:59 UTC). One L4, because `train.py`'s
+  30-minute clock rules out a T4. Cloud Run's L4 quota is separate and was not granted (S7b-3). See the 2026-12-04 decision on where that run happens.
   S7b and S5b are still not answered here.
 - Does the course's GCP credit cover Claude models on Vertex AI? Recommended: check the billing account's
   credit scope before routing Claude Code through Vertex. Rishi checks. **Answered 2026-11-24: no.**
