@@ -116,6 +116,32 @@ def test_weights_that_fail_to_load_fail_liveness_so_cloud_run_replaces_the_insta
     assert [record["error"] for record in logs] == ["OSError"], "logged once, not on every probe"
 
 
+def test_any_load_failure_fails_liveness_even_off_the_main_thread(tmp_path, logs):
+    """diffusers raises ValueError for missing fp16 files; that must not leave the worker 'loading'."""
+
+    def incomplete() -> None:
+        raise ValueError("no fp16 variant files in /models/base/unet")
+
+    worker = _worker(tmp_path, logs, load=incomplete)
+    worker.start().join(timeout=5)
+
+    assert worker.state == "failed"
+    assert worker.handle("GET", "/healthz").status == 503
+    assert [record["error"] for record in logs] == ["ValueError"]
+
+
+def test_a_bug_in_loading_is_raised_but_still_fails_liveness(tmp_path, logs):
+    def buggy() -> None:
+        raise KeyError("unet")
+
+    worker = _worker(tmp_path, logs, load=buggy)
+    with pytest.raises(KeyError):
+        worker.load()
+
+    assert worker.handle("GET", "/healthz").status == 503
+    assert [record["error"] for record in logs] == ["KeyError"]
+
+
 def test_start_loads_in_the_background(tmp_path, logs):
     loaded = threading.Event()
     worker = _worker(tmp_path, logs, load=loaded.set)
@@ -186,6 +212,23 @@ def test_a_generation_failure_is_a_generic_500_and_logs_only_the_type(tmp_path, 
     assert body == {"error": "the page could not be generated"}
     assert logs[-1]["error"] == "RuntimeError"
     assert logs[-1]["severity"] == "ERROR"
+
+
+class SurprisingPipeline:
+    def __call__(self, request: GenerationRequest) -> Image.Image:
+        raise KeyError(f"unexpected failure while drawing {request.prompt}")
+
+
+def test_an_unexpected_failure_is_still_a_generic_500_that_hides_the_prompt(tmp_path, logs, upload):
+    worker = _worker(tmp_path, logs, SurprisingPipeline(), allowed_schemes=("gs", "file"))
+    worker.load()
+
+    status, body = _post(worker, _page(upload))
+
+    assert status == 500
+    assert body == {"error": "the page could not be generated"}
+    assert logs[-1]["error"] == "KeyError"
+    assert PAGE_TEXT not in json.dumps(logs)
 
 
 # --- refusals --------------------------------------------------------------------------------------
@@ -313,3 +356,69 @@ def test_the_http_server_serves_the_same_routes(ready, upload):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_a_value_error_from_the_model_is_a_server_error_not_the_callers(tmp_path, logs, upload):
+    """Only a bad drawing is a 422; a ValueError from diffusers must reach the 5xx error alert."""
+
+    class Refusing:
+        def __call__(self, request: GenerationRequest) -> Image.Image:
+            raise ValueError("Cannot generate: unet config is missing a key")
+
+    worker = _worker(tmp_path, logs, Refusing(), allowed_schemes=("gs", "file"))
+    worker.load()
+
+    status, body = _post(worker, _page(upload))
+
+    assert status == 500
+    assert body == {"error": "the page could not be generated"}
+    assert logs[-1]["severity"] == "ERROR"
+
+
+def test_a_caller_that_never_sends_its_body_is_cut_off(ready):
+    import socket
+    import time
+
+    server = make_server(ready, "127.0.0.1", 0, socket_timeout=0.5)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with socket.create_connection(server.server_address, timeout=5) as client:
+            client.sendall(
+                f"POST {ROUTE_ILLUSTRATE} HTTP/1.1\r\nHost: x\r\nContent-Length: {MAX_BODY_BYTES * 2}\r\n\r\n".encode()
+            )
+            started = time.monotonic()
+            try:
+                client.recv(1024)
+            except ConnectionResetError:
+                pass
+            assert time.monotonic() - started < 4, "the handler waited for a body that never came"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+# --- page quality ----------------------------------------------------------------------------------
+
+
+def test_a_quality_signal_failure_never_fails_a_generated_page(ready, logs, upload, monkeypatch):
+    from primer.illustration import worker as worker_module
+
+    def broken(control, image):
+        raise ValueError("operands could not be broadcast together")
+
+    monkeypatch.setattr(worker_module, "page_quality", broken)
+
+    status, body = _post(ready, _page(upload))
+
+    assert status == 200
+    assert body["illustration"]["page_index"] == 2
+    assert {"severity": "WARNING", "message": "page quality failed", "error": "ValueError"} in logs
+
+
+def test_the_quality_record_joins_the_request_record_on_the_same_config_prefix(ready, logs, upload):
+    _post(ready, _page(upload))
+
+    [quality] = [record for record in logs if record["message"] == "page quality"]
+    [request] = [record for record in logs if record["message"] == "request"]
+    assert quality["model_config"] == request["model_config"]

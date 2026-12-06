@@ -9,6 +9,7 @@ import types
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 import pytest
 from PIL import Image
@@ -96,7 +97,7 @@ def test_the_page_reference_points_at_the_written_image(tmp_path, model, child_s
     assert page.page_index == 3
     parsed = urlparse(page.image_ref)
     assert parsed.scheme == "file"
-    written = Path(parsed.path)
+    written = Path(url2pathname(parsed.path))  # `/C:/...` on Windows is not a drive path
     assert written.parent == (tmp_path / "pages").resolve()
     assert written.name == "page-003-fixed.png"
     with Image.open(written) as image:

@@ -23,7 +23,7 @@ def render(
         raise ValueError("select an Artifact Registry image by immutable SHA256 digest")
     if not re.fullmatch(r"[a-f0-9]{64}", config_sha256):
         raise ValueError("select the full model config SHA256")
-    if not re.fullmatch(r"[a-z0-9-]+@[a-z0-9-]+.iam.gserviceaccount.com", service_account):
+    if not re.fullmatch(r"[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com", service_account):
         raise ValueError("select a runtime service account")
     if not re.fullmatch(r"[a-z0-9][a-z0-9._-]+", model_bucket):
         raise ValueError("model bucket must be a bucket name")

@@ -38,6 +38,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from PIL import Image
+
 from primer.illustration.model import (
     CONFIG_PATH,
     DiffusersPipeline,
@@ -46,10 +48,15 @@ from primer.illustration.model import (
     ModelVersion,
 )
 from primer.illustration.quality import page_quality
+from primer.illustration.sketch import DrawingError
 
 ROUTE_ILLUSTRATE = "/v1/pages:illustrate"
 #: A page request is a few short strings; anything bigger is not one, and is refused before parsing.
 MAX_BODY_BYTES = 16 * 1024
+#: How much of a refused body is read and discarded before the 413, so the caller sees the answer.
+MAX_DRAIN_BYTES = 1024 * 1024
+#: Seconds a socket read may wait (see ``make_server``).
+SOCKET_TIMEOUT_S = 60.0
 MAX_PAGE_INDEX = 31
 MAX_TEXT_CHARS = 1000
 MAX_LABEL_CHARS = 64
@@ -154,14 +161,18 @@ class Worker:
         started = self._clock()
         try:
             self._load()
-        # A snapshot missing from the cache (OSError), no usable GPU (RuntimeError), or an image built
-        # without the illustration extra (ImportError): this instance can never serve.
-        except (OSError, RuntimeError, ImportError) as error:
-            self.state = "failed"
-            self._log(
-                {"severity": "ERROR", "message": "weights failed to load", "error": type(error).__name__}
-            )
+        # A snapshot missing from the cache (OSError), no usable GPU (RuntimeError), an image built
+        # without the illustration extra (ImportError), or diffusers refusing incomplete weights
+        # (ValueError): this instance can never serve.
+        except (OSError, RuntimeError, ImportError, ValueError) as error:
+            self._failed(error)
             return
+        # Anything else is a bug, so it is re-raised, but only after marking the worker failed. The load
+        # runs on a background thread, and an exception left alone would end it silently, leave the
+        # worker "loading" with /healthz at 200, and wait for the startup probe to give up.
+        except Exception as error:
+            self._failed(error)
+            raise
         self.state = "ready"
         self._log(
             {
@@ -171,6 +182,10 @@ class Worker:
                 "model_config": self.version.config_sha256[:12],
             }
         )
+
+    def _failed(self, error: Exception) -> None:
+        self.state = "failed"
+        self._log({"severity": "ERROR", "message": "weights failed to load", "error": type(error).__name__})
 
     def start(self) -> threading.Thread:
         thread = threading.Thread(target=self.load, name="load-weights", daemon=True)
@@ -213,6 +228,26 @@ class Worker:
             return Response(200, {"status": "ready", "model": asdict(self.version)})
         return self._illustrate(body, length)
 
+    def _log_quality(self, control: Image.Image, image: Image.Image) -> None:
+        """The page's monitoring signals, best effort: the page is already generated and stored, so a
+        failure here is logged by type and never turns that page into an error."""
+        try:
+            quality = page_quality(control, image).as_dict()
+        except (ValueError, TypeError, OSError) as error:
+            self._log(
+                {"severity": "WARNING", "message": "page quality failed", "error": type(error).__name__}
+            )
+            return
+        # The same 12-character config prefix as the request log, so the two can be joined.
+        self._log(
+            {
+                "severity": "INFO",
+                "message": "page quality",
+                **quality,
+                "model_config": self.version.config_sha256[:12],
+            }
+        )
+
     def _illustrate(self, body: bytes, length: int) -> Response:
         if self.state != "ready":
             return Response(503, {"error": f"the model is {self.state}"})
@@ -235,23 +270,17 @@ class Worker:
                     request.subject,
                     drawing_ref=request.drawing_ref,
                 )
-        except ValueError as error:
-            # load_drawing and prepare_sketch raise ValueError for an unreadable or unusable drawing,
-            # with messages written to be shown (they never contain the drawing or its reference).
+        except DrawingError as error:
+            # load_drawing and prepare_sketch raise it for an unreadable or unusable drawing, with
+            # messages written to be shown (they never contain the drawing or its reference). Any other
+            # ValueError, from diffusers say, is the server's and falls through to the 500 below.
             return Response(422, {"error": str(error)})
-        except (RuntimeError, OSError) as error:
+        except Exception as error:  # noqa: BLE001 -- a re-raise would print the prompt in a traceback
             # CUDA out of memory is a RuntimeError; a failed write to the pages bucket is an OSError.
-            # Generic outward, the type inward: an exception message can carry a path or a prompt.
+            # Anything else is caught too: left to the HTTP server, it would drop the connection and
+            # print a traceback whose message can hold the prompt. Generic outward, the type inward.
             return Response(500, {"error": "the page could not be generated"}, type(error).__name__)
-        quality = page_quality(rendered.control_image, rendered.image).as_dict()
-        self._log(
-            {
-                "severity": "INFO",
-                "message": "page quality",
-                **quality,
-                "model_config": self.version.config_sha256,
-            }
-        )
+        self._log_quality(rendered.control_image, rendered.image)
         return Response(
             200,
             {
@@ -262,8 +291,31 @@ class Worker:
         )
 
 
-def make_server(worker: Worker, host: str, port: int) -> ThreadingHTTPServer:
+def hash_checked(weights_dir: Path, load: Callable[[], None]) -> Callable[[], None]:
+    """``load``, after checking every file of the package against its manifest's SHA-256.
+
+    It runs in ``Worker.load``, on the background thread, so ``/healthz`` answers while the weights are
+    read, and a mismatch (a ``ValueError``) fails the instance instead of loading the wrong weights.
+    """
+
+    def checked() -> None:
+        from primer.illustration.artifact import open_model
+
+        open_model(weights_dir, check_hashes=True)
+        load()
+
+    return checked
+
+
+def make_server(
+    worker: Worker, host: str, port: int, *, socket_timeout: float = SOCKET_TIMEOUT_S
+) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
+        # A read that waits longer than this gives up and closes the connection, so a caller that
+        # declares a body and never sends it cannot hold a handler thread forever. Page generation is
+        # not socket I/O, so a long page is unaffected.
+        timeout = socket_timeout
+
         def _send(self, response: Response) -> None:
             payload = json.dumps(response.body).encode("utf-8")
             self.send_response(response.status)
@@ -271,6 +323,13 @@ def make_server(worker: Worker, host: str, port: int) -> ThreadingHTTPServer:
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
+
+        def _discard(self, remaining: int) -> None:
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 64 * 1024))
+                if not chunk:
+                    return
+                remaining -= len(chunk)
 
         def do_GET(self) -> None:
             self._send(worker.handle("GET", self.path))
@@ -283,8 +342,12 @@ def make_server(worker: Worker, host: str, port: int) -> ThreadingHTTPServer:
             if length < 0:
                 self._send(Response(400, {"error": "Content-Length must be a byte count"}))
             elif length > MAX_BODY_BYTES:
-                # Refused before reading, so an oversized body is never held in memory.
+                # Refused by its declared length, so an oversized body is never held in memory. Up to
+                # MAX_DRAIN_BYTES of it is read and thrown away first, in chunks: closing a socket with
+                # unread data resets the connection, and the caller would see the reset, not the 413.
+                self._discard(min(length, MAX_DRAIN_BYTES))
                 self._send(worker.handle("POST", self.path, length=length))
+                self.close_connection = True
             else:
                 self._send(worker.handle("POST", self.path, self.rfile.read(length)))
 
@@ -325,17 +388,21 @@ def main(argv: list[str] | None = None) -> int:
     if args.config_sha256 and version.config_sha256 != args.config_sha256:
         parser.error("config hash does not match selected release")
     config = IllustrationConfig.from_yaml(args.config)
+    pipeline = DiffusersPipeline(config, weights_dir=args.weights_dir)
+    load: Callable[[], None] = pipeline.load
     if args.weights_dir:
         from primer.illustration.artifact import open_model
 
-        _, packaged_version = open_model(args.weights_dir, check_hashes=True)
+        # The cheap checks (manifest, config, file sizes) refuse the wrong package before the server
+        # starts. Hashing every file reads all of the weights, so it runs in the background load step.
+        _, packaged_version = open_model(args.weights_dir, check_hashes=False)
         if packaged_version.config_sha256 != version.config_sha256:
             parser.error("weights package does not match the selected config")
-    pipeline = DiffusersPipeline(config, weights_dir=args.weights_dir)
+        load = hash_checked(args.weights_dir, pipeline.load)
     worker = Worker(
         IllustratorModel(args.output_uri, config, pipeline=pipeline),
         version,
-        pipeline.load,
+        load,
         allowed_schemes=("gs", "file") if args.allow_file_refs else ("gs",),
     )
     server = make_server(worker, args.host, args.port)

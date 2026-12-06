@@ -1,6 +1,7 @@
-"""Prepare Cloud Build inputs and verify an authenticated illustration canary.
+"""Smoke-test an authenticated illustration canary: one synthetic page, read back from storage.
 
-Planning writes local files only. Cloud resource creation uses the team's deploy-cloud-run scripts.
+It creates no cloud resource. Deploying, promoting and rolling back use the team's deploy-cloud-run
+scripts, which a person runs.
 """
 
 from __future__ import annotations

@@ -4,8 +4,16 @@ steps:
     args: [build, --file, src/primer/illustration/Dockerfile, --build-arg,
            'GIT_SHA=${_GIT_SHA}', --tag, '${_IMAGE}', .]
   - name: gcr.io/cloud-builders/docker
-    args: [run, --rm, --entrypoint, python, '${_IMAGE}', -c,
-           'import torch; import diffusers; import transformers; import primer.illustration.worker; assert torch.version.cuda; print(torch.__version__, diffusers.__version__, transformers.__version__)']
+    args:
+      - run
+      - --rm
+      - --entrypoint
+      - python
+      - '${_IMAGE}'
+      - -c
+      - >-
+        import torch; import diffusers; import transformers; import primer.illustration.worker;
+        assert torch.version.cuda; print(torch.__version__, diffusers.__version__, transformers.__version__)
 images: ['${_IMAGE}']
 substitutions:
   _IMAGE: REQUIRED

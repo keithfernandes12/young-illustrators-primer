@@ -1,6 +1,8 @@
 # gcloud logging metrics create illustration_page_latency --config-from-file=...
 description: Illustration page-request elapsed time, including queueing, in milliseconds
-filter: 'resource.type="cloud_run_revision" AND resource.labels.service_name="yip-illustrate" AND jsonPayload.route="/v1/pages:illustrate" AND jsonPayload.status=200'
+filter: >-
+  resource.type="cloud_run_revision" AND resource.labels.service_name="yip-illustrate"
+  AND jsonPayload.route="/v1/pages:illustrate" AND jsonPayload.status=200
 metricDescriptor:
   metricKind: DELTA
   valueType: DISTRIBUTION

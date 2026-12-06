@@ -15,7 +15,8 @@ from __future__ import annotations
 import io
 from collections.abc import Callable
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 from PIL import Image, ImageOps, ImageStat, UnidentifiedImageError
 
@@ -40,13 +41,21 @@ MAX_STROKE_SHARE = 0.25
 MAX_EDGE_STROKE_SHARE = 0.5
 
 
+class DrawingError(ValueError):
+    """The drawing, or its reference, cannot be used. The caller's problem, and its message is written to
+    be shown: it never contains the drawing or its reference. A ``ValueError``, so existing callers that
+    catch that still do."""
+
+
 def _read_file(ref: str) -> bytes:
     parsed = urlparse(ref)
     if parsed.netloc not in ("", "localhost"):
-        raise ValueError(f"file:// drawing_ref must be a local absolute path, got host {parsed.netloc!r}")
-    path = Path(unquote(parsed.path))
+        raise DrawingError(f"file:// drawing_ref must be a local absolute path, got host {parsed.netloc!r}")
+    # url2pathname, not the bare path: on Windows `file:///C:/x` has the path `/C:/x`, which is not
+    # absolute there. It also undoes percent-encoding.
+    path = Path(url2pathname(parsed.path))
     if not path.is_absolute():
-        raise ValueError("file:// drawing_ref must be an absolute path")
+        raise DrawingError("file:// drawing_ref must be an absolute path")
     return path.read_bytes()  # an OSError here names the file; load_drawing strips it
 
 
@@ -68,10 +77,10 @@ def load_drawing(drawing_ref: str, readers: dict[str, Callable[[str], bytes]] | 
     and an ``http(s)://`` ref would mean fetching a child's drawing from somewhere unvetted.
     """
     if not drawing_ref:
-        raise ValueError("drawing_ref is empty")
+        raise DrawingError("drawing_ref is empty")
     scheme = urlparse(drawing_ref).scheme
     if scheme not in READABLE_SCHEMES:
-        raise ValueError(f"drawing_ref scheme {scheme!r} is not readable; expected one of {READABLE_SCHEMES}")
+        raise DrawingError(f"drawing_ref scheme {scheme!r} is not readable; expected one of {READABLE_SCHEMES}")
     reader = (readers or DEFAULT_READERS)[scheme]
     # The OS error carries the path, and the path can be the child's file name. Raising inside the
     # `except` would still attach it as `__context__` (even with `from None`), where anything that
@@ -82,9 +91,9 @@ def load_drawing(drawing_ref: str, readers: dict[str, Callable[[str], bytes]] | 
     except OSError:
         data = None
     if data is None:
-        raise ValueError("the drawing could not be read from its drawing_ref")
+        raise DrawingError("the drawing could not be read from its drawing_ref")
     if not data:
-        raise ValueError("drawing_ref resolved to an empty file")
+        raise DrawingError("drawing_ref resolved to an empty file")
     return data
 
 
@@ -105,7 +114,7 @@ def prepare_sketch(data: bytes, size: int = 512) -> Image.Image:
         image = Image.open(io.BytesIO(data))
         image.load()
     except (UnidentifiedImageError, OSError) as error:
-        raise ValueError("the drawing is not a readable image") from error
+        raise DrawingError("the drawing is not a readable image") from error
 
     gray = _on_paper(ImageOps.exif_transpose(image)).convert("L")
     paper = _percentile(gray, 0.50)
@@ -116,9 +125,9 @@ def prepare_sketch(data: bytes, size: int = 512) -> Image.Image:
     strokes = gray.point(lambda value: 255 if value >= threshold else 0)
 
     if strokes.histogram()[255] > strokes.width * strokes.height * MAX_STROKE_SHARE:
-        raise ValueError("strokes cover more than 25% of the drawing")
+        raise DrawingError("strokes cover more than 25% of the drawing")
     if _edge_stroke_share(strokes) > MAX_EDGE_STROKE_SHARE:
-        raise ValueError("the edge of the drawing reads as strokes; photograph the paper alone")
+        raise DrawingError("the edge of the drawing reads as strokes; photograph the paper alone")
 
     # Pad rather than stretch: squashing a tall drawing changes the shapes ControlNet must keep.
     side = max(strokes.size)
@@ -129,7 +138,7 @@ def prepare_sketch(data: bytes, size: int = 512) -> Image.Image:
     shrunk = square.resize((size, size), Image.Resampling.BOX)
     control = shrunk.point(lambda value: 255 if value >= MIN_STROKE_COVERAGE else 0)
     if control.getextrema()[1] == 0:
-        raise ValueError("no strokes found in the drawing")
+        raise DrawingError("no strokes found in the drawing")
     return control.convert("RGB")
 
 
