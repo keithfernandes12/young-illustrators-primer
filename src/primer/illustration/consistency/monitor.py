@@ -68,7 +68,8 @@ def book_record(result: ConsistencyResult, pages: int | None = None) -> dict[str
         "judged": result.judged,
         "consistent": result.consistent,
         "pages": len(result.identity) if pages is None else pages,
-        "weakest_identity": min(result.identity) if result.identity else None,
+        # An unjudged book's zeros were never measured, so it has no weakest page to report.
+        "weakest_identity": min(result.identity) if result.identity and result.judged else None,
     }
 
 

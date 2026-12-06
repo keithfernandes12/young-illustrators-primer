@@ -74,8 +74,12 @@ class ConsistencyResult:
 
     @property
     def weakest_page(self) -> int | None:
-        """Index of the page least like the character: the one to regenerate first."""
-        return int(np.argmin(self.identity)) if self.identity else None
+        """Index of the page least like the character: the one to regenerate first.
+
+        None for a book that was not judged: its identity is all zeros because nothing was scored,
+        so "page 0 is the weakest" would be an artefact, not a finding.
+        """
+        return int(np.argmin(self.identity)) if self.identity and self.judged else None
 
 
 class ConsistencyScorer:
