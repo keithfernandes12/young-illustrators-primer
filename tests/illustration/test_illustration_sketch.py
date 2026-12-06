@@ -222,6 +222,35 @@ def test_the_real_gcsfs_failure_logger_is_silenced(gcsfs_log_level):
     assert not retry.logger.isEnabledFor(logging.ERROR)
 
 
+@pytest.mark.parametrize(
+    ("width", "height"),
+    [(20_000, 20_000), (9_000, 9_000)],
+    ids=["past-pillows-bomb-error", "in-pillows-warning-band"],
+)
+def test_an_oversized_drawing_is_refused_before_it_is_decoded(png_header, width, height):
+    """400 MP raised Pillow's DecompressionBombError, not an OSError; 81 MP only warned and decoded."""
+    with pytest.raises(DrawingError, match=r"larger than 64 megapixels"):
+        prepare_sketch(png_header(width, height))
+
+
+def test_a_large_phone_photo_is_still_read(png_header):
+    """A 48 MP photo is under the limit: it gets as far as decoding (here, a header with no pixels)."""
+    with pytest.raises(DrawingError, match="not a readable image"):
+        prepare_sketch(png_header(8_000, 6_000))
+
+
+@pytest.mark.parametrize(
+    ("ref", "echoed"),
+    [("file://maya-laptop/drawings/d.png", "maya-laptop"), ("ftp-of-maya://drawings/d.png", "ftp-of-maya")],
+)
+def test_a_refused_drawing_ref_is_not_repeated_in_the_message(ref, echoed):
+    """DrawingError's message is shown to the caller and promises never to contain the reference."""
+    with pytest.raises(DrawingError) as refused:
+        load_drawing(ref)
+
+    assert echoed not in str(refused.value)
+
+
 def test_bytes_that_are_not_an_image_are_refused():
     with pytest.raises(ValueError, match="not a readable image"):
         prepare_sketch(b"definitely not a png")

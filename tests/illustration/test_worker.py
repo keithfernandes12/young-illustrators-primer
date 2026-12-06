@@ -243,7 +243,7 @@ def test_an_unexpected_failure_is_still_a_generic_500_that_hides_the_prompt(tmp_
         ({"page_text": "   "}, "page_text must be a non-empty string"),
         ({"page_text": "a" * 1001}, "page_text is longer than"),
         ({"subject": 7}, "subject must be a non-empty string"),
-        ({"sketch": "iVBORw0KGgo="}, "unknown fields: sketch"),
+        ({"sketch": "iVBORw0KGgo="}, "the body has fields the worker does not take; it accepts page_index"),
         ({"drawing_ref": "https://example.com/d.png"}, "drawing_ref must use one of"),
         ({"drawing_ref": "gs://[drawings/a.png"}, "drawing_ref is not a valid URI"),
     ],
@@ -251,6 +251,22 @@ def test_an_unexpected_failure_is_still_a_generic_500_that_hides_the_prompt(tmp_
 def test_a_malformed_page_request_is_refused_with_a_reason(overrides, message):
     with pytest.raises(RequestError, match=message):
         PageRequest.from_json(_page("gs://drawings/a.png", **overrides), ("gs",))
+
+
+@pytest.mark.parametrize(
+    ("overrides", "echoed"),
+    [
+        ({"maya_secret_note": "x"}, "maya_secret_note"),
+        ({"drawing_ref": "https://example.com/d.png"}, "https"),
+        ({"drawing_ref": "ftp-of-maya://drawings/d.png"}, "ftp-of-maya"),
+    ],
+)
+def test_a_refusal_never_repeats_what_the_caller_sent(overrides, echoed):
+    """RequestError's message goes back to the caller and promises never to echo the request."""
+    with pytest.raises(RequestError) as refused:
+        PageRequest.from_json(_page("gs://drawings/a.png", **overrides), ("gs",))
+
+    assert echoed not in str(refused.value)
 
 
 def test_a_missing_drawing_ref_is_refused():
@@ -453,6 +469,17 @@ def test_the_worker_reports_its_pipelines_device_on_readyz(started):
     worker.state = "ready"
 
     assert worker.handle("GET", "/readyz").body["device"] == "cuda"
+
+
+def test_an_oversized_drawing_is_the_callers_problem_not_a_server_error(ready, tmp_path, png_header):
+    """Pillow's DecompressionBombError is not an OSError; it used to reach the catch-all as a 500."""
+    huge = tmp_path / "huge.png"
+    huge.write_bytes(png_header(20_000, 20_000))
+
+    status, body = _post(ready, _page(huge.as_uri()))
+
+    assert status == 422
+    assert "larger than" in body["error"]
 
 
 def test_readyz_names_the_device_so_a_lost_gpu_is_visible(tmp_path, logs):
