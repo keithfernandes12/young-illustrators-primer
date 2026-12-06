@@ -1,0 +1,37 @@
+# Drift, decay and retraining thresholds for yip-story (drift.py, retrain.py, story-monitor workflow).
+# Every number that decides "retrain" or "redeploy" lives here, so it is reviewed like code and a
+# result cannot move it.
+name: story-monitor
+
+# Which logs count as "recent": the story-monitor workflow reads this many days of story_request lines.
+window_days: 7
+# Fewer recent requests than this and the check reports "insufficient data" and decides nothing: on a
+# handful of requests, a drift test or a rate means little and would trigger retraining on noise.
+min_requests: 30
+
+drift:
+  # Evidently's DataDriftPreset over the request features (telemetry.FEATURES): live requests against
+  # the validation requests production was measured on. A column drifts when its test's p-value is
+  # below `column_threshold` (Evidently's default stattests: K-S for numeric, chi-squared for few-valued).
+  column_threshold: 0.05
+  # Retrain when at least this share of the feature columns drift.
+  drifted_share: 0.5
+
+decay:
+  # Retrain when a live rate falls more than `tolerance` below production_metrics in story_serve.yaml.
+  # Absolute, on a 0-1 scale. Rates are computed over the window exactly as evaluate.py does.
+  tolerance: 0.10
+  metrics: [target_word_inclusion, success_rate, first_attempt_valid_json_rate]
+  # And when the share of requests with a safety-flagged attempt rises above this, whatever production had.
+  max_raw_safety_flag_rate: 0.2
+
+retrain:
+  # Retraining on CPU = re-running the zero-shot grid (grid.py) on validation requests rebuilt from the
+  # latest data version. QLoRA fine-tuning needs a CUDA GPU and is not part of this loop (CARD.md).
+  grid_config: story_grid.yaml
+  # A smaller grid than the Mac's, so the job fits a GitHub-hosted runner (4 vCPU, 6 h job limit):
+  # both models x 2 temperatures on 10 requests, ~1 h at the measured CPU latency.
+  max_requests: 10
+  # The candidate replaces production only if, on the same latest requests, its target_word_inclusion
+  # is at least this much higher, its success_rate is no lower, and it passes the grid's safety filters.
+  min_improvement: 0.02

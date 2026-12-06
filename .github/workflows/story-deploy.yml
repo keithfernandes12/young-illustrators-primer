@@ -32,6 +32,13 @@ on:
       reason:
         type: string
         default: "push"
+    outputs:
+      revision:
+        description: "the canary revision this run deployed (promoted only if result is deployed)"
+        value: ${{ jobs.deploy.outputs.revision }}
+      result:
+        description: "deployed | failed"
+        value: ${{ jobs.deploy.outputs.result }}
 
 permissions:
   contents: read
