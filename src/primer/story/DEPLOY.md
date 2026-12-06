@@ -142,7 +142,9 @@ gcloud storage buckets add-iam-policy-binding gs://${PROJECT}_cloudbuild \
   --member="serviceAccount:$BUILDER" --role=roles/storage.objectViewer
 ```
 
-Then build and deploy the first revision (next section), and come back for the CI part:
+Then build and deploy the first revision (next section), and come back for the CI part. Steps 1, 3
+and 4 below are scripted, safe to re-run, and print each step: `bash src/primer/story/deploy/setup_ci.sh`.
+The commands are listed here so you can see what it does:
 
 ```bash
 # 3. Workload Identity Federation: the runbook's pool and provider
@@ -242,7 +244,8 @@ word length, target level, whether a name or setting was given). **Never** the p
 the name, the setting or any story text.
 
 ```bash
-ALERT_EMAIL=<team address> bash src/primer/story/deploy/monitoring/apply.sh    # once, then after edits
+bash src/primer/story/deploy/setup_monitoring.sh <team address>   # installs alpha/beta if needed, then apply.sh
+ALERT_EMAIL=<team address> bash src/primer/story/deploy/monitoring/apply.sh    # after editing a file
 gcloud logging read 'resource.labels.service_name="yip-story" AND jsonPayload.event="story_request"' \
   --project young-illustrators-primer --freshness 1d --limit 20 --format json   # the raw lines
 ```
