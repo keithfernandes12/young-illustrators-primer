@@ -384,10 +384,9 @@ def to_png(image: Image) -> bytes:
 
     Written against `zlib` and `struct` rather than Pillow so that the whole strokes-to-bytes path
     has one set of dependencies, `numpy` and the standard library, whatever image library is
-    installed. A greyscale
-    PNG is a header and one deflated block; there is no image processing here, and
-    `test_render.py` walks the chunks, recomputes every CRC, and -- wherever Pillow is installed --
-    checks that a real decoder reads the result.
+    installed. A greyscale PNG is a header and one deflated block; there is no image processing
+    here, and `test_render.py` walks the chunks, recomputes every CRC, and -- wherever Pillow is
+    installed -- checks that a real decoder reads the result.
     """
     if image.ndim != 2:
         raise ValueError(f"expected a 2-D greyscale array, got shape {image.shape}")

@@ -30,10 +30,9 @@ perturbed, then put through the very function an upload goes through.
 upload means JPEG, which means Pillow; keeping decode at the call site keeps this module
 ``numpy``-only, so ``ci.yml``'s test job covers every line of it. (Pillow has been a base dependency
 since #13, so that job does have it: the rule is about this module's imports, not about what CI
-installs.) That is also why ``model.flattened`` -- which composites
-transparency onto paper -- stays in ``model.py``: it is a
-Pillow function that runs before an array exists, so decode and composite are one step at the call
-site, and this module takes the composited RGB array.
+installs.) That is also why ``model.flattened`` -- which composites transparency onto paper --
+stays in ``model.py``: it is a Pillow function that runs before an array exists, so decode and
+composite are one step at the call site, and this module takes the composited RGB array.
 
 Every probability, magnitude, range and scale lives in ``configs/drawing_preprocess.yaml``, except
 the three that belong to the renderer -- ``size``, ``ink`` and ``background`` -- which are read from

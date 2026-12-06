@@ -3,9 +3,9 @@
 Three kinds of test here. Most pin the pixels: a known stroke list, a known config, the inked set
 written out by hand, because "deterministic" is worth nothing unless someone wrote down what the
 output is. The PNG tests walk the file's chunks and recompute every CRC, so that a malformed encode
-is caught without any decoder, rather than only a wrong pixel. The last two
-guard the reason the ticket exists, that there is exactly one renderer, which no amount of testing
-`render_strokes` itself can establish.
+is caught without any decoder, rather than only a wrong pixel. The last two guard the reason the
+ticket exists, that there is exactly one renderer, which no amount of testing `render_strokes`
+itself can establish.
 
 No bucket, no network, no image library: `numpy` is a declared dependency, so all of this runs in
 CI. One test needs a real PNG decoder: Pillow is a base dependency, so it runs in `ci.yml`'s test

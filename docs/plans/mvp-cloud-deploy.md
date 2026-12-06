@@ -199,8 +199,8 @@ Settings in config, not in call sites.
 **Arrays in, arrays out. This module does not decode.** Decoding an upload means JPEG, which means
 Pillow. (When this was written Pillow was only in the `drawing` extra; it has been a base dependency
 since #13, so `ci.yml`'s test job has it too.) Keeping decode outside is what lets the module be
-`numpy`-only and therefore covered by CI whatever image library is installed — the
-same bargain S6b struck, and worth being exact about why: `render.py` is library-free because it
+`numpy`-only and therefore covered by CI whatever image library is installed — the same bargain
+S6b struck, and worth being exact about why: `render.py` is library-free because it
 only ever *encodes* PNG, and its one test that needs a real decoder is skipped wherever Pillow is
 absent. Decoding is the thing the renderer declined to do, not an example of what it did.
 
