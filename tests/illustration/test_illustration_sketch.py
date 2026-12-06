@@ -5,7 +5,7 @@ import io
 import pytest
 from PIL import Image
 
-from primer.illustration.sketch import load_drawing, prepare_sketch
+from primer.illustration.sketch import DrawingError, DrawingReadError, load_drawing, prepare_sketch
 
 
 def _pixels(image: Image.Image) -> bytes:
@@ -149,6 +149,31 @@ def test_an_unreadable_gs_ref_does_not_expose_the_object_name():
 
     with pytest.raises(ValueError) as caught:
         load_drawing("gs://drawings/zip-the-dragon-by-maya.png", readers={"gs": failing_gs})
+    assert "maya" not in str(caught.value)
+    assert caught.value.__context__ is None and caught.value.__cause__ is None
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        PermissionError("403 Forbidden: yip-illustrate cannot read gs://drawings/zip-the-dragon-by-maya.png"),
+        TimeoutError("read timed out: gs://drawings/zip-the-dragon-by-maya.png"),
+        ConnectionResetError("connection reset reading gs://drawings/zip-the-dragon-by-maya.png"),
+        OSError("out of retries on gs://drawings/zip-the-dragon-by-maya.png"),
+    ],
+    ids=["403", "timeout", "reset", "retries"],
+)
+def test_a_server_side_read_failure_is_not_the_drawings_fault(failure):
+    """A 403 or an outage is the worker's problem: never a DrawingError, which the worker answers 422."""
+
+    def failing_gs(ref: str) -> bytes:
+        raise failure
+
+    with pytest.raises(DrawingReadError) as caught:
+        load_drawing("gs://drawings/zip-the-dragon-by-maya.png", readers={"gs": failing_gs})
+
+    assert not isinstance(caught.value, DrawingError)
+    assert type(failure).__name__ in str(caught.value)
     assert "maya" not in str(caught.value)
     assert caught.value.__context__ is None and caught.value.__cause__ is None
 
