@@ -389,7 +389,7 @@ def build_report(rows: pd.DataFrame, metrics: Mapping[str, Any]) -> dict[str, An
 
 
 def mitigation(largest: str, share: float, scored_candidate: bool) -> str:
-    """The mitigation sentence of the country finding: proposed for a zero-shot report, held to for a candidate's.
+    """The country finding's mitigation sentence: proposed for a zero-shot report, held to for a candidate's.
 
     A zero-shot model has nothing to reweight, so its report proposes the cap. A candidate's report
     must not say the mitigation is "not applied here": the cap is a training setting, recorded in the
@@ -405,8 +405,8 @@ def mitigation(largest: str, share: float, scored_candidate: bool) -> str:
     if scored_candidate:
         return (
             f"*Mitigation, for a candidate:* whether a country cap was applied in training is in the "
-            f"candidate's `train.json` (`max_country_share`), not in this report; {largest} is {share:.0%} "
-            f"of the drawings scored here. {bar}"
+            f"candidate's `train.json` (`train_config.max_country_share`, null when there was no cap), "
+            f"not in this report; {largest} is {share:.0%} of the drawings scored here. {bar}"
         )
     return (
         "*Mitigation, proposed for S6d, not applied here* (a zero-shot model has nothing to reweight): "
@@ -421,6 +421,7 @@ def findings(report: Mapping[str, Any]) -> list[str]:
     """The verdicts, each derived from the numbers, plus the mitigation proposed or ruled out."""
     country = report["country"]
     tests = country["tests"]
+    scored_candidate = bool((report.get("provenance") or {}).get("candidate"))
     out = []
     if country["named"]:
 
@@ -437,7 +438,6 @@ def findings(report: Mapping[str, Any]) -> list[str]:
         above = [c for c in country["named"] if tests.loc[c, "difference"] > 0]
         sizes = country["by_group"]["drawings"]
         largest = str(sizes.idxmax())
-        scored_candidate = bool((report.get("provenance") or {}).get("candidate"))
         share = sizes.max() / sizes.sum()
         out.append(
             f"**Country disparity named** after controlling for label mix, at a family-wise {ALPHA:.0%} "
@@ -451,8 +451,14 @@ def findings(report: Mapping[str, Any]) -> list[str]:
             f"Without that control, {len(country['raw_named'])} would have been named "
             f"({', '.join(country['raw_named']) or 'none'}). "
             "*Mitigation ruled out* for country at this sample size, which is not the same as no gap: "
-            "a gap smaller than these intervals could remain. S6d re-runs this report on the "
-            "fine-tuned model, since fine-tuning on a US-heavy split could open a gap the baseline lacks."
+            "a gap smaller than these intervals could remain. "
+            + (
+                "This is a fine-tuned model's report: read it against the baseline's, since fine-tuning "
+                "on a US-heavy split could open a gap the baseline lacks."
+                if scored_candidate
+                else "S6d re-runs this report on the fine-tuned model, since fine-tuning on a US-heavy "
+                "split could open a gap the baseline lacks."
+            )
         )
     left_out = int(tests["no_outside_label"].sum())
     if left_out:
@@ -490,8 +496,13 @@ def findings(report: Mapping[str, Any]) -> list[str]:
         f"**Category accuracy spans {low:.2f} to {high:.2f}** across {report['category']['judged']} judged "
         f"categories. That is per-class difficulty, not a fairness gap, but it is where the model fails: the "
         f"hardest are {', '.join(f'{label} ({rate:.2f})' for label, rate in hardest['top5'].head(5).items())}. "
-        "*Mitigation, proposed for S6d:* report per-category accuracy for every candidate, and do not accept a "
-        "fine-tune whose gain comes only from categories already above the median."
+        + (
+            "*Mitigation, for a candidate:* compare per-category accuracy with the baseline's, and do not "
+            "accept a fine-tune whose gain comes only from categories already above the median."
+            if scored_candidate
+            else "*Mitigation, proposed for S6d:* report per-category accuracy for every candidate, and do not "
+            "accept a fine-tune whose gain comes only from categories already above the median."
+        )
     )
     return out
 

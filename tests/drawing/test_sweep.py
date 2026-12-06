@@ -332,28 +332,46 @@ def test_a_trial_the_clock_stopped_is_run_again_on_resume(run):
 
 
 def test_a_trial_whose_log_failed_after_training_is_run_again_not_reused(run):
-    """`train.py` writes `train.json`, then logs it: a non-zero exit with a complete record is a failed log."""
+    """`train.py` writes `train.json`, then logs it: a non-zero exit after it is a failed log."""
     go, out = run
     key = (1.0e-5, 0.01, 0)
+    marker = out / "trials" / f"lr1e-05-wd0.01-s0{sweep.UNLOGGED}"
     go(FakeTrain(log_fail={key}))
-    folder = out / "trials" / "lr1e-05-wd0.01-s0"
-    assert (folder / sweep.UNLOGGED).is_file(), "the failed log is marked in the trial's folder"
+    assert marker.is_file(), "a process that did not exit 0 leaves its marker beside the folder"
     first = json.loads((out / "sweep.json").read_text(encoding="utf-8"))
-    assert "lr1e-05-wd0.01-s0" in first["failed"], (
-        "reported as failed, never selected, in the run it failed in"
-    )
+    assert "lr1e-05-wd0.01-s0" in first["failed"], "reported failed, never selected, in the run it failed in"
 
     fake = FakeTrain()
     assert go(fake) == 0
 
-    assert [c for c in fake.calls if c[0] == key], (
-        "its record said finished, but it was never logged: run again"
-    )
-    assert (out / "trials" / "lr1e-05-wd0.01-s0.stale-1" / sweep.UNLOGGED).is_file(), (
-        "the old folder is kept aside"
-    )
-    assert not (folder / sweep.UNLOGGED).exists()
+    assert [c for c in fake.calls if c[0] == key], "its record said finished but was never logged: run again"
+    assert (out / "trials" / "lr1e-05-wd0.01-s0.stale-1" / "train.json").is_file(), "old folder kept aside"
+    assert not marker.exists(), "a clean run removes the marker"
     assert json.loads((out / "sweep.json").read_text(encoding="utf-8"))["failed"] == []
+
+    again = FakeTrain()
+    go(again)
+    assert again.calls == [], "once logged cleanly it is reused like any finished trial"
+
+
+def test_a_sweep_that_died_mid_trial_does_not_reuse_that_trials_record(run):
+    """The parent can die after `train.json` is written and before it is logged: the marker is already there."""
+    go, out = run
+    go(FakeTrain())
+    marker = out / "trials" / f"lr3e-06-wd0-s0{sweep.UNLOGGED}"
+    marker.write_text("left by a parent that died\n", encoding="utf-8")
+    fake = FakeTrain()
+
+    go(fake)
+
+    assert [c[0] for c in fake.calls] == [(3.0e-6, 0.0, 0)], "only the marked trial runs again"
+    assert not marker.exists()
+
+
+def test_a_clean_sweep_leaves_no_marker_behind(run):
+    go, out = run
+    go(FakeTrain())
+    assert list((out / "trials").glob(f"*{sweep.UNLOGGED}")) == []
 
 
 def test_effects_from_an_unbalanced_grid_are_flagged_not_read(run):

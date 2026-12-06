@@ -898,6 +898,19 @@ def test_a_candidates_report_does_not_say_the_mitigation_is_not_applied(world):
     assert "max_country_share" in candidate, "says where the cap is recorded"
     assert "difference_low" in candidate, "the bar the candidate is held to stays"
     assert " is 44% of the drawings" in candidate
+    assert "train_config.max_country_share" in candidate
+
+
+def test_a_candidates_report_with_no_country_named_does_not_talk_as_if_it_were_the_baseline():
+    even = make_rows([("X", 0, "easy", 1000, 900), ("Y", 0, "easy", 1000, 900)])
+
+    base = bias_report.findings(build_report(even, metrics_for(even)))
+    candidate = bias_report.findings(build_report(even, metrics_for(even, candidate=CANDIDATE)))
+
+    assert "S6d re-runs this report on the fine-tuned model" in base[0]
+    assert "S6d re-runs this report" not in candidate[0] and "read it against the baseline" in candidate[0]
+    assert "Mitigation, proposed for S6d:" in base[-1]
+    assert "Mitigation, proposed for S6d:" not in candidate[-1] and "for a candidate" in candidate[-1]
 
 
 def test_a_candidates_identity_is_in_the_provenance_and_the_markdown_summary(world):

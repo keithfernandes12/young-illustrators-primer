@@ -29,8 +29,8 @@ effects), ``winner.yaml`` (the winner's settings at the ``winner`` steps, for th
 this command does not run), and three SVG charts. A stopped sweep resumes: a trial whose
 ``train.json`` records the same settings (``name`` aside) *and* stopped by ``max_steps`` is read, not
 re-run: a trial the clock stopped is run again, and its short folder kept aside as ``.stale-N``. So is
-one whose process exited non-zero after training (marked ``unlogged.txt``), which is what a failed
-``--mlflow`` log looks like.
+one whose process did not exit 0 (marked ``<id>.unlogged`` beside its folder until it does), which is
+what a failed ``--mlflow`` log looks like.
 Besides the winner, ``sweep.json`` says whether the grid was ``balanced`` (every cell completed; if not,
 the main effects are not read) and, per setting, whether the winner sits at the edge of its range
 (``winner_at_edge``: the best value may lie beyond the grid).
@@ -84,10 +84,12 @@ SWEEP_OWNED = ("seed", "name")
 COMPLETE = "max_steps"
 #: How a trial is started: the arguments after ``python -m primer.drawing.train``; returns its exit code.
 Runner = Callable[[Sequence[str]], int]
-#: Written into a trial's folder when ``train.py`` exited non-zero after it had trained every step.
-#: ``train.py`` writes ``train.json`` and then logs it, so that exit is a logging failure: the record
-#: reads as a finished trial, but with ``--mlflow`` there is no logged run. A resume must not reuse it.
-UNLOGGED = "unlogged.txt"
+#: A marker beside a trial's folder (``<id>.unlogged``), written before ``train.py`` starts and removed
+#: when it exits 0. ``train.py`` writes ``train.json`` and then logs it, so a non-zero exit after the
+#: record is a logging failure: the record reads as a finished trial but, with ``--mlflow``, there is no
+#: logged run. A marker still there means the process did not finish cleanly (it may also be a parent
+#: that died mid-run), so a resume must not reuse the record. Without ``--mlflow`` it costs one re-run.
+UNLOGGED = ".unlogged"
 
 
 def subprocess_runner(argv: Sequence[str]) -> int:
@@ -229,16 +231,18 @@ def run_trial(
 ) -> dict[str, Any]:
     """Run one trial, or read it back if it already ran with these settings. Returns its row."""
     folder, config_path = out / "trials" / trial.id, out / "configs" / f"{trial.id}.yaml"
+    marker = folder.with_name(f"{trial.id}{UNLOGGED}")
     record_path = folder / RECORD
     existing = read_record(record_path)
     # Reused only if it ran these settings *and* trained every step: a trial the clock stopped (a
     # laptop that slept counts against the clock) is run again, not kept as a shorter trial. A trial
-    # whose process exited non-zero after training (its MLflow logging failed) is run again too.
+    # whose process did not exit 0 (its MLflow logging failed, or the sweep died mid-run) is run again
+    # too, which the marker beside its folder says. Folders from sweeps before the marker have none.
     if (
         existing is not None
         and comparable_settings(existing.get("train_config", {})) == comparable_settings(trial.settings)
         and existing.get("stopped_by") == COMPLETE
-        and not (folder / UNLOGGED).exists()
+        and not marker.exists()
     ):
         return row(trial, existing, TRIAL_COMPLETE)
     if folder.exists():
@@ -250,6 +254,8 @@ def run_trial(
         folder.rename(folder.with_name(f"{trial.id}.stale-{attempt}"))
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(yaml.safe_dump(trial.settings, sort_keys=False), encoding="utf-8")
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("removed when train.py exits 0\n", encoding="utf-8")
     code = runner(
         [
             "--train-config",
@@ -262,10 +268,8 @@ def run_trial(
         ]
     )
     record = read_record(record_path)
-    if code != 0 and record is not None and record.get("stopped_by") == COMPLETE:
-        (folder / UNLOGGED).write_text(
-            f"train.py exited {code} after training every step\n", encoding="utf-8"
-        )
+    if code == 0:
+        marker.unlink(missing_ok=True)
     if code != 0 or record is None:
         return row(trial, None, f"failed (exit {code})")
     status = (
