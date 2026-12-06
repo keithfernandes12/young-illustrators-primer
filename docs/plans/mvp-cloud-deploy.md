@@ -1564,9 +1564,9 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6k-1 | merged | [#88](https://github.com/keithfernandes12/young-illustrators-primer/pull/88) | merged 2026-12-06 UTC as `e2e761d`. `primer.drawing.sweep`: learning rate × weight decay grid (9 trials at 1,000 steps), 2 seed replicates, selection on 5,000 `val` drawings, main effects, `sweep` tracking kind. KAN-38 |
 | S6k-2 | in review | [#89](https://github.com/keithfernandes12/young-illustrators-primer/pull/89) | builds on [#88](https://github.com/keithfernandes12/young-illustrators-primer/pull/88) (merged). sweep run (`06948932`): at 1,000 steps learning rate is the setting (8.9 `val` points against a 0.96-point seed range), no clear weight-decay effect detected in this grid (0.09); winner lr 3e-5 / wd 0.1, at the grid's edge. Retrained at 2,000 steps: **`drawing_top5_acc` 0.9440** on `test` (S6d-2b 0.9249: +1.9 points, one seed each, most plausibly the learning rate with step count; no clear weight-decay effect was detected at these budgets), bias bar passes (only SA named), PROMOTE **against the zero-shot baseline**; S6i was not run against S6d-2b, so the bias bar against it is not checked; kiddraw 0.5713 (S6d-2b 0.5679); `yoga` concentration 36% (S6d-2b 31%), reported. KAN-38 |
 | S7a | merged | [#13](https://github.com/keithfernandes12/young-illustrators-primer/pull/13) | merged 2026-11-14 as `741d798`. pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
-| S7b-1 | in review | [#95](https://github.com/keithfernandes12/young-illustrators-primer/pull/95) | the worker, its routes and the CUDA image, local only |
-| S7b-2 | in review | [#96](https://github.com/keithfernandes12/young-illustrators-primer/pull/96), stacked on #95 | local immutable packaging and registry checks; cloud publication awaits real evaluation |
-| S7b-3 | in review; GPU blocked | [#97](https://github.com/keithfernandes12/young-illustrators-primer/pull/97) | CUDA image built, synthetic CPU staging created; L4 serving quota denied, complete smoke/latency and quality gate still required |
+| S7b-1 | merged | [#95](https://github.com/keithfernandes12/young-illustrators-primer/pull/95) | merged as `77347e7`; worker, routes and CUDA image; synthetic RTX smoke recorded below |
+| S7b-2 | merged; release acceptance open | [#96](https://github.com/keithfernandes12/young-illustrators-primer/pull/96) | merged as `7ff601c`; immutable package mirrored and checked; quality-approved registry publication awaits real evaluation |
+| S7b-3 | synthetic GPU smoke passed; acceptance open | [#97](https://github.com/keithfernandes12/young-illustrators-primer/pull/97) merged | RTX PRO 6000 canary verified 2026-12-06; 7.43 s single-page round trip; zero normal traffic, p95/full-book, quality gate and rollback still open |
 | S7b-4 | not started | | needs S7b-3, S9 (KAN-136) and KAN-105 |
 | S8 | not started | | |
 | S9 | not started | | |
@@ -3103,6 +3103,15 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   - No runtime service account `yip-illustrate` existed when queried. Cloud IAM/bootstrap is a
     person's operation under the deploy-cloud-run skill. The $5 budget authorized a bounded test,
     not an always-on deployment or automatic future builds; the trigger template remains disabled.
+- **2026-12-06 — S7b-3 RTX GPU canary verified.** L4 serving quota remained denied in Iowa and
+  Northern Virginia, but Google approved one RTX PRO 6000 in Iowa. The owner confirmed the
+  20-CPU/80-GiB configuration under the existing total $5 test budget. Private zero-traffic revision
+  `yip-illustrate-00003-kix` returned a synthetic page in 7.43 s (7304 ms generation), with CUDA,
+  the exact selected config hash and sketch conditioning. The PNG was read back and opened.
+  This resolves the GPU-capacity/single-page smoke blocker, not the remaining quality evaluation,
+  full-book/p95, Stage 6 weights, gateway job/media integration, safety or promotion/rollback work.
+  The current ordinary URL still targets CPU; no production promotion was performed. Replication
+  and cost limits are recorded in `docs/runbooks/illustration-deployment.md`.
 - **2026-12-05 — S7b-3 synthetic CPU staging, after runtime bootstrap.** Keith created the runtime
   account and granted scoped model/input reads and output creates. Cloud Build
   `3da3602b-bfab-4503-93b9-a43065f14f11` built commit `1be0f0d`; the immutable digest and exact
