@@ -20,8 +20,8 @@ Two things are measured, because they answer different questions:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
-import subprocess
 import sys
 import time
 from collections import defaultdict
@@ -32,6 +32,7 @@ from typing import Any
 
 import numpy as np
 
+from primer._git import git_state
 from primer.evaluation import contract
 from primer.speech.alignment import align, normalize
 from primer.speech.interface import SAMPLE_RATE, SpeechRecognizer, Transcript, Word
@@ -44,6 +45,13 @@ STAGE = "speech"
 #: A clip whose inserted words exceed this multiple of its reference words (plus the slack) ran away.
 RUNAWAY_FACTOR = 2
 RUNAWAY_SLACK = 3
+
+#: The speech package's folder: where git state is read, so output files elsewhere do not count as dirty.
+PACKAGE = Path(__file__).resolve().parent
+
+#: The code that decides the numbers: how words are normalised and aligned, how metrics are counted,
+#: and how misread labels are made. Two runs are comparable only if these hash alike (KAN-145 review).
+SCORING_FILES = ("alignment.py", "evaluate.py", "data.py")
 
 #: The candidates config the CLIs read by default.
 CONFIG = Path(__file__).resolve().parent / "configs" / "speech_baseline.yaml"
@@ -231,21 +239,40 @@ def evaluate(
     return _metrics(rows), slices
 
 
+def scoring_sha256() -> str:
+    """SHA-256 over ``SCORING_FILES``: what a WER was computed with, so a comparison can refuse a mismatch.
+
+    The digit-spelling fix moved one model's WER from 0.335 to 0.291 with no change to the model; without
+    this, the same model re-scored by newer code would "beat" its own older run.
+    """
+    digest = hashlib.sha256()
+    for name in SCORING_FILES:
+        digest.update(name.encode() + b"\0" + (PACKAGE / name).read_bytes())
+    return digest.hexdigest()
+
+
 def metrics_file(
     *,
     model_uri: str,
     data_version: str,
     git_sha: str,
+    git_dirty: bool | None,
     overall: Mapping[str, Any],
     baseline: Mapping[str, Any] | None,
     slices: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
-    """The contract shape. With no `baseline`, this run is the baseline and ``baseline == overall``."""
+    """The contract shape. With no `baseline`, this run is the baseline and ``baseline == overall``.
+
+    ``git_dirty`` says whether the speech code differed from ``git_sha`` when the run started (None:
+    unknown), so a number never claims a commit it was not run on.
+    """
     return {
         "stage": STAGE,
         "model_uri": model_uri,
         "data_version": data_version,
         "git_sha": git_sha,
+        "git_dirty": git_dirty,
+        "scoring_sha256": scoring_sha256(),
         "overall": dict(overall),
         "baseline": dict(overall if baseline is None else baseline),
         "slices": [dict(s) for s in slices],
@@ -258,22 +285,6 @@ def read_baseline(path: Path) -> dict[str, Any]:
     if data.get("stage") != STAGE:
         raise ValueError(f"{path} is a {data.get('stage')!r} metrics file, not {STAGE!r}")
     return dict(data["overall"])
-
-
-def git_sha() -> str:
-    """The short commit this code runs at, or "unknown" outside a checkout."""
-    try:
-        result = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
-            cwd=CONFIG.parent,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return "unknown"
-    return result.stdout.strip() if result.returncode == 0 else "unknown"
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -320,10 +331,12 @@ def main(argv: list[str] | None = None) -> int:
         data["max_clips"] = args.max_clips
     settings = RecognizerConfig.from_dict(candidate)
     overall, slices = evaluate(build(settings), load_clips(data), prompt_with_page=settings.prompt_with_page)
+    sha, dirty = git_state(PACKAGE)
     result = metrics_file(
         model_uri=model_uri(candidate),
         data_version=data_version(data),
-        git_sha=git_sha(),
+        git_sha=sha,
+        git_dirty=dirty,
         overall=overall,
         baseline=read_baseline(args.baseline) if args.baseline else None,
         slices=slices,
