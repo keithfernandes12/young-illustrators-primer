@@ -61,6 +61,8 @@ MAX_TEXT_CHARS = 1000
 MAX_LABEL_CHARS = 64
 #: ``build_book``'s default style, so a caller that omits it gets the same page as the in-process path.
 DEFAULT_STYLE = "crayon"
+#: The fields of a page request, in the order the refusal lists them.
+PAGE_FIELDS = ("page_index", "page_text", "drawing_ref", "style", "subject")
 
 
 class RequestError(ValueError):
@@ -81,10 +83,12 @@ class PageRequest:
     def from_json(cls, body: object, allowed_schemes: tuple[str, ...]) -> PageRequest:
         if not isinstance(body, dict):
             raise RequestError("the body must be a JSON object")
-        unknown = sorted(set(body) - {"page_index", "page_text", "drawing_ref", "style", "subject"})
-        if unknown:
-            # Named, because a caller sending `sketch` bytes should learn that the worker never takes them.
-            raise RequestError(f"unknown fields: {', '.join(unknown)}")
+        if set(body) - set(PAGE_FIELDS):
+            # The accepted fields are listed, not the caller's: a caller sending `sketch` bytes still
+            # learns that the worker never takes them, and nothing the caller chose comes back.
+            raise RequestError(
+                f"the body has fields the worker does not take; it accepts {', '.join(PAGE_FIELDS)}"
+            )
 
         page_index = body.get("page_index")
         # bool is an int in Python; `true` is not a page number.
@@ -111,7 +115,7 @@ class PageRequest:
         if scheme is None:
             raise RequestError("drawing_ref is not a valid URI")
         if scheme not in allowed_schemes:
-            raise RequestError(f"drawing_ref must use one of {allowed_schemes}, not {scheme!r}")
+            raise RequestError(f"drawing_ref must use one of {allowed_schemes}")
         return cls(page_index, page_text, drawing_ref, style, subject)
 
 
