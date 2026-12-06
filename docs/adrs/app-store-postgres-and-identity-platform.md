@@ -2,7 +2,7 @@
 title: The app store is Postgres; Identity Platform holds the parent credential
 type: adr
 created: 2026-12-06
-status: draft
+status: accepted
 author: rishiparekh
 jira: [KAN-164]
 tags: [serving, persistence, postgres, auth, migrations, privacy, coppa]
@@ -24,8 +24,9 @@ Three things since make the choice concrete rather than theoretical.
 **A working relational mirror already exists.** `tools/demo/store.py` — **SQLite**, on
 `feat/KAN-164-demo-harness` at `f6e84ee` (PR #101, which is stacked on #93 and not on `main`) — is
 this brief's schema as SQL: the brief's field names, the brief's state machines, flat tables with a
-`child_id` column standing in for the path segment, and `books_shelf` already the plain two-column
-index that §4 has to declare as a composite one.
+`child_id` column standing in for the path segment, and `books_shelf` already an ordinary btree
+index — `(child_id, review_state, approved_at DESC)`, three columns — where §4 has to declare a
+composite index and reason about which of them Firestore will accept.
 
 Be exact about what that proves. It proves the shape is relational and the state machines close —
 the question nobody had asked. It is **not** the Postgres schema: its own first line says "Not the
@@ -98,14 +99,21 @@ holds project-level `roles/cloudsql.admin`, which can reset the superuser passwo
 requirement, not a schema one *(verify)*. And credentials stay with a provider whose job is to hash
 and hold them, so no password hash enters our schema.
 
-**Cost.** An instance that bills while idle. The smallest shared-core tier (`db-f1-micro`, 1 vCPU,
-0.6 GB) is listed at about **$8 a month** on-demand for PostgreSQL in `us-central1` by
-<https://www.bytebase.com/dbcost/cloudsql/instance/db-f1-micro/> (its table dated 2026-11-02, read
-2026-12-06). Google's own page bills per vCPU and per GiB-hour rather than per tier and does not
-print that line, and it is where the **no SLA** for shared-core machine types comes from
-(<https://cloud.google.com/sql/pricing>, read 2026-12-06). **Storage, IOPS, backups and egress are
-billed on top and are not in that figure**, so $8–10 is a floor rather than a bill; re-price it
-against the team's credits before anyone runs `apply`. Firestore at this volume is effectively
+**Cost.** An instance that bills while idle. Google's own pricing page prints the shared-core
+tier as a line item: **`db-f1-micro` at $0.0105 an hour**, which is about **$7.70 a month** at
+730 hours, under a table headed *Instance pricing* whose footnote is also where the **no SLA**
+comes from — *"Shared CPU machine types (db-f1-micro and db-g1-small) are not covered by the
+Cloud SQL SLA"* (<https://cloud.google.com/sql/pricing>, read 2026-12-06). Two caveats worth
+keeping: the table sits under a region selector and prints no region beside the figure, so read
+it as the selector's first region (Iowa, `us-central1`) rather than as a quote for ours; and it
+is headed *MySQL and PostgreSQL*, not PostgreSQL alone. `db-g1-small` is $0.035 an hour on the
+same table. <https://www.bytebase.com/dbcost/cloudsql/instance/db-f1-micro/> (table dated
+2026-11-02, read 2026-12-06) says about $8 a month, which now corroborates rather than carries
+the number — an earlier draft of this ADR said Google's page did not print the line at all,
+which was a claim about a source made without opening it. **Storage, backups, IOPS and egress
+are billed on top** — the page lists them as separate charges and prices used backup storage at
+$0.000109589 per GiB-hour — so $8–10 is a floor rather than a bill; re-price it against the
+team's credits before anyone runs `apply`. Firestore at this volume is effectively
 free. Section 3's argument is not wrong here; it is outweighed.
 
 Three further costs, written down so they are not discovered later:
@@ -125,10 +133,13 @@ And the Firestore-shaped parts of the brief have to be re-read as tables.
 
 ## Decision
 
-Decided by the product owner on 2026-12-06. The frontmatter stays `status: draft`
-only until the pull request carrying this file merges, when it becomes `accepted`; the status
-tracks the document through review, not the decision, which is already binding on the dated
-answers the brief now carries.
+Decided by the product owner on 2026-12-06, and `status: accepted` because of it. An earlier
+draft of this file said the status tracks the document through review rather than the decision,
+and stayed `draft` until merge. That rule was invented here: `docs/adrs/AGENTS.md` does not say
+it, and both of this repo's other decided ADRs — `bounded-local-training-for-agents` and
+`where-model-training-happens` — were introduced as `accepted` in the pull request that wrote
+them. The one ADR sitting at `draft`, `owner-merges-on-agent-review`, says in its own first line
+that it is draft until the *team* agrees, which is a different thing and is now written down.
 
 1. **The app's operational data lives in Postgres** — local to each developer for development, one
    Cloud SQL instance for the deployed environment. The parent-owned subtree becomes tables keyed

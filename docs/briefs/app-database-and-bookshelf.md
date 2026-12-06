@@ -35,8 +35,11 @@ related: [app-store-postgres-and-identity-platform, mvp-cloud-deploy, model-stag
 > promise — §2's 1 MiB document limit, §2's CMEK-per-edition note, §5's step 4 "delete the
 > Firestore documents", §5's "Firestore's coarse IAM", and §5's retention row, whose recovery
 > window is the "within N days" the deletion promise has to state and now has to come from Cloud
-> SQL's backups and PITR. Each is marked where it stands. **§6, §8 and §9** — consent, the review
-> gate, themes — genuinely do not turn on the store.
+> SQL's backups and PITR — along with §2's object reference and its encryption-at-rest note, and
+> §5's second retention row, which named Firestore backups. Each is marked where it stands, and
+> so are the two places that still *recommend* Firestore to a reader who lands on them: §3's
+> verdict and the **Options** list's A. **§6, §8 and §9** — consent, the review gate, themes —
+> genuinely do not turn on the store.
 
 ## Problem
 
@@ -601,16 +604,19 @@ the browser's network panel, and it would make every object belonging to one chi
 one leaked URL. **The cost of rejecting it:** deletion becomes index-driven (walk the documents,
 delete each named object), so a crashed delete can leave an orphan, so §5 adds a sweeper.
 
-**How they reference each other.** The reference points one way: a Firestore document holds an
-object *name* (not a URL, not a signed URL — those expire and would be stale on read). The object
+**How they reference each other.** The reference points one way: a row *(was: a Firestore
+document — 2026-12-06)* holds an object *name* (not a URL, not a signed URL — those expire and
+would be stale on read). The object
 holds no back-reference and **no custom metadata** identifying the child; GCS object metadata is
 visible wherever the object listing is. To serve an image the API mints a short-lived V4 signed URL
 per request (Option G) and returns it as `Illustration.image_ref` — which is exactly what
 `image_ref`'s docstring already allows: *"a URI or cache key, never image bytes"*.
 
-**Encryption and transport** (§2.4 requires both). Firestore and GCS encrypt at rest by default
-with Google-managed keys; CMEK on `yip-user-content` and `yip-contributions` is available and is
-the S1 owner's call *(verify CMEK support for the Firestore edition chosen)*. In transit: HTTPS
+**Encryption and transport** (§2.4 requires both). Cloud SQL *(was: Firestore — 2026-12-06)* and
+GCS encrypt at rest by default with Google-managed keys; CMEK on `yip-user-content` and
+`yip-contributions` is available and is the S1 owner's call *(verify CMEK on the Cloud SQL
+instance as well: the question this used to ask was about Firestore editions, which no longer
+exist here, and the Cloud SQL answer has not been read)*. In transit: HTTPS
 only, `yip-api` behind Cloud Run's managed TLS, signed URLs are `https://` and short-lived, and
 nothing child-derived crosses an origin boundary — `api.js:16` already states there is no other
 origin. IAM: one service account per consumer (API, pipeline, sweeper, analytics), each with the
@@ -631,6 +637,11 @@ generated server-side.
 ### 3. The store
 
 **Confirmed: Firestore in Native mode**, conditional on the nesting below and on Question 1.
+
+> **Superseded on 2026-12-06 by `app-store-postgres-and-identity-platform`: the store is
+> Postgres.** The section is kept because its *costs* list is what decided the question, and
+> the ADR answers that list rather than pretending it was never made. Read on for the
+> argument, not for the verdict.
 
 The whole access pattern set is "one parent's subtree, by key path". The library is a single
 subcollection, filtered on one field and ordered by another — one declared composite index, and
@@ -668,7 +679,7 @@ rule say "the signed-in UID must equal the first path segment" once, for everyth
 - **No analytics.** Scoping §10 wants learning KPIs. They must come from an export of
   **aggregates only** (§5), not from per-child rows in BigQuery.
 
-**Rejected: Cloud SQL (Postgres).** It wins on exactly the costs above — real foreign keys,
+**Rejected: Cloud SQL (Postgres)** *(and then chosen — 2026-12-06; see the note above)*. It wins on exactly the costs above — real foreign keys,
 `ON DELETE CASCADE` doing the orphaning for us, SQL for the dashboard, row-level security, and
 grant-level isolation of the ledger. It loses on: an always-on instance billed whether or not
 anyone reads a book; a connection pool in front of Cloud Run's scale-to-zero; and schema
@@ -864,7 +875,7 @@ because **consent cannot be gathered retroactively**: a drawing collected before
 | Place | Default behaviour | What to do |
 |---|---|---|
 | Cloud SQL backups and PITR *(was: Firestore PITR, ≈7 days — 2026-12-06)* | retains a recoverable window; **the number is Cloud SQL's and has not been read yet** | Decide whether to enable it at all; if yes, the deletion promise must say "within N days", and that N must come from Cloud SQL's retention settings rather than the Firestore figure this row used to carry. |
-| Firestore backups | scheduled, retained | Short retention, or none for the child subtree. |
+| Cloud SQL exports to GCS *(was: Firestore backups — 2026-12-06)* | an export is an object in a bucket and is retained until something deletes it; the first row covers the managed backups and PITR, this one covers anything exported by hand or on a schedule | Keep exports out of `yip-user-content`, give the export bucket a lifecycle rule, and treat an export as a copy of the child data for every promise in §5. **Not configured yet.** |
 | GCS soft delete | non-zero by default on new buckets | Set to the minimum on `yip-user-content`. |
 | GCS object versioning | on for the data bucket | **Off** for `yip-user-content`. |
 | Cloud Logging | ~30 days | This is *why* "no child data in logs or URLs" is a hard rule: a log entry cannot be deleted per-child. |
@@ -1375,12 +1386,15 @@ system forever and is therefore the strictest case of this rule rather than an e
 
 ## Options
 
-**A. The store.** *(1) Firestore* — recommended; §3 has the reasoning and the costs (no FKs,
-deletion is our code, coarse IAM, permanent location, no analytics). *(2) Cloud SQL Postgres* —
-real cascades and SQL, costs an always-on instance, polling instead of listeners, and a migration
-tool the project does not have. *(3) Firestore + a Postgres ledger* — the ledger is the one thing
-that wants to be elsewhere anyway; a small cost for the cleanest IAM boundary. Revisit (2) if
-Question 4 is answered "yes".
+**A. The store.** **Decided on 2026-12-06: (2).** See `app-store-postgres-and-identity-platform`; the options are kept as written because the ADR
+answers them. *(1) Firestore* — recommended *at the time*; §3 has the reasoning and the costs
+(no FKs, deletion is our code, coarse IAM, permanent location, no analytics), and that cost
+list is what turned the decision over. *(2) Cloud SQL Postgres* — **chosen**: real cascades and
+SQL, costs an always-on instance, polling instead of listeners, and a migration tool the
+project does not have, which is now Alembic. *(3) Firestore + a Postgres ledger* — the ledger
+is the one thing that wants to be elsewhere anyway; a small cost for the cleanest IAM boundary.
+Half of this survives the decision as Question 12: whether the ledger lives outside the app's
+database even now that the database is Postgres.
 
 **B. The character's name in stored text.** *(1) Store it verbatim in every page* — simplest, and
 makes every page document child PII. *(2) Store `{name}` tokens in the pages and the name exactly
