@@ -217,7 +217,8 @@ def test_the_rendered_service_is_private_cpu_only_and_mounts_the_package(prepare
         SHA,
     ], "the worker checks the mounted weights and the config it was rendered for (#114 F3, F7)"
     assert "nvidia.com/gpu" not in container["resources"]["limits"]
-    assert container["startupProbe"]["httpGet"]["path"] == "/readyz"
+    assert container["startupProbe"]["httpGet"]["path"] == "/ready"
+    assert container["livenessProbe"]["httpGet"]["path"] == "/health"
     volume = revision["spec"]["volumes"][0]["csi"]["volumeAttributes"]
     assert volume["mountOptions"] == f"only-dir=models/speech/{SHA[:16]}"
     assert revision["metadata"]["labels"]["yip-model"] == SHA[:16]

@@ -79,7 +79,7 @@ def package(config_bytes: bytes, out_root: Path, download: Downloader = hub_down
 
     Refused unless ``revision`` is a full commit SHA: "main" moves, and a package must name exactly
     one set of weights forever. The config is copied byte for byte as the registry holds it, so the
-    hash the worker reports from ``/readyz`` is the one `register.py` tagged.
+    hash the worker reports from ``/ready`` is the one `register.py` tagged.
     """
     config = RecognizerConfig.from_dict(json.loads(config_bytes))
     if not re.fullmatch(r"[0-9a-f]{40}", config.revision):

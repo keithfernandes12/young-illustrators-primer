@@ -40,12 +40,12 @@ spec:
             - {name: TRANSFORMERS_OFFLINE, value: '1'}
             - {name: OMP_NUM_THREADS, value: '2'}
           startupProbe:
-            httpGet: {path: /readyz, port: 8080}
+            httpGet: {path: /ready, port: 8080}
             periodSeconds: 5
             timeoutSeconds: 5
             failureThreshold: 36
           livenessProbe:
-            httpGet: {path: /healthz, port: 8080}
+            httpGet: {path: /health, port: 8080}
             periodSeconds: 30
             timeoutSeconds: 5
           volumeMounts: [{name: model, mountPath: /models}]

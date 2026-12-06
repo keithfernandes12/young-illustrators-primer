@@ -13,7 +13,7 @@ related: [illustration-deployment, mlflow-server, model-development]
 
 ## When to use it
 
-To put a registered read-aloud recogniser on Cloud Run, from a fresh machine, or to redeploy after a new model or a code change. The service is **`yip-asr`**: CPU-only Cloud Run in `young-illustrators-primer` / `us-central1`, private by IAM. It serves `POST /v1/readings:score` (page text and a WAV clip in, misread words out), with `/healthz` and `/readyz`. Code: `src/primer/speech/worker.py`; infra: `infra/speech/`.
+To put a registered read-aloud recogniser on Cloud Run, from a fresh machine, or to redeploy after a new model or a code change. The service is **`yip-asr`**: CPU-only Cloud Run in `young-illustrators-primer` / `us-central1`, private by IAM. It serves `POST /v1/readings:score` (page text and a WAV clip in, misread words out), with `/health` and `/ready`. Code: `src/primer/speech/worker.py`; infra: `infra/speech/`.
 
 **What is automated:** `infra/speech/deploy.sh` runs every step from "pull the model from the registry" to "smoke-test the canary", and logs each step. **What is a person's:** signing in, the one-time IAM, applying a service YAML (it can move traffic), and promoting.
 
@@ -84,7 +84,7 @@ To put a registered read-aloud recogniser on Cloud Run, from a fresh machine, or
    URL=$(gcloud run services describe yip-asr --region us-central1 --format='value(status.url)')
    .venv/bin/python -m primer.speech.release --url "$URL" --expect-sha <model_config_sha256>
    ```
-   `SMOKE_RESULT: PASS` means `/healthz` and `/readyz` answered, `/readyz` reported the expected model hash, and a synthetic clip was scored with no heard words in the response.
+   `SMOKE_RESULT: PASS` means `/health` and `/ready` answered, `/ready` reported the expected model hash, and a synthetic clip was scored with no heard words in the response.
 8. **Logs and metrics.** One JSON line per scored request, counts only (never audio, transcript or page text):
    ```bash
    gcloud logging read 'resource.labels.service_name="yip-asr" AND jsonPayload.route="/v1/readings:score"' --limit 5 --format json
