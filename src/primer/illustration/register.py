@@ -10,6 +10,7 @@ import argparse
 import math
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from primer.illustration.model import ModelVersion
 
@@ -37,6 +38,25 @@ def refusal(
     return None
 
 
+def create_version(client: Any, name: str, source: str, run_id: str) -> Any:
+    """A new version of ``name`` whose source is the run's ``illustration.yaml``. Creates the model first.
+
+    Not ``mlflow.register_model("runs:/<run>/illustration.yaml")``: with the team's MLflow 3.18 client, a
+    runs:/ URI that holds no ``MLmodel`` folder makes it look the artifact up as a 3.x "logged model",
+    an API the shared 2.17 server does not have (``docs/runbooks/mlflow-server.md``), so registration
+    fails. ``create_registered_model`` and ``create_model_version`` with the artifact's own URI exist on
+    both (KAN-200; the same calls registered ``primer-consistency`` against the live server).
+    """
+    from mlflow.exceptions import MlflowException
+
+    try:
+        client.create_registered_model(name)
+    except MlflowException as error:
+        if getattr(error, "error_code", "") != "RESOURCE_ALREADY_EXISTS":
+            raise
+    return client.create_model_version(name, source=source, run_id=run_id)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-id", required=True)
@@ -51,7 +71,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.alias != "candidate" and not args.confirm:
         parser.error("moving production or rollback requires a person's --confirm")
-    import mlflow
     from mlflow.tracking import MlflowClient
 
     client = MlflowClient()
@@ -61,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     reason = refusal(run.data.tags, run.data.metrics, version, args.min_consistency)
     if reason:
         parser.exit(1, f"not registered: {reason}\n")
-    registered = mlflow.register_model(f"runs:/{args.run_id}/illustration.yaml", MODEL_NAME)
+    registered = create_version(client, MODEL_NAME, f"{run.info.artifact_uri}/illustration.yaml", args.run_id)
     client.set_registered_model_alias(MODEL_NAME, args.alias, registered.version)
     print(f"registered {MODEL_NAME} version {registered.version} as {args.alias}")
     return 0
