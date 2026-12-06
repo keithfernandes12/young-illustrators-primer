@@ -94,19 +94,45 @@ migrations, with the brief's state machines as constraints where a constraint ca
 - **Acceptance** — the demo's SQLite schema and these migrations describe the same tables.
 - **Depends on** — S1. **Jira** — KAN-51.
 
-### S3 · Parent accounts on Identity Platform
+### S3a · The identity client, its Protocol and its fake
+
+*size: medium*
+
+`primer.serving.identity`: the four Identity Toolkit calls this product makes (sign-up, sign-in,
+send the provider's verification link, read an account), an `Identity` Protocol for everything
+above to depend on, a `FakeIdentity` for tests and the demo, and the refusal-to-exception
+mapping. No endpoints, no database writes, no session.
+
+- **Why separate** — this is the half that can be built and proved before anyone touches a GCP
+  console, and splitting it is what keeps S3b from being a slice that cannot be started. It is
+  also where the owner's routing decision is cashed in, and that deserves to be reviewable on
+  its own rather than buried in endpoint code.
+- **Touches** — `src/primer/serving/identity.py`, `tests/serving/`, `.env.example`.
+- **Acceptance** — every documented provider error code becomes a type the product can act on;
+  the API key is sent in a header and appears in no URL; no exception raised here carries an
+  address, a password or a token; the factory refuses to start when the key is unset.
+- **Testing** — a recording transport stands in for the network, so the requests are checked by
+  reading what would have been sent; `HttpsTransport` is checked against a stubbed `urlopen`.
+  Nothing here reaches Google.
+- **Depends on** — nothing (it is stacked on S1 only to keep the branch order straight).
+  **Jira** — KAN-68.
+
+### S3b · Parent accounts on Identity Platform
 
 *size: large*
 
-Sign-up, the provider's built-in verification **link**, sign-in, and the create-on-first-request
+The endpoints: sign-up, sign-in, asking for the verification link again, and the create-on-first-request
 path that gives a verified provider user a `parents` row — with the reconcile for the two states
-that path can leave behind. A verifier Protocol with a fake, so every test here is hermetic.
+that path can leave behind. Also this product's own session, which is where the server-side route
+leaves a gap S1's schema does not yet fill.
 
-- **Why separate** — it is the first slice that needs a cloud resource, and the Protocol has to
-  exist before the resource does or nothing can be tested until someone finishes a console task.
+- **Why separate** — it is the first slice that needs a cloud resource, and S3a means the wait
+  costs nothing that is already buildable.
 - **Acceptance** — an unverified user reaches no endpoint; a provider user with no row, and a row
-  with no provider user, are both detected and named.
-- **Depends on** — S1, and the person-run steps under *Open questions*. **Jira** — KAN-68.
+  with no provider user, are both detected and named; the server learns that a verification link
+  was clicked only at the next sign-in, and says so where a parent can see it.
+- **Depends on** — S3a, the person-run steps under *Open questions*, and an answer to Question 3,
+  which now governs two tables rather than one. **Jira** — KAN-68.
 
 ### S4 · The parent gate
 
@@ -117,7 +143,7 @@ on every parent endpoint — not only on the screen.
 
 - **Why separate** — it is the one part of authentication no identity provider does for us, and the
   brief (§7) already works out why `auth_time` cannot carry it.
-- **Depends on** — S3. **Jira** — KAN-68.
+- **Depends on** — S3b. **Jira** — KAN-68.
 
 ### S5 · Staff, roles and the admin boundary
 
@@ -129,7 +155,11 @@ and the person-run script that creates an environment's first admin.
 
 - **Acceptance** — a staff role grants no read on any child, drawing or book, with a test that
   fails if it does; a withdrawn role stops working without waiting for a token to expire.
-- **Depends on** — S1 and S3. **Jira** — KAN-51.
+- **Needs rework before it is started** — the first line of this slice assumes the web SDK
+  route. See the 2026-12-06 decision below: with the session being this product's own cookie,
+  a custom claim and a refresh-token revocation are read by nobody. What replaces them is an
+  open question, not a detail.
+- **Depends on** — S1 and S3b. **Jira** — KAN-51.
 
 ### S6 · The demo harness moves onto the models
 
@@ -146,11 +176,12 @@ schema rather than two.
 
 | Slice | State | PR | Notes |
 |---|---|---|---|
-| S1 | in review | | Identity tables, Alembic, compose |
+| S1 | in review | #106 | Identity tables, Alembic, compose |
 | S2 | not started | | |
-| S3 | not started | | Blocked on the Identity Platform tenant |
+| S3a | in review | | The identity client, its Protocol and its fake |
+| S3b | not started | | Blocked on the Identity Platform tenant, and on Question 3 |
 | S4 | not started | | |
-| S5 | not started | | |
+| S5 | needs rework | | Written for the web SDK route; see the 2026-12-06 decision |
 | S6 | not started | | Blocked on #101 |
 
 ## Decisions
@@ -179,6 +210,41 @@ undo the first.
 words. A blacklist of `password`/`email` passed `contact_address` and `pwd`, both measured. The
 pinned list fails on *any* new column until someone widens it deliberately, which is the review
 that rule is worth.
+
+**2026-12-06 (owner)** — The server calls the identity provider; the browser does not. Question 1
+below, answered by the product owner. The web SDK would have put a second origin on a child's
+screen, against a CSP that `app/js/api.js` asserts in as many words, and would have had to be
+vendored by hand in a repository with no npm. The cost accepted: a password now crosses this
+process on its way to Google. It is never written down, and `tests/serving/test_identity.py`
+is where that is held to.
+
+**2026-12-06** — Two consequences of that choice, which the plan above did not have:
+
+- **S5 was written for the SDK route and no longer says anything.** Mirroring a role into a custom
+  claim and revoking refresh tokens are how you reach an *SDK* session. If the session is this
+  product's own cookie and the admin check reads the `staff` table on each request, then a claim is
+  written and read by nobody and a revocation revokes nothing. S5 is marked *needs rework*
+  rather than quietly rewritten, because what replaces it (how fast a withdrawn role must stop
+  working, and what pays for that) is a decision, not a detail.
+- **S3b needs a table S1 did not build.** A product-owned session is a row somewhere, and that
+  makes Question 3 — plaintext or hash — govern two bearer-token tables rather than one. It has
+  to be answered before S3b, not before S4.
+
+**2026-12-06** — No JWT verification, and so no `google-auth` and no `firebase-admin`. On this
+route an ID token reaches us from Google over TLS, in the answer to a call we made; it never
+arrives from a browser claiming to hold one. Checking the issuer's signature on a token the
+issuer just handed us proves nothing TLS has not proved already. This stops being true the day a
+client presents its own token — a mobile app, say — and the module docstring says so.
+
+**2026-12-06** — The API key goes in the `x-goog-api-key` header, not in `?key=`, which is a departure
+from every example on the provider's own REST page. Google's API-key guidance asks for the header
+because a key in a URL is a key in every log and every exception that quotes a URL. Being wrong
+about this fails loudly and at once — every call returns a key error — which is why it was the
+safe way round to be wrong while no tenant exists to measure against.
+
+**2026-12-06** — `EMAIL_NOT_FOUND` and `INVALID_PASSWORD` both become one `InvalidCredentials`.
+Telling them apart is how an address list gets confirmed, and no caller in this product has a use
+for the difference.
 
 ## Verified facts
 
@@ -212,14 +278,33 @@ DSN, so this would have broken `alembic upgrade head` on deploy and nowhere else
 now reads the URL instead of writing it back, and a test migrates a database whose path contains
 `%25`.
 
+**2026-12-06** — The four REST calls, read from the provider's own reference: `accounts:signUp`
+and `accounts:signInWithPassword` (body `email`, `password`, `returnSecureToken`; answer `localId`,
+`idToken`, `refreshToken`, `expiresIn`), `accounts:sendOobCode` (body `requestType: VERIFY_EMAIL`
+and `idToken`) and `accounts:lookup` (body `idToken`; answer `users[0].emailVerified` and
+`users[0].createdAt` in milliseconds). A refusal is a 4xx whose `error.message` *is* the code.
+Documented codes: `EMAIL_EXISTS`, `OPERATION_NOT_ALLOWED`, `TOO_MANY_ATTEMPTS_TRY_LATER`,
+`EMAIL_NOT_FOUND`, `INVALID_PASSWORD`, `USER_DISABLED`, `INVALID_ID_TOKEN`, `USER_NOT_FOUND`.
+**From documentation, not measured** — there is no tenant yet. Two things the page does *not*
+say, handled anyway: `INVALID_LOGIN_CREDENTIALS`, which replaces the first two when
+email-enumeration protection is on, and the ` : detail` suffix this API has long appended to some
+codes.
+
+**2026-12-06 (correction)** — Question 4 says the provider "carries a boolean, not a timestamp".
+It carries both: `accounts:lookup` returns `createdAt`. The recommendation does not change, but
+the reason does — `lookup` with a browser API key reads only the account whose token you hold, so
+nothing a signed-out sweep can use. Enumerating unverified accounts needs a service account, which
+is a bigger decision than the sweep. S3b recording its own `created_at` stands.
+
 **2026-12-06** — The provider's built-in email flows are **links**, not numeric codes, and Google
 sends them from its own infrastructure, so no transactional mail provider is needed. Checked
 against the provider's email-link and email-action-link documentation.
 
 ## Open questions
 
-1. **Does the browser talk to the identity provider, or does `yip-api` talk to it on the browser's
-   behalf?** The web SDK reaches Google origins, and the app's CSP is `connect-src 'self'` with
+1. **Decided 2026-12-06: the server does.** Kept here because the reasoning is the record.
+   *Was:* does the browser talk to the identity provider, or does `yip-api` talk to it on the browser's
+   behalf? The web SDK reaches Google origins, and the app's CSP is `connect-src 'self'` with
    `api.js` asserting there is no other origin; there is also no npm, so the SDK would have to be
    vendored. *Recommended:* the server calls the Identity Toolkit REST API, the browser stays
    `'self'`, and the session is this product's own cookie. The cost: the server sees a password in
@@ -233,7 +318,9 @@ against the provider's email-link and email-action-link documentation.
    copying the demo. The brief's own reasoning in §7 — a secret at rest is a credential at rest —
    applies to a session id as readily as to a one-time code, and anyone who can read the table can
    impersonate an open gate. *Recommended:* store a hash and compare on lookup, decided before S4
-   writes the first real session rather than after. *Decides:* the product owner.
+   writes the first real session rather than after. *Decides:* the product owner. **Now due before
+   S3b**, not S4: a product-owned auth session is a second table of bearer values, and answering
+   this once covers both.
 4. **Where does the unverified-account sweep get its clock?** Brief §1 had `email_verified_at`
    and §7 deletes an account unverified after seven days; the provider carries a boolean, not a
    timestamp, so the sweep as written has nothing to measure. *Recommended:* S3 records when the

@@ -31,6 +31,10 @@ deployment, §8 failure analysis).
 - `alembic/` — the app database's migrations; its models are `src/primer/serving/models.py` and its
   connection `src/primer/serving/db.py`. Schema changes ship as a migration, never as something
   application code creates at startup (`docs/adrs/app-store-postgres-and-identity-platform.md`).
+  No parent's email address, password or password hash belongs in that schema: the identity
+  provider holds all three, and `src/primer/serving/identity.py` is the only module that may touch
+  a password at all. Anything needing the provider depends on its `Identity` Protocol so that tests
+  stay hermetic; `FakeIdentity` is for tests and the demo and is never what `identity()` returns.
 - `scripts/` — repo checks (`check_docs.py`, `check_pr.py`), `audit_open_questions.py` (plan open
   questions that no slice or Jira issue owns) and `scan_duplicates.py` (advisory duplicate scan).
 - `.claude/` — agent settings, guard hooks and skills. `.githooks/` — the commit-message check.

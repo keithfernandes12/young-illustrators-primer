@@ -31,6 +31,19 @@ def _no_ambient_database(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PRIMER_DATABASE_URL", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _no_ambient_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test here picks up a real Identity Platform key, or a tenant, from the environment.
+
+    `primer.serving.identity.identity()` raises when the key is unset, and tests here depend on
+    that being what happens. Once somebody finishes the person-run setup the key *will* be exported
+    on their machine, so without this those tests would pass everywhere except there -- and any
+    call that slipped through a fake would go to Google from a test run.
+    """
+    monkeypatch.delenv("PRIMER_IDENTITY_API_KEY", raising=False)
+    monkeypatch.delenv("PRIMER_IDENTITY_TENANT", raising=False)
+
+
 @pytest.fixture
 def sqlite_url(tmp_path: Path) -> str:
     """A file rather than `:memory:`, so Alembic's own connection sees the same database."""
