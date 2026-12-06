@@ -33,7 +33,12 @@ COPY src ./src
 # The diffusion stack, plus stage 6's scorer, which `consistency()` will call (KAN-105). torch is
 # already satisfied above, so pip keeps the CUDA build. No `|| true`: a failed install must stop the
 # build rather than leave an image that looks fine and has nothing installed.
-RUN pip install --no-cache-dir -e ".[illustration,consistency]"
+#
+# diffusers and transformers are pinned here, to the versions this image was first built and smoke
+# tested with. ModelVersion promises that one config hash means one output; the extra's ranges would
+# let a rebuild pick up a new scheduler or tokenizer and change the pages under the same hash. Bump
+# them deliberately, together with a re-run of the smoke check.
+RUN pip install --no-cache-dir -e ".[illustration,consistency]" diffusers==0.43.0 transformers==5.26.0
 
 ARG GIT_SHA=unknown
 ENV PRIMER_GIT_SHA=${GIT_SHA} \

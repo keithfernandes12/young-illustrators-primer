@@ -47,6 +47,21 @@ class DrawingError(ValueError):
     catch that still do."""
 
 
+class DrawingReadError(OSError):
+    """The drawing could not be read, and it is the server's problem, not the drawing's.
+
+    A 403 from Cloud Storage (the worker's own permissions), a network failure or timeout after the
+    client's retries, a local permission error: nothing the caller can fix by sending another drawing,
+    so it must reach the caller as a 5xx (and the 5xx alert), not as a 422. Its message, like
+    ``DrawingError``'s, never contains the drawing reference.
+    """
+
+
+#: Read failures that mean the reference names no readable drawing: the caller's problem (422).
+#: Every other ``OSError`` is ``DrawingReadError``.
+MISSING_DRAWING_ERRORS = (FileNotFoundError, IsADirectoryError, NotADirectoryError)
+
+
 def _read_file(ref: str) -> bytes:
     parsed = urlparse(ref)
     if parsed.netloc not in ("", "localhost"):
@@ -85,13 +100,19 @@ def load_drawing(drawing_ref: str, readers: dict[str, Callable[[str], bytes]] | 
     # The OS error carries the path, and the path can be the child's file name. Raising inside the
     # `except` would still attach it as `__context__` (even with `from None`), where anything that
     # logs or inspects the chain can read it, so the replacement is raised outside the handler.
-    data: bytes | None
+    data = b""
+    missing = False
+    failure: str | None = None
     try:
         data = reader(drawing_ref)
-    except OSError:
-        data = None
-    if data is None:
+    except MISSING_DRAWING_ERRORS:
+        missing = True
+    except OSError as error:
+        failure = type(error).__name__
+    if missing:
         raise DrawingError("the drawing could not be read from its drawing_ref")
+    if failure is not None:
+        raise DrawingReadError(f"reading the drawing failed on the server side ({failure})")
     if not data:
         raise DrawingError("drawing_ref resolved to an empty file")
     return data
