@@ -134,7 +134,9 @@ class MlflowException(Exception):
 
 
 def run_record(run_id, metrics, tags):
-    info = types.SimpleNamespace(run_id=run_id, experiment_id="7")
+    info = types.SimpleNamespace(
+        run_id=run_id, experiment_id="7", artifact_uri=f"gs://bucket/7/{run_id}/artifacts"
+    )
     return types.SimpleNamespace(
         info=info, data=types.SimpleNamespace(metrics=dict(metrics), tags=dict(tags))
     )
@@ -151,6 +153,8 @@ class FakeClient:
         self.run_tags: dict[str, dict] = {}
         self.dicts: dict[str, dict] = {}
         self.alias_error: MlflowException | None = None
+        self.models: set[str] = set()
+        self.sources: list[str] = []
 
     def add_run(self, run_id, metrics, **tags):
         self.runs[run_id] = run_record(run_id, metrics, {"stage": "speech"} | tags)
@@ -182,6 +186,20 @@ class FakeClient:
         self.versions.setdefault(version, types.SimpleNamespace(version=version, run_id=None, tags={}))
         self.versions[version].tags[key] = value
 
+    def create_registered_model(self, name):
+        if name in self.models:
+            raise MlflowException(
+                f"Registered Model (name={name}) already exists.", "RESOURCE_ALREADY_EXISTS"
+            )
+        self.models.add(name)
+
+    def create_model_version(self, name, source, run_id):
+        assert name in self.models, "a version needs its registered model first"
+        self.sources.append(source)
+        number = str(len(self.versions) + 1)
+        self.versions[number] = types.SimpleNamespace(version=number, run_id=run_id, tags={})
+        return types.SimpleNamespace(version=number)
+
     def set_registered_model_alias(self, name, alias, version):
         self.aliases[alias] = version
 
@@ -197,16 +215,8 @@ def fake(monkeypatch, tmp_path):
     config = tmp_path / "recognizer.json"
     config.write_text(json.dumps({"revision": "a1b2c3d"}), encoding="utf-8")
     client = FakeClient(config)
-    registered = []
-
-    def register_model(uri, name):
-        registered.append(uri)
-        number = str(len(client.versions) + 1)
-        client.versions[number] = types.SimpleNamespace(version=number, run_id=uri.split("/")[1], tags={})
-        return types.SimpleNamespace(version=number)
-
+    registered = client.sources
     mlflow = types.ModuleType("mlflow")
-    mlflow.register_model = register_model
     tracking = types.ModuleType("mlflow.tracking")
     tracking.MlflowClient = lambda: client
     exceptions = types.ModuleType("mlflow.exceptions")
@@ -228,12 +238,35 @@ def test_register_records_a_demo_version_with_its_config_hash_and_verdict(fake):
     client, registered = fake
     client.add_run("new", PROD, **CANDIDATE_TAGS)
     assert register.main(["--run-id", "new", "--allow-below-target"]) == 0
-    assert registered == ["runs:/new/recognizer.json"]
+    assert registered == ["gs://bucket/7/new/artifacts/recognizer.json"]
     assert client.aliases == {"candidate": "1"}
     assert client.versions["1"].tags["gate_passing"] == "false"
     assert client.versions["1"].tags["model_config_sha256"] == register.config_sha256(client.config_path)
     assert client.versions["1"].tags["alias.candidate.by"]
     assert client.dicts["new/promotion/verdict.json"]["result"] == "registered"
+
+
+def test_a_version_is_added_to_a_model_that_already_exists(fake):
+    """The registered model is created once; later versions must not fail on "already exists"."""
+    client, registered = fake
+    client.models.add("primer-speech")
+    client.add_run("new", PROD, **CANDIDATE_TAGS)
+    assert register.main(["--run-id", "new", "--allow-below-target"]) == 0
+    assert registered == ["gs://bucket/7/new/artifacts/recognizer.json"]
+    assert client.versions["1"].run_id == "new"
+
+
+def test_a_registry_error_other_than_already_exists_stops_registration(fake, monkeypatch):
+    client, registered = fake
+    client.add_run("new", PROD, **CANDIDATE_TAGS)
+
+    def refuse(name):
+        raise MlflowException("permission denied", "PERMISSION_DENIED")
+
+    monkeypatch.setattr(client, "create_registered_model", refuse)
+    with pytest.raises(MlflowException, match="permission denied"):
+        register.main(["--run-id", "new", "--allow-below-target"])
+    assert registered == [] and client.aliases == {}
 
 
 def test_a_candidate_that_is_not_better_is_refused_and_the_refusal_is_recorded(fake):

@@ -133,6 +133,23 @@ def aliased(client: Any, name: str, alias: str) -> Any | None:
         raise
 
 
+def new_version(client: Any, name: str, run: Any) -> str:
+    """Register the run's ``recognizer.json`` as a new version of ``name`` and return its number.
+
+    Not ``mlflow.register_model``: that expects a logged MLflow model, and for a plain artifact it
+    falls back to searching logged models, an endpoint servers before MLflow 3 lack (ours is 2.17).
+    """
+    from mlflow.exceptions import MlflowException
+
+    try:
+        client.create_registered_model(name)
+    except MlflowException as error:
+        if error.error_code != "RESOURCE_ALREADY_EXISTS":
+            raise
+    source = f"{run.info.artifact_uri}/recognizer.json"
+    return str(client.create_model_version(name, source, run_id=run.info.run_id).version)
+
+
 def champion_metrics(client: Any, run: Any, production: Any) -> tuple[dict[str, float] | None, str]:
     """Production's metrics measured the way the candidate's were, and which run they came from.
 
@@ -214,7 +231,6 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("moving production is a person's decision: re-run with --confirm")
     rule = load_config(args.config)["promotion"]
 
-    import mlflow
     from mlflow.tracking import MlflowClient
 
     client = MlflowClient()
@@ -254,7 +270,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"not registered, production unchanged: {reason}", file=sys.stderr)
         return 1
 
-    version = str(mlflow.register_model(f"runs:/{args.run_id}/recognizer.json", args.name).version)
+    version = new_version(client, args.name, run)
     passing = run.data.metrics["asr_wer"] <= MAX_WER
     client.set_model_version_tag(args.name, version, "model_config_sha256", config_sha256(config_path))
     client.set_model_version_tag(args.name, version, "gate_passing", str(passing).lower())
