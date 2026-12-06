@@ -70,6 +70,16 @@ Rules and reasons: `docs/engineering/ci.md`.
 - Changes to `.github/` keep job names stable, set read-only `permissions` and `timeout-minutes`,
   pin actions to a commit, pass event data through `env:`, and start new gates warn-only. *Renamed
   required checks block every PR; write tokens and unpinned actions are the usual CI attack paths.*
+- **A schema change is tested against the migration, not only against the models**, and at least
+  one *legal* value of every closed set is written into the migrated database. *A test that builds
+  the schema with `Base.metadata.create_all` cannot see a migration that disagrees with the models,
+  and the migration is what reaches Postgres. Tests that only write forbidden values prove a CHECK
+  exists and nothing about which values it allows: measured on KAN-51 S2a, a `server_default` added
+  to the migration alone, and a renamed enum value in the migration alone, both left the whole suite
+  green — one would have started children consented, the other would have broken every read-aloud
+  grant.*
+- **A mutation used to check a test's teeth is applied where the defect would live.** *Mutating the
+  source finds source bugs; the same eighteen probes said nothing about the migration beside it.*
 - CI is green on the PR's latest commit — not an older run, and not after a blind re-run.
 
 ## Finding categories (used by the `review-pr` skill)
