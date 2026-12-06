@@ -147,10 +147,10 @@ This slice closes the course-audit gaps in KAN-144, before S2's run, so that run
 
 | Slice | State | PR | Notes |
 |---|---|---|---|
-| S4 | in review | | KAN-144 |
 | S1 | merged 2026-11-14 | [#24](https://github.com/keithfernandes12/young-illustrators-primer/pull/24) | KAN-103; merged by kushpatel02 (`61cf4e4`) |
 | S2 | not started | | KAN-104; a person runs it, after S4 so the run records the new outputs |
 | S3 | not started | | KAN-105; the reference is now settled on `main`; waits on S2's threshold |
+| S4 | in review | [#109](https://github.com/keithfernandes12/young-illustrators-primer/pull/109) | KAN-144; per-candidate `revision` after review #109-F1 |
 
 ## Decisions
 
