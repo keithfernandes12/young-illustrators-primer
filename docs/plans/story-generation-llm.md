@@ -724,8 +724,8 @@ config. `Dockerfile` moves to a CUDA base. `--smoke` runs one step on a tiny mod
 - **Acceptance**
   - `.venv/bin/python -m pytest tests/story/test_train_smoke.py` passes locally with
     `pip install -e ".[dev,story]"`. `ci.yml`'s test job does not install the `story` extra, so
-    there the test is skipped by `pytest.importorskip`, as in `tests/drawing/test_siglip_encoder.py`.
-    The PR says so and records the local run.
+    there the test is skipped by `pytest.importorskip`, as in `tests/drawing/test_siglip_encoder.py`;
+    `checks-by-type.yml` installs the extra. The PR says so and records the local run.
   - One Vertex run logged with every tag above.
   - The golden `story` group compared with S6's golden baseline in Verified facts.
   - The adapter replaces the base only if the group improves.

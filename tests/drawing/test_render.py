@@ -2,13 +2,14 @@
 
 Three kinds of test here. Most pin the pixels: a known stroke list, a known config, the inked set
 written out by hand, because "deterministic" is worth nothing unless someone wrote down what the
-output is. The PNG tests walk the file's chunks and recompute every CRC, so that CI -- which does
-not install Pillow -- still catches a malformed encode rather than only a wrong pixel. The last two
+output is. The PNG tests walk the file's chunks and recompute every CRC, so that a malformed encode
+is caught without any decoder, rather than only a wrong pixel. The last two
 guard the reason the ticket exists, that there is exactly one renderer, which no amount of testing
 `render_strokes` itself can establish.
 
 No bucket, no network, no image library: `numpy` is a declared dependency, so all of this runs in
-CI. One test needs a real PNG decoder and skips where Pillow is absent.
+CI. One test needs a real PNG decoder: Pillow is a base dependency, so it runs in `ci.yml`'s test
+job too, and skips only where Pillow is absent.
 """
 
 from __future__ import annotations
@@ -429,8 +430,8 @@ def test_a_corrupted_png_does_not_pass_the_chunk_check(tiny):
 
 
 def test_png_is_a_png_that_a_real_decoder_reads(tiny):
-    """`ci.yml`'s test job does not install Pillow, so this skips there; the chunk checks are not gated."""
-    image_module = pytest.importorskip("PIL.Image", reason="needs Pillow; ci.yml's test job omits it")
+    """Needs a real decoder. Pillow is a base dependency, so this runs in CI; the chunk checks never skip."""
+    image_module = pytest.importorskip("PIL.Image", reason="needs Pillow, a base dependency")
 
     image = render_strokes([[[0, 2, 4], [0, 3, 1]]], tiny)
 

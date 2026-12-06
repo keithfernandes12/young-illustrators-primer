@@ -27,9 +27,10 @@ exactly as the renderer drew it at the shipped settings. So a training image is 
 perturbed, then put through the very function an upload goes through.
 
 **Arrays in, arrays out. Nothing here decodes, and no image library is imported.** Decoding an
-upload means JPEG, which means Pillow, which is in the ``drawing`` extra that ``ci.yml``'s test job
-does not install (``checks-by-type.yml`` does); keeping decode at the call site is what lets that
-test job cover every line of this file. That is also why ``model.flattened`` -- which composites
+upload means JPEG, which means Pillow; keeping decode at the call site keeps this module
+``numpy``-only, so ``ci.yml``'s test job covers every line of it. (Pillow has been a base dependency
+since #13, so that job does have it: the rule is about this module's imports, not about what CI
+installs.) That is also why ``model.flattened`` -- which composites
 transparency onto paper -- stays in ``model.py``: it is a
 Pillow function that runs before an array exists, so decode and composite are one step at the call
 site, and this module takes the composited RGB array.

@@ -157,7 +157,9 @@ def test_outputs_are_written(tmp_path):
 
 
 def test_charts_are_drawn_when_matplotlib_is_installed(tmp_path):
-    pytest.importorskip("matplotlib", reason="matplotlib is in the `story` extra; ci.yml's test job omits it")
+    pytest.importorskip(
+        "matplotlib", reason="in the `story` extra: ci.yml's test job omits it, checks-by-type has it"
+    )
     from primer.story.charts import write_charts
 
     report = run_grid(small_config(), REQUESTS, backend_for, RecordingLogger(), owner="t", sha="s", clock=itertools.count().__next__)

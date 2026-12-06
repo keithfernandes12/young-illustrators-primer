@@ -197,9 +197,9 @@ training-time augmentation that makes a rendered Quick, Draw! canvas look like a
 Settings in config, not in call sites.
 
 **Arrays in, arrays out. This module does not decode.** Decoding an upload means JPEG, which means
-Pillow, which lives in the `drawing` extra that `ci.yml`'s test job does not install
-(`pyproject.toml`, `.github/workflows/ci.yml`; `checks-by-type.yml` has installed it since #84).
-Keeping decode outside is what lets the module be `numpy`-only and therefore covered by CI — the
+Pillow. (When this was written Pillow was only in the `drawing` extra; it has been a base dependency
+since #13, so `ci.yml`'s test job has it too.) Keeping decode outside is what lets the module be
+`numpy`-only and therefore covered by CI whatever image library is installed — the
 same bargain S6b struck, and worth being exact about why: `render.py` is library-free because it
 only ever *encodes* PNG, and its one test that needs a real decoder is skipped wherever Pillow is
 absent. Decoding is the thing the renderer declined to do, not an example of what it did.
@@ -2784,6 +2784,15 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   - **No plotting library.** `matplotlib` is not in the venv and installing it would be a download,
     so the charts are written as SVG directly, which CI can render and test.
 
+- **2026-12-05 — Pillow is a base dependency, so `ci.yml`'s test job installs it (KAN-160).**
+  `pyproject.toml` has listed `pillow>=10.3` under `dependencies` since #13 (merged 2026-11-15 UTC,
+  for illustration), and the test job of run `47592069345` on `main` installs `pillow-13.0.0`. This
+  corrects two entries above without editing them: the 2026-11-14 fact that the PNG decoder check
+  "is skipped wherever Pillow is absent, CI included" (it runs in CI), and the 2026-11-15
+  correction's "CI does not install" for Pillow. `torch`, `transformers`, `diffusers` and
+  `matplotlib` are still absent from that job; `checks-by-type.yml`'s `model-extras` job installs
+  each extra.
+
 ## Open questions
 
 - **Where do S6h's comparison aliases live, and who hosts and bills `yip-eval`?** *Open, 2026-12-03,
@@ -3012,10 +3021,12 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   before S6e lands, rather than discovering it downstream. *Decides:* KAN-38 with KAN-42.
 
 
-- Should `tests/drawing/test_render.py`'s Pillow check be gated on a real extra rather than on
-  whether Pillow happens to be installed? Recommended: once S6a lands the `drawing` extra, add
+- ~~Should `tests/drawing/test_render.py`'s Pillow check be gated on a real extra rather than on
+  whether Pillow happens to be installed?~~ Recommended: once S6a lands the `drawing` extra, add
   `pillow` to it and point the skip at that, so the check can be opted into rather than only
-  arriving by accident through `transformers`. Whoever merges S6a.
+  arriving by accident through `transformers`. Whoever merges S6a. **Answered 2026-12-05: no
+  longer needed.** Pillow has been a base dependency since #13, so the check runs in `ci.yml`'s
+  test job and arrives by declaration, not by accident (Verified facts, same date).
 - **Half of S6b's acceptance is deferred to S6b2, and the acceptance line does not say so.** "Training
   and inference import the same function, asserted by a test" is asserted today as "defined exactly
   once and nothing else draws", because nothing imports it yet; and "`license` and `attribution`
