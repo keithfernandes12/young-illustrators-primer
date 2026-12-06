@@ -47,6 +47,24 @@ def refusal(tags: Mapping[str, str], metrics: Mapping[str, float], scorer: Mappi
     return None
 
 
+def create_version(client: Any, name: str, source: str, run_id: str) -> Any:
+    """A new version of ``name`` whose source is the run's ``scorer.json``. Creates the model first.
+
+    Not ``mlflow.register_model("runs:/<run>/scorer.json")``: with an MLflow 3.x client, a runs:/ URI
+    that holds no ``MLmodel`` folder makes it look the artifact up as a 3.x "logged model", an API the
+    team's 2.17 server does not have (``docs/runbooks/mlflow-server.md``), so registration fails.
+    ``create_registered_model`` and ``create_model_version`` with the artifact's own URI exist on both.
+    """
+    from mlflow.exceptions import MlflowException
+
+    try:
+        client.create_registered_model(name)
+    except MlflowException as error:
+        if getattr(error, "error_code", "") != "RESOURCE_ALREADY_EXISTS":
+            raise
+    return client.create_model_version(name, source=source, run_id=run_id)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -60,7 +78,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.alias != "candidate" and not args.confirm:
         parser.error(f"moving {args.alias!r} is a person's decision: re-run with --confirm")
 
-    import mlflow
     from mlflow.tracking import MlflowClient
 
     client = MlflowClient()
@@ -71,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
     if reason:
         print(f"not registered: {reason}", file=sys.stderr)
         return 1
-    version = mlflow.register_model(f"runs:/{args.run_id}/{SCORER_FILE}", args.name)
+    version = create_version(client, args.name, f"{run.info.artifact_uri}/{SCORER_FILE}", args.run_id)
     client.set_registered_model_alias(args.name, args.alias, version.version)
     print(f"registered {args.name} version {version.version} as {args.alias!r}")
     return 0
