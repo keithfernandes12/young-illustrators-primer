@@ -2,7 +2,7 @@
 title: MVP on Google Cloud — models v0, serving, deploy, gates and monitoring
 type: plan
 created: 2026-11-07
-updated: 2026-12-03
+updated: 2026-12-05
 status: active
 author: rishiparekh
 tags: [mvp, gcp, serving, models, deploy, loops]
@@ -68,7 +68,8 @@ is traffic rather than a project. Credits attach to a billing account, so member
 on personal billing until their credits are spent.
 
 - **Acceptance** — `terraform -chdir=infra validate` and `plan` are clean; a person runs `apply` for staging.
-- **Depends on** — nothing. **Jira** — to create.
+- **Depends on** — nothing. **Jira** — KAN-165 (owner Keith, decided 2026-12-04; it imports the
+  resources people created by hand rather than recreating them).
 
 ### S2 · Golden set and gate
 
@@ -1354,7 +1355,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 
 | Slice | State | PR | Notes |
 |---|---|---|---|
-| S1 | not started | | person-only apply |
+| S1 | not started | | person-only apply. KAN-165 |
 | S2 | merged | [#11](https://github.com/keithfernandes12/young-illustrators-primer/pull/11) | golden set + runner + gate done on fakes; real-model evaluation still open. Unblocks S3–S6, S11 |
 | S3 | not started | | |
 | S4 | not started | | |
