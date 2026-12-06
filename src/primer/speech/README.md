@@ -46,6 +46,8 @@ python -m primer.speech.register --run-id <run id from selection.json>
 
 `worker.py` puts the selected recogniser behind HTTP for Cloud Run, on the same pattern as the illustration worker: standard-library server, no FastAPI, private behind an identity token, one JSON log line per scored request.
 
+**Monitoring and retraining** read those log lines: `monitor.py` checks a window for input drift and decay and re-scores a labelled hold-out; `retrain.py` acts on a breach, re-running selection and redeploying only a better model as a canary, with email at each step. Thresholds: `configs/speech_monitor.yaml`. Runbook: [docs/runbooks/speech-monitoring.md](../../../docs/runbooks/speech-monitoring.md).
+
 | Route | Answer |
 |---|---|
 | `GET /healthz` | 200 while alive; 503 once the weights failed to load, so Cloud Run replaces the instance |

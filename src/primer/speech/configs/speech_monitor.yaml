@@ -1,0 +1,41 @@
+# Drift, decay and retraining thresholds for the deployed read-aloud worker (KAN-196). monitor.py reads
+# this; retrain.py acts on a breach. Every number is a starting point to revisit once real traffic exists.
+
+# The window `check` judges, and the fewest scored requests either side before anything is judged.
+# Below 30 a two-sample test has too little power and a rate moves by more than 3 points per request.
+window_days: 7
+min_requests: 30
+
+drift:
+  # Inputs children send, compared with the first week after the deploy (`monitor.py baseline`).
+  features: [audio_s, page_words, heard_to_page_ratio]
+  # Kolmogorov-Smirnov per feature. 0.01 rather than 0.05 because three features are tested each run.
+  p_value: 0.01
+  # Breach when at least half the features drifted: one feature alone is often a new kind of book.
+  drifted_share: 0.5
+
+decay:
+  # The chosen model ran away on 0 of 500 test clips and the baseline on 1 (0.2%). Ten times that is a
+  # model or a microphone problem, not noise.
+  max_runaway_rate: 0.02
+  # Absolute rise in the mean share of page words flagged misread, against the baseline week. 0.15 is
+  # about one extra word per seven-word page.
+  max_misread_rate_rise: 0.15
+  # Matches infra/speech/error-alert.json.
+  max_error_rate: 0.02
+  # A 30 s clip on 2 vCPU; above this a child waits too long for the next page.
+  max_p95_latency_ms: 15000
+
+holdout:
+  # Labelled clips re-scored on a schedule. 100 clips hold about 550 words: WER's standard error is
+  # about 0.02, so a rise over 0.03 is about 1.5 standard errors, enough to look at, not a certainty.
+  max_clips: 100
+  max_wer_rise: 0.03
+
+retrain:
+  # What retrain.py re-runs: the deployed model and the alternatives worth trying again. The baseline
+  # (whisper-small-en) always runs first, as train.py requires.
+  candidates: [distil-small-en-guarded, whisper-small-en-guarded, whisper-base-en-guarded]
+  max_clips: 200
+  # No model meets WER 0.25 yet, so a better model is registered as a labelled demo.
+  allow_below_target: true
