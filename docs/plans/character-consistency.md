@@ -182,10 +182,10 @@ This slice closes the course-audit gaps in KAN-144, before S2's run, so that run
 | Slice | State | PR | Notes |
 |---|---|---|---|
 | S1 | merged 2026-11-14 | [#24](https://github.com/keithfernandes12/young-illustrators-primer/pull/24) | KAN-103; merged by kushpatel02 (`61cf4e4`) |
-| S2 | in review | | KAN-104; run 2026-12-06 by rutvijsurti, registered as `primer-consistency` v1 (`candidate`); PR opens when #109 merges (stack limit 3) |
-| S3 | in review | [#110](https://github.com/keithfernandes12/young-illustrators-primer/pull/110) | KAN-105; `IllustratorModel.consistency()` wired (stacked on S4). Golden-set `clip_consistency` from generated books, and re-setting the threshold from them, wait on S2 and on rendered references |
-| S4 | in review | [#109](https://github.com/keithfernandes12/young-illustrators-primer/pull/109) | KAN-144; per-candidate `revision` after review #109-F1 |
-| S5 | in review | [#111](https://github.com/keithfernandes12/young-illustrators-primer/pull/111) | KAN-198; stacked on S3; review #111-F1 to F3 fixed |
+| S2 | in review | [#120](https://github.com/keithfernandes12/young-illustrators-primer/pull/120) | KAN-104; run 2026-12-06 by rutvijsurti, registered as `primer-consistency` v1 (`candidate`); `production` waits on the team's OK of the threshold |
+| S3 | merged 2026-12-06 | [#110](https://github.com/keithfernandes12/young-illustrators-primer/pull/110) | KAN-105; merged by keithfernandes12 (`dd7725b`); `IllustratorModel.consistency()` wired. Golden-set `clip_consistency` from generated books, and re-setting the threshold from them, wait on S2 and on rendered references |
+| S4 | merged 2026-12-06 | [#109](https://github.com/keithfernandes12/young-illustrators-primer/pull/109) | KAN-144; merged by keithfernandes12 (`8803cf7`); its `register.py` 2.17 fix also landed for the illustration model in #118 (KAN-200) |
+| S5 | merged 2026-12-06 | [#111](https://github.com/keithfernandes12/young-illustrators-primer/pull/111) | KAN-198; merged by keithfernandes12 (`2b0aeeb`); review #111-F1 to F3 fixed |
 
 ## Decisions
 
