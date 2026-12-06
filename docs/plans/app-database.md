@@ -230,6 +230,19 @@ is where that is held to.
   makes Question 3 — plaintext or hash — govern two bearer-token tables rather than one. It has
   to be answered before S3b, not before S4.
 
+**2026-12-06 (review)** — `InvalidCredentials` carries a constant message and discards the provider's
+code. Merging `EMAIL_NOT_FOUND` and `INVALID_PASSWORD` into one *type* was not enough: an
+independent review found that `str(exc)` still told them apart, and this module invites callers to
+log an `IdentityError`. One request per candidate address and the log is the address-confirmation
+oracle the merge existed to prevent.
+
+**2026-12-06 (review)** — A 5xx is `IdentityUnavailable`, not a refusal. There is nothing about the
+call to fix, and a caller that backs off and retries on "unavailable" should do so for an outage.
+
+**2026-12-06 (review)** — `FakeIdentity` refuses a malformed address and a password under six
+characters, which the real provider refuses first. A fake that accepts what production rejects
+lets an S3b test pass on input that would never have reached an account.
+
 **2026-12-06** — No JWT verification, and so no `google-auth` and no `firebase-admin`. On this
 route an ID token reaches us from Google over TLS, in the answer to a call we made; it never
 arrives from a browser claiming to hold one. Checking the issuer's signature on a token the
@@ -278,6 +291,24 @@ DSN, so this would have broken `alembic upgrade head` on deploy and nowhere else
 now reads the URL instead of writing it back, and a test migrates a database whose path contains
 `%25`.
 
+**2026-12-06** — `urllib` wraps only the *sending* of a request in `URLError`. Waiting for the
+answer raises `TimeoutError`, a dropped connection `http.client.RemoteDisconnected`, and a
+truncated body `http.client.IncompleteRead` — the three commonest ways a cloud service fails, all
+of them escaping a caller that catches only `URLError`. Read out of `AbstractHTTPHandler.do_open`
+in this project's venv and reproduced against a stubbed `urlopen`. `HttpsTransport` catches
+`OSError` and `HTTPException`.
+
+**2026-12-06** — `raise ... from None` suppresses the *display* of the original exception but still
+hangs it on `__context__`. An `IncompleteRead` carries the bytes it managed to read, which on
+these calls can be the start of an ID token, so suppressing the display is not enough: the
+refusal is raised after the handler exits, where `__context__` is empty. Measured — the token was
+reachable as `exc.__context__.partial` before the change and the attribute is `None` after it.
+
+**2026-12-06** — `bool("false")` is `True`. `emailVerified` is read with `is True`, not `bool(...)`,
+because it is the flag that decides whether an unverified parent reaches anything and the
+provider omits it rather than sending false. The fail-open version passed the whole suite, which
+is why there is now a parametrised test for every falsey shape.
+
 **2026-12-06** — The four REST calls, read from the provider's own reference: `accounts:signUp`
 and `accounts:signInWithPassword` (body `email`, `password`, `returnSecureToken`; answer `localId`,
 `idToken`, `refreshToken`, `expiresIn`), `accounts:sendOobCode` (body `requestType: VERIFY_EMAIL`
@@ -309,7 +340,7 @@ against the provider's email-link and email-action-link documentation.
    vendored. *Recommended:* the server calls the Identity Toolkit REST API, the browser stays
    `'self'`, and the session is this product's own cookie. The cost: the server sees a password in
    transit, though it never stores one. *Decides:* the product owner, before S3.
-2. **Which person-run steps unblock S3?** Enabling Identity Platform on the dev tenant, turning on
+2. **Which person-run steps unblock S3b?** Enabling Identity Platform on the dev tenant, turning on
    the email/password provider, adding `localhost` as an authorized domain, and putting the project
    id and web API key in the git-ignored `.env` with the names mirrored in `.env.example`. An agent
    cannot do these, and `guard_cloud.py` would stop it trying. *Decides:* whoever holds the GCP
@@ -325,10 +356,23 @@ against the provider's email-link and email-action-link documentation.
    and §7 deletes an account unverified after seven days; the provider carries a boolean, not a
    timestamp, so the sweep as written has nothing to measure. *Recommended:* S3 records when the
    row was created and sweeps on that, since the row is made at sign-up. *Decides:* the S3 owner.
-5. **What enforces "`primer.serving` may not import from `tools/`"?** Nothing does, and S6 is
+5. **Which of S3a's provider assumptions survive contact with a real tenant?** Four, none of them
+   checkable until one exists, each cheap to settle in a single call and expensive to discover
+   later: whether `x-goog-api-key` is accepted in place of `?key=` (if not, every call fails at
+   once); whether a key created with the console's default HTTP-referrer restriction refuses a
+   server that sends no `Referer`; whether `accounts:lookup` accepts a `tenantId`, which S3a sends
+   on all four calls; and which code an expired ID token returns, since `TOKEN_EXPIRED` is mapped
+   on reasoning rather than on the page. *Recommended:* whoever finishes the console steps runs one
+   sign-up and one sign-in and writes the four answers here. *Decides:* the S3b owner.
+6. **Can `FakeIdentity` be made to fail the way the real client fails?** It cannot today: nothing
+   raises `TooManyAttempts`, `AccountDisabled`, `IdentityUnavailable` or an expired token, so an
+   S3b suite driven by the fake would have no coverage of the refusal paths that matter most —
+   lockout and outage. *Recommended:* an injection hook on the fake, added by S3b before its
+   first endpoint test. *Decides:* the S3b owner.
+7. **What enforces "`primer.serving` may not import from `tools/`"?** Nothing does, and S6 is
    the slice that will be tempted. *Recommended:* a line in `tests/test_conventions.py`, added
    by whoever builds S6. *Decides:* the S6 owner.
-6. **Does `staff` need a dedicated Jira issue?** S5 is filed under KAN-51 because it is part of the
+8. **Does `staff` need a dedicated Jira issue?** S5 is filed under KAN-51 because it is part of the
    app database, but nothing in KAN-51's description mentions staff or roles. *Recommended:* a new
    issue, created by a person. *Decides:* the product owner.
 
