@@ -11,3 +11,4 @@ seed: 7
 batch_size: 32
 slice_keys: [source, language]
 perturbations: [greyscale, downscale, centre_crop, jpeg]
+max_gap_increase: 0.0     # a challenger may not widen the worst val slice gap beyond the baseline's (KAN-144)

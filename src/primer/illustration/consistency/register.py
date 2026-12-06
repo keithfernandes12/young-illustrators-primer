@@ -1,0 +1,81 @@
+"""Register the selected consistency scorer in the MLflow Model Registry. CLI: --run-id [--alias --name].
+
+What gets registered is the frozen *configuration*, ``scorer.json``: the embedder, its pinned
+revision, the threshold and the scorer settings. The weights stay on Hugging Face at that revision.
+A registry version therefore means "this exact scorer", ``embedders.load_scorer`` rebuilds it, and
+rolling back means pointing the alias at an earlier version. This follows ``speech/register.py``.
+
+Only the run that ``experiment.py`` selected may be registered, and only if its weights revision is
+pinned, it has a threshold, and its test ROC-AUC clears ``MIN_ROC_AUC``. Moving the ``production``
+or ``rollback`` alias changes which books pass as consistent, so it is a person's decision and needs
+``--confirm``. The container push is the ``deploy-cloud-run`` skill's job.
+
+    python -m primer.illustration.consistency.register --run-id <selected run>
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Mapping
+from typing import Any
+
+MODEL_NAME = "primer-consistency"
+#: A floor, not the target. Below it the embedder barely tells "same book" from "another book of the
+#: same publisher", so its threshold would not be measuring character identity. KAN-104 may raise it
+#: once real numbers exist; the team decides the target, as it does for `clip_consistency`.
+MIN_ROC_AUC = 0.70
+SCORER_FILE = "scorer.json"  # experiment.SCORER_FILE; not imported, so this CLI needs neither sklearn nor fairlearn
+
+
+def refusal(tags: Mapping[str, str], metrics: Mapping[str, float], scorer: Mapping[str, Any],
+            min_roc_auc: float = MIN_ROC_AUC) -> str | None:
+    """Why this run may not be registered, or None if it may."""
+    if tags.get("stage") != "illustration" or tags.get("component") != "consistency":
+        return f"run is {tags.get('stage')!r}/{tags.get('component')!r}, not a consistency experiment run"
+    if tags.get("selected") != "true":
+        return "run was not selected by experiment.py"
+    if "test_roc_auc" not in metrics:
+        return "run has no test_roc_auc"
+    if metrics["test_roc_auc"] < min_roc_auc:
+        return f"test_roc_auc {metrics['test_roc_auc']} is below the {min_roc_auc} floor"
+    if scorer.get("threshold") is None:
+        return "scorer.json has no threshold"
+    if scorer.get("revision", "main") == "main":
+        return "weights revision is 'main', which moves; pin a commit sha in configs/consistency.yaml and re-run"
+    return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--alias", default="candidate", choices=["candidate", "production", "rollback"])
+    parser.add_argument("--name", default=MODEL_NAME)
+    parser.add_argument("--min-roc-auc", type=float, default=MIN_ROC_AUC)
+    parser.add_argument("--confirm", action="store_true", help="required to move production or rollback")
+    args = parser.parse_args(argv)
+    if args.alias != "candidate" and not args.confirm:
+        parser.error(f"moving {args.alias!r} is a person's decision: re-run with --confirm")
+
+    import mlflow
+    from mlflow.tracking import MlflowClient
+
+    client = MlflowClient()
+    run = client.get_run(args.run_id)
+    with open(client.download_artifacts(args.run_id, SCORER_FILE), encoding="utf-8") as handle:
+        scorer = json.load(handle)
+    reason = refusal(run.data.tags, run.data.metrics, scorer, args.min_roc_auc)
+    if reason:
+        print(f"not registered: {reason}", file=sys.stderr)
+        return 1
+    version = mlflow.register_model(f"runs:/{args.run_id}/{SCORER_FILE}", args.name)
+    client.set_registered_model_alias(args.name, args.alias, version.version)
+    print(f"registered {args.name} version {version.version} as {args.alias!r}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
