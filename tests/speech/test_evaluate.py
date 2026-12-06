@@ -165,11 +165,22 @@ def test_the_metrics_file_has_the_contract_shape_and_is_json():
         model_uri="models:/primer-asr/1",
         data_version="v0.1",
         git_sha="abc1234",
+        git_dirty=False,
         overall=overall,
         baseline={"asr_wer": 0.3},
         slices=slices,
     )
-    assert set(data) == {"stage", "model_uri", "data_version", "git_sha", "overall", "baseline", "slices"}
+    assert set(data) == {
+        "stage",
+        "model_uri",
+        "data_version",
+        "git_sha",
+        "git_dirty",
+        "overall",
+        "baseline",
+        "slices",
+    }
+    assert data["git_dirty"] is False
     assert data["stage"] == "speech"
     assert data["baseline"] == {"asr_wer": 0.3}
     assert json.loads(json.dumps(data)) == data
@@ -177,7 +188,13 @@ def test_the_metrics_file_has_the_contract_shape_and_is_json():
 
 def test_without_a_baseline_this_run_is_the_baseline():
     data = metrics_file(
-        model_uri="m", data_version="v", git_sha="s", overall={"asr_wer": 0.2}, baseline=None, slices=[]
+        model_uri="m",
+        data_version="v",
+        git_sha="s",
+        git_dirty=None,
+        overall={"asr_wer": 0.2},
+        baseline=None,
+        slices=[],
     )
     assert data["baseline"] == data["overall"]
 

@@ -32,37 +32,60 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike
 
+from primer._git import git_state
 from primer.speech import sensitivity
 from primer.speech.evaluate import (
     CONFIG,
+    PACKAGE,
     STAGE,
     ReadAloudClip,
     evaluate,
-    git_sha,
     load_config,
     metrics_file,
     model_uri,
 )
 from primer.speech.interface import SAMPLE_RATE, SpeechRecognizer, Transcript
-from primer.speech.slices import bias_report
+from primer.speech.slices import bias_report, disparities, plot_slices
 
 EXPERIMENT = "yip-speech"
 
 
-def select_best(results: Mapping[str, Mapping[str, Any]], selection: Mapping[str, Any]) -> dict[str, Any]:
+#: The slice metric the bias filter and the production comparison read.
+GAP_METRIC = "asr_wer"
+
+
+def select_best(
+    results: Mapping[str, Mapping[str, Any]],
+    selection: Mapping[str, Any],
+    slices: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+) -> dict[str, Any]:
     """The winning candidate under `selection`, with the reason each other one lost.
 
-    Eligible: WER at most ``max_wer`` and real-time factor at most ``max_rtf`` (an unknown RTF does not
-    disqualify). Among those, the highest ``rank_by`` wins, ties broken by lower WER. A metric that is
-    None ranks last rather than being treated as zero or one.
+    Eligible: WER at most ``max_wer``, real-time factor at most ``max_rtf`` (an unknown RTF does not
+    disqualify), and, when ``max_slice_gap`` is set, a WER gap across the ``gap_key`` slices (best
+    judged value to worst, `slices.disparities`) at most that. A gap that cannot be judged (fewer than
+    two slices over the floor) does not disqualify either; it is reported. Among the eligible, the
+    highest ``rank_by`` wins, ties broken by lower WER. A metric that is None ranks last rather than
+    being treated as zero or one.
+
+    ``best_available`` is the same ranking over candidates that fail only the WER target. It is what a
+    demo deploy may serve while no model meets the target, and `register.py` takes it only when a
+    person says so (``--allow-below-target``).
     """
     max_wer, max_rtf, rank_by = selection["max_wer"], selection["max_rtf"], selection["rank_by"]
-    eligible, rejected = [], {}
+    max_gap, gap_key = selection.get("max_slice_gap"), selection.get("gap_key", "age_band")
+    eligible, below_target, rejected = [], [], {}
+    gaps: dict[str, float | None] = {}
     for name, overall in results.items():
-        if overall["asr_wer"] > max_wer:
-            rejected[name] = f"asr_wer {overall['asr_wer']} > {max_wer}"
-        elif overall.get("asr_rtf") is not None and overall["asr_rtf"] > max_rtf:
+        gap = disparities((slices or {}).get(name, ()), GAP_METRIC).get(gap_key)
+        gaps[name] = None if gap is None else gap["gap"]
+        if overall.get("asr_rtf") is not None and overall["asr_rtf"] > max_rtf:
             rejected[name] = f"asr_rtf {overall['asr_rtf']} > {max_rtf}"
+        elif max_gap is not None and gaps[name] is not None and gaps[name] > max_gap:
+            rejected[name] = f"{gap_key} {GAP_METRIC} gap {gaps[name]} > {max_gap}"
+        elif overall["asr_wer"] > max_wer:
+            rejected[name] = f"asr_wer {overall['asr_wer']} > {max_wer}"
+            below_target.append(name)
         else:
             eligible.append(name)
 
@@ -71,10 +94,13 @@ def select_best(results: Mapping[str, Mapping[str, Any]], selection: Mapping[str
         return (float("inf") if score is None else -float(score), float(results[name]["asr_wer"]))
 
     ranked = sorted(eligible, key=key)
+    fallback = sorted(below_target, key=key)
     return {
         "selected": ranked[0] if ranked else None,
         "ranking": ranked,
+        "best_available": None if ranked or not fallback else fallback[0],
         "rejected": rejected,
+        "slice_gaps": {name: gaps[name] for name in results},
         "rule": dict(selection),
     }
 
@@ -119,16 +145,89 @@ def _plot(results: Mapping[str, Mapping[str, Any]], path: Path) -> bool:
     return True
 
 
-def _numeric(prefix: str, values: Mapping[str, Any]) -> dict[str, float]:
-    return {
-        f"{prefix}{k}": float(v) for k, v in values.items() if isinstance(v, int | float) and v is not None
-    }
+#: Characters MLflow accepts in a metric name on every client OS, beside letters and digits. ``/``
+#: is left out of a part because it separates the parts.
+_ALLOWED = set("-_. ")
+
+
+def metric_part(text: object) -> str:
+    """One segment of a metric name, safe for MLflow everywhere. Anything else becomes ``_``."""
+    cleaned = "".join(ch if ch.isalnum() or ch in _ALLOWED else "_" for ch in str(text))
+    if not cleaned:
+        raise ValueError(f"{text!r} leaves nothing to name a metric with")
+    return cleaned
 
 
 def slice_metric_name(key: str, value: str, metric: str) -> str:
     """``slice/<key>/<value>/<metric>``. MLflow refuses ``=`` in a metric name, so it is a path segment."""
-    clean = "".join(ch if ch.isalnum() or ch in "-_. " else "_" for ch in value)
-    return f"slice/{key}/{clean}/{metric}"
+    return f"slice/{metric_part(key)}/{metric_part(value)}/{metric_part(metric)}"
+
+
+def _put(metrics: dict[str, float], name: str, value: float) -> None:
+    """Add one metric, refusing a name already taken.
+
+    Cleaning can make two names equal (``a:b`` and ``a_b``), and MLflow would keep whichever was
+    logged last without a word: one number silently replaced by its neighbour.
+    """
+    if name in metrics:
+        raise ValueError(f"two metrics would both be logged as {name!r}; rename one of the sources")
+    metrics[name] = value
+
+
+def _numbers(prefix: str, values: Mapping[str, Any], into: dict[str, float]) -> None:
+    # `bool` is an `int`, but a flag is not a measurement and would log as 0/1 beside the metrics.
+    for key, value in values.items():
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            _put(into, f"{prefix}{metric_part(key)}", float(value))
+
+
+def run_tags(result: Mapping[str, Any], candidate: Mapping[str, Any], owner: str) -> dict[str, str]:
+    """The seven convention tags, plus what the run is and whether a gate may read it.
+
+    ``gate_eligible`` is always false: the shared contract has no ASR key yet (KAN-114), so no gate
+    reads these numbers. ``git_dirty`` is "unknown" when git could not tell, never "none".
+    """
+    if not owner.strip():
+        raise ValueError("an owner is required with MLflow: runs from six machines are told apart by it")
+    dirty = result.get("git_dirty")
+    return {
+        "stage": STAGE,
+        "owner": owner,
+        "data_version": str(result["data_version"]),
+        "git_sha": str(result.get("git_sha") or "unknown"),
+        "base_model": str(candidate["checkpoint"]),
+        "gate_group": STAGE,
+        "where": os.environ.get("YIP_WHERE", "local"),
+        "kind": "selection",
+        "git_dirty": "unknown" if dirty is None else str(dirty).lower(),
+        "gate_eligible": "false",
+    }
+
+
+def run_params(candidate: Mapping[str, Any], data: Mapping[str, Any]) -> dict[str, str]:
+    """The candidate's settings and the data block, as strings (MLflow keeps params as text)."""
+    params = {f"model.{metric_part(k)}": str(v) for k, v in candidate.items()}
+    params |= {f"data.{metric_part(k)}": str(v) for k, v in data.items()}
+    return params
+
+
+def run_metrics(result: Mapping[str, Any]) -> dict[str, float]:
+    """``overall``, ``baseline/…``, every slice, and the WER gap per slice key (``gap/<key>/asr_wer``).
+
+    The gap is what `register.py` compares with production, so a candidate that is better on
+    average but further apart across ages cannot replace it unnoticed.
+    """
+    metrics: dict[str, float] = {}
+    _numbers("", result["overall"], metrics)
+    _numbers("baseline/", result["baseline"], metrics)
+    for entry in result["slices"]:
+        for metric, value in entry["metrics"].items():
+            if isinstance(value, int | float) and not isinstance(value, bool):
+                _put(metrics, slice_metric_name(entry["key"], entry["value"], metric), float(value))
+        _put(metrics, slice_metric_name(entry["key"], entry["value"], "n"), float(entry["n"]))
+    for key, gap in disparities(result["slices"], GAP_METRIC).items():
+        _put(metrics, f"gap/{metric_part(key)}/{GAP_METRIC}", float(gap["gap"]))
+    return metrics
 
 
 def log_run(
@@ -139,36 +238,34 @@ def log_run(
     run_dir: Path,
     owner: str,
 ) -> str:
-    """One MLflow run for one candidate. Returns the run id. Logs numbers and settings, never audio."""
+    """One MLflow run for one candidate. Returns the run id. Logs numbers and settings, never audio.
+
+    Tags, params and metrics are all built before ``mlflow`` is imported or a run is opened, so a
+    malformed result raises here instead of leaving a half-logged run on the shared server.
+    """
+    tags = run_tags(result, candidate, owner)
+    params = run_params(candidate, data)
+    metrics = run_metrics(result)
+
     import mlflow
 
+    # The 3.x client prints an emoji when a run ends; on a cp1252 console that raises inside
+    # `end_run` and leaves the run RUNNING.
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(errors="replace")
     mlflow.set_experiment(os.environ.get("MLFLOW_EXPERIMENT_NAME", EXPERIMENT))
-    tags = {
-        "stage": STAGE,
-        "owner": owner,
-        "data_version": result["data_version"],
-        "git_sha": result["git_sha"],
-        "base_model": candidate["checkpoint"],
-        "gate_group": STAGE,
-        "where": os.environ.get("YIP_WHERE", "local"),
-    }
     with mlflow.start_run(run_name=name, tags=tags) as run:
-        mlflow.log_params(
-            {f"model.{k}": v for k, v in candidate.items()} | {f"data.{k}": v for k, v in data.items()}
-        )
-        mlflow.log_metrics(_numeric("", result["overall"]) | _numeric("baseline/", result["baseline"]))
-        for s in result["slices"]:
-            for metric, value in s["metrics"].items():
-                if isinstance(value, int | float):
-                    mlflow.log_metric(slice_metric_name(s["key"], s["value"], metric), float(value))
+        mlflow.log_params(params)
+        mlflow.log_metrics(metrics)
         mlflow.log_artifacts(str(run_dir))
         return str(run.info.run_id)
 
 
-def _tag_selected(run_id: str) -> None:
+def _tag(run_id: str, key: str) -> None:
     from mlflow.tracking import MlflowClient
 
-    MlflowClient().set_tag(run_id, "selected", "true")
+    MlflowClient().set_tag(run_id, key, "true")
 
 
 # ---------------------------------------------------------------------------------- smoke mode
@@ -228,10 +325,12 @@ def _run_candidate(
     out: Path,
 ) -> dict[str, Any]:
     overall, slices = evaluate(recognizer, clips, prompt_with_page=bool(candidate.get("prompt_with_page")))
+    sha, dirty = git_state(PACKAGE)
     result = metrics_file(
         model_uri=model_uri(candidate),
         data_version=version,
-        git_sha=git_sha(),
+        git_sha=sha,
+        git_dirty=dirty,
         overall=overall,
         baseline=baseline,
         slices=slices,
@@ -240,6 +339,7 @@ def _run_candidate(
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "metrics.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     (run_dir / "bias_report.md").write_text(bias_report(slices), encoding="utf-8")
+    plot_slices(slices, run_dir / "bias_slices.png", GAP_METRIC)
     (run_dir / "recognizer.json").write_text(json.dumps(dict(candidate), indent=2) + "\n", encoding="utf-8")
     return result
 
@@ -265,6 +365,9 @@ def main(argv: list[str] | None = None) -> int:
         help="run the sensitivity analysis on this candidate instead of the selected one (it must be in the batch)",
     )
     parser.add_argument("--smoke", action="store_true", help="fake recogniser, synthetic clips, no download")
+    parser.add_argument(
+        "--owner", default=None, help="who ran this, tagged on every run; defaults to the config's"
+    )
     args = parser.parse_args(argv)
 
     config = load_config(args.config)
@@ -290,6 +393,10 @@ def main(argv: list[str] | None = None) -> int:
         baseline = json.loads(earlier.read_text(encoding="utf-8"))["overall"]
 
     use_mlflow = not (args.no_mlflow or args.smoke)
+    owner = args.owner if args.owner is not None else str(config.get("owner") or "")
+    # Refused before any data is read: an untagged run on the shared server cannot be told apart.
+    if use_mlflow and not owner.strip():
+        parser.error("MLflow runs need an owner: pass --owner or set `owner` in the config")
     if args.smoke:
         clips, smoke_recognizer = smoke_clips()
         version = "smoke"
@@ -303,6 +410,7 @@ def main(argv: list[str] | None = None) -> int:
     from primer.speech.model import RecognizerConfig, build
 
     results: dict[str, dict[str, Any]] = {}
+    slice_results: dict[str, list[dict[str, Any]]] = {}
     recognizers: dict[str, SpeechRecognizer] = {}
     run_ids: dict[str, str] = {}
     for name in names:
@@ -314,16 +422,15 @@ def main(argv: list[str] | None = None) -> int:
         if name == baseline_name:
             baseline = result["overall"]
         results[name] = result["overall"]
+        slice_results[name] = result["slices"]
         recognizers[name] = recognizer
         if use_mlflow:
-            run_ids[name] = log_run(
-                name, asdict(settings), data, result, args.out / name, config.get("owner", "")
-            )
+            run_ids[name] = log_run(name, asdict(settings), data, result, args.out / name, owner)
         print(
             f"  asr_wer={result['overall']['asr_wer']} asr_misread_f1={result['overall']['asr_misread_f1']}"
         )
 
-    choice = select_best(results, config["selection"])
+    choice = select_best(results, config["selection"], slice_results)
     choice["run_ids"] = run_ids
     selected = choice["selected"]
     (args.out / "selection.json").write_text(json.dumps(choice, indent=2) + "\n", encoding="utf-8")
@@ -350,12 +457,18 @@ def main(argv: list[str] | None = None) -> int:
             with mlflow.start_run(run_id=run_ids[target]):
                 mlflow.log_artifact(str(args.out / target / "sensitivity.md"))
                 for row in rows:
-                    mlflow.log_metric(f"sensitivity/{row['perturbation']}/asr_wer", float(row["asr_wer"]))
-    if selected and use_mlflow:
-        _tag_selected(run_ids[selected])
+                    name = f"sensitivity/{metric_part(row['perturbation'])}/{GAP_METRIC}"
+                    mlflow.log_metric(name, float(row["asr_wer"]))
+    if use_mlflow and selected:
+        _tag(run_ids[selected], "selected")
+    elif use_mlflow and choice["best_available"]:
+        _tag(run_ids[choice["best_available"]], "best_available")
 
     print(comparison_table(results, selected, baseline_name))
-    print(f"selected: {selected or 'none qualified'} -> {args.out / 'selection.json'}")
+    fallback = (
+        f" (best available below the target: {choice['best_available']})" if choice["best_available"] else ""
+    )
+    print(f"selected: {selected or 'none qualified'}{fallback} -> {args.out / 'selection.json'}")
     return 0 if selected else 1
 
 

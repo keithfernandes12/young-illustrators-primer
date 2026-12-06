@@ -41,6 +41,8 @@ Then register the winner, after pinning `revision` in the config to a commit sha
 python -m primer.speech.register --run-id <run id from selection.json>
 ```
 
+Selection rejects a candidate whose WER gap between age bands is over `selection.max_slice_gap`. While no model meets the WER target, `selection.json` names a `best_available` run instead; register it as a labelled demo with `--allow-below-target` (the version is tagged `gate_passing=false`). Either way, `register.py` compares the run with the version on the `production` alias and registers nothing unless it is better under the config's `promotion` rule: at least 0.02 lower WER, misread F1 down by no more than 0.01, no rise in the runaway rate, and no wider age gap (KAN-145). Each version is tagged with `model_config_sha256`, the hash of its `recognizer.json`.
+
 ## How the alignment decides
 
 ```python

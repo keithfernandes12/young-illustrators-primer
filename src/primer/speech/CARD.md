@@ -1,10 +1,14 @@
 # Model card: read-aloud ASR (speech, stage 8)
 
-**Proposed, pending team approval.** Numbers are from 14 Nov 2026 runs on a MacBook (Apple MPS)
-against real Speechocean762 audio, 500 test clips (280 children aged 6-8, 220 adults). MLflow run ids
-are in `.local-data/speech/final/selection.json` on the owner's machine. **No candidate meets the
-0.25 WER target**, so `train.py` selected none; `distil-small-en-guarded` is the team's choice as the
-best available, recorded here and not as a pass.
+**Proposed, pending team approval.** Numbers are from a 6 Dec 2026 re-run on a MacBook (Apple MPS)
+against real Speechocean762 audio, 500 test clips (280 children aged 6-8, 220 adults), output in
+`.local-data/speech/final-numfix/` on the owner's machine. **No candidate meets the 0.25 WER
+target**, so `train.py` selected none; `distil-small-en-guarded` is its `best_available`, recorded
+here and not as a pass.
+
+**Numbers corrected on 6 Dec 2026.** The 14 Nov figures (WER 0.476 baseline, 0.335 chosen) were too
+high: Whisper writes spoken numbers as digits ("2648" for "two six four eight"), which matched no page
+word. `alignment.normalize` now spells digits out, and every number below was re-measured with it.
 
 | Field | Value |
 |---|---|
@@ -24,18 +28,21 @@ the WER target itself.
 
 | Metric | Meaning | Target | Baseline (`whisper-small-en`) | Chosen (`distil-small-en-guarded`) |
 |---|---|---|---|---|
-| `asr_wer` | Word error rate against what was actually said | ≤ 0.25 (scoping §7) | 0.476 | 0.335 |
-| `asr_misread_precision` | Of the words flagged as misread, the share that were | — | 0.346 | 0.342 |
+| `asr_wer` | Word error rate against what was actually said | ≤ 0.25 (scoping §7) | 0.416 | 0.291 |
+| `asr_misread_precision` | Of the words flagged as misread, the share that were | — | 0.405 | 0.387 |
 | `asr_misread_recall` | Of the words misread, the share flagged | — | 0.997 | 0.997 |
-| `asr_misread_f1` | What selection ranks by | — | 0.514 | 0.509 |
+| `asr_misread_f1` | What selection ranks by | — | 0.576 | 0.557 |
 | `asr_runaway_rate` | Share of clips where the model invented far more words than were said | 0 | 0.002 | 0.000 |
-| `asr_rtf` | Transcription time over audio time, on the machine it ran on | ≤ 0.5 | 0.073 | 0.058 |
+| `asr_rtf` | Transcription time over audio time, on the machine it ran on | ≤ 0.5 | 0.124 | 0.083 |
 
 wav2vec2-base-960h on the same clips: WER 0.572, misread F1 0.386; ruled out.
 
-**Why distil-small-en-guarded although its F1 ties the baseline.** Misread F1 is level (0.509 vs
-0.514, inside what 500 clips can separate). The choice rests on the other numbers: WER on children
-0.540 against 0.892, no runaway loops, and 20% faster.
+**Why distil-small-en-guarded although its misread F1 is lower.** The baseline's F1 is 0.019 higher
+(0.576 vs 0.557), but it is rejected by the bias filter: its WER is 0.758 for children aged 6-8 against
+0.150 for adults, a gap of 0.607 over the 0.5 limit. The chosen model's gap is 0.266, its WER on
+children 0.440, and it never ran away. **Note for later promotions:** under the `promotion` rule an F1
+drop over 0.01 blocks a switch, so had the baseline been in production this model could not have
+replaced it. Nothing was in production, so the first registration is not affected.
 
 **Why selection ranks by misread F1 and not by WER.** Whisper's language model tends to output the
 word that *should* have been read, which lowers WER and hides exactly the errors this stage exists
@@ -47,7 +54,7 @@ biscuit", unguarded Whisper small wrote "ni" 443 times, which alone took the 50-
 0.29 to 1.93. The guards (`max_tokens_per_second`, `no_repeat_ngram_size`) cut it to 0.34;
 distil-small-en never looped. Runaways are reported as `asr_runaway_rate` so they cannot hide in WER.
 
-**Earlier 500-clip run of the decoding variants, unguarded** (WER / misread F1): small 0.476 / 0.514, small beam 5
+**Earlier 500-clip run of the decoding variants, unguarded, before the number fix (14 Nov; WER overstated)** (WER / misread F1): small 0.476 / 0.514, small beam 5
 0.470 / 0.532, small prompted 0.347 / 0.440, base 0.384 / 0.479, tiny 0.515 / 0.438. Prompting lowers
 WER and lowers F1: it hides misreads. These WERs include runaways.
 
@@ -65,13 +72,13 @@ slice under 100 clips is reported but not judged (`primer.data.bias.SMALL_SLICE`
 
 | Slice | n | Baseline `asr_wer` | Chosen `asr_wer` |
 |---|---|---|---|
-| age 6-8 | 280 | 0.892 | 0.540 |
-| adult | 220 | 0.152 | 0.175 |
-| female | 300 | 0.240 | 0.265 |
-| male | 200 | 0.926 | 0.469 |
+| age 6-8 | 280 | 0.758 | 0.440 |
+| adult | 220 | 0.150 | 0.174 |
+| female | 300 | 0.206 | 0.240 |
+| male | 200 | 0.818 | 0.388 |
 
-**Age is the disparity.** The chosen model is 3x worse on 6-8-year-olds than on adults (gap 0.365),
-down from 6x for the baseline (gap 0.741). Mitigations: the runaway guards (in place); lenient
+**Age is the disparity.** The chosen model is 2.5x worse on 6-8-year-olds than on adults (gap 0.266),
+down from 5x for the baseline (gap 0.607), which the 0.5 gap limit in `selection` now rejects. Mitigations: the runaway guards (in place); lenient
 alignment so near-misses are not marked wrong (in place); evaluate and, if needed, fine-tune on
 children's speech once MyST arrives (not done). Read-aloud stays optional and parent-enabled.
 

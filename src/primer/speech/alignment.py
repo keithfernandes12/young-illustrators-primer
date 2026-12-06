@@ -17,10 +17,62 @@ NEAR_MISS = 0.8
 
 _NOT_WORD = re.compile(r"[^\w']+")
 
+_ONES = [
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+]
+_TENS = ["_", "_", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+
+
+def _spell(number: int) -> list[str]:
+    """0 to 999 as words: 25 is "twenty five", 300 is "three hundred"."""
+    if number < 20:
+        return [_ONES[number]]
+    if number < 100:
+        tens, ones = divmod(number, 10)
+        return [_TENS[tens]] + ([_ONES[ones]] if ones else [])
+    hundreds, rest = divmod(number, 100)
+    return [_ONES[hundreds], "hundred"] + (_spell(rest) if rest else [])
+
+
+def spell_digits(token: str) -> list[str]:
+    """A run of digits as the words a reader says for it, or the token unchanged.
+
+    Whisper writes spoken numbers as digits: a child reading "two six four eight" is transcribed
+    "2648", which matched no page word and counted as four misreads. One to three digits read as a
+    number ("25" is "twenty five"); four or more, or a leading zero, read digit by digit, which is how
+    a code or a list of digits is read aloud. A year read as "nineteen ninety nine" is the case this
+    gets wrong; picture-book pages rarely hold one.
+    """
+    if not token.isdigit():
+        return [token]
+    if len(token) >= 4 or (len(token) > 1 and token.startswith("0")):
+        return [_ONES[int(d)] for d in token]
+    return _spell(int(token))
+
 
 def normalize(text: str) -> list[str]:
-    """Lower-cased words with punctuation removed; apostrophes inside words are kept."""
-    return [w.strip("'") for w in _NOT_WORD.sub(" ", text.lower()).split() if w.strip("'")]
+    """Lower-cased words with punctuation removed and digits spelled out; inner apostrophes are kept."""
+    words = [w.strip("'") for w in _NOT_WORD.sub(" ", text.lower()).split() if w.strip("'")]
+    return [spelled for word in words for spelled in spell_digits(word)]
 
 
 def _same_word(expected: str, heard: str) -> bool:
