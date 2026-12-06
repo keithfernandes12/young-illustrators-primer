@@ -9,7 +9,7 @@
  * the form cannot be used to find out who has signed up.
  */
 
-import { createAccount, resendCode, signIn, verifyCode } from "./api.js";
+import { createAccount, me, resendCode, signIn, verifyCode } from "./api.js";
 
 const announce = document.getElementById("announce");
 const cards = {
@@ -65,9 +65,13 @@ document.getElementById("form-create").addEventListener("submit", async (event) 
   try {
     await createAccount(email, password);
     pendingEmail = email;
-    // Remembered only so the sign-in step after verification can be one tap. It is the parent's
-    // own address on the parent's own device, and it never reaches a child surface.
-    sessionStorage.setItem("primer.signup", JSON.stringify({ email, password }));
+    // The address, and nothing else. This used to keep `{ email, password }` so that the
+    // step after verification could sign in again without asking -- but the sign-in below
+    // already happened, so the password bought nothing, and it was cleared on exactly one
+    // path. Abandon the code screen and it stayed: a parent's password, in plain text, on
+    // the shared family tablet the gate exists to defend, where that password *is* the
+    // gate's secret.
+    sessionStorage.setItem("primer.signup", JSON.stringify({ email }));
     /* Signed in straight away, still unverified. Every endpoint except the code and the demo's
      * own mailbox refuses a parent whose address is not yet proved, so this grants nothing --
      * it is what makes the code readable in the mailbox, which in a real deployment would be
@@ -92,19 +96,18 @@ document.getElementById("form-code").addEventListener("submit", async (event) =>
     fail("code-error", error);
     return;
   }
-  // Verified. Sign in with what was just typed if we still have it, otherwise send them back to
-  // the sign-in card rather than leaving them on a screen with nothing left to do.
-  const stored = sessionStorage.getItem("primer.signup");
+  // Verified. The session from the create step is still open and is now a verified one, so
+  // there is nothing to sign in to again -- ask the server rather than keeping a credential
+  // to replay. Only if that session is gone does the parent see the sign-in card.
   sessionStorage.removeItem("primer.signup");
-  if (stored) {
-    const { email, password } = JSON.parse(stored);
-    try {
-      await signIn(email, password);
+  try {
+    const who = await me();
+    if (who.verified) {
       location.href = "dashboard.html";
       return;
-    } catch {
-      /* fall through to the sign-in card */
     }
+  } catch {
+    /* no session: the create-step sign-in failed, so the card is the right next step */
   }
   show("signin", "Your address is verified. Sign in.");
 });

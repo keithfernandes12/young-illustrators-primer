@@ -38,11 +38,11 @@
       "serving": "pretrained",
       "steps_done": 1,
       "metric": "seconds per page",
-      "value": 41.0,
+      "value": 44.2,
       "baseline": null,
       "target": 20.0,
       "gate": "fail",
-      "source": "src/primer/illustration/CARD.md; SD 1.5 + ControlNet-Scribble on Apple M4, four runs",
+      "source": "src/primer/illustration/CARD.md, the slowest of four runs (SD 1.5 + ControlNet-Scribble, Apple M4, MPS, fp16, 25 steps)",
       "caveat": "39-44 s per page means about 4-5 minutes for a six-page book, against a 120 s p95 target. evaluate.py is a stub, so no gated number exists. Edge recall against the sketch is 0.993."
     },
     {

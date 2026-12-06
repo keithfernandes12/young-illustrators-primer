@@ -15,7 +15,8 @@ from pathlib import Path
 
 import pytest
 
-APP = Path(__file__).resolve().parents[2] / "app"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+APP = REPO_ROOT / "app"
 PAGES = sorted(APP.glob("*.html"))
 STYLES = sorted((APP / "css").glob("*.css"))
 SCRIPTS = sorted((APP / "js").glob("*.js"))
@@ -428,3 +429,71 @@ def test_no_theme_slug_reaches_anything_that_generates():
             assert path.name in THEME_AWARE, (
                 f"{path.name} names the theme {slug!r}; only {sorted(THEME_AWARE)} may"
             )
+
+
+def test_no_script_writes_an_inline_style_attribute():
+    """The served policy is `style-src 'self'`, and CSP 3 applies it to the style *attribute*.
+
+    `app/js/dev.js` built its metric bars with `style="width:…%"` inside `innerHTML`. The browser
+    dropped every one of them, and because `.bar-fill` styles only its height, a blocked width
+    rendered as a *full* bar -- a stage scoring 0.0 against a target of 1.0 drew as a complete red
+    one. Nobody caught it by reading, and the demo harness repeats the same policy, so it was
+    broken in the one place the app is now run.
+
+    Positions belong in CSS custom properties set through `style.setProperty`, which is CSSOM and
+    is not governed by the policy. This test is the cheap half of what would otherwise need a
+    served page and a console reader.
+    """
+    offenders = []
+    for path in sorted((APP / "js").glob("*.js")):
+        for number, line in enumerate(read(path).splitlines(), 1):
+            stripped = line.strip()
+            if stripped.startswith(("*", "//", "/*")):
+                continue  # the note explaining this rule quotes the thing it forbids
+            if 'style="' in line or "style='" in line:
+                offenders.append(f"{path.name}:{number} {stripped[:70]}")
+    assert offenders == [], (
+        "these write a style attribute the CSP will drop; use style.setProperty instead:\n  "
+        + "\n  ".join(offenders)
+    )
+
+
+def test_every_dev_number_is_in_the_file_it_cites():
+    """The weaker version of this test is how an invented figure got onto the page.
+
+    `test_every_dev_number_names_its_source` asserts only that the `source` string *mentions* a
+    card, so it passed for `41.0` -- a value in no committed file, on a page whose own words are
+    "Nothing here is estimated". Naming a source is not the same as agreeing with it.
+
+    A figure sourced to an open pull request cannot be checked against this tree, so those are
+    exempted deliberately and must say which PR, rather than falling through unnoticed.
+    """
+    stages = json.loads(read(APP / "fixtures" / "stages.json"))["stages"]
+    for stage in stages:
+        if stage["value"] is None:
+            continue
+        source = stage["source"]
+        cited = [
+            part.strip().rstrip(",;")
+            for part in re.split(r"[;,\s]+", source)
+            if part.strip().rstrip(",;").endswith((".md", ".py")) or "docs/" in part
+        ]
+        shown = f"{stage['value']:g}"
+        # A figure measured in an open pull request is not in this tree yet, by definition. Those
+        # are exempt and must say which PR -- the exemption is the point: it makes "this number
+        # is not checkable here" visible instead of letting it pass as though it were.
+        if re.search(r"PR #\d+", source):
+            continue
+        if not cited:
+            raise AssertionError(
+                f"{stage['id']}: {source!r} names neither a file in the tree nor a PR"
+            )
+        bodies = []
+        for name in cited:
+            path = REPO_ROOT / name
+            if path.is_file():
+                bodies.append(read(path))
+        assert bodies, f"{stage['id']}: {cited} is not in the tree"
+        assert any(shown in body for body in bodies), (
+            f"{stage['id']}: the page shows {shown} and {cited} does not contain it"
+        )

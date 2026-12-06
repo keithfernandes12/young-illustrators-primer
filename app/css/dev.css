@@ -295,6 +295,10 @@ html:has(.dev) {
 }
 
 .bar-fill {
+  /* Set by `dev.js` through CSSOM; see the note there about `style-src 'self'`. The
+     fallback is 0 rather than nothing, so a bar whose value never arrives reads as empty
+     instead of full. */
+  width: var(--pos, 0%);
   height: 100%;
   border-radius: var(--radius-pill);
   background: linear-gradient(90deg, #1c93a8, var(--room-sea));
@@ -315,6 +319,7 @@ html:has(.dev) {
 
 .bar-mark {
   position: absolute;
+  left: var(--pos, 0%);
   transform: translateX(-50%);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -363,4 +368,9 @@ html:has(.dev) {
 
 .dev-empty strong {
   color: var(--panel-text);
+}
+
+.stage-caveat.is-bare {
+  border: 0;
+  padding: 0;
 }

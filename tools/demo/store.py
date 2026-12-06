@@ -80,6 +80,36 @@ THEMES = (
 #: Brief section 1: the thing a non-reading child recognises. A fixed set, never free text.
 AVATARS = ("otter", "moth", "fox", "whale", "beetle", "owl")
 
+#: Only `learn_to_read` is built (`story/interface.py`); `grow_vocabulary` is a label with no
+#: pipeline behind it, so it must not be assignable.
+AGE_MODES = ("learn_to_read",)
+
+#: The fields a child profile carries that are enums. `create_child` checks them one by one;
+#: `update_child` reads this, because a PATCH that skipped the checks was the way in.
+ENUM_FIELDS = {"avatar": AVATARS, "theme": THEMES, "age_mode": AGE_MODES}
+
+#: Brief section 1: the nickname is shown, never used as an identifier, and bounded so a profile
+#: cannot carry a paragraph.
+NICKNAME_MAX = 24
+
+
+class NotAllowed(ValueError):
+    """A value outside a declared set reached the store.
+
+    The sets above existed from the first commit and nothing read them, so a theme could be
+    `javascript:alert(1)` and a consent scope could be anything a caller invented -- written
+    into `consents`, which is append-only and designed to outlive erasure. The declaration is
+    the rule; this is what makes it one. Checked here rather than in `server.py` so that the
+    seed and any future caller get the same answer as an HTTP request.
+    """
+
+
+def one_of(name: str, value: str, allowed: tuple[str, ...]) -> str:
+    if value not in allowed:
+        choices = ", ".join(allowed)
+        raise NotAllowed(f"{name} must be one of {choices}")
+    return value
+
 SCHEMA = """
 -- Brief section 1, `parents/{uid}`. `email` and `password_hash` are the Firebase Auth stand-in
 -- and have no counterpart in the real schema; everything else is the brief's field list.
@@ -464,7 +494,16 @@ class Store:
         self.run(
             "INSERT INTO children (child_id, uid, nickname, avatar, theme, age, age_mode,"
             " consent_state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending_consent', ?)",
-            (child_id, uid, nickname.strip()[:24], avatar, theme, age, age_mode, now()),
+            (
+                child_id,
+                uid,
+                nickname.strip()[:NICKNAME_MAX],
+                one_of("avatar", avatar, AVATARS),
+                one_of("theme", theme, THEMES),
+                age,
+                one_of("age_mode", age_mode, AGE_MODES),
+                now(),
+            ),
         )
         self.run("INSERT INTO settings (child_id) VALUES (?)", (child_id,))
         return child_id
@@ -480,6 +519,11 @@ class Store:
         sets = {k: v for k, v in fields.items() if k in allowed and v is not None}
         if not sets:
             return
+        for field, values in ENUM_FIELDS.items():
+            if field in sets:
+                sets[field] = one_of(field, str(sets[field]), values)
+        if "nickname" in sets:
+            sets["nickname"] = str(sets["nickname"]).strip()[:NICKNAME_MAX]
         clause = ", ".join(f"{k} = ?" for k in sets)
         self.run(f"UPDATE children SET {clause} WHERE child_id = ?", [*sets.values(), child_id])
 
@@ -524,6 +568,26 @@ class Store:
         for name in names:
             self.run("DELETE FROM objects WHERE name = ?", (name,))
 
+    def book_objects(self, book_id: str) -> list[str]:
+        """Every object name one book's rows point at.
+
+        Needed because `objects` has no foreign key: an object nothing references is invisible
+        to every walk in this file, so the moment a reference is overwritten the bytes become
+        unreachable rather than deleted.
+        """
+        names: list[str] = []
+        book = self.one(
+            "SELECT cover_object, thumb_object FROM books WHERE book_id = ?", (book_id,)
+        )
+        if book:
+            names.extend(filter(None, (book["cover_object"], book["thumb_object"])))
+        for row in self.all(
+            "SELECT illustration_object AS name FROM pages WHERE book_id = ?", (book_id,)
+        ):
+            if row["name"]:
+                names.append(row["name"])
+        return names
+
     def delete_drawing(self, drawing_id: str, reason: str) -> None:
         """Ledger it, delete the bytes, delete the row, and orphan the books that point at it.
 
@@ -535,8 +599,28 @@ class Store:
         if drawing is None:
             return
         self.ledger(drawing_id, drawing["content_hash"], reason)
-        self.drop_objects([drawing["image_object"]])
-        self.run("UPDATE books SET drawing_id = NULL WHERE drawing_id = ?", (drawing_id,))
+        # Everything made *from* this drawing goes with it. The demo's cover is an SVG that
+        # inlines the child's own PNG, so deleting the drawing row and leaving the cover behind
+        # left a verbatim copy of the drawing in the store -- which is the exact hazard brief
+        # section 2 names when it says a derived thumbnail "would quietly outlive its source".
+        # Collected before `drawing_id` is nulled, because afterwards these books cannot be found.
+        derived: list[str] = []
+        for row in self.all("SELECT book_id FROM books WHERE drawing_id = ?", (drawing_id,)):
+            derived.extend(self.book_objects(row["book_id"]))
+        self.drop_objects([drawing["image_object"], *derived])
+        self.run(
+            "UPDATE pages SET illustration_object = NULL WHERE book_id IN"
+            " (SELECT book_id FROM books WHERE drawing_id = ?)",
+            (drawing_id,),
+        )
+        # Option C still holds: the book survives, and `drawing_id IS NULL` is how the rest of
+        # the system knows it cannot be rebuilt. What it no longer keeps is a picture of the
+        # drawing that was deleted.
+        self.run(
+            "UPDATE books SET drawing_id = NULL, cover_object = NULL, thumb_object = NULL"
+            " WHERE drawing_id = ?",
+            (drawing_id,),
+        )
         self.run("DELETE FROM drawings WHERE drawing_id = ?", (drawing_id,))
 
     def delete_drawings_of(self, child_id: str, reason: str) -> None:
@@ -565,6 +649,9 @@ class Store:
         edit, so the history stays intact.
         """
         for scope in scopes:
+            # `consents` is append-only and designed to outlive erasure, so an invented scope
+            # written here is a row nothing ever removes. SCOPES is the list; this reads it.
+            one_of("scope", scope, SCOPES)
             self.run(
                 "INSERT INTO consents (consent_id, uid, child_id, scope, state, method,"
                 " evidence_ref, actor_uid, occurred_at, policy_version)"
@@ -719,6 +806,13 @@ class Store:
         send. `server.py` keeps the matching rule about mail in one place.
         """
         review_state = "awaiting_review" if status == "ready" else "draft"
+        # Brief section 5 orders a revision: write the new objects, swap the references, *then*
+        # delete the superseded ones. Only the first two were implemented, so every revision
+        # left its previous cover behind -- unreferenced, therefore invisible to `objects_of`
+        # and undeletable by `delete_child`. Captured here, dropped after the swap below, and
+        # in that order so a crash in between leaves bytes without a reference rather than a
+        # reference without bytes.
+        superseded = set(self.book_objects(book_id))
         self.run("DELETE FROM pages WHERE book_id = ?", (book_id,))
         for page in pages:
             self.run(
@@ -751,6 +845,8 @@ class Store:
                 book_id,
             ),
         )
+        kept = {thumb_object, *(p.get("illustration_object") for p in pages)}
+        self.drop_objects(sorted(superseded - kept - {None}))  # type: ignore[arg-type]
 
     def approve_book(self, book_id: str) -> None:
         """Feedback is dropped to null, not kept.

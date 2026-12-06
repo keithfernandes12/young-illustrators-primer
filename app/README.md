@@ -74,9 +74,14 @@ origin, never a font CDN: see the Content-Security-Policy in `nginx.conf.templat
 When `yip-api` exists (KAN-136, plan slice S9), set `BASE` in `js/api.js` to its origin and each
 function becomes a `fetch`. No other file changes.
 
-## Deploy to Cloud Run
+## Deploy to Cloud Run — not yet
 
-The image is `nginx:alpine` plus the static files; it reads `$PORT`, which Cloud Run sets.
+**The recipe below does not produce a working site, and is kept only so the next person does
+not write it again.** The image is `nginx:alpine` plus the static files, and since the demo
+harness every screen calls `/v1/...`, which nginx has nothing to answer with. Deploying it
+gets you seven pages that all stop at "we could not reach the Primer". It becomes a real
+recipe when `yip-api` exists (plan slice S9) and the files are served beside it or behind the
+same origin. Build it locally if you want to check the headers; do not `gcloud run deploy` it.
 
 ```bash
 docker build -t yip-app app/

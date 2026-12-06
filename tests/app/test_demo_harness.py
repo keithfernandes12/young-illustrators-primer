@@ -12,6 +12,7 @@ foreign key, so a row cascade leaves the pictures behind and the UI cannot tell.
 
 from __future__ import annotations
 
+import base64
 import sys
 import time
 from pathlib import Path
@@ -32,6 +33,17 @@ PNG = (
     b"IEND\xaeB`\x82"
 )
 IMAGE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgAAAAAgABeiG8MwAAAABJRU5ErkJggg=="
+
+#: The drawing as the store holds it, and as anything derived from it would hold it.
+#: Both forms matter: `drawings` keeps the decoded bytes, while the demo's cover inlines
+#: the same picture as base64 inside an SVG. A test that looked for only the first found
+#: nothing in the second and passed while the copy was still there.
+DRAWING_B64 = IMAGE.split(",", 1)[1].encode()
+RAW_PNG = base64.b64decode(DRAWING_B64)
+
+
+def holds_the_drawing(blob: bytes) -> bool:
+    return RAW_PNG in blob or DRAWING_B64 in blob
 
 
 @pytest.fixture
@@ -296,3 +308,192 @@ def test_the_theme_never_reaches_the_build(demo, client):
         assert "theme" not in snapshot
         snapshots.append(snapshot)
     assert snapshots[0] == snapshots[1]
+
+
+# --- rule 4: what is deleted is deleted, including what was made from it ----------------------
+
+
+def objects_in(demo):
+    return demo.store.all("SELECT name, bytes FROM objects")
+
+
+def test_withdrawal_leaves_no_copy_of_the_drawing_anywhere(demo, client):
+    """The promise is "withdrawal takes the drawings with it", and a copy is not an exception.
+
+    The demo's cover is an SVG that inlines the child's own PNG, so deleting the drawing row and
+    its object left the cover holding the drawing verbatim -- the one object that survived
+    withdrawal *was* the drawing. Brief section 2 names this: a derived thumbnail "would quietly
+    outlive its source". `objects_of` could never have found it, because `objects` has no foreign
+    key and the walk follows references.
+
+    This asserts on the bytes rather than on the row count, because the row count was already
+    right while the bytes were still there.
+    """
+    child_id = a_child(client)
+    consented(client, child_id)
+    a_book(demo, client, child_id)
+    before = [row["name"] for row in objects_in(demo) if holds_the_drawing(row["bytes"])]
+    assert len(before) >= 2, (
+        "expected the drawing and at least one thing derived from it, got " + repr(before)
+    )
+
+    unlock(client)
+    assert client.post(f"/v1/children/{child_id}:withdrawConsent").status_code == 200
+
+    leftovers = [row["name"] for row in objects_in(demo) if holds_the_drawing(row["bytes"])]
+    assert leftovers == [], f"the drawing is still in {leftovers}"
+
+
+def test_a_revision_deletes_the_cover_it_replaced(demo, client):
+    """Brief section 5's order: new objects, swap the references, then delete the superseded.
+
+    Only the first two steps existed, so each revision left its previous cover behind with
+    nothing pointing at it -- unreachable from `objects_of`, therefore undeletable by
+    `delete_child`, and by the test above a copy of the child's drawing.
+    """
+    child_id = a_child(client)
+    consented(client, child_id)
+    book_id = a_book(demo, client, child_id)
+    first = demo.store.book(book_id)["thumb_object"]
+    assert first
+
+    unlock(client)
+    client.post(f"/v1/books/{book_id}:requestChanges", json={"feedback": "bluer, please"})
+    settled(demo, book_id)
+
+    second = demo.store.book(book_id)["thumb_object"]
+    assert second and second != first, "the revision reused the cover"
+    names = [row["name"] for row in objects_in(demo)]
+    assert first not in names, "the superseded cover is still in the store"
+    assert second in names
+
+
+# --- rule 5: an open gate belongs to one parent ------------------------------------------------
+
+
+def test_the_gate_belongs_to_the_parent_who_opened_it(demo, client):
+    """A gate session proved only that *somebody* had opened a gate.
+
+    On a shared family tablet two parents sign in to the same browser. The second one inherited
+    the first one's gate cookie and reached every parent endpoint for their own account without
+    ever typing a password -- which is the whole gate, undone. Brief section 7 scopes the session
+    to a `uid`.
+    """
+    unlock(client)
+    stolen = client.cookies.get("yip_gate")
+    assert stolen
+
+    other = "second@example.invalid"
+    client.post("/v1/accounts", json={"email": other, "password": PASSWORD})
+    demo.store.mark_verified(demo.store.parent_by_email(other)["uid"])
+
+    with TestClient(demo.app) as second:
+        second.post("/v1/sessions", json={"email": other, "password": PASSWORD})
+        second.cookies.set("yip_gate", stolen)
+        made = second.post("/v1/children", json={"nickname": "Nope", "age": 5})
+        assert made.status_code == 403, made.text
+        assert made.json()["error"] == "gate_closed"
+
+
+def test_signing_in_does_not_inherit_the_last_parents_open_gate(demo, client):
+    """The same hazard by the other route: the cookie outliving the session that set it."""
+    unlock(client)
+    other = "third@example.invalid"
+    client.post("/v1/accounts", json={"email": other, "password": PASSWORD})
+    demo.store.mark_verified(demo.store.parent_by_email(other)["uid"])
+
+    client.post("/v1/sessions", json={"email": other, "password": PASSWORD})
+    assert client.post("/v1/children", json={"nickname": "Nope", "age": 5}).status_code == 403
+
+
+# --- rule 6: a child's rows belong to that child -----------------------------------------------
+
+
+def test_a_book_cannot_be_built_on_another_childs_drawing(demo, client):
+    """`drawing_id` was taken from the body and never checked against `child_id`.
+
+    One parent, two children, so ownership of both passes. The consequence is not abstract: the
+    second child's shelf served the first child's drawing, and deleting the second child's book
+    called `delete_drawing` on the first child's picture.
+    """
+    first = a_child(client)
+    second = a_child(client)
+    consented(client, first)
+    consented(client, second)
+    drawing = client.post(f"/v1/drawings?child_id={first}", json={"image": IMAGE}).json()
+
+    built = client.post(
+        f"/v1/books?child_id={second}",
+        json={"drawing_id": drawing["drawing_id"], "subject": "dragon"},
+    )
+    assert built.status_code == 404, built.text
+    assert built.json()["error"] == "no_drawing"
+
+
+def test_a_refused_build_cannot_be_sent_back_for_changes(demo, client):
+    """Rule 3 on the other axis.
+
+    `finish_book` keeps a refused build out of review; `:requestChanges` did not, so a parent
+    could move a refusal to `changes_requested` and start the pipeline again on text the safety
+    gate had already rejected.
+    """
+    child_id = a_child(client)
+    consented(client, child_id)
+    book_id = a_book(demo, client, child_id, subject="knife")
+    assert demo.store.book(book_id)["status"] == "refused"
+
+    unlock(client)
+    again = client.post(f"/v1/books/{book_id}:requestChanges", json={"feedback": "try again"})
+    assert again.status_code == 409, again.text
+    assert again.json()["error"] == "not_in_review"
+    assert demo.store.book(book_id)["review_state"] == "draft"
+
+
+# --- rule 7: a declared set is a rule, not a comment --------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("theme", "javascript:alert(1)"), ("avatar", "velociraptor"), ("age_mode", "nonsense")],
+)
+def test_a_profile_field_outside_its_set_is_refused(client, field, value):
+    """`THEMES`, `AVATARS` and `AGE_MODES` were declared and never read.
+
+    The theme is the one that bites: `applyTheme` writes it onto a child's surface, so "an enum,
+    never a colour or a URL" has to be enforced somewhere, and the store is the one place every
+    caller goes through.
+    """
+    unlock(client)
+    made = client.post("/v1/children", json={"nickname": "Tester", "age": 5, field: value})
+    assert made.status_code == 400, made.text
+    assert made.json()["error"] == "bad_value"
+
+
+def test_the_same_sets_hold_on_a_patch(client):
+    """`create_child` checked nothing and `update_child` checked nothing; now both do."""
+    child_id = a_child(client)
+    unlock(client)
+    patched = client.patch(f"/v1/children/{child_id}", json={"theme": "not-a-theme"})
+    assert patched.status_code == 400, patched.text
+
+
+def test_a_patched_nickname_is_bounded_like_a_created_one(demo, client):
+    """`create_child` truncated to 24 and `update_child` did not, so PATCH stored 200."""
+    child_id = a_child(client)
+    unlock(client)
+    client.patch(f"/v1/children/{child_id}", json={"nickname": "n" * 200})
+    assert len(demo.store.child(child_id)["nickname"]) == 24
+
+
+def test_an_invented_consent_scope_is_refused(client):
+    """`consents` is append-only and outlives erasure, so a row written there is permanent.
+
+    An unchecked scope meant a caller could write any string into it -- including one that reads
+    like a grant the product never offered.
+    """
+    child_id = a_child(client)
+    unlock(client)
+    granted = client.post(
+        f"/v1/children/{child_id}:grantConsent", json={"scopes": ["make_me_admin"]}
+    )
+    assert granted.status_code == 400, granted.text

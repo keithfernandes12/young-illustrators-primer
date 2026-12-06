@@ -42,7 +42,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from tools.demo import mocks
-from tools.demo.store import MAX_REVISIONS, Store, check_secret, open_store
+from tools.demo.store import MAX_REVISIONS, NotAllowed, Store, check_secret, open_store
 
 APP_DIR = Path(__file__).resolve().parents[2] / "app"
 
@@ -95,6 +95,16 @@ def fail(status: int, code: str, message: str) -> JSONResponse:
 # --- who is asking ---------------------------------------------------------------------------
 
 
+@app.exception_handler(NotAllowed)
+async def not_allowed(request: Request, exc: NotAllowed) -> JSONResponse:
+    """A value outside one of `store.py`'s declared sets.
+
+    The sets are the rule and the store is where they are read, so this is the only place that
+    has to turn one into an answer. 400 rather than 422: the request was understood and refused.
+    """
+    return JSONResponse({"error": "bad_value", "message": str(exc)}, status_code=400)
+
+
 def signed_in(request: Request) -> dict[str, Any] | None:
     sid = request.cookies.get(AUTH_COOKIE)
     if not sid:
@@ -103,9 +113,19 @@ def signed_in(request: Request) -> dict[str, Any] | None:
     return store.parent(session["uid"]) if session else None
 
 
-def gate_open(request: Request) -> bool:
+def gate_open(request: Request, uid: str) -> bool:
+    """An open gate belongs to one parent.
+
+    This checked only that *a* gate session existed for the cookie, so a second parent
+    signed in on the same device -- or anyone who kept the cookie -- passed a gate they
+    never opened, and reached every parent endpoint for their own account. Brief section 7
+    says the session is "scoped to this `uid`"; this is that scope.
+    """
     sid = request.cookies.get(GATE_COOKIE)
-    return bool(sid and store.gate_session(sid))
+    if not sid:
+        return False
+    session = store.gate_session(sid)
+    return bool(session and session["uid"] == uid)
 
 
 def parent_only(request: Request) -> tuple[dict[str, Any] | None, JSONResponse | None]:
@@ -118,7 +138,7 @@ def parent_only(request: Request) -> tuple[dict[str, Any] | None, JSONResponse |
         return None, fail(401, "not_signed_in", "Sign in to continue.")
     if not parent["email_verified_at"]:
         return None, fail(403, "not_verified", "Verify your email address first.")
-    if not gate_open(request):
+    if not gate_open(request, parent["uid"]):
         return None, fail(403, "gate_closed", "Enter your password to reach the parent pages.")
     return parent, None
 
@@ -216,6 +236,13 @@ async def sign_in(request: Request) -> Response:
     verified = bool(parent["email_verified_at"])
     response = JSONResponse({"ok": True, "verified": verified, "email": parent["email"]})
     response.set_cookie(AUTH_COOKIE, sid, httponly=True, samesite="strict", path="/")
+    # A fresh sign-in starts behind a closed gate, always. Without this the gate cookie
+    # from whoever used the device last survives the sign-in, and on a shared family
+    # tablet that is the whole point of the gate undone.
+    stale_gate = request.cookies.get(GATE_COOKIE)
+    if stale_gate:
+        store.close_gate_session(stale_gate)
+    response.delete_cookie(GATE_COOKIE, path="/")
     return response
 
 
@@ -242,7 +269,7 @@ async def me(request: Request) -> Response:
         {
             "email": parent["email"],
             "verified": bool(parent["email_verified_at"]),
-            "gate_open": gate_open(request),
+            "gate_open": gate_open(request, parent["uid"]),
         }
     )
 
@@ -341,7 +368,12 @@ async def add_child(request: Request) -> Response:
         theme=str(body.get("theme") or "moonrise"),
         age=age,
         # Derivable from `age`, stored because a parent may override it (brief section 1).
-        age_mode=str(body.get("age_mode") or ("learn_to_read" if age <= 6 else "grow_vocabulary")),
+        # Always the built mode. This used to hand `grow_vocabulary` to any child over 6 --
+        # a mode `story/interface.py` says is not built and `parent.html` ships disabled, so
+        # the profile carried a setting nothing could honour. An older child gets the mode
+        # that exists; the age is still stored, and the day the second mode lands it can be
+        # offered rather than assumed.
+        age_mode=str(body.get("age_mode") or "learn_to_read"),
     )
     return JSONResponse({"child_id": child_id}, status_code=201)
 
@@ -506,14 +538,27 @@ async def library(child_id: str, request: Request) -> Response:
     # `?all=1` is the parent's view of the same shelf, archived books included, and it is behind
     # the gate: a child's surface must not be able to ask for what a parent took off the shelf.
     if request.query_params.get("all") == "1":
-        if not gate_open(request):
+        if not gate_open(request, parent["uid"]):
             return fail(403, "gate_closed", "Enter your password to reach the parent pages.")
         books = store.books_for(child_id)
     else:
+        # The child's shelf. Brief section 7 says the gate is dropped the moment a child surface
+        # opens, and that was a `DELETE /v1/gate` from the browser whose failure was swallowed --
+        # so one failed request left the gate open on the tablet now in a child's hands, and
+        # `GET /v1/books/{id}` would then serve a book nobody had approved. Closing it here makes
+        # it a property of loading the shelf rather than of a call that may not arrive.
+        gate_sid = request.cookies.get(GATE_COOKIE)
+        if gate_sid:
+            store.close_gate_session(gate_sid)
         books = store.books_for(
             child_id, states=["approved", "draft", "awaiting_review", "changes_requested"]
         )
-    return JSONResponse({"child": child_view(child), "books": [library_entry(b) for b in books]})
+    response = JSONResponse(
+        {"child": child_view(child), "books": [library_entry(b) for b in books]}
+    )
+    if request.query_params.get("all") != "1":
+        response.delete_cookie(GATE_COOKIE, path="/")
+    return response
 
 
 @app.get("/v1/books/{book_id}")
@@ -533,10 +578,11 @@ async def read_book(book_id: str, request: Request) -> Response:
     book = store.book(book_id)
     if book is None or child_of(parent, book["child_id"]) is None:
         return fail(404, "no_book", "No such book.")
-    if book["review_state"] != "approved" and not gate_open(request):
+    behind_the_gate = gate_open(request, parent["uid"])
+    if book["review_state"] != "approved" and not behind_the_gate:
         return fail(403, "gate_closed", "A grown-up is still reading this one.")
     view = book_view(book)
-    if not gate_open(request):
+    if not behind_the_gate:
         view["feedback"] = None
     return JSONResponse(view)
 
@@ -644,7 +690,14 @@ async def start_book(request: Request) -> Response:
         "target_words": settings["target_words"],
         "avoid": settings["avoid"],
     }
-    book_id = store.create_book(child_id, str(body.get("drawing_id") or "") or None, snapshot)
+    drawing_id = str(body.get("drawing_id") or "") or None
+    if drawing_id is not None:
+        # Unchecked, a book for child C could be built on child B's drawing: C's shelf
+        # would then serve B's picture, and deleting C's book would delete B's drawing.
+        drawing = store.drawing(drawing_id)
+        if drawing is None or drawing["child_id"] != child_id:
+            return fail(404, "no_drawing", "That drawing is not this child's.")
+    book_id = store.create_book(child_id, drawing_id, snapshot)
     threading.Thread(target=build, args=(book_id, parent["uid"]), daemon=True).start()
     return JSONResponse({"book_id": book_id}, status_code=202)
 
@@ -806,6 +859,14 @@ async def request_changes(book_id: str, request: Request) -> Response:
     if refusal is not None:
         return refusal
     assert book is not None
+    # The same rule `finish_book` keeps on the other axis: a refused or failed build never
+    # enters review, so there is nothing to ask changes to. Without this, `:requestChanges`
+    # moved a refused book to `changes_requested` and started the build thread again.
+    if book["status"] != "ready" or book["review_state"] not in (
+        "awaiting_review",
+        "changes_requested",
+    ):
+        return fail(409, "not_in_review", "This story is not waiting for you.")
     if book["revision"] >= MAX_REVISIONS:
         # The cap is the point: three rounds, then "start again" rather than an endless loop the
         # child is waiting at the end of.

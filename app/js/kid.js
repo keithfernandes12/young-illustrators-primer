@@ -99,6 +99,14 @@ function show(step, { announcement, spoken } = {}) {
 
   /* Hiding the section that held focus drops it to <body>, which strands keyboard and switch
    * users at the top of the document on every step. Move it into the new step instead. */
+  if (step === "draw") {
+    /* The canvas was hidden until this line, so its box is stale or zero. Sizing here
+     * rather than in each caller means every way back to the drawing -- starting over,
+     * "back to drawing", a refusal -- gets a canvas that matches the viewport it is
+     * being shown in. */
+    forgetRect();
+    sizeCanvas();
+  }
   if (step === "confirm") {
     document.getElementById("confirm-thumb").classList.remove("is-lifting");
   }
@@ -129,6 +137,12 @@ let drawingNow = null;
 function sizeCanvas() {
   forgetRect();
   const box = rect();
+  /* A hidden element measures 0x0, and assigning that to `canvas.width` throws the
+   * bitmap away -- after which `toDataURL()` returns `data:,` and the drawing the child
+   * just made is gone. The confirm screen hides the canvas, so any resize or orientation
+   * change there used to destroy it. Nothing to measure means nothing to do; `show()`
+   * sizes it again when the drawing step comes back. */
+  if (!box.width || !box.height) return;
   const dpr = window.devicePixelRatio || 1;
   canvas.width = Math.round(box.width * dpr);
   canvas.height = Math.round(box.height * dpr);
@@ -522,12 +536,10 @@ function startOver() {
   state.strokes = [];
   state.subject = null;
   state.book = null;
+  /* `show("draw")` re-measures and repaints, which is what this used to do for itself --
+   * while the step is hidden the canvas measures 0x0, so sizing it before it is on screen
+   * leaves the old drawing visible and the primary action disabled. One owner for that now. */
   show("draw", { announcement: "Draw a new hero.", spoken: "Draw your hero!" });
-  /* Only once the step is visible again. While it is hidden the canvas measures 0x0, so a
-   * repaint before this cleared nothing and sizeCanvas would have cached a zero box — the
-   * old drawing stayed on screen and the primary action never re-enabled. */
-  forgetRect();
-  sizeCanvas();
 }
 
 document.getElementById("refused-again").addEventListener("click", startOver);

@@ -106,7 +106,7 @@ function position(value, scale) {
 
 function metricBlock(stage) {
   if (stage.value === null || stage.value === undefined) {
-    return `<p class="stage-caveat" style="border:0;padding:0">
+    return `<p class="stage-caveat is-bare">
       <strong>${stage.metric ? text(stage.metric) : "No metric"}:</strong> not measured.
     </p>`;
   }
@@ -123,12 +123,12 @@ function metricBlock(stage) {
   const marks = [];
   if (stage.baseline !== null && stage.baseline !== undefined) {
     marks.push(
-      `<span class="bar-mark" style="left:${position(stage.baseline, scale)}%">base ${NUMBER.format(stage.baseline)}</span>`,
+      `<span class="bar-mark" data-pos="${position(stage.baseline, scale)}">base ${NUMBER.format(stage.baseline)}</span>`,
     );
   }
   if (stage.target !== null && stage.target !== undefined) {
     marks.push(
-      `<span class="bar-mark" style="left:${position(stage.target, scale)}%">target ${NUMBER.format(stage.target)}</span>`,
+      `<span class="bar-mark" data-pos="${position(stage.target, scale)}">target ${NUMBER.format(stage.target)}</span>`,
     );
   }
 
@@ -139,10 +139,25 @@ function metricBlock(stage) {
         <span class="metric-value ${pass === null ? "" : pass ? "is-pass" : "is-fail"}">${NUMBER.format(stage.value)}</span>
       </div>
       <div class="bar">
-        <div class="bar-fill ${pass === false ? "is-fail" : ""}" style="width:${position(stage.value, scale)}%"></div>
+        <div class="bar-fill ${pass === false ? "is-fail" : ""}" data-pos="${position(stage.value, scale)}"></div>
       </div>
       <div class="bar-marks">${marks.join("")}</div>
     </div>`;
+}
+
+/* The measured positions, applied through CSSOM.
+ *
+ * Not `style="left:…"` in the markup: the served policy is `style-src 'self'` with no
+ * `'unsafe-inline'` (`app/nginx.conf.template` and `tools/demo/server.py` both send it), and CSP 3
+ * applies that directive to the style *attribute* as well. Every one of those attributes was
+ * silently dropped, and because `.bar-fill` styles only its height, a blocked width rendered as a
+ * full bar -- so a stage scoring 0.0 against a target of 1.0 drew as a complete red one. The page
+ * was not blank, it was confidently wrong, which is why reading the source never caught it.
+ */
+function placeBars(root) {
+  for (const node of root.querySelectorAll("[data-pos]")) {
+    node.style.setProperty("--pos", `${node.dataset.pos}%`);
+  }
 }
 
 document.getElementById("stage-grid").innerHTML = stages
@@ -177,3 +192,5 @@ document.getElementById("stage-grid").innerHTML = stages
 
 document.getElementById("announce").textContent =
   `${stages.length} stages loaded from committed sources.`;
+
+placeBars(document.getElementById("stage-grid"));
