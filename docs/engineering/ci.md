@@ -28,6 +28,9 @@ Each rule below is marked:
 | `ci.yml` / `test` | every PR, every push to `main` | `ruff check .` → `mypy src` → `pytest` (includes the hook tests, the no-GCS guard and the docs frontmatter check) | after `protect-main` requires it (framework plan, S3) |
 | `pr-rules.yml` / `pr-rules` | PR opened, edited, new commits | PR title and every commit subject match `type(scope): summary (KAN-<n>)`; PR body has a Jira key. Commits from before the format existed (up to `6240f42`, see `PRE_FORMAT_TIP` in `scripts/check_pr.py`) are not checked | same |
 | `checks-by-type.yml` / one job per file type | PRs and pushes to `main` that touch that type; everything on Mondays, on a manual run and when `checks-by-type.yml` itself changes | see [checks-by-type](#checks-by-type) below | no: warn-only (`continue-on-error`) on PRs, pushes and manual runs until its findings are fixed (principle 11); the Monday run fails on anything outside the known-red list (see below) |
+| `speech-deploy.yml` / `test`, `canary` | pushes to `main` touching `src/primer/speech/**`, `infra/speech/**`, `pyproject.toml` or the shared modules speech imports; a manual run on `main` | `pytest tests/speech`, then `infra/speech/deploy.sh`: the registered model as a `yip-asr` revision tagged `canary` at 0% traffic, smoke-tested. Never moves traffic | no: a deploy, not a gate |
+| `speech-promote.yml` / `gate`, `promote` | a person, by hand, naming a revision | refuses unless `yip-asr-production` has required reviewers; a reviewer approves; the shared promote script moves traffic to that exact revision | no |
+| `speech-monitor.yml` / `check`, `holdout`, `retrain` | daily; the hold-out on Mondays | drift and decay on 7 days of `yip-asr` request logs; on a breach, `primer.speech.retrain` re-selects, registers only if better and deploys a 0% canary | no |
 
 The full suite takes about 13 seconds, so `ci.yml` runs everything on every PR; there is no
 "only affected tests" selection and none is needed at this size. Only the extra jobs in
@@ -203,6 +206,20 @@ Workflow changes affect everyone and are owned in `.github/CODEOWNERS`.
 - New gates start warn-only (principle 11).
 - Keep the CI commands identical to the local ones in `AGENTS.md`, so "passes locally" means
   "passes in CI".
+
+### Deploys that reach Google Cloud
+
+The speech workflows (above) are the first that act on the shared project rather than check code. The
+rules they keep, each tested in `tests/test_speech_workflows.py`:
+
+- **Only from `main`.** Every entry job checks `github.ref`, because a manual run can pick any branch.
+- **No keys.** They authenticate through the repository's Workload Identity pool as
+  `yip-asr-deployer`, which `infra/speech/setup_ci.sh` (a person, once) scopes to the one service
+  and the speech bucket prefixes, not the project-wide rights of `yip-ci`.
+- **Traffic moves only after a person approves.** A deploy or a retrain stops at a 0% canary;
+  `speech-promote.yml` needs a reviewer on the `yip-asr-production` environment and fails closed if
+  that environment has none (GitHub would otherwise create it unprotected). Agent sessions still
+  cannot move traffic: `guard_cloud.py` refuses it.
 
 ## Deliberately not adopted
 
