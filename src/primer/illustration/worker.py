@@ -41,6 +41,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from PIL import Image
+
 from primer.illustration.model import (
     CONFIG_PATH,
     DiffusersPipeline,
@@ -48,6 +50,7 @@ from primer.illustration.model import (
     IllustratorModel,
     ModelVersion,
 )
+from primer.illustration.quality import page_quality
 from primer.illustration.sketch import DrawingError
 
 ROUTE_ILLUSTRATE = "/v1/pages:illustrate"
@@ -243,6 +246,26 @@ class Worker:
             return Response(200, {"status": "ready", "model": asdict(self.version), "device": self._device()})
         return self._illustrate(body, length)
 
+    def _log_quality(self, control: Image.Image, image: Image.Image) -> None:
+        """The page's monitoring signals, best effort: the page is already generated and stored, so a
+        failure here is logged by type and never turns that page into an error."""
+        try:
+            quality = page_quality(control, image).as_dict()
+        except (ValueError, TypeError, OSError) as error:
+            self._log(
+                {"severity": "WARNING", "message": "page quality failed", "error": type(error).__name__}
+            )
+            return
+        # The same 12-character config prefix as the request log, so the two can be joined.
+        self._log(
+            {
+                "severity": "INFO",
+                "message": "page quality",
+                **quality,
+                "model_config": self.version.config_sha256[:12],
+            }
+        )
+
     def _illustrate(self, body: bytes, length: int) -> Response:
         if self.state != "ready":
             return Response(503, {"error": f"the model is {self.state}"})
@@ -261,7 +284,7 @@ class Worker:
         started = self._clock()
         try:
             with self._gpu:
-                page = self.model.illustrate(
+                rendered = self.model.render(
                     request.page_index,
                     request.page_text,
                     request.style,
@@ -280,10 +303,11 @@ class Worker:
             # no answer and no request log line, so the caller could not tell a server error from a
             # network fault and the log-based 5xx alert would miss it. Generic outward, the type inward.
             return Response(500, {"error": "the page could not be generated"}, type(error).__name__)
+        self._log_quality(rendered.control_image, rendered.image)
         return Response(
             200,
             {
-                "illustration": asdict(page),
+                "illustration": asdict(rendered.illustration),
                 "model": asdict(self.version),
                 "generate_ms": round((self._clock() - started) * 1000),
             },

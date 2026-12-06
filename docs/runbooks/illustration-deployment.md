@@ -1,0 +1,213 @@
+---
+title: Deploy and verify the private illustration worker
+type: runbook
+created: 2026-12-05
+status: active
+author: Adit-Vakil
+jira: [KAN-42, KAN-94, KAN-105]
+tags: [illustration, deployment]
+related: [mvp-cloud-deploy, model-development]
+---
+
+# Deploy and verify the private illustration worker
+
+## Current evidence
+
+On Dec 5 (America/New_York), Cloud Build produced and import-tested the CUDA container from commit
+`1be0f0d1db5ffaa7ddefe145cb9c4cfeafde4b2c`. Build
+`3da3602b-bfab-4503-93b9-a43065f14f11` succeeded in about 10 minutes. Its immutable image is
+`us-central1-docker.pkg.dev/young-illustrators-primer/yip/yip-illustrate@sha256:034787bd56ec2a7d2137722ec9fd9eb5d523506c932da2a83abfebf3d917aa5c`.
+The build used no GPU. Later source fixes are not contained in that image: rebuild and repeat smoke
+before releasing a different source revision. The immutable model package
+`24a20f3ffe0e7e26` was materialized from the local cache, file hashes checked, files made read-only,
+and one page generated with networking disabled. CPU load was 8.79 s and generation 80.39 s.
+This validates offline packaging/loading on CPU, not L4 performance. Three builds cost an estimated
+$0.44 in build compute, excluding storage/logs and the CPU demo; actual billing was inaccessible.
+The authorized test budget is $5 total.
+
+Google denied the requested Cloud Run L4 serving quota in `us-central1`. The approved Vertex
+training quota does not cover Cloud Run. GPU deployment remains blocked. An explicitly authorized,
+private CPU demo uses four CPUs, 16 GiB, minimum zero and maximum one instance, with the same
+pinned model. The first revision, `yip-illustrate-00001-6sw`, generated and stored a valid 512x512 PNG
+in 594.8 seconds, but the client timed out without its response. That is not an end-to-end PASS.
+Revision `yip-illustrate-00002-ruh` is a zero-traffic canary with four OpenMP/MKL threads. Its
+server logged HTTP 200 after 601.5 seconds; the client did not receive that response promptly.
+Thread limits did not improve latency. Do not promote this CPU fallback or assume it meets the
+frontend's timeout. No complete request/response smoke PASS is recorded for it.
+
+Runtime access and the 30-day lifecycle for `illustration-staging/pages/` are configured. The
+latency log metric and a 2% server-error alert with an owner email channel are installed; notification
+delivery has not been tested. IAM contains no public invoker grant. Gateway invocation still needs
+the gateway's actual service-account identity. Quality validation, real retraining, production
+promotion/rollback, and the recorded fresh-environment demonstration remain open.
+
+## Temporary CPU demo
+
+Pass `--cpu-demo` to `prepare_service.py` only for the synthetic fallback. It removes GPU requests,
+adds `--allow-cpu`, limits CPU threads to four, labels the service `yip-mode=cpu-demo`, and sets the
+server request deadline to 900 seconds. The normal template remains GPU-only. Use the explicit
+`--timeout 900` option with the release smoke command for this demo; `PageClient(..., timeout=900)`
+is available to an asynchronous job consumer. Neither setting changes the browser's timeout or
+establishes acceptable latency. A timed-out generation is not automatically retried because its
+image may already have been stored. Do not run CPU generation inside a synchronous book request.
+Use the team's existing gateway job/database work under KAN-136; it must return job status promptly
+and authorize page image access before production integration.
+
+## Before you start
+
+Use a clean clone and Python >=3.11. Install the package with `pip install -e '.[dev,illustration,consistency]'`.
+A person runs `gcloud auth login` and `gcloud auth application-default login`. No credential JSON keys.
+Verify the shared project's billing credits and spending authorization with its owner before a paid run.
+
+Keith must confirm the region, output bucket with lifecycle, and runtime account, and grant scoped
+model/drawing reads and output creates. Project Editor does not prove access to the registry's
+MLflow server behind IAP or permission to impersonate every runtime account. For the synthetic staging test, the owner can review and run
+`DEPLOYER_MEMBER=user:YOUR_EMAIL bash infra/illustration/bootstrap-runtime.sh`. It creates the dedicated account and scopes reads
+and creates to model, synthetic input and staging-page prefixes in `yip-models`. Adit and Diya are both authorized deployers for this runtime account. The staging
+output is `gs://yip-models/illustration-staging/pages/`; real uploads still need their separately
+approved bucket and retention. The worker service must require IAM authentication; grant the gateway identity `roles/run.invoker` on that service.
+The artifact model bucket exists as `gs://yip-models`; use only its synthetic staging prefixes for the bounded test.
+Use synthetic sketches until generated-image safety is wired under KAN-94.
+
+## Release procedure
+
+1. Run verification in the clone's virtualenv.
+   ```bash
+   .venv/bin/python .claude/skills/verify/scripts/verify.py
+   ```
+   Require PASS on the final source. Reconcile with current `main` and record the commit.
+
+2. Produce a real-model evaluation. The current illustration evaluator is still a stub and the
+   `clip_consistency` release threshold is unset. The owner must implement the evaluator and choose
+   the threshold before a release can be called quality-validated. Log `illustration.yaml` and
+   `clip_consistency` to shared MLflow, with tags `stage=illustration`, `selected=true`,
+   `evaluation_kind=real`, and `model_config_sha256` equal to the exact file SHA256.
+   Registration checks these fields, the numerical score, and both pinned model revisions.
+   ```bash
+   python -m primer.illustration.register --run-id "$RUN_ID" --min-consistency "$APPROVED_THRESHOLD"
+   ```
+   This publishes `primer-illustration` and moves only the candidate alias. Moving production or
+   rollback requires the person's `--confirm`. Synthetic plumbing metrics cannot qualify a release.
+
+3. Freeze the deployment selection to a numeric registry version and hash.
+   ```bash
+   python -m primer.illustration.registry --version "$REGISTRY_VERSION" \
+     --sha256 "$CONFIG_SHA256" --out /tmp/illustration.yaml
+   ```
+   The destination must not exist. A hash mismatch refuses startup. Package that exact config with
+   the pinned fp16 SD snapshot under `base/` and ControlNet under `controlnet/`, from the local cache:
+   `python -m primer.illustration.artifact --offline --config /tmp/illustration.yaml --out .local-data/illustration-models`.
+   It writes `.local-data/illustration-models/CONFIG_ID/` (`CONFIG_ID` is the first 16 characters of
+   the config's SHA-256), with the config as `config.yaml`, and refuses a folder that already exists.
+   The package verifies file sizes and SHA256 digests; a person publishes the folder using
+   `gcloud storage rsync --recursive LOCAL_PACKAGE gs://yip-models/models/illustration/CONFIG_ID`.
+   Check that the destination does not already exist before publishing; never rewrite a version. Never upload into the frozen data bucket.
+
+4. With a confirmed budget, build the final clean commit remotely.
+   ```bash
+   export YIP_SHARED_PROJECT=young-illustrators-primer YIP_REGION=us-central1
+   SHA=$(git rev-parse HEAD)
+   IMAGE="$YIP_REGION-docker.pkg.dev/$YIP_SHARED_PROJECT/yip/yip-illustrate:$SHA"
+   gcloud builds submit --project "$YIP_SHARED_PROJECT" --region "$YIP_REGION" \
+     --config infra/illustration/cloudbuild.yaml \
+     --substitutions "_GIT_SHA=$SHA,_IMAGE=$IMAGE" --timeout 1800s .
+   ```
+   The import check must succeed and an immutable digest must be recorded. Direct inference
+   dependencies are constrained to measured versions; transitive dependencies are not fully locked.
+   Redeploy the verified digest, not a moving image tag. This build uploads no model weights.
+
+5. Render `infra/illustration/service.yaml` using the selected release, for example
+   `python infra/illustration/prepare_service.py --image "$IMAGE_BY_DIGEST" --config-sha256 "$CONFIG_SHA256" --service-account "$RUNTIME_SA" --model-bucket yip-models --model-prefix "models/illustration/$CONFIG_ID" --output-uri "$OUTPUT_URI" --out /tmp/illustration-service.yaml`.
+   Select the digest, config SHA256,
+   model bucket/prefix, output prefix and runtime account. Search for all remaining uppercase
+   placeholders before applying. The template uses 4 vCPU/16GiB, one L4, concurrency 1, min 0/max 1,
+   instance billing, read-only model mount and startup/liveness probes. Region and limits require
+   confirmation. The startup probe allows 240 seconds for the worker to check every weight file's SHA-256
+   and then load them, both over the read-only mount; measure the two on the L4 and raise
+   `failureThreshold` if they need longer. The template never passes `--allow-file-refs`.
+   A person bootstraps the first revision with `gcloud run services replace /tmp/illustration-service.yaml --project young-illustrators-primer --region us-central1` after reviewing it.
+   Subsequent canaries use the existing `deploy_canary.sh` script with `--no-traffic --tag`, preserving
+   all service settings. First deployment starts serving traffic and is person-only under the repo's
+   deploy-cloud-run skill.
+
+6. Verify one synthetic page, including reading the stored output PNG.
+   ```bash
+   umask 077
+   TOKEN_FILE=$(mktemp)
+   gcloud auth print-identity-token > "$TOKEN_FILE"
+   python -m primer.illustration.release --url "$CANARY_URL" --token-file "$TOKEN_FILE" \
+     --drawing-ref "$SYNTHETIC_DRAWING_REF" --config /tmp/illustration.yaml
+   rm -- "$TOKEN_FILE"
+   ```
+   Require PASS and record generation time. The caller needs invoke permission plus read access
+   to the output artifact. An authenticated non-person identity must mint a token for the worker's
+   audience. Do not use a real child's input for this test.
+
+7. Collect enough requests for p50/p95, failure rate, cold start and cost per page. A single
+   request is smoke evidence, not a latency percentile or quality evaluation. The worker writes
+   request latency/status and aggregate sketch quality without prompt text or input references.
+   `infra/illustration/latency-metric.yaml` defines the log distribution; `error-alert.json` defines
+   a 2% error-ratio condition. Both need owner installation; the alert remains disabled until a
+   notification channel is attached. Calibrate quality/drift limits with approved data before use.
+   The worker logs one "page quality" record per page. Export a window of them with
+   `gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="yip-illustrate" AND jsonPayload.message="page quality"' --project young-illustrators-primer --freshness 7d --format json > window.json`;
+   `monitor` reads that export as it is, or a file of plain rows.
+   ```bash
+   python -m primer.illustration.monitor --baseline baseline.json --observed window.json \
+     --policy approved-monitor-policy.json --out retraining-request.json
+   ```
+   Policy shape is `{"min_samples": 100, "mean_shift": {"sketch_lift": 0.1,
+   "stroke_share": 0.1, "bbox_share": 0.1}}`. These numbers only illustrate the file shape;
+   they are not approved defaults. Insufficient data or a breach exits nonzero. A breach produces
+   a retraining request; it does not train or deploy anything.
+
+8. A person promotes/rolls back using the existing scripts after the actual-candidate gate and smoke.
+   ```bash
+   bash .claude/skills/deploy-cloud-run/scripts/promote.sh yip-illustrate
+   bash .claude/skills/deploy-cloud-run/scripts/rollback.sh yip-illustrate
+   ```
+   Promotion uses the revision tested by the canary. Test rollback against a previously working
+   revision and repeat smoke before calling rollback verified. The first deployment has no previous
+   revision to roll back to. Never change the model alias to conceal a bad revision.
+
+## Repository automation and frontend
+
+`infra/illustration/trigger.yaml` prepares the main-branch Cloud Build trigger for illustration files.
+It is disabled to prevent unbounded spend during the $5 test. Keith connects GitHub and enables it
+only after approving an ongoing budget and service identity. It automates build/import checks,
+not deployment. CI-to-canary release still needs the real candidate evaluator/gate and runtime IAM.
+A person owns live traffic promotion under the current ADR. Document that policy exception when
+presenting the course's automatic production redeployment requirement.
+
+`PageClient` refreshes an IAM token for each page and verifies the selected model hash and returned
+page. The gateway must enqueue book jobs and return an accepted/job status response promptly, then
+poll or stream page readiness. Current frontend's 90-second whole-book wait cannot be assumed to
+fit local six-page generation. Measure the L4 before setting a final timeout. Serve generated PNGs
+through a parent-authorized gateway route, or issue short-lived URLs after authorization; `gs://`
+references cannot be used directly by a browser. This PR supplies the page client, not the gateway
+job/database implementation owned by KAN-136. KAN-105 consistency handling is still required.
+
+## Retraining requirement
+
+Illustration is pretrained. Monitoring can detect aggregate quality decay or changed input shape,
+but does not establish ground-truth accuracy. Actual retraining needs a team-owned fine-tuning
+pipeline (for example style LoRA), a frozen licensed dataset, an approved held-out evaluation and
+candidate-vs-production comparison. `train.py` and `evaluate.py` remain stubs. Keep this requirement
+open until real training, evaluation, notification and redeployment have been implemented and
+observed. Configuration tuning is not training. Agent sessions cannot launch cloud training under
+the current ADR; a person launches the job. Do not demonstrate a fake run as completion.
+
+## Fresh-environment video, 5–10 minutes
+
+Record a clean machine or disposable environment. Show clone and dependency setup, registry
+version/hash selection, the automated build, the deployed private endpoint, one synthetic page and
+its stored PNG, monitoring, and the tested rollback. Show the actual elapsed build separately if the
+video is edited. Demonstrate a real training/release event only when that pipeline exists. Redact
+identity tokens. A script and local tests do not replace the recorded deployment demonstration.
+
+## Undo and limits
+
+A failed canary keeps existing traffic. A failed release check blocks promotion. Never delete models,
+versions, output buckets or service revisions to recover a test. Stop further compute when the test
+budget is exhausted and ask the owner to remove unused billable resources or apply retention.
+Cloud Build's timeout bounds compute; retained images/logs/storage have separate ongoing charges.

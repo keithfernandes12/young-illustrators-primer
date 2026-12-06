@@ -510,3 +510,29 @@ def test_a_caller_that_never_sends_its_body_is_cut_off(ready):
     finally:
         server.shutdown()
         server.server_close()
+
+
+# --- page quality ----------------------------------------------------------------------------------
+
+
+def test_a_quality_signal_failure_never_fails_a_generated_page(ready, logs, upload, monkeypatch):
+    from primer.illustration import worker as worker_module
+
+    def broken(control, image):
+        raise ValueError("operands could not be broadcast together")
+
+    monkeypatch.setattr(worker_module, "page_quality", broken)
+
+    status, body = _post(ready, _page(upload))
+
+    assert status == 200
+    assert body["illustration"]["page_index"] == 2
+    assert {"severity": "WARNING", "message": "page quality failed", "error": "ValueError"} in logs
+
+
+def test_the_quality_record_joins_the_request_record_on_the_same_config_prefix(ready, logs, upload):
+    _post(ready, _page(upload))
+
+    [quality] = [record for record in logs if record["message"] == "page quality"]
+    [request] = [record for record in logs if record["message"] == "request"]
+    assert quality["model_config"] == request["model_config"]
