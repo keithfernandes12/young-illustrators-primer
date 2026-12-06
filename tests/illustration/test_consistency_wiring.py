@@ -89,6 +89,9 @@ def test_a_book_without_an_approved_reference_is_not_judged(synthetic_books, tmp
     result = model.consistency_result(case.illustrations, case.characters)
     assert (result.score, result.consistent, result.cohesion) == (0.0, None, None)
     assert result.identity == (0.0,) * len(case.illustrations)
+    assert result.judged is False
+    # Adit's #111-F1: nothing was scored, so no page is "the one to regenerate".
+    assert result.weakest_page is None
     assert model.consistency(case.illustrations, case.characters) == 0.0
     assert embedder.batches == []  # nothing is embedded, and no weights would load, for such a book
 
