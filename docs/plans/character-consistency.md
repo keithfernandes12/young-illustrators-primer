@@ -231,8 +231,10 @@ one. The record dict has no `message` key, because stdlib logging refuses that i
 The scorer's environment variable belongs on `yip-api`, not on the page worker.
 
 **2026-12-06** (S2, KAN-104): The calibrated threshold is 0.6883 (CLIP B/32, Youden's J on 997 val
-pairs). It is *proposed* as `clip_consistency ≥ 0.69`, not written into `thresholds.json`, because
-that gate needs the team's approval (KAN-42). At the blueprint's ≥ 0.80, test recall is 0.31.
+pairs). It is *proposed* as `clip_consistency ≥ 0.6883` (about 0.69, the registered scorer's own value),
+not written into `thresholds.json`, because that gate needs the team's approval (KAN-42). At the
+blueprint's ≥ 0.80, test recall on page pairs is 0.31. These are page-pair rates; book-level rates
+wait on the golden set (S3).
 
 ## Verified facts
 

@@ -12,7 +12,7 @@ Pretrained, never trained. The tuned values are the threshold and the choice of 
 | Registry | `primer-consistency` in the MLflow Model Registry: the selected run's `scorer.json` (embedder, pinned revision, threshold, scorer settings), registered by `python -m primer.illustration.consistency.register --run-id <run>`. Moving `production` or `rollback` needs `--confirm`. `embedders.load_scorer()` rebuilds the scorer from that file. **Registered 2026-12-06: `primer-consistency` version 1, alias `candidate`**, from run `bb9b477e76224f2282aac883a3bcfb5d` (experiment `yip-illustration`, id 5) on the shared server. `production` is not set; moving it needs the team's OK on the threshold and `--confirm`. |
 | Weights revision | `clip-vit-b32` at `3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268` (`dinov2-small` at `ed25f3a3…`), pinned per candidate in `configs/consistency.yaml` |
 | Data version | `v1.1` (`storybook_pages`) |
-| Threshold | **0.6883** (Youden's J on val). Proposed as `clip_consistency ≥ 0.69` for the team to approve; `thresholds.json` stays `null` until it does |
+| Threshold | **0.6883** (Youden's J on val). Proposed as `clip_consistency ≥ 0.6883` (about 0.69) for the team to approve, the same value the registered `scorer.json` uses, so the gate and the scorer agree; `thresholds.json` stays `null` until it does. It is a page-pair operating point (see Sensitivity) |
 | Owner | Rutvij Surti (stage 6, KAN-48); coordinates with the KAN-42 illustration owner |
 | Jira | KAN-48 (benchmark): KAN-103 code, KAN-104 experiment run, KAN-105 serving and golden set; KAN-42 (where it is wired in) |
 
@@ -95,14 +95,19 @@ chosen under the rule above, is the fix that serving can actually use.
 
 - **Threshold sweep** (test, `clip-vit-b32`): what moving the gate trades.
 
-  | Threshold | 0.60 | 0.65 | **0.69** (chosen) | 0.70 | 0.75 | 0.80 |
+  | Threshold | 0.60 | 0.65 | **0.6883** (chosen) | 0.70 | 0.75 | 0.80 |
   |---|---|---|---|---|---|---|
   | Precision | 0.591 | 0.706 | 0.800 | 0.819 | 0.905 | 0.981 |
   | Recall | 0.919 | 0.842 | 0.738 | 0.708 | 0.519 | 0.310 |
   | F1 | 0.720 | 0.768 | 0.768 | 0.760 | 0.660 | 0.472 |
 
-  At 0.80, the intuitive value the blueprint proposed, recall falls to 0.31: seven in ten consistent
-  books would be flagged.
+  At 0.80, the intuitive value the blueprint proposed, recall falls to 0.31: seven in ten same-book
+  page pairs would fall below it.
+
+  These are rates for single page pairs, which is what the experiment scores. Serving scores a book
+  as the mean, over its pages, of each page's similarity to its closest reference. A mean over several
+  pages varies less than one pair, so a book's pass and fail rates at the same threshold will differ
+  from these. They are not measured until the golden set of generated books exists (S3).
 - **Perturbations** applied to one image of each test pair (test ROC-AUC 0.843 clean):
 
   | Perturbation | ROC-AUC | Change |
