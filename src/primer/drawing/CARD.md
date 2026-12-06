@@ -334,11 +334,12 @@ Verified facts.
   learning rate and step count largely substitute. S6d-2b ended at `val` 0.9258 (lr 1e-5, 2,000
   steps), close to the sweep's lr 3e-5 at 1,000 steps (0.9272), though on a 512-drawing `val`
   sample (standard error about 1.2 points, against 0.4 for 5,000), so that is suggestive only.
-- **Weight decay does not matter, at these values.** 0.8831, 0.8839 and 0.8840: 0.09 points, inside
-  the seed range. wd 0.1 won among values that cannot be told apart (at lr 3e-5, 0.9272 against
-  0.9254 for wd 0.01: 0.18 points, standard error about 0.37 per score), and decoupled decay
-  shrinks weights by roughly lr × wd × steps, about 3e-5 × 0.1 × 1,000 = 0.3%, so it cannot matter
-  at these budgets.
+- **No clear effect of weight decay was detected in this grid, at the tested step budget.**
+  0.8831, 0.8839 and 0.8840: 0.09 points, inside the seed range. wd 0.1 won among values that
+  cannot be told apart (at lr 3e-5, 0.9272 against 0.9254 for wd 0.01: 0.18 points, standard error
+  about 0.37 per score). Decoupled decay's direct shrinkage of the weights is small, roughly
+  lr × wd × steps, about 3e-5 × 0.1 × 1,000 = 0.3%, but that does not bound its effect through the
+  rest of the optimisation, so this is no evidence that weight decay cannot matter.
 - **The best rate is the highest one tried,** so the grid did not find the peak. At 1,000 steps a
   higher rate may do better; at 2,000 steps, where 1e-5 already reaches a similar `val`, the gain
   from a still higher rate has not been tried.

@@ -1555,7 +1555,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6i | merged | [#82](https://github.com/keithfernandes12/young-illustrators-primer/pull/82) | merged 2026-12-04 as `f38a15b`. verdict on the real candidate: PROMOTE (top-5 0.9249 vs 0.5436, bias bar passes; MLflow `555654bd`). `primer.drawing.compare`: test top-5 + stability + bias bar against the baseline, one verdict file, comparison plots, MLflow. KAN-38 |
 | S6j | not started | | CI workflow running S6i as a Cloud Run L4 job (about $0.35–0.47 a run, idle under $1 a month); promotes on a strictly higher top-5 and a passing bias bar, after owner approval. Blocked by S6h, S6i, CI credentials, GPU quota, the drawing container. KAN-38 |
 | S6k-1 | merged | [#88](https://github.com/keithfernandes12/young-illustrators-primer/pull/88) | merged 2026-12-06 UTC as `e2e761d`. `primer.drawing.sweep`: learning rate × weight decay grid (9 trials at 1,000 steps), 2 seed replicates, selection on 5,000 `val` drawings, main effects, `sweep` tracking kind. KAN-38 |
-| S6k-2 | in review | [#89](https://github.com/keithfernandes12/young-illustrators-primer/pull/89) | builds on [#88](https://github.com/keithfernandes12/young-illustrators-primer/pull/88) (merged). sweep run (`06948932`): at 1,000 steps learning rate is the setting (8.9 `val` points against a 0.96-point seed range), weight decay is noise (0.09); winner lr 3e-5 / wd 0.1, at the grid's edge. Retrained at 2,000 steps: **`drawing_top5_acc` 0.9440** on `test` (S6d-2b 0.9249: +1.9 points, one seed each, most plausibly the learning rate with step count; wd 0.1 cannot matter at these budgets), bias bar passes (only SA named), PROMOTE **against the zero-shot baseline**; S6i was not run against S6d-2b, so the bias bar against it is not checked; kiddraw 0.5713 (S6d-2b 0.5679); `yoga` concentration 36% (S6d-2b 31%), reported. KAN-38 |
+| S6k-2 | in review | [#89](https://github.com/keithfernandes12/young-illustrators-primer/pull/89) | builds on [#88](https://github.com/keithfernandes12/young-illustrators-primer/pull/88) (merged). sweep run (`06948932`): at 1,000 steps learning rate is the setting (8.9 `val` points against a 0.96-point seed range), no clear weight-decay effect detected in this grid (0.09); winner lr 3e-5 / wd 0.1, at the grid's edge. Retrained at 2,000 steps: **`drawing_top5_acc` 0.9440** on `test` (S6d-2b 0.9249: +1.9 points, one seed each, most plausibly the learning rate with step count; no clear weight-decay effect was detected at these budgets), bias bar passes (only SA named), PROMOTE **against the zero-shot baseline**; S6i was not run against S6d-2b, so the bias bar against it is not checked; kiddraw 0.5713 (S6d-2b 0.5679); `yoga` concentration 36% (S6d-2b 31%), reported. KAN-38 |
 | S7a | merged | [#13](https://github.com/keithfernandes12/young-illustrators-primer/pull/13) | merged 2026-11-14 as `741d798`. pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b-1 | in review | [#95](https://github.com/keithfernandes12/young-illustrators-primer/pull/95) | the worker, its routes and the CUDA image, local only |
 | S7b-2 | in review | [#96](https://github.com/keithfernandes12/young-illustrators-primer/pull/96), stacked on #95 | local immutable packaging and registry checks; cloud publication awaits real evaluation |
@@ -3006,7 +3006,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     5,000), so that is suggestive only. The winner sits at the top of the learning-rate range
     (`winner_at_edge`), so the grid did not bracket the best value: at 1,000 steps a higher rate
     may be better still, and at 2,000 steps what a rate above 3e-5 would add is untested. Weight
-    decay's edge does not matter at that size.
+    decay's edge is less telling, since no clear weight-decay effect was detected in the grid.
   - **On kiddraw's 7,100 held-out children's drawings** (reported only; R5: experiment
     `yip-drawing-scratch`, tag `kind=s6k-kiddraw`, 26 runs, being `r5_results.json`'s 24 and
     `r5_winner_results.json`'s 2 (the 11 trials, the winner and the S6d-2b re-score, each at the
@@ -3035,9 +3035,10 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
       monitor (`b96c069` → `b72b977`; `val_size` 512 → 5,000), none isolated by a one-factor run.
       The gain is most plausibly the learning rate, with step count (above). wd 0.1 was picked
       among values that cannot be told apart (at lr 3e-5, 0.9272 against 0.9254 for wd 0.01, 0.18
-      points; standard error about 0.37 points per score on 5,000 drawings), and decoupled decay
-      shrinks weights by roughly lr × wd × steps ≈ 3e-5 × 0.1 × 1,000 ≈ 0.3%, so weight decay
-      cannot matter at these budgets.
+      points; standard error about 0.37 points per score on 5,000 drawings), so no clear effect of
+      weight decay was detected in this grid at the tested step budget. Decoupled decay's direct
+      shrinkage, roughly lr × wd × steps ≈ 3e-5 × 0.1 × 1,000 ≈ 0.3%, does not bound its effect
+      through the rest of the optimisation (Adit's review of #89).
     - **The bias bar passes, against the zero-shot baseline.** Gaps in points, zero-shot →
       S6d-2b → tuned: US −2.5 → −0.5 → −0.0, GB −3.2 → −0.8 → −0.6, RO −6.9 → −2.4 → −0.5, SA
       −6.4 → −4.0 → −2.9; all held. Only SA is still named, −2.9 (Holm p 0.048). Relative
