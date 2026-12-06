@@ -60,12 +60,30 @@ is confirmed on the deployed revision itself, right after the first deploy:
 python -m primer.story.latency --url "$URL" --requests 5 --out .local-data/story/latency_cloudrun.json
 ```
 
-If the median `per_story_served` is over 60 s, switch to 0.5B with no rebuild (both models are in the
-image) and record the numbers here and in the plan's Decisions. On the `deploy.sh` path, put
-`STORY_MODEL=qwen2.5-0.5b-instruct` in the environment and redeploy, or change `model:` in
-`configs/story_serve.yaml` and merge, which redeploys through CI.
+The plan was: if the median `per_story_served` is over 60 s, switch to 0.5B with no rebuild (both
+models are in the image). To switch at any time, put `STORY_MODEL=qwen2.5-0.5b-instruct` in the
+environment and redeploy with `deploy.sh`, or change `model:` in `configs/story_serve.yaml` and merge,
+which redeploys through CI.
 
-**Cloud Run result:** *to be filled in from the first deploy's measurement.*
+**Cloud Run result** (2026-12-06, revision `yip-story-00001-hvw`, 8 vCPU, 5 validation requests,
+`.local-data/story/latency_cloudrun.json`):
+
+| Request | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|
+| status | ok | generation_failed | generation_failed | generation_failed | ok |
+| served, s | 57.0 | 78.0 | 69.9 | 109.8 | 63.5 |
+
+Per story: mean 75.7 s, **median 69.9 s**, max 109.8 s (end to end: median 70.2 s, max 110.1 s).
+Stories returned: 2 of 5.
+
+**Decision (Diya, 2026-12-06): keep 1.5B, overriding the 60 s rule.** The 60 s threshold was set
+*before* measuring, and 1.5B misses it: the median is 69.9 s. It is overridden for success rate.
+0.5B returned a story for 0-10% of requests in the grid (0.05 at t0.3, 0.10 at t0.7, and 0 of 5 in
+the local latency run), against 20% for 1.5B, so a 0.5B demo would almost always end in
+`generation_failed`. A slower story that arrives sometimes is worth more to the demo than a faster
+failure. The 600 s request timeout covers the measured maximum (~110 s) with room to spare. The cost
+is latency: about 70 s typical and up to ~110 s when all three attempts run. The p95 latency alert
+(120 s) sits just above the measured maximum, so expect it to fire if latency rises at all.
 
 ## Fresh machine
 
@@ -277,7 +295,8 @@ deploys. Without the secrets the alert is printed in the job log instead, and th
 ## Known limits
 
 - The model is not gate-passing (see the top). Most requests return `422 generation_failed`.
-- The latency decision was made on a laptop, and must be confirmed on Cloud Run (see "Model choice").
+- 1.5B takes about 70 s a story on Cloud Run CPU (median, 8 vCPU), over the 60 s threshold set
+  beforehand. It is kept for its success rate (see "Model choice", decision of 2026-12-06).
 - `smoke_test.sh` gets an identity token with no audience. That is enough for a person's account; a
   service account through Workload Identity Federation may need one. If the first CI run's `/healthz`
   check fails with 401 or 403 while `deploy.sh`'s own `/health` check would pass, fix the shared script.

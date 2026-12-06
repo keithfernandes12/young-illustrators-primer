@@ -123,7 +123,7 @@ inclusion (gate 0.95). `/health`, `DEPLOY.md` and the PR all say so. Runbook: `D
 | Guideline | Status | Where |
 |---|---|---|
 | Deployment service | **Done** | Cloud Run, CPU, `yip-story` (private; `roles/run.invoker`), `POST /story` and `GET /health` (`serve.py`) |
-| Model choice for the hardware | **Done locally; confirm on Cloud Run** | 1.5B 35.5 s a story vs 0.5B 16.5 s on 4 CPU threads; 1.5B kept under the 60 s rule, served on 8 vCPU; `latency.py --url` measures the deployed revision (`DEPLOY.md`, "Model choice") |
+| Model choice for the hardware | **Done** | Locally on 4 CPU threads: 1.5B 35.5 s a story, 0.5B 16.5 s. On Cloud Run (8 vCPU, 5 requests, 2026-12-06): 1.5B median 69.9 s, max 109.8 s, 2 of 5 stories returned. **That is over the 60 s threshold set before measuring. 1.5B is kept anyway, overriding the threshold, for success rate**: 0.5B returned a story for 0-10% of requests in the grid against 1.5B's 20%. The 600 s timeout covers the measured maximum. Decision by Diya, 2026-12-06 (`DEPLOY.md`, "Model choice") |
 | Automated deployment scripts | **Done** | `deploy/cloudbuild.yaml` (build and push to Artifact Registry `yip`), `deploy/deploy.sh` (0% canary through the shared `deploy-cloud-run` scripts, smoke test of `/healthz`, `/health` and one `POST /story`, status log) |
 | CI/CD on code or config change | **Done** | `.github/workflows/story-deploy.yml`: push to `main` touching `src/primer/story/**` → tests → canary → smoke test → promote, or roll back. Workload Identity Federation, no keys |
 | Monitoring | **Done** | One JSON log line per request with no child text (`telemetry.py`); 4 log-based metrics, a dashboard and 3 alert policies as code (`deploy/monitoring/`) |

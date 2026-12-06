@@ -2,7 +2,7 @@
 title: Story generation LLM — candidate bake-off, QLoRA fine-tune and constrained output
 type: plan
 created: 2026-11-14
-updated: 2026-12-05
+updated: 2026-12-06
 status: draft
 author: DiyaKaswa11
 jira: [KAN-39, KAN-92]
@@ -1031,6 +1031,16 @@ corrects. The base model is not decided here: S6 decides it, from logged runs.
     models are baked into the image, so falling back to 0.5B is `STORY_MODEL`, not a rebuild.
   - Retraining on CPU means re-running the zero-shot grid on the latest data; QLoRA needs a CUDA GPU
     and stays S7 (`story_monitor.yaml`, `retrain.py`).
+- **2026-12-06** — **Keep 1.5B on Cloud Run CPU, overriding the 60 s threshold set on 2026-12-05
+  (Diya).**
+  - Measured: on the deployed revision `yip-story-00001-hvw` (8 vCPU), `latency.py --url` over 5
+    validation requests gave a per-story median of 69.9 s (mean 75.7 s, max 109.8 s), with 2 of 5
+    stories returned. That is over the threshold, which was set before measuring.
+  - Why keep it: success rate. 0.5B returned a story for 0-10% of requests in the grid (0.05 at
+    t0.3, 0.10 at t0.7; 0 of 5 in the local latency run), against 20% for 1.5B, so a 0.5B demo
+    would almost always fail. The 600 s request timeout covers the measured maximum.
+  - Cost: about 70 s typical, and up to ~110 s when all three attempts run. Recorded in `DEPLOY.md`
+    ("Model choice") and `CARD.md` ("Deployment").
 
 ## Verified facts
 
