@@ -139,6 +139,8 @@ The existing immutable package passed the current stricter file/SHA checks, incl
 metadata, so no model contents were overwritten. Revision `yip-illustrate-00009-kol` ran that exact
 image with the same RTX configuration. CUDA readiness and one synthetic page passed: HTTP 200 in
 **6.54 s**, generation **6393 ms**, matching model config SHA and a downloaded PNG.
+Shared MLflow run `1b0cd05fdd034ac397a5cbded17bc3ec` in `yip-illustration` records that exact
+source/image smoke as deployment evidence, with `selected=false` and no registry promotion.
 
 The runner checked recorded compute against a reserve before generation and removed only its own
 test tag in `finally`. The ordinary route stayed on `00001-6sw`; no GPU tag remained afterward.
