@@ -63,7 +63,8 @@ with no date at which either is retired.
 **Benefit.** No instance to pay for while the project is idle, which for a course project that sits
 unused for days is the strongest single argument and the one section 3 leads with. Every
 request-path access is a key-path read into one parent's subtree. A recursive subtree delete.
-`mvp-cloud-deploy` S1 already provisions it, so it costs no new infrastructure decision.
+`mvp-cloud-deploy` S1 provisioned it, so it cost no new infrastructure decision *(this branch
+changed S1 to a Cloud SQL instance, which is the cost the Decision below accepts)*.
 
 **Cost.** No referential integrity, so the brief's orphaning rule is application code plus a test
 rather than a constraint. Deletion is a client-side walk that can fail halfway. IAM is roughly
@@ -88,7 +89,9 @@ five-person team on a course deadline, credential security is the wrong thing to
 request, runnable in CI against a throwaway database, runnable on deploy. A database per developer
 costs one compose file — `postgres:16` is already in `infra/mlflow/docker-compose.yml` — and needs
 no Node, no JDK and no network. `tools/demo/store.py` stops being a parallel implementation and
-becomes the product's store. A transactional cascade turns **one** of section 3's stated costs into
+becomes the **reference** the product's schema is written from — not the store itself, for the
+four reasons given above: it is SQLite, it has no migrations, no row-level security and no
+concurrent writers. A transactional cascade turns **one** of section 3's stated costs into
 a constraint — not two: §5's Option C orphaning also sets `source_deleted_at` and marks the book
 not-rebuildable, which `ON DELETE SET NULL` does not do, so that rule stays application code plus
 the test §3 asked for. Per-table `GRANT`s let the deletion ledger be readable by a role with no
@@ -106,13 +109,13 @@ comes from — *"Shared CPU machine types (db-f1-micro and db-g1-small) are not 
 Cloud SQL SLA"* (<https://cloud.google.com/sql/pricing>, read 2026-12-06). Two caveats worth
 keeping: the table sits under a region selector and prints no region beside the figure, so read
 it as the selector's first region (Iowa, `us-central1`) rather than as a quote for ours; and it
-is headed *MySQL and PostgreSQL*, not PostgreSQL alone. `db-g1-small` is $0.035 an hour on the
-same table. <https://www.bytebase.com/dbcost/cloudsql/instance/db-f1-micro/> (table dated
-2026-11-02, read 2026-12-06) says about $8 a month, which now corroborates rather than carries
-the number — an earlier draft of this ADR said Google's page did not print the line at all,
-which was a claim about a source made without opening it. **Storage, backups, IOPS and egress
+it sits under the heading *MySQL and PostgreSQL pricing*, which is what makes it a quote for
+PostgreSQL — SQL Server is priced in its own section further down. `db-g1-small` is $0.035 an
+hour on the same table. <https://www.bytebase.com/dbcost/cloudsql/instance/db-f1-micro/> (table dated
+2026-11-02, read 2026-12-06) says about $8 a month, which corroborates it from a second
+source. **Storage, backups, IOPS and egress
 are billed on top** — the page lists them as separate charges and prices used backup storage at
-$0.000109589 per GiB-hour — so $8–10 is a floor rather than a bill; re-price it against the
+$0.000109589 per GiB-hour — so **$7.70 is the floor**, not the bill; re-price it against the
 team's credits before anyone runs `apply`. Firestore at this volume is effectively
 free. Section 3's argument is not wrong here; it is outweighed.
 
@@ -133,13 +136,8 @@ And the Firestore-shaped parts of the brief have to be re-read as tables.
 
 ## Decision
 
-Decided by the product owner on 2026-12-06, and `status: accepted` because of it. An earlier
-draft of this file said the status tracks the document through review rather than the decision,
-and stayed `draft` until merge. That rule was invented here: `docs/adrs/AGENTS.md` does not say
-it, and both of this repo's other decided ADRs — `bounded-local-training-for-agents` and
-`where-model-training-happens` — were introduced as `accepted` in the pull request that wrote
-them. The one ADR sitting at `draft`, `owner-merges-on-agent-review`, says in its own first line
-that it is draft until the *team* agrees, which is a different thing and is now written down.
+Decided by the product owner on 2026-12-06, and `status: accepted` because of it —
+`docs/adrs/AGENTS.md` says what that status means and when `draft` is the right one instead.
 
 1. **The app's operational data lives in Postgres** — local to each developer for development, one
    Cloud SQL instance for the deployed environment. The parent-owned subtree becomes tables keyed
@@ -156,8 +154,26 @@ that it is draft until the *team* agrees, which is a different thing and is now 
 5. **Staff are not parents.** A `staff` table keyed on the same provider UID carries the role.
    `parents` carries no privilege column, so the sign-up path — the most public and least trusted
    endpoint there is — has no write access to the table that grants privilege. Postgres is the
-   source of truth; the provider's custom claims are a cache of it, and revoking a role revokes
-   refresh tokens rather than waiting for one to expire.
+   source of truth, and **every authorization decision reads it**; the provider's custom claim
+   is a hint for the UI and nothing else.
+
+   An earlier version of this clause said that revoking a role revokes refresh tokens rather
+   than waiting for one to expire. That is wrong, and it was the only provider claim here
+   without a *(verify)* beside it. Firebase's own pages, read 2026-12-06: setting a claim
+   revokes nothing — *"The new custom claims will propagate to the user's ID token the next
+   time a new one is issued"*; *"Firebase ID tokens are short lived and last for an hour"*;
+   `revokeRefreshTokens` is a separate call against refresh tokens; and even after it, *"the
+   additional `checkRevoked` boolean flag has to be passed to `verifyIdToken`"* or the
+   outstanding token still passes. So a withdrawn staff role would have stayed live for up to
+   an hour, and S-db14's proposed test — can the staff role read a child row — would not have
+   caught it, because it tests the grant and not the window.
+   (<https://firebase.google.com/docs/auth/admin/custom-claims>,
+   <https://firebase.google.com/docs/auth/admin/manage-sessions>.)
+
+   Authorizing off `staff` on every request closes the window without depending on any of
+   that, which is what "Postgres is the source of truth" was supposed to mean. S-db14's test
+   becomes: a role withdrawn in Postgres is refused on the **next** request, holding the
+   provider's token unchanged.
 6. **There is no second GCP project.** "Dev" is a developer's own machine; "prod" is the single
    deployed environment `mvp-cloud-deploy` S1 provisions, which that plan deliberately does not
    pair with a staging project. **One** Cloud SQL instance, in the shared project, for the deployed

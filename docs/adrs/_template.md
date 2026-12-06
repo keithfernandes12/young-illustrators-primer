@@ -2,7 +2,7 @@
 title: <The decision, as a short statement>
 type: adr
 created: YYYY-MM-DD
-status: draft
+status: draft  # `accepted` if the decision is already taken; see AGENTS.md
 author: <github-username>
 jira: []
 tags: []

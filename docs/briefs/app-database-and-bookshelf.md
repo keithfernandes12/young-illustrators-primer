@@ -52,8 +52,8 @@ half. The hard half is that the moment anything is stored, four commitments in
 accounts, verifiable consent *before any processing*, pseudonymous storage, and a right to delete
 that **"also covers the training data"**.
 
-`docs/plans/mvp-cloud-deploy.md` S9 already says "Firestore for books and settings" in one clause,
-with no access patterns behind it. S9 has not been built; `yip-api` does not exist; `infra/` holds
+`docs/plans/mvp-cloud-deploy.md` S9 said "Firestore for books and settings" in one clause, with
+no access patterns behind it *(this branch rewrote that clause to Postgres — 2026-12-06)*. S9 has not been built; `yip-api` does not exist; `infra/` holds
 no Terraform (only `infra/airflow/` and `infra/mlflow/`), so nothing has been provisioned and every
 decision here is still free.
 
@@ -296,7 +296,7 @@ Collection paths are written Firestore-style; the field tables hold regardless o
 | `created_at` | timestamp | no | Retention and the "pending consent for 30 days" sweep. |
 | `status` | enum `active \| deletion_requested \| deleted` | no | A deletion that spans many documents needs a state to be resumable. |
 | `policy_version` | string | no | Which privacy text this parent agreed to, so a change can force re-consent. |
-| `email_verified_at` | timestamp \| null | no | When the one-time code succeeded. Null means unverified, which §7 sweeps. A timestamp, not a boolean, because the sweep needs the age and the audit needs the moment. |
+| `email_verified_at` | timestamp \| null | no | When the address was proved *(was: when the one-time code succeeded — 2026-12-06; Question 15 chose the provider's link)*. Null means unverified, which §7 sweeps. A timestamp, not a boolean, because the sweep needs the age and the audit needs the moment. |
 | `display_order` | string[] \| null | no | `child_id`s in the order the dashboard shows them. A parent with four children will reorder them; without this the order is `created_at` forever. |
 
 The parent's **email is not copied here**. It lives in Firebase Auth, which is the thing that
@@ -1641,7 +1641,8 @@ Ordered so that what cannot be changed later comes first.
 3. **S-db3 · The Postgres implementation of the Protocol** *(was: Firestore, with the
    emulator in tests — 2026-12-06)*, against a disposable database in tests. Access
    patterns 1, 3, 5, 6, 7, and the index pattern 1 needs — which here is an ordinary
-   two-column index, not a declared composite one.
+   ordinary btree index — `(child_id, review_state, approved_at DESC)` — not a declared
+   composite one.
 4. **S-db4 · Parent accounts**: Identity Platform wiring, the built-in verification link per
    Question 15 *(was: the one-time code — 2026-12-06)*, the
    unverified sweep, and the parent gate (Option I) **including the server-side recency check on
