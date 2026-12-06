@@ -99,6 +99,27 @@ def load_embedder(name: str, **options: Any) -> ImageEmbedder:
     return HuggingFaceEmbedder(name, **options)
 
 
+#: Set in a deployment to the path of a registered ``scorer.json`` (``register.py``'s artifact).
+SCORER_ENV = "PRIMER_CONSISTENCY_SCORER"
+#: What serving scores with when no registered scorer is configured: the baseline embedder at the
+#: commit the 2026-11-14 smoke test ran, and no threshold, so books get a score and no verdict.
+BASELINE_SCORER: Mapping[str, Any] = {
+    "embedder": "clip-vit-b32",
+    "revision": "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268",
+    "threshold": None,
+    "identity_weight": 1.0,
+    "aggregate": "mean",
+}
+
+
+def default_scorer(**options: Any) -> ConsistencyScorer:
+    """The scorer a deployment uses: ``$PRIMER_CONSISTENCY_SCORER`` if set, else ``BASELINE_SCORER``."""
+    import os
+
+    path = os.environ.get(SCORER_ENV)
+    return load_scorer(path if path else BASELINE_SCORER, **options)
+
+
 def load_scorer(config: Mapping[str, Any] | str | Path, **options: Any) -> ConsistencyScorer:
     """The scorer a ``scorer.json`` describes: the file ``experiment.py`` writes and ``register.py`` registers.
 

@@ -149,7 +149,7 @@ This slice closes the course-audit gaps in KAN-144, before S2's run, so that run
 |---|---|---|---|
 | S1 | merged 2026-11-14 | [#24](https://github.com/keithfernandes12/young-illustrators-primer/pull/24) | KAN-103; merged by kushpatel02 (`61cf4e4`) |
 | S2 | not started | | KAN-104; a person runs it, after S4 so the run records the new outputs |
-| S3 | not started | | KAN-105; the reference is now settled on `main`; waits on S2's threshold |
+| S3 | in review | [#110](https://github.com/keithfernandes12/young-illustrators-primer/pull/110) | KAN-105; `IllustratorModel.consistency()` wired (stacked on S4). Golden-set `clip_consistency` from generated books, and re-setting the threshold from them, wait on S2 and on rendered references |
 | S4 | in review | [#109](https://github.com/keithfernandes12/young-illustrators-primer/pull/109) | KAN-144; per-candidate `revision` after review #109-F1 |
 
 ## Decisions
@@ -182,6 +182,12 @@ rule, not an import of it, because model areas do not import each other. General
 `tracking.py` into a shared logger (seams-2026-11-24 N2) would remove the copy; that is a
 cross-area decision, not this slice's.
 
+**2026-12-06** (S3, KAN-105): A book with no parent-approved reference is *not judged*: score 0.0 and
+`consistent` None even once a threshold exists, and no embedder is loaded for it. A missing reference
+is not a drifted character, and failing it would mark every book a failure until references are
+rendered (KAN-38/KAN-64). `Book.complete` does not read the score, so such a book is still served.
+An unapproved render is never used as a reference, the same rule as IP-Adapter conditioning.
+
 ## Verified facts
 
 **2026-11-14**: The golden set (`configs/golden/scenarios.jsonl`, KAN-89) holds 100 text scenarios and
@@ -213,9 +219,8 @@ file. Checked with a scratch script; synthetic images, not the dataset.
 
 ## Open questions
 
-- Does `Illustration` carry page image bytes or only `image_ref`? The scorer needs bytes, so serving
-  resolves the ref. Recommended: the illustrator resolves it, since it wrote the image. The KAN-42
-  owner decides.
+- *(Answered 2026-12-06.)* Does `Illustration` carry page bytes or only `image_ref`? Only the ref:
+  `IllustratorModel.consistency_result()` reads it through the illustration area's own vetted readers.
 
 ## Out of scope
 

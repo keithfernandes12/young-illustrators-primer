@@ -1384,7 +1384,11 @@ S7a's model behind a GPU worker: pages written to GCS, a container for Cloud Run
 **Before `build_book` can use `IllustratorModel`, `consistency()` must work.** `build_book` calls it on
 every book, and in S7a it raises `NotImplementedError`, so wiring the model in now would fail every
 book even though `isinstance(model, Illustrator)` passes. Stage 6's `ConsistencyScorer` exists.
-KAN-105 tracks wiring it into `IllustratorModel.consistency()`.
+KAN-105 tracks wiring it into `IllustratorModel.consistency()`. **2026-12-06:** wired by KAN-105's PR.
+`consistency()` scores pages against parent-approved references only. A book without one scores 0.0
+with no verdict and loads no embedder, and `build_book` completes a book with `IllustratorModel`
+(`tests/illustration/test_illustrator_model.py`). The deployment uses the registered `scorer.json` named
+by `$PRIMER_CONSISTENCY_SCORER`, or else the pinned CLIP B/32 baseline with no threshold.
 
 - **Acceptance (all of S7b)** — `clip_consistency` reported; p95 time per page measured on staging.
 - **Depends on** — S1, S7a, a working `consistency()` (above), and KAN-94 before any real child's
