@@ -178,3 +178,13 @@ def test_log_book_writes_one_line_and_never_raises(capsys):
             pass
 
     mon.log_book(result, stream=Broken())  # a monitoring record must not fail the book
+
+
+def test_an_unjudged_book_names_no_weakest_page():
+    """Adit's #110 review: all-zero identity means nothing was scored, so page 0 is not 'the weakest'."""
+    result = ConsistencyScorer(FakeEmbedder(), threshold=0.5).score([], [b"\x01", b"\x02", b"\x03"])
+    assert result.judged is False
+    assert result.weakest_page is None
+    assert mon.book_record(result)["weakest_identity"] is None
+    judged = ConsistencyScorer(FakeEmbedder()).score([b"\x01\x02" * 10], [b"\x01\x02" * 10, b"\x09" * 20])
+    assert judged.weakest_page == 1 and mon.book_record(judged)["weakest_identity"] is not None
