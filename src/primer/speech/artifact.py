@@ -32,6 +32,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from primer.speech import manifest
+from primer.speech.manifest import sha256_file
 from primer.speech.model import RecognizerConfig
 from primer.speech.register import MODEL_NAME
 
@@ -55,18 +57,10 @@ FILES = (
     "normalizer.json",
     "model.safetensors",
 )
-REQUIRED = ("config.json", "preprocessor_config.json", "model.safetensors")
+REQUIRED = tuple(name.removeprefix(f"{WEIGHTS}/") for name in manifest.REQUIRED_FILES)
 
 #: ``download(checkpoint, revision, patterns) -> folder``; the Hub in production, a fake in tests.
 Downloader = Callable[[str, str, tuple[str, ...]], Path]
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def package_id(config_bytes: bytes) -> str:
@@ -107,34 +101,32 @@ def package(config_bytes: bytes, out_root: Path, download: Downloader = hub_down
             shutil.copyfile(source, target)  # resolves the Hub cache's symlinks to real files
             files[f"{WEIGHTS}/{name}"] = {"sha256": sha256_file(target), "bytes": target.stat().st_size}
     (folder / CONFIG).write_bytes(config_bytes)
-    manifest = {
+    record = {
         "model_config_sha256": hashlib.sha256(config_bytes).hexdigest(),
         "checkpoint": config.checkpoint,
         "revision": config.revision,
         "files": files,
     }
-    (folder / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    (folder / MANIFEST).write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return folder
 
 
 def verify(folder: Path) -> dict[str, Any]:
-    """The manifest, after checking every file and the config against it. Raises on any difference."""
-    manifest = json.loads((folder / MANIFEST).read_text(encoding="utf-8"))
-    config_sha = sha256_file(folder / CONFIG)
-    if config_sha != manifest["model_config_sha256"]:
-        raise ValueError(
-            f"{CONFIG} hashes to {config_sha}, the manifest says {manifest['model_config_sha256']}"
-        )
-    for name in REQUIRED:
-        if f"{WEIGHTS}/{name}" not in manifest["files"]:
-            raise ValueError(f"the manifest omits required file {name}")
-    for name, expected in manifest["files"].items():
-        path = folder / name
-        if not path.is_file():
-            raise FileNotFoundError(f"{name} is in the manifest but not in the package")
-        if path.stat().st_size != expected["bytes"] or sha256_file(path) != expected["sha256"]:
-            raise ValueError(f"{name} does not match the manifest")
-    return dict(manifest)
+    """The manifest, after checking it against the config and every file. Raises on any difference.
+
+    The same check the worker runs at startup (`manifest.verify`), so a package that passes here is one
+    the worker will serve.
+    """
+    return manifest.verify(folder, sha256_file(folder / CONFIG))
+
+
+def same_manifest(local: Path, remote: Path) -> bool:
+    """Whether an uploaded package's manifest is byte for byte the one built here.
+
+    An upload is skipped when the bucket already holds a manifest under this package id; without this
+    check a different upload under the same id would be mounted unseen (review of #114, F3).
+    """
+    return local.read_bytes() == remote.read_bytes()
 
 
 def resolve(client: Any, name: str, alias: str, out: Path) -> tuple[Path, str, str]:
@@ -169,6 +161,9 @@ def main(argv: list[str] | None = None) -> int:
     pack.add_argument("--out", type=Path, required=True)
     check = commands.add_parser("verify", help="re-hash a package against its manifest")
     check.add_argument("folder", type=Path)
+    compare = commands.add_parser("compare", help="exit 1 unless two manifests are identical")
+    compare.add_argument("local", type=Path)
+    compare.add_argument("remote", type=Path)
     args = parser.parse_args(argv)
 
     if args.command == "resolve":
@@ -178,13 +173,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"RECOGNIZER: {path}\nMODEL_CONFIG_SHA256: {sha}\nMODEL_VERSION: {version}")
     elif args.command == "package":
         folder = package(args.recognizer.read_bytes(), args.out)
-        manifest = verify(folder)
+        checked = verify(folder)
         print(
-            f"PACKAGE: {folder}\nPACKAGE_ID: {folder.name}\nMODEL_CONFIG_SHA256: {manifest['model_config_sha256']}"
+            f"PACKAGE: {folder}\nPACKAGE_ID: {folder.name}\nMODEL_CONFIG_SHA256: {checked['model_config_sha256']}"
         )
+    elif args.command == "compare":
+        same = same_manifest(args.local, args.remote)
+        print(f"SAME_MANIFEST: {str(same).lower()}")
+        return 0 if same else 1
     else:
-        manifest = verify(args.folder)
-        print(f"VERIFIED: {args.folder}\nMODEL_CONFIG_SHA256: {manifest['model_config_sha256']}")
+        checked = verify(args.folder)
+        print(f"VERIFIED: {args.folder}\nMODEL_CONFIG_SHA256: {checked['model_config_sha256']}")
     return 0
 
 

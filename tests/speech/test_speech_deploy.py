@@ -111,6 +111,23 @@ def test_verify_catches_an_altered_or_partial_package(tmp_path, snapshot, damage
         artifact.verify(folder)
 
 
+def test_an_uploaded_package_is_trusted_only_if_its_manifest_is_identical(tmp_path, snapshot, capsys):
+    """Review of #114, F3: the upload is skipped when a manifest is already there, so it is compared."""
+    folder = artifact.package(recognizer_bytes(), tmp_path, fake_download(snapshot, []))
+    remote = tmp_path / "remote-manifest.json"
+    remote.write_bytes((folder / "manifest.json").read_bytes())
+    assert artifact.main(["compare", str(folder / "manifest.json"), str(remote)]) == 0
+    remote.write_text(remote.read_text().replace('"bytes": 64', '"bytes": 65'), encoding="utf-8")
+    assert artifact.main(["compare", str(folder / "manifest.json"), str(remote)]) == 1
+    assert "SAME_MANIFEST: false" in capsys.readouterr().out
+
+
+def test_the_deploy_compares_an_existing_remote_manifest_before_skipping_the_upload():
+    text = (INFRA / "deploy.sh").read_text()
+    upload = text[text.index("STEP=upload") : text.index("STEP=build")]
+    assert "primer.speech.artifact compare" in upload and "refusing to mount it" in upload
+
+
 # ------------------------------------------------------------------------------- registry pull
 
 
@@ -184,7 +201,16 @@ def test_the_rendered_service_is_private_cpu_only_and_mounts_the_package(prepare
     revision = service["spec"]["template"]
     container = revision["spec"]["containers"][0]
     assert container["image"] == DIGEST
-    assert container["args"][-4:] == ["--config", "/models/recognizer.json", "--model-dir", "/models/weights"]
+    assert container["args"][2:] == [
+        "--config",
+        "/models/recognizer.json",
+        "--model-dir",
+        "/models/weights",
+        "--manifest",
+        "/models/manifest.json",
+        "--expect-config-sha256",
+        SHA,
+    ], "the worker checks the mounted weights and the config it was rendered for (#114 F3, F7)"
     assert "nvidia.com/gpu" not in container["resources"]["limits"]
     assert container["startupProbe"]["httpGet"]["path"] == "/readyz"
     volume = revision["spec"]["volumes"][0]["csi"]["volumeAttributes"]

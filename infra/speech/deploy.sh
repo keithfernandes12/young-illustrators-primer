@@ -106,7 +106,11 @@ status package ok "id=$PACKAGE_ID"
 STEP=upload
 PREFIX="models/speech/$PACKAGE_ID"
 if gcloud storage ls "gs://$BUCKET/$PREFIX/manifest.json" --project "$PROJECT" >/dev/null 2>&1; then
-  status upload skipped "gs://$BUCKET/$PREFIX already holds this package"
+  # Already there: trust it only if it is exactly the manifest built here.
+  gcloud storage cp "gs://$BUCKET/$PREFIX/manifest.json" "$RUN/remote-manifest.json" --project "$PROJECT"
+  "$PYTHON" -m primer.speech.artifact compare "$PACKAGES/$PACKAGE_ID/manifest.json" "$RUN/remote-manifest.json" \
+    || { echo "gs://$BUCKET/$PREFIX holds a different package under this id; refusing to mount it" >&2; false; }
+  status upload skipped "gs://$BUCKET/$PREFIX already holds this exact package"
 else
   # The manifest goes last, so its presence means the package is complete.
   gcloud storage cp -r "$PACKAGES/$PACKAGE_ID/weights" "$PACKAGES/$PACKAGE_ID/recognizer.json" "gs://$BUCKET/$PREFIX/" --project "$PROJECT"

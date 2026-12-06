@@ -27,7 +27,10 @@ spec:
       timeoutSeconds: 60
       containers:
         - image: IMAGE_BY_DIGEST
-          args: [-m, primer.speech.worker, --config, /models/recognizer.json, --model-dir, /models/weights]
+          # The worker checks the mounted weights against manifest.json and the config against the hash
+          # this revision was rendered for; either mismatch keeps it unready (review of #114, F3 and F7).
+          args: [-m, primer.speech.worker, --config, /models/recognizer.json, --model-dir, /models/weights,
+                 --manifest, /models/manifest.json, --expect-config-sha256, CONFIG_SHA256]
           command: [python]
           ports: [{containerPort: 8080}]
           resources:
