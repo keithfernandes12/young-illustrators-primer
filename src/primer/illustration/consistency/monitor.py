@@ -1,12 +1,18 @@
 """Watch served books' consistency for decay and drift, and request recalibration on a breach (KAN-198).
 
-    # serving logs one record per book:  log.info("book consistency", extra=book_record(result))
     python -m primer.illustration.consistency.monitor --baseline base.json --observed week.json \\
         --out decision.json [--policy configs/consistency_monitoring.yaml] [--notify]
 
-The inputs are book records, a JSON list or a ``gcloud logging read --format=json`` export. Each
-record holds numbers only: a score, whether the book was judged, its verdict and page count. It never
-holds an image, a ref, page text or a child's name, so it is safe to log and to keep.
+**Where the records come from.** ``IllustratorModel.consistency()`` calls ``log_book(result)`` on
+every book it scores. That writes one JSON line to stdout, which is the illustration worker's own
+convention and the form Cloud Logging parses into ``jsonPayload``. So whichever service runs
+``build_book`` with the real illustrator logs its books, and no serving code has to change.
+``book_record`` is the same record as a dict; it has no ``message`` key, so it is also safe as a
+logger's ``extra=``.
+
+The monitor's inputs are those records, as a JSON list or a ``gcloud logging read --format=json``
+export. Each record holds numbers only: a score, whether the book was judged, its verdict and page
+count. It never holds an image, a ref, page text or a child's name, so it is safe to log and to keep.
 
 What is checked, with limits from ``configs/consistency_monitoring.yaml``:
 
@@ -34,7 +40,7 @@ import math
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 import yaml
 
@@ -52,9 +58,12 @@ RECALIBRATION_STEPS = (
 
 
 def book_record(result: ConsistencyResult, pages: int | None = None) -> dict[str, Any]:
-    """One served book as a log record: numbers only, nothing derived from the child or the pages."""
+    """One served book as a record: numbers only, nothing derived from the child or the pages.
+
+    No ``message`` key: stdlib logging refuses one in ``extra=`` (``LogRecord`` owns that name).
+    ``log_book`` adds it to the JSON line, where Cloud Logging reads it.
+    """
     return {
-        "message": RECORD_MESSAGE,
         "score": result.score,
         "judged": result.judged,
         "consistent": result.consistent,
@@ -63,12 +72,34 @@ def book_record(result: ConsistencyResult, pages: int | None = None) -> dict[str
     }
 
 
+def log_line(result: ConsistencyResult) -> str:
+    """The book's record as one JSON line, with ``message`` set so ``rows`` can find it in an export."""
+    return json.dumps({"message": RECORD_MESSAGE, **book_record(result)}, sort_keys=True)
+
+
+def log_book(result: ConsistencyResult, stream: TextIO | None = None) -> None:
+    """Write the book's record as a JSON line to ``stream`` (stdout by default). Never raises.
+
+    A monitoring record must not fail the book it describes, so a closed or broken stream is ignored.
+    """
+    try:
+        target = sys.stdout if stream is None else stream
+        target.write(log_line(result) + "\n")
+        target.flush()
+    except (OSError, ValueError):
+        pass
+
+
 def rows(entries: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Book records from a plain list, or from a Cloud Logging export (only "book consistency" ones)."""
     if entries and all("jsonPayload" in entry for entry in entries):
         payloads = [entry["jsonPayload"] for entry in entries]
-        return [dict(payload) for payload in payloads if payload.get("message") == RECORD_MESSAGE]
-    return [dict(entry) for entry in entries]
+        return [
+            {key: value for key, value in payload.items() if key != "message"}
+            for payload in payloads
+            if payload.get("message") == RECORD_MESSAGE
+        ]
+    return [{key: value for key, value in entry.items() if key != "message"} for entry in entries]
 
 
 def load_policy(path: Path = POLICY) -> dict[str, Any]:

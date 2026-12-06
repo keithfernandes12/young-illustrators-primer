@@ -94,11 +94,17 @@ python -m primer.illustration.consistency.register --run-id <the selected run's 
    mlflow artifacts download --run-id <run id> --artifact-path scorer.json --dst-path .local-data/scorer
    ```
 
-2. Make it available to the illustration deployment, and set
-   `PRIMER_CONSISTENCY_SCORER=/path/to/scorer.json` in its environment. On Cloud Run, that is an
-   `env:` entry in `infra/illustration/service.yaml`, or a mounted secret, deployed through
-   `illustration-deployment` → *Release procedure*.
-3. Without the variable, serving uses the pinned CLIP B/32 baseline with **no threshold**. Books still
+2. Set `PRIMER_CONSISTENCY_SCORER=/path/to/scorer.json` on the service that **runs `build_book`**:
+   the API, `yip-api` (KAN-136), which calls `IllustratorModel.consistency()` once per finished book.
+   Mount the file or bake it into that image. **Not** on `yip-illustrate`
+   (`infra/illustration/service.yaml`): that worker serves one page per request and never calls
+   `consistency()`, so the variable has no effect there.
+3. **That service needs the embedder's weights.** It needs the `consistency` extra and either
+   network access to Hugging Face on the first book, or the weights cached in the image at the pinned
+   revision. With `HF_HUB_OFFLINE=1` and no cache, the first judged book fails to load the scorer.
+   A book with no approved reference loads nothing, so this does not show until references exist.
+   *Not yet checked against a built image.*
+4. Without the variable, serving uses the pinned CLIP B/32 baseline with **no threshold**. Books still
    get a score, but no pass/fail.
 
 ## 4. Verify the deployment
@@ -124,11 +130,11 @@ python -m primer.illustration.consistency.register --run-id <the selected run's 
 
 ## 5. Monitor for decay and drift (weekly, person)
 
-Serving logs one record per book with `primer.illustration.consistency.monitor.book_record(result)`.
-The record holds numbers only, never images, refs or text. Its message is `book consistency`.
-
-**Hand-off:** emitting the record is a line in serving's `build_book` caller (the KAN-136 owner).
-Until it lands, there is nothing to monitor.
+Every book `IllustratorModel.consistency()` scores writes one JSON line to stdout
+(`consistency.monitor.log_book`), and Cloud Logging stores it as a `jsonPayload` with message
+`book consistency`. The record holds numbers only, never images, refs or text. It is written where
+the full result exists, so no serving code has to change: `build_book` keeps only the float, which
+cannot tell an unjudged 0.0 from a judged one.
 
 ```bash
 gcloud logging read 'jsonPayload.message="book consistency"' --freshness=7d --format=json > .local-data/consistency/week.json
@@ -149,10 +155,17 @@ python -m primer.illustration.consistency.monitor --baseline .local-data/consist
 ## Undo and limits
 
 - **Roll back the scorer:**
-  - move the registry alias back: `register.py --alias rollback --confirm` on the previous run, or
-    `mlflow`'s alias commands;
-  - point `PRIMER_CONSISTENCY_SCORER` at the previous `scorer.json`;
-  - redeploy.
+  1. Move `production` back to the previous version. This registers nothing:
+
+     ```bash
+     python -m primer.illustration.consistency.register --version <previous N> --alias production --confirm
+     ```
+
+     Do not use `--run-id` on the old run. That would create a duplicate version and leave
+     `production` on the bad one.
+  2. Download that version's `scorer.json` (step 3.1, with its run id), and point
+     `PRIMER_CONSISTENCY_SCORER` on `yip-api` at it.
+  3. Redeploy `yip-api`.
   The illustration image itself rolls back with `illustration-deployment` → *Undo and limits*.
 - **Registration** adds a version and never deletes one. An unwanted `candidate` is ignored, not
   removed.

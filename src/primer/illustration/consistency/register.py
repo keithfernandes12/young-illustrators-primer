@@ -1,4 +1,4 @@
-"""Register the selected consistency scorer in the MLflow Model Registry. CLI: --run-id [--alias --name].
+"""Register the selected consistency scorer in the MLflow Model Registry. CLI: --run-id | --version.
 
 What gets registered is the frozen *configuration*, ``scorer.json``: the embedder, its pinned
 revision, the threshold and the scorer settings. The weights stay on Hugging Face at that revision.
@@ -10,7 +10,13 @@ pinned, it has a threshold, and its test ROC-AUC clears ``MIN_ROC_AUC``. Moving 
 or ``rollback`` alias changes which books pass as consistent, so it is a person's decision and needs
 ``--confirm``. The container push is the ``deploy-cloud-run`` skill's job.
 
-    python -m primer.illustration.consistency.register --run-id <selected run>
+    python -m primer.illustration.consistency.register --run-id <selected run>      # a new version
+    python -m primer.illustration.consistency.register --version <N> --alias production --confirm
+                                                                            # roll back: move only
+
+``--version`` moves an alias to an existing version and registers nothing. That is the rollback:
+registering the previous run again would create a duplicate version and leave ``production`` where
+it was.
 """
 
 from __future__ import annotations
@@ -51,7 +57,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--run-id", required=True)
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--run-id", help="register this experiment run's scorer.json as a new version")
+    target.add_argument("--version", help="move --alias to this existing version; registers nothing (rollback)")
     parser.add_argument("--alias", default="candidate", choices=["candidate", "production", "rollback"])
     parser.add_argument("--name", default=MODEL_NAME)
     parser.add_argument("--min-roc-auc", type=float, default=MIN_ROC_AUC)
@@ -64,6 +72,13 @@ def main(argv: list[str] | None = None) -> int:
     from mlflow.tracking import MlflowClient
 
     client = MlflowClient()
+    if args.version:
+        # A rollback points the alias at a version that already passed registration. Registering the
+        # old run again would add a duplicate version and leave the alias where it was.
+        client.get_model_version(args.name, args.version)  # refuses a version that does not exist
+        client.set_registered_model_alias(args.name, args.alias, args.version)
+        print(f"moved {args.name} {args.alias!r} to existing version {args.version}")
+        return 0
     run = client.get_run(args.run_id)
     with open(client.download_artifacts(args.run_id, SCORER_FILE), encoding="utf-8") as handle:
         scorer = json.load(handle)

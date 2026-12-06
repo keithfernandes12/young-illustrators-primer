@@ -16,9 +16,9 @@ POLICY = {"min_samples": 30, "max_mean_drop": 0.03, "max_pass_rate_drop": 0.10, 
 
 
 def records(scores, threshold=None, unjudged=0):
-    rows = [{"message": mon.RECORD_MESSAGE, "score": float(s), "judged": True,
+    rows = [{"score": float(s), "judged": True,
              "consistent": None if threshold is None else bool(s >= threshold), "pages": 4} for s in scores]
-    rows += [{"message": mon.RECORD_MESSAGE, "score": 0.0, "judged": False, "consistent": None, "pages": 4}] * unjudged
+    rows += [{"score": 0.0, "judged": False, "consistent": None, "pages": 4}] * unjudged
     return rows
 
 
@@ -84,7 +84,7 @@ def test_book_record_carries_numbers_only_and_marks_unjudged_books():
     assert judged["judged"] is True and judged["consistent"] is not None
     assert (unjudged["judged"], unjudged["consistent"], unjudged["score"]) == (False, None, 0.0)
     for record in (judged, unjudged):
-        assert set(record) == {"message", "score", "judged", "consistent", "pages", "weakest_identity"}
+        assert set(record) == {"score", "judged", "consistent", "pages", "weakest_identity"}
         assert all(value is None or isinstance(value, bool | int | float | str) for value in record.values())
     assert judged["weakest_identity"] == min(scorer.score([b"\x01\x02" * 10], [b"\x01\x02" * 10, b"\x09" * 20]).identity)
 
@@ -95,7 +95,7 @@ def test_an_unjudged_result_has_no_verdict_even_with_a_threshold():
 
 
 def test_rows_reads_a_cloud_logging_export_and_skips_other_records():
-    export = [{"jsonPayload": record} for record in records([0.9, 0.8])]
+    export = [{"jsonPayload": {"message": mon.RECORD_MESSAGE, **record}} for record in records([0.9, 0.8])]
     export.append({"jsonPayload": {"message": "page quality", "sketch_lift": 0.4}})
     assert [row["score"] for row in mon.rows(export)] == [0.9, 0.8]
     assert mon.rows(records([0.7])) == records([0.7])
@@ -141,3 +141,40 @@ def test_cli_writes_the_decision_exits_by_status_and_notifies_on_request(tmp_pat
     assert mon.main(argv) == code
     assert json.loads(out.read_text(encoding="utf-8"))["status"] == status
     assert len(sent) == 1 and status in sent[0][0]
+
+
+# ------------------------------------------------------------------ #111 review (F1): records that can be logged
+
+
+def test_a_book_record_can_be_logged_through_a_real_logger(caplog):
+    """#111-F1: `message` in `extra=` raises KeyError inside logging. The record must not carry one."""
+    import logging
+
+    logger = logging.getLogger("test.consistency.book")
+    result = ConsistencyScorer(FakeEmbedder(), threshold=0.5).score([b"\x01" * 8], [b"\x01" * 8])
+    with caplog.at_level(logging.INFO, logger=logger.name):
+        logger.info(mon.RECORD_MESSAGE, extra=mon.book_record(result))
+    assert caplog.records[0].score == result.score
+
+
+def test_log_line_is_json_that_the_monitor_reads_back_from_an_export():
+    result = ConsistencyScorer(FakeEmbedder(), threshold=0.5).score([b"\x01" * 8], [b"\x01" * 8, b"\x02" * 8])
+    payload = json.loads(mon.log_line(result))
+    assert payload["message"] == mon.RECORD_MESSAGE
+    assert mon.rows([{"jsonPayload": payload}]) == [mon.book_record(result)]
+
+
+def test_log_book_writes_one_line_and_never_raises(capsys):
+    result = ConsistencyScorer(FakeEmbedder()).score([], [b"\x01"])
+    mon.log_book(result)
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 1 and json.loads(lines[0])["judged"] is False
+
+    class Broken:
+        def write(self, text):
+            raise OSError("stdout closed")
+
+        def flush(self):
+            pass
+
+    mon.log_book(result, stream=Broken())  # a monitoring record must not fail the book
