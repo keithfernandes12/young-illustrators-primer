@@ -72,7 +72,8 @@ The same model/image was deployed as `yip-illustrate-00004-muk`; only a verifica
 environment differed. Six sequential pages through `PageClient`, from the same synthetic house
 sketch with six page texts, completed in **15.0 s**, including stored-PNG reads. All six PNGs were
 decoded and verified. Observed response times were 8.2277, 1.0575, 1.0441, 1.0668, 1.0307 and
-1.0788 seconds: sample p50 **1.062 s**, nearest-rank sample p95 **8.228 s**. Six observations from
+1.0788 seconds: sample p50 **1.062 s**, nearest-rank sample p95 **8.228 s**, which with six samples is simply the slowest (first, cold)
+page. Six observations from
 one sketch do not establish a production SLO or the whole story/readability/safety/narration path.
 Interactive developer credentials were used; gateway service-account invocation remains untested.
 
@@ -231,7 +232,7 @@ Use synthetic sketches until generated-image safety is wired under KAN-94.
    to the output artifact. An authenticated non-person identity must mint a token for the worker's
    audience. Do not use a real child's input for this test.
    Add `--pages 6` to sample six sequential page indices, verify every stored PNG and report sample
-   p50/p95 response times. The CLI refuses more than six requests and stops at the first failure;
+   p50/p95 response times (with at most six pages, the p95 is the slowest page). The CLI refuses more than six requests and stops at the first failure;
    it performs no generation retry. This command repeats the fixed synthetic smoke text, while
    the dated live sample above used six different page texts through `PageClient`. Its aggregation
    and request bound were checked hermetically; the new CLI profile itself was not rerun live after

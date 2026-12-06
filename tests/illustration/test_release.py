@@ -327,3 +327,46 @@ def test_profile_cli_samples_distinct_pages_and_caps_paid_requests(tmp_path, mon
         release.main([*args, "7"])
     assert refused.value.code == 2
     assert indices == list(range(6)), "an oversized sample is refused before any more generation"
+
+
+@pytest.mark.parametrize("page_index", [-1, 32, True, 1.0])
+def test_smoke_refuses_a_page_index_outside_0_to_31_before_any_request(monkeypatch, page_index):
+    from primer.illustration import release
+
+    def send(request, *, timeout):
+        raise AssertionError("no request may be sent for an invalid page index")
+
+    monkeypatch.setattr(release, "authenticated_transport", send)
+    with pytest.raises(ValueError, match="page index must be an integer from 0 to 31"):
+        release.smoke(
+            "https://worker.example", "fake", "gs://synthetic/sketch.png", "selected", page_index=page_index
+        )
+
+
+def test_smoke_refuses_a_reply_for_a_different_page(monkeypatch):
+    import io
+    import json
+
+    from primer.illustration import release, sketch
+
+    ready = {"model": {"config_sha256": "selected"}}
+    page = {
+        **ready,
+        "generate_ms": 1000,
+        "illustration": {
+            "page_index": 0,
+            "image_ref": "gs://synthetic/page.png",
+            "conditioned_on_sketch": True,
+        },
+    }
+
+    def send(request, *, timeout):
+        return io.BytesIO(json.dumps(page if request.data else ready).encode())
+
+    def read(ref):
+        raise AssertionError("a reply for another page must be refused before its PNG is read")
+
+    monkeypatch.setattr(release, "authenticated_transport", send)
+    monkeypatch.setattr(sketch, "load_drawing", read)
+    with pytest.raises(ValueError, match="different page index"):
+        release.smoke("https://worker.example", "fake", "gs://synthetic/sketch.png", "selected", page_index=3)

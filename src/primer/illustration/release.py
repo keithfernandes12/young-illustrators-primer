@@ -111,7 +111,11 @@ def smoke(
 
 
 def sample_report(results: list[dict[str, Any]]) -> dict[str, Any]:
-    """Nearest-rank sample p95, not a production percentile or whole-book timing."""
+    """Nearest-rank sample p95, not a production percentile or whole-book timing.
+
+    With at most six pages, the nearest-rank p95 (``ceil(0.95 * n)``-th smallest) is always the
+    slowest page, usually the first, cold one; read it as "slowest of n", not as a tail estimate.
+    """
     if not 2 <= len(results) <= 6:
         raise ValueError("a bounded latency sample needs 2 to 6 pages")
     if len({row["model_config"] for row in results}) != 1 or any(row["result"] != "PASS" for row in results):
