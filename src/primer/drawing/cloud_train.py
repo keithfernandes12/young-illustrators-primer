@@ -38,7 +38,7 @@ from pathlib import Path
 
 from primer.data.storage import Store
 from primer.drawing import train
-from primer.drawing.register import artifact_uri
+from primer.drawing.register import artifact_uri, put_file
 
 #: The only stop that means the configured number of steps ran. `train.main` also exits 0 for
 #: ``wall_clock``, which is clean for a laptop experiment and a failed run here.
@@ -70,10 +70,7 @@ def upload(folder: Path, store: Store) -> list[str]:
         raise ValueError(_HOLDS_WEIGHTS.format(uri=store.uri, name=train.WEIGHTS))
     written = []
     for path in sorted(p for p in folder.iterdir() if p.is_file()):
-        if store.is_local:
-            store.fs.makedirs(store.root, exist_ok=True)
-        # put_file streams: the weights are a third of a gigabyte.
-        store.fs.put_file(str(path), store.path(path.name))
+        put_file(store, path, path.name)
         written.append(path.name)
     return written
 

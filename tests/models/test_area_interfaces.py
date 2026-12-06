@@ -93,6 +93,28 @@ def test_the_image_installs_the_package(area):
     assert "|| true" not in "\n".join(code), "a failed install must stop the build"
 
 
+def test_the_drawing_image_holds_its_packages_to_the_constraints_file():
+    """A rebuild must be the same environment: the install passes `-c`, and the file pins every extra."""
+    import tomllib
+
+    from packaging.requirements import Requirement
+
+    text = (SRC / "drawing" / "Dockerfile").read_text(encoding="utf-8")
+    install = next(line for line in text.splitlines() if "pip install" in line and " -e " in line)
+    assert "-c src/primer/drawing/constraints.txt" in install
+    pins = {}
+    for line in (SRC / "drawing" / "constraints.txt").read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.startswith("#"):
+            name, _, version = line.partition("==")
+            assert version, f"{line!r} is not an exact pin"
+            pins[name.lower().replace("_", "-")] = version
+    extra = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    for spec in extra["project"]["optional-dependencies"]["drawing"]:
+        name = Requirement(spec).name.lower().replace("_", "-")
+        if name != "torch":  # the Dockerfile's own layer
+            assert name in pins, f"{name} (the drawing extra) is not pinned in constraints.txt"
+
+
 def test_the_vertex_template_passes_flags_train_actually_accepts():
     """The template used --output, omitted --data-version, and named a config that did not exist.
 

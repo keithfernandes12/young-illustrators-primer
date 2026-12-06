@@ -37,10 +37,12 @@ RUN apt-get update \
 COPY pyproject.toml README.md ./
 COPY src ./src
 
-# The drawing extra pins transformers==5.23.0, the version the drawing numbers were measured on;
-# torch is already satisfied above, so pip keeps the CUDA build. No `|| true`: a failed install must
-# stop the build rather than leave an image that looks fine and has nothing installed.
-RUN pip install --no-cache-dir -e ".[drawing]"
+# The drawing extra pins transformers==5.23.0, the version the drawing numbers were measured on, and
+# constraints.txt holds every other package to the versions of the image that trained the S6k winner
+# (a rebuild is the same environment, not whatever is newest). torch is already satisfied above, so
+# pip keeps the CUDA build. No `|| true`: a failed install must stop the build rather than leave an
+# image that looks fine and has nothing installed.
+RUN pip install --no-cache-dir -c src/primer/drawing/constraints.txt -e ".[drawing]"
 
 ARG GIT_SHA=unknown
 ENV PRIMER_GIT_SHA=${GIT_SHA} \

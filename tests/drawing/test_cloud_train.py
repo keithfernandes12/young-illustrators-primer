@@ -234,3 +234,16 @@ def test_the_train_run_carries_its_image_as_a_param():
 
     assert tracking.train_params(record)["image_uri"] == "img:abc"
     assert "image_uri" not in tracking.train_params({k: v for k, v in record.items() if k != "image_uri"})
+
+
+def test_put_file_copies_into_folders_that_do_not_exist_yet(tmp_path):
+    from primer.data.storage import Store
+    from primer.drawing.register import put_file
+
+    source = tmp_path / "w.bin"
+    source.write_bytes(b"abc")
+    store = Store((tmp_path / "bucket").as_posix())
+
+    put_file(store, source, "models/drawing/x/w.bin")
+
+    assert store.read_bytes("models/drawing/x/w.bin") == b"abc"

@@ -1368,7 +1368,8 @@ winner, for a person to launch. It also meets the course guidelines' §8.1 (Dock
     2.14.1+cu130 (the member machines' build; its wheels carry the CUDA runtime, so no NVIDIA base
     image), installed first as its own layer so an area on the same first lines can share it in
     Artifact Registry (the other areas are `python:3.11-slim` today, so none does yet; this image
-    runs 3.13, which CI does not test), then the package with the `drawing` extra. `GIT_SHA` sets `PRIMER_GIT_SHA`.
+    runs 3.13, which CI does not test), then the package with the `drawing` extra, every package
+    held by `constraints.txt` to the versions of the image that trained the S6k winner. `GIT_SHA` sets `PRIMER_GIT_SHA`.
   - **`primer.drawing.cloud_train`.** `run` trains with a local `--out`, writes `where` and
     `image_uri` into `train.json`, and uploads the folder to `gs://yip-models/runs/drawing/<name>`;
     it exits 3, after uploading, if training stopped by anything but `max_steps`. `log` logs that
@@ -1385,7 +1386,8 @@ winner, for a person to launch. It also meets the course guidelines' §8.1 (Dock
   base-image and torch downloads were approved. One image per area stays (`model-development.md`);
   sharing the first layers is proposed to the other areas, not imposed.
 - **Not doing.** Launching anything in the cloud (clause 1); the MLflow Model Registry push
-  (`register.py --run-id` is still a stub); other areas' Dockerfiles.
+  (`register.py --run-id` is still a stub); other areas' Dockerfiles; pricing the run and timing
+  its first steps on an L4 (later tickets, the owner's decision of 2026-12-06).
 - **Where it runs.** The shared project, `young-illustrators-primer`, as `yip-trainer` (the
   owner's decision of 2026-12-04). `drawing-candidate-ci-setup.md` step 4, "The training service
   account", records the Vertex AI API, the account and its grants, and step 7 the L4 quota
