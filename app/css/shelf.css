@@ -364,7 +364,7 @@
 }
 
 .shelf-hello h1 {
-  font-family: var(--font-kid);
+  font-family: var(--font-display, var(--font-kid));
   font-size: clamp(32px, 6vw, 52px);
   letter-spacing: var(--track-display);
   color: var(--room-text);
@@ -411,7 +411,7 @@
 }
 
 .tile-title {
-  font-family: var(--font-kid);
+  font-family: var(--font-display, var(--font-kid));
   font-weight: 700;
   font-size: 18px;
   line-height: 1.25;
@@ -446,7 +446,7 @@
   justify-items: center;
   gap: var(--space-2);
   min-height: 200px;
-  font-family: var(--font-kid);
+  font-family: var(--font-display, var(--font-kid));
   font-weight: 800;
   font-size: 22px;
 }

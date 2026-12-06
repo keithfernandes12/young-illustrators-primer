@@ -350,6 +350,14 @@ def test_the_picker_offers_exactly_the_themes_that_exist():
     assert block, "dashboard.js no longer lists the themes"
     assert set(re.findall(r"^\s*([a-z]+):", block.group(1), re.MULTILINE)) == THEME_SLUGS
 
+    # The add-a-child form writes its options in the markup rather than from the map above, so
+    # the two drift apart silently: a theme added to the script alone cannot be chosen for a new
+    # child, and one added to the markup alone shows a slug where its name should be.
+    markup = read(APP / "dashboard.html")
+    select = re.search(r'<select id="add-theme">(.*?)</select>', markup, re.DOTALL)
+    assert select, "dashboard.html no longer offers a theme when a child is added"
+    assert set(re.findall(r'value="([a-z]+)"', select.group(1))) == THEME_SLUGS
+
 
 @pytest.mark.parametrize("name", sorted(theme_blocks()))
 def test_a_theme_ships_the_display_face_it_names(name: str):
