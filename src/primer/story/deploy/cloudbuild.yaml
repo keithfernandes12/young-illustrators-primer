@@ -1,0 +1,40 @@
+# Build the yip-story image (src/primer/story/serve.Dockerfile) and push it to Artifact Registry `yip`.
+# Run from the repo root by deploy.sh, which supplies _TAG (the short git SHA):
+#
+#   gcloud builds submit . --project "$YIP_SHARED_PROJECT" --region us-central1 \
+#     --config src/primer/story/deploy/cloudbuild.yaml \
+#     --ignore-file src/primer/story/deploy/.gcloudignore --substitutions _TAG=<sha>
+#
+# The previous `latest` image seeds the layer cache, so the ~4 GB weights layer is reused unless a pin
+# in story_grid.yaml changed.
+substitutions:
+  _REGION: us-central1
+  _REPO: yip
+  _SERVICE: yip-story
+  _TAG: manual
+steps:
+  - id: pull-cache
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -c
+      - docker pull ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:latest || echo "no cache image yet"
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --file=src/primer/story/serve.Dockerfile
+      - --cache-from=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:latest
+      - --tag=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${_TAG}
+      - --tag=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:latest
+      - .
+images:
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${_TAG}
+  - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:latest
+options:
+  # Logs in Cloud Logging only, so the CI service account can stream them with logging.viewer rather
+  # than needing Viewer on the whole project for the default logs bucket.
+  logging: CLOUD_LOGGING_ONLY
+  machineType: E2_HIGHCPU_8
+  diskSizeGb: 100
+timeout: 3600s
