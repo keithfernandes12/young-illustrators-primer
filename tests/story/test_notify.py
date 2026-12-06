@@ -65,7 +65,7 @@ def test_a_promotion_whose_record_failed_says_it_serves_and_how_to_record_it(mon
 
 
 @pytest.mark.parametrize(("why", "phrase"), [("stale", "now serves yip-story-00011"),
-                                            ("conflict", "changed while this run was writing")])
+                                            ("conflict", "kept changing while this run was writing")])
 def test_a_refused_record_write_is_emailed_with_its_cause(monkeypatch, tmp_path, why, phrase):
     calls = sent(monkeypatch)
     verdict = tmp_path / "verdict.json"

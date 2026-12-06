@@ -116,8 +116,8 @@ def record_skipped(revision: str, serving: str, why: str, verdict: dict[str, Any
         cause = [f"yip-story now serves {serving or 'no single revision at 100%'}, a later deploy, not this",
                  "revision. Writing this record would make the next push deploy put the older choice back."]
     else:
-        cause = ["The record changed while this run was writing it: another run recorded at the same time.",
-                 "This write was refused rather than overwrite it."]
+        cause = ["The record kept changing while this run was writing it, over every retry: other runs were",
+                 "recording at the same time. This write was refused rather than overwrite them."]
     lines = [f"CHECK: yip-story revision {revision} ({_choice(cand)}) was approved and promoted, but the",
              "production record was NOT written, on purpose.", "", *cause, "",
              "The record was left as is. Check that it names the choice of the revision serving 100% now:",

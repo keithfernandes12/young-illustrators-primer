@@ -17,7 +17,17 @@ So the write is refused unless both hold:
    record yet). A concurrent writer changes the generation, so this copy fails instead of overwriting.
 
 Read the generation first: whichever of two racing writers copies second fails, whatever order the
-checks ran in. The record gains `revision` and `recorded_at`, so it names what it was written for;
+checks ran in. The second copier can be the newest run, though: an older run that checked just before
+the newer promotion may copy first. So a failed precondition is retried from step 1 (re-read the
+generation, re-check traffic, copy). Every write is then made right after a check that its revision
+serves, so the record ends on the revision that serves: the newest run retries and writes, and an
+older run's retry comes back stale. Only a write that keeps losing for `ATTEMPTS` tries is a conflict.
+
+A revision created between the promotion and the record for another reason (a settings change, say)
+also makes the write stale, although the approved choice still serves. It is refused and emailed
+like any stale write, and a person checks the record.
+
+The record gains `revision` and `recorded_at`, so it names what it was written for;
 `deploy.sh` reads only the serving fields and ignores them.
 
 Exit codes, printed as `RECORD_OUTCOME=<outcome>` too: 0 written, 3 stale (another revision
@@ -42,6 +52,7 @@ from typing import Any
 Runner = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
 
 EXIT = {"written": 0, "error": 1, "stale": 3, "conflict": 4}
+ATTEMPTS = 3
 
 
 @dataclass(frozen=True)
@@ -64,13 +75,32 @@ def serving_revision(service: dict[str, Any]) -> str | None:
 
 def record(candidate: Path, *, revision: str, uri: str, service: str, region: str, project: str,
            runner: Runner = run_gcloud) -> Outcome:
-    """Copy `candidate` to `uri` if `revision` serves 100% and the record is unchanged since it was read."""
+    """Copy `candidate` to `uri` if `revision` serves 100% and the record is unchanged since it was read.
+
+    A lost precondition is retried from the top, up to `ATTEMPTS` times (see the module docstring).
+    """
+    result = Outcome("error", None, "not attempted")
+    for _ in range(ATTEMPTS):
+        result = _attempt(candidate, revision=revision, uri=uri, service=service, region=region,
+                          project=project, runner=runner)
+        if result.outcome != "conflict":
+            return result
+    return result
+
+
+def _attempt(candidate: Path, *, revision: str, uri: str, service: str, region: str, project: str,
+             runner: Runner) -> Outcome:
     # 1. The generation, before anything else (see the module docstring). No record yet -> 0, which
-    #    makes the copy fail if one appears meanwhile. Any other describe failure is treated the same
-    #    way: the precondition then refuses to overwrite whatever does exist.
+    #    makes the copy fail if one appears meanwhile. Any other failure to read it is an error: it
+    #    would otherwise surface as a misleading "conflict".
     described = runner(["gcloud", "storage", "objects", "describe", uri, "--format=value(generation)",
                         f"--project={project}"])
-    generation = described.stdout.strip() if described.returncode == 0 and described.stdout.strip() else "0"
+    if described.returncode == 0 and described.stdout.strip():
+        generation = described.stdout.strip()
+    elif "404" in described.stderr or "not found" in described.stderr.lower():
+        generation = "0"
+    else:
+        return Outcome("error", None, f"could not read the record's generation: {described.stderr.strip()[:300]}")
 
     # 2. What serves now.
     svc = runner(["gcloud", "run", "services", "describe", service, f"--region={region}",
@@ -99,8 +129,8 @@ def record(candidate: Path, *, revision: str, uri: str, service: str, region: st
     err = copied.stderr.strip()
     if "412" in err or "precondition" in err.lower():
         return Outcome("conflict", serving,
-                       f"the record changed while writing (generation {generation} no longer current); "
-                       "another run recorded at the same time. Not overwritten.")
+                       f"the record kept changing while writing ({ATTEMPTS} tries; generation {generation} "
+                       "was no longer current each time). Not overwritten.")
     return Outcome("error", serving, f"copy failed: {err[:300]}")
 
 

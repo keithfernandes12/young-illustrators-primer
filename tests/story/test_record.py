@@ -21,7 +21,8 @@ class World:
         self.content = content
         self.generation = 1 if content is not None else 0
         self.calls: list[list[str]] = []
-        self.before_copy = None  # a hook to simulate another writer between the checks and the copy
+        self.before_copy = None  # hooks to simulate another run acting between this one's steps
+        self.after_traffic = None
 
     def promote(self, revision: str) -> None:
         self.serving = revision
@@ -40,12 +41,18 @@ class World:
             return subprocess.CompletedProcess(cmd, 1, "", err)
 
         if cmd[1:4] == ["storage", "objects", "describe"]:
-            return ok(f"{self.generation}\n") if self.content is not None else fail("ERROR: 404 not found")
+            if self.content is None:
+                return fail(f"ERROR: (gcloud.storage.objects.describe) {URI} not found: 404.")
+            return ok(f"{self.generation}\n")
         if cmd[1:4] == ["run", "services", "describe"]:
             traffic = [{"revisionName": "yip-story-00001-old", "percent": 0, "tag": "canary"}]
             if self.serving:
                 traffic.insert(0, {"revisionName": self.serving, "percent": 100})
-            return ok(json.dumps({"status": {"traffic": traffic}}))
+            answer = ok(json.dumps({"status": {"traffic": traffic}}))
+            if self.after_traffic:
+                hook, self.after_traffic = self.after_traffic, None
+                hook()
+            return answer
         if cmd[1:3] == ["storage", "cp"]:
             if self.before_copy:
                 self.before_copy()
@@ -103,7 +110,7 @@ def test_an_older_record_after_a_newer_promotion_is_refused(tmp_path):
 
 def test_a_write_racing_a_newer_one_fails_instead_of_overwriting(tmp_path):
     # A passes its traffic check, then B is promoted and recorded before A copies: the generation A
-    # read is no longer current, so A's copy is refused.
+    # read is no longer current, so A's copy is refused, and its retry finds B serving.
     world = World(serving="yip-story-00002-a", content={"model": "Z"})
 
     def newer_run_lands() -> None:
@@ -113,8 +120,61 @@ def test_a_write_racing_a_newer_one_fails_instead_of_overwriting(tmp_path):
 
     world.before_copy = newer_run_lands
     result = write(world, tmp_path, "A", "yip-story-00002-a")
-    assert result.outcome == "conflict"
+    assert result.outcome == "stale" and result.serving == "yip-story-00003-b"
     assert world.content["model"] == "B"
+
+
+def test_the_newest_run_wins_when_an_older_one_copies_first(tmp_path):
+    # B (newest, serving) has passed its checks when a late A, which checked while A still served,
+    # copies first. B's copy loses the precondition, retries, still serves, and writes.
+    world = World(serving="yip-story-00003-b", content={"model": "Z"})
+
+    def older_run_copies() -> None:
+        world.before_copy = None
+        world.write({"model": "A", "revision": "yip-story-00002-a"})
+
+    world.before_copy = older_run_copies
+    result = write(world, tmp_path, "B", "yip-story-00003-b")
+    assert result.outcome == "written"
+    assert world.content["model"] == "B"
+
+
+def test_the_generation_is_read_before_the_traffic_check(tmp_path):
+    # B is promoted and recorded just after A's traffic check saw A serving. A's generation, read
+    # before that check, is now old, so A's copy fails and its retry finds B. Had A read the generation
+    # after the check, it would hold B's fresh generation and copy over B.
+    world = World(serving="yip-story-00002-a", content={"model": "Z"})
+
+    def newer_run_lands() -> None:
+        world.promote("yip-story-00003-b")
+        world.write({"model": "B", "revision": "yip-story-00003-b"})
+
+    world.after_traffic = newer_run_lands
+    assert write(world, tmp_path, "A", "yip-story-00002-a").outcome == "stale"
+    assert world.content["model"] == "B"
+
+
+def test_a_write_that_keeps_losing_is_a_conflict_and_writes_nothing(tmp_path):
+    world = World(serving="yip-story-00002-a", content={"model": "Z"})
+
+    def someone_else_writes() -> None:
+        world.write({"model": "Z", "touched": world.generation})
+
+    world.before_copy = someone_else_writes  # never cleared: every attempt loses
+    result = write(world, tmp_path, "A", "yip-story-00002-a")
+    assert result.outcome == "conflict"
+    assert world.content.get("model") == "Z" and len(copies(world)) == record.ATTEMPTS
+
+
+def test_an_unreadable_record_is_an_error_not_a_conflict(tmp_path):
+    def runner(cmd):
+        if cmd[1:4] == ["storage", "objects", "describe"]:
+            return subprocess.CompletedProcess(cmd, 1, "", "ERROR: 403 PERMISSION_DENIED")
+        raise AssertionError(f"must stop after the generation read: {cmd}")
+
+    result = record.record(candidate(tmp_path, "A"), revision="r", uri=URI, service="yip-story",
+                           region="us-central1", project="p", runner=runner)
+    assert result.outcome == "error" and "generation" in result.detail
 
 
 def test_a_revision_superseded_by_a_push_deploy_is_not_recorded(tmp_path):
