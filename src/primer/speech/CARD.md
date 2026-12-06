@@ -8,10 +8,11 @@ the 0.25 WER target**, so `train.py` selected none; `whisper-small-en-guarded` i
 `best_available`, served as a labelled demo (`gate_passing=false`), not as a pass.
 
 The runs record commit `a21617b`, a local integration of `main` with #112, #113 and #114 (the code
-`main` holds once they merge); it is not on GitHub. Their `scoring_sha256` is what `register.py` checks.
+`main` holds once they merge); it is not on GitHub. Their `scoring_sha256` (`77a47024…`) matches the
+scoring files on #112's head 8c9278d, and is what `register.py` checks.
 
 **The registered run is `7880ba8a`**, a re-run of the baseline and the chosen model after #114 pinned
-`openai/whisper-small.en` to Hub commit `e8727524…` (commit `6938b07`; `register.py` refuses a run
+`openai/whisper-small.en` to Hub commit `e8727524…` (#114's commit `35c6037`; `register.py` refuses a run
 that loaded `main`). It reproduced the grid exactly: WER 0.260, misread F1 0.576, age gap 0.250.
 
 **Numbers corrected on 6 Dec 2026.** The 14 Nov figures were too high: Whisper writes spoken numbers
