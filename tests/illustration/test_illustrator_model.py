@@ -290,8 +290,12 @@ def test_the_image_pins_the_libraries_that_decide_the_output():
     """ModelVersion promises one config hash, one output; a rebuild must not change the libraries."""
     text = (SRC / "Dockerfile").read_text(encoding="utf-8")
     code = "\n".join(line for line in text.splitlines() if not line.strip().startswith("#"))
-    for library in ("diffusers", "transformers"):
-        assert re.search(rf"\b{library}==\d", code), f"{library} is not pinned in the image"
+    # The pins live in the constraints file the install is run against (`pip install -c ...`).
+    constraints = SRC.parents[2] / "infra" / "illustration" / "constraints.txt"
+    assert "COPY infra/illustration/constraints.txt" in code and " -c " in code, "the install is not constrained"
+    pins = constraints.read_text(encoding="utf-8")
+    for library in ("diffusers", "transformers", "accelerate"):
+        assert re.search(rf"^{library}==\d", pins, re.MULTILINE), f"{library} is not pinned in the image"
 
 
 def test_build_book_cannot_use_the_model_until_consistency_is_wired(model):
