@@ -1,0 +1,542 @@
+name: checks-by-type
+
+# Checks for the file types ci.yml does not cover: Dockerfiles and compose files, shell scripts,
+# YAML / JSON / DVC pointers, the workflows themselves, Airflow DAGs (which ci.yml skips because it
+# does not install Airflow), notebooks, and the per-area model extras that ci.yml never installs
+# (KAN-106). Terraform, Kubernetes manifests and a frontend under app/ get a job too, so the first
+# PR that adds one is checked without another CI change.
+#
+# The `changes` job decides which file types a push touched; every other job runs only for its
+# own type. A scheduled run, a manual run (Actions -> checks-by-type -> Run workflow) and a change
+# to this file check everything, so a PR that edits this workflow runs every job it edits.
+#
+# Every job except `changes` is warn-only on PRs, pushes and manual runs, per
+# docs/engineering/ci.md, principle 11: a failure shows on the PR but does not fail the run. On the
+# Monday run the same jobs fail the run, so a failure there notifies instead of passing silently.
+# These jobs are path-gated and some have matrix names, so none can be a required check itself: they
+# become blocking through the summary job planned in ci-hardening S2 (principles 1 and 2). Local
+# equivalents: docs/engineering/ci.md -> checks-by-type.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * 1"   # Mondays: catches drift in unpinned extras even when nothing changed
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A PR's runs share one group, so a new commit cancels the superseded run. Every other run gets
+  # its own group (by commit): on main, paths-filter compares one push's before..after, so a
+  # cancelled run would leave that push's file types unchecked. `cancel-in-progress: false` alone is
+  # not enough: a group holds one running and one pending run, and a newly queued run still cancels
+  # the pending one, so with three quick merges the middle push would never be checked.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Deliberately not warn-only: if it fails, every other job is skipped, and that must show as red.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read   # paths-filter lists a PR's files through the API
+    outputs:
+      all: ${{ steps.mode.outputs.all }}
+      dockerfiles: ${{ steps.docker.outputs.dockerfiles }}
+      known_red: ${{ steps.docker.outputs.known_red }}
+      compose: ${{ steps.filter.outputs.compose }}
+      shell: ${{ steps.filter.outputs.shell }}
+      config: ${{ steps.filter.outputs.config }}
+      workflows: ${{ steps.filter.outputs.workflows }}
+      dags: ${{ steps.filter.outputs.dags }}
+      notebooks: ${{ steps.filter.outputs.notebooks }}
+      extras: ${{ steps.filter.outputs.extras }}
+      terraform: ${{ steps.filter.outputs.terraform }}
+      k8s: ${{ steps.filter.outputs.k8s }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - id: filter
+        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
+        with:
+          list-files: json
+          filters: |
+            self:
+              - '.github/workflows/checks-by-type.yml'
+            dockerfiles:
+              - added|modified: '**/Dockerfile'
+              - added|modified: '**/*.Dockerfile'
+            docker_deps:
+              - 'pyproject.toml'
+              - 'requirements.txt'
+              - '.dockerignore'
+            compose:
+              - '**/docker-compose*.yml'
+              - '**/docker-compose*.yaml'
+              - '**/.env.example'
+              - '.env.example'
+            shell:
+              - '**/*.sh'
+              - '**/*.bash'
+              - '.githooks/**'
+            config:
+              - '**/*.yml'
+              - '**/*.yaml'
+              - '**/*.json'
+              - '**/*.dvc'
+              - '.dvc/**'
+              - '.yamllint.yaml'
+            workflows:
+              - '.github/workflows/**'
+            dags:
+              - 'dags/**'
+              - 'src/primer/__init__.py'
+              - 'src/primer/_*.py'
+              - 'src/primer/data/**'
+              - 'configs/**'
+              - 'infra/airflow/**'
+              - 'tests/dags/**'
+              - 'tests/conftest.py'
+              - 'pyproject.toml'
+            notebooks:
+              - '**/*.ipynb'
+            # The areas, the shared code they import (primer.data, primer.evaluation, primer.safety,
+            # primer._git) and the shared test setup.
+            extras:
+              - 'pyproject.toml'
+              - 'src/primer/__init__.py'
+              - 'src/primer/_*.py'
+              - 'src/primer/data/**'
+              - 'src/primer/evaluation/**'
+              - 'src/primer/safety/**'
+              - 'src/primer/drawing/**'
+              - 'src/primer/illustration/**'
+              - 'src/primer/speech/**'
+              - 'src/primer/story/**'
+              - 'tests/conftest.py'
+              - 'tests/fixtures/**'
+              - 'tests/drawing/**'
+              - 'tests/illustration/**'
+              - 'tests/models/**'
+              - 'tests/speech/**'
+              - 'tests/story/**'
+            terraform:
+              - '**/*.tf'
+              - '**/.terraform.lock.hcl'
+            k8s:
+              - 'k8s/**'
+              - 'infra/k8s/**'
+              - '**/*.k8s.yaml'
+              - '**/*.k8s.yml'
+            frontend:
+              - 'app/**'
+      - id: mode
+        env:
+          EVENT: ${{ github.event_name }}
+          SELF: ${{ steps.filter.outputs.self }}
+        run: |
+          if [[ "$EVENT" == "schedule" || "$EVENT" == "workflow_dispatch" || "$SELF" == "true" ]]; then
+            echo "all=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "all=false" >> "$GITHUB_OUTPUT"
+          fi
+      # Which Dockerfiles to build: the ones this push changed, or all of them when the dependencies
+      # every image installs (pyproject.toml, requirements.txt, .dockerignore) changed, or on a full run.
+      - id: docker
+        env:
+          ALL: ${{ steps.mode.outputs.all }}
+          DEPS: ${{ steps.filter.outputs.docker_deps }}
+          CHANGED: ${{ steps.filter.outputs.dockerfiles_files }}
+        run: |
+          if [[ "$ALL" == "true" || "$DEPS" == "true" ]]; then
+            list=$(git ls-files -- 'Dockerfile' '*/Dockerfile' '*.Dockerfile' | jq -R . | jq -cs .)
+          else
+            list="${CHANGED:-[]}"
+          fi
+          echo "dockerfiles=$list" >> "$GITHUB_OUTPUT"
+          echo "Dockerfiles to build: $list"
+          # Known red: these images install only `.[dev]`, so their smoke test fails until each ticket
+          # lands: drawing KAN-106 (PR #91), illustration KAN-143, story KAN-146. docker-build keeps
+          # them warn-only on the Monday run too, so a new failure is not lost among them. CI changes
+          # go in their own PR (AGENTS.md), so after a Dockerfile fix merges, a CI-only PR removes its
+          # path here; until then the smoke test warns that a listed image passes.
+          echo 'known_red=["src/primer/drawing/Dockerfile", "src/primer/illustration/Dockerfile", "src/primer/story/Dockerfile"]' >> "$GITHUB_OUTPUT"
+
+  # --- Workflows -------------------------------------------------------------------------------
+  workflows:
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true' || needs.changes.outputs.all == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # actionlint also runs shellcheck on every `run:` block.
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+
+  # --- YAML, JSON and DVC pointers -------------------------------------------------------------
+  config:
+    needs: changes
+    if: needs.changes.outputs.config == 'true' || needs.changes.outputs.all == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - run: pip install "yamllint==1.38.0"
+      - name: yamllint (YAML and .dvc pointers; rules in .yamllint.yaml)
+        run: git ls-files -z -- '*.yml' '*.yaml' '*.dvc' ':!:.claude/**' | xargs -0 yamllint -f github
+      - name: JSON parses
+        run: |
+          status=0
+          while IFS= read -r -d '' f; do
+            python -m json.tool "$f" > /dev/null || { echo "::error file=$f::not valid JSON"; status=1; }
+          done < <(git ls-files -z -- '*.json')
+          exit $status
+
+  # --- Shell scripts ---------------------------------------------------------------------------
+  shell:
+    needs: changes
+    if: needs.changes.outputs.shell == 'true' || needs.changes.outputs.all == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # shellcheck is preinstalled on ubuntu-latest. The .githooks entry is the POSIX sh launcher;
+      # its Python half is covered by ruff in ci.yml.
+      - name: shellcheck
+        run: |
+          mapfile -d '' files < <(git ls-files -z -- '*.sh' '*.bash' '.githooks/*' ':!:*.py')
+          if (( ${#files[@]} == 0 )); then echo "No shell scripts."; exit 0; fi
+          shellcheck --version
+          shellcheck -S warning "${files[@]}"
+
+  # --- Docker ----------------------------------------------------------------------------------
+  hadolint:
+    needs: changes
+    if: needs.changes.outputs.dockerfiles != '[]' && needs.changes.outputs.dockerfiles != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # Warnings (e.g. DL3013, unpinned pip installs) are printed; only errors fail the job.
+      - name: hadolint
+        env:
+          FILES: ${{ needs.changes.outputs.dockerfiles }}
+        run: |
+          status=0
+          for f in $(jq -r '.[]' <<< "$FILES"); do
+            echo "::group::$f"
+            docker run --rm -i hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d hadolint --failure-threshold error - < "$f" || status=1
+            echo "::endgroup::"
+          done
+          exit $status
+
+  docker-build:
+    needs: changes
+    if: needs.changes.outputs.dockerfiles != '[]' && needs.changes.outputs.dockerfiles != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45   # the speech and Airflow images download torch / Airflow
+    # Warn-only (principle 11); the known-red images stay warn-only on the Monday run too (the list
+    # and its rule are in the `changes` job's docker step).
+    continue-on-error: >-
+      ${{ github.event_name != 'schedule' || contains(fromJSON(needs.changes.outputs.known_red), matrix.dockerfile) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        dockerfile: ${{ fromJSON(needs.changes.outputs.dockerfiles) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      # Build only: nothing is pushed. Context is the repo root, as docker-compose.yaml and the area
+      # Dockerfiles expect (they COPY pyproject.toml, README.md and src/).
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: false
+          load: true
+          tags: primer-ci:latest
+          cache-from: type=gha,scope=${{ matrix.dockerfile }}
+          # Every run reads the cache; only runs on main (pushes, the Monday run, a manual run from
+          # main) write it. Eight images, several with torch, would otherwise fill the 10 GB Actions
+          # cache and evict ci.yml's pip cache. A manual run from a branch reads but does not write.
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope={0}', matrix.dockerfile) || '' }}
+      # An area image must be able to run its ENTRYPOINT (`python -m primer.<area>.train`). The area
+      # code imports torch lazily, so importing the module is not enough: the step also checks that
+      # every package the area's extra declares is installed. An image built from `.[dev]` alone
+      # fails here (KAN-106). An area with no extra (readability, safety) checks the import only.
+      - name: Smoke test the image
+        env:
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          KNOWN_RED: ${{ needs.changes.outputs.known_red }}
+          AREA_CHECK: |
+            import importlib, importlib.metadata as md, os, re
+            area = os.environ["AREA"]
+            importlib.import_module(f"primer.{area}.train")
+            marker = re.compile(r"extra\s*==\s*[\"']" + re.escape(area) + r"[\"']")
+            wanted = [r for r in md.requires("young-illustrators-primer") or [] if marker.search(r)]
+            missing = []
+            for req in wanted:
+                name = re.match(r"[A-Za-z0-9._-]+", req).group(0)
+                try:
+                    md.version(name)
+                except md.PackageNotFoundError:
+                    missing.append(name)
+            if missing:
+                raise SystemExit(f"primer.{area}.train imports, but the image lacks the [{area}] extra: {missing}")
+            print(f"ok: primer.{area}.train imports; [{area}] extra: {len(wanted)} packages installed")
+        run: |
+          case "$DOCKERFILE" in
+            infra/mlflow/*)  docker run --rm --entrypoint mlflow primer-ci:latest --version ;;
+            infra/airflow/*) docker run --rm --entrypoint python primer-ci:latest -c "import airflow, primer; print('ok')" ;;
+            src/primer/*/Dockerfile)
+              area=$(basename "$(dirname "$DOCKERFILE")")
+              docker run --rm -e AREA="$area" --entrypoint python primer-ci:latest -c "$AREA_CHECK" ;;
+            *) docker run --rm --entrypoint python primer-ci:latest -c "import primer; print('ok')" ;;
+          esac
+          # Reached only when the smoke test passed: a listed image that passes is a stale entry.
+          if jq -e --arg f "$DOCKERFILE" 'any(.[]; . == $f)' <<< "$KNOWN_RED" > /dev/null; then
+            echo "::warning file=$DOCKERFILE::$DOCKERFILE passes the smoke test but is on the known-red list in checks-by-type.yml; remove it in a CI-only PR"
+          fi
+
+  compose:
+    needs: changes
+    if: needs.changes.outputs.compose == 'true' || needs.changes.outputs.all == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # `config -q` parses and interpolates a compose file without building or starting anything.
+      # Each stack is checked with its committed .env.example; GCLOUD_CONFIG_DIR is a placeholder
+      # because docker-compose.gcs.yaml requires it and .env.example leaves it commented out.
+      - name: docker compose config
+        env:
+          GCLOUD_CONFIG_DIR: /tmp/gcloud-placeholder
+        run: |
+          set -e
+          docker compose version
+          docker compose --env-file .env.example -f docker-compose.yaml config -q
+          docker compose --env-file .env.example -f docker-compose.yaml -f docker-compose.gcs.yaml config -q
+          # Nested stacks, e.g. infra/mlflow/docker-compose.yml.
+          while IFS= read -r -d '' f; do
+            d=$(dirname "$f"); args=()
+            [[ -f "$d/.env.example" ]] && args=(--env-file "$d/.env.example")
+            echo "Checking $f"
+            docker compose "${args[@]}" -f "$f" config -q
+          done < <(git ls-files -z -- '*/docker-compose*.yml' '*/docker-compose*.yaml')
+
+  # --- Airflow DAGs ----------------------------------------------------------------------------
+  # tests/dags skips itself without Airflow, and ci.yml does not install it, so until this job the
+  # DAG tests ran only inside the docker-compose containers. Same Airflow, Python and constrained
+  # dependencies as infra/airflow/Dockerfile.
+  dags:
+    needs: changes
+    if: needs.changes.outputs.dags == 'true' || needs.changes.outputs.all == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
+    env:
+      AIRFLOW_HOME: ${{ github.workspace }}/.airflow-ci
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      PRIMER_DATA_URI: ${{ github.workspace }}/.local-data
+      PRIMER_SOURCES_FILE: ${{ github.workspace }}/configs/sources.yaml
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      # The package's runtime dependencies under Airflow's constraints, so pandas, fsspec, grpcio and
+      # the rest resolve to the versions the apache/airflow base image ships (infra/airflow/Dockerfile
+      # installs `-e .` on top of that constrained set). Then the dev tools, which the image does
+      # not have; pip keeps the installed versions wherever they satisfy them.
+      - run: pip install "apache-airflow==3.3.2" -e . --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.3.2/constraints-3.12.txt"
+      - run: pip install "apache-airflow==3.3.2" -e ".[dev]"
+      - run: python -c "import airflow; print(airflow.__version__)"
+      # Airflow 3's DagBag.get_dag reads the metadata database, which the compose stack creates and
+      # a bare runner does not: without this every test after the import check fails with
+      # "no such table: dag". SQLite under AIRFLOW_HOME, thrown away with the runner.
+      - run: airflow db migrate
+      - run: pytest tests/dags -v
+
+  # --- Notebooks -------------------------------------------------------------------------------
+  # ruff in ci.yml already lints .ipynb code. This job keeps outputs out of the repository: an
+  # output cell can hold a child's drawing, a name or a bucket listing.
+  notebooks:
+    needs: changes
+    if: needs.changes.outputs.notebooks == 'true' || needs.changes.outputs.all == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - run: pip install "nbstripout==0.9.2"
+      - name: Notebooks are committed without outputs
+        run: |
+          mapfile -d '' files < <(git ls-files -z -- '*.ipynb')
+          if (( ${#files[@]} == 0 )); then echo "No notebooks."; exit 0; fi
+          nbstripout --verify "${files[@]}"
+
+  # --- Model areas with their real extras ------------------------------------------------------
+  # ci.yml installs only `.[dev]`, so every area's real model code (torch, transformers, diffusers)
+  # is never imported in CI (KAN-106). This job installs one extra at a time on CPU torch, imports
+  # every module of the area, and runs the area's tests with the real dependencies present.
+  # HF_HUB_OFFLINE stops a test from downloading weights: a test that needs them fails here and
+  # should be marked, not silently download gigabytes.
+  model-extras:
+    needs: changes
+    if: needs.changes.outputs.extras == 'true' || needs.changes.outputs.all == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # `torch` is what comes from the CPU index before the extra. Only `sheet` declares
+          # torchvision, so only its row gets it: an undeclared torchvision import elsewhere fails.
+          - {extra: drawing, package: primer.drawing, tests: tests/drawing, torch: torch}
+          - {extra: sheet, package: primer.drawing.sheet, tests: tests/drawing/test_sheet.py, torch: torch torchvision}
+          # The consistency tests live in tests/models, not tests/illustration.
+          - {extra: consistency, package: primer.illustration.consistency, tests: tests/models/test_consistency.py, torch: torch}
+          - {extra: illustration, package: primer.illustration, tests: tests/illustration, torch: torch}
+          - {extra: story, package: primer.story, tests: tests/story, torch: torch}
+          - {extra: speech, package: primer.speech, tests: tests/speech, torch: torch}
+    env:
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      # CPU torch first: an extra cannot choose the build, and the default PyPI wheel pulls CUDA.
+      - name: CPU ${{ matrix.torch }}
+        env:
+          TORCH: ${{ matrix.torch }}
+        run: |
+          read -ra pkgs <<< "$TORCH"
+          pip install --index-url https://download.pytorch.org/whl/cpu "${pkgs[@]}"
+      - name: Install .[dev,${{ matrix.extra }}]
+        env:
+          EXTRA: ${{ matrix.extra }}
+        run: pip install -e ".[dev,${EXTRA}]" && pip check
+      - name: Import every module of ${{ matrix.package }}
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          python - <<'EOF'
+          import importlib, os, pkgutil, traceback
+          root = importlib.import_module(os.environ["PACKAGE"])
+          names = [root.__name__]
+          if hasattr(root, "__path__"):
+              names += [m.name for m in pkgutil.walk_packages(root.__path__, root.__name__ + ".")]
+          failed = []
+          for name in names:
+              try:
+                  importlib.import_module(name)
+              except Exception:
+                  failed.append(name)
+                  print(f"::error::cannot import {name}")
+                  traceback.print_exc()
+          print(f"imported {len(names) - len(failed)} of {len(names)} modules")
+          raise SystemExit(1 if failed else 0)
+          EOF
+      # A skip fails the step: the area tests `importorskip` torch and transformers, so if the extra
+      # stopped installing them the tests would skip and the job would stay green (KAN-106).
+      - name: Area tests with the real dependencies installed, none skipped
+        env:
+          TESTS: ${{ matrix.tests }}
+          EXTRA: ${{ matrix.extra }}
+        run: |
+          set +e
+          pytest "$TESTS" -q -rs | tee "$RUNNER_TEMP/pytest.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          if grep -qE '[0-9]+ skipped' "$RUNNER_TEMP/pytest.log"; then
+            echo "::error::tests skipped with the [$EXTRA] extra installed; see the SKIPPED lines above"
+            exit 1
+          fi
+          exit "$status"
+
+  # --- Not in the repository yet: checked from the first PR that adds them -----------------------
+  terraform:
+    needs: changes
+    if: needs.changes.outputs.terraform == 'true' || needs.changes.outputs.all == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+      # No backend and no credentials: format and validate only, never plan or apply.
+      - name: terraform fmt and validate
+        run: |
+          mapfile -t dirs < <(git ls-files -- '*.tf' | xargs -r -n1 dirname | sort -u)
+          if (( ${#dirs[@]} == 0 )); then echo "No Terraform."; exit 0; fi
+          terraform fmt -check -recursive -diff
+          for d in "${dirs[@]}"; do
+            echo "::group::$d"
+            terraform -chdir="$d" init -backend=false -input=false
+            terraform -chdir="$d" validate
+            echo "::endgroup::"
+          done
+
+  k8s:
+    needs: changes
+    if: needs.changes.outputs.k8s == 'true' || needs.changes.outputs.all == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: kubeconform
+        run: |
+          mapfile -t files < <(git ls-files -- 'k8s/*.yaml' 'k8s/*.yml' 'infra/k8s/*.yaml' 'infra/k8s/*.yml' '*.k8s.yaml' '*.k8s.yml')
+          if (( ${#files[@]} == 0 )); then echo "No Kubernetes manifests."; exit 0; fi
+          docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e \
+            -strict -summary -ignore-missing-schemas "${files[@]}"
+
+  frontend:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true' || needs.changes.outputs.all == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # app/ holds only .gitkeep until the frontend lands; the job passes without doing anything.
+      - id: app
+        run: if [ -f package.json ]; then echo "node=true" >> "$GITHUB_OUTPUT"; else echo "No app/package.json."; fi
+      - if: steps.app.outputs.node == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"   # Node 20 reached end of life in April 2026
+      - if: steps.app.outputs.node == 'true'
+        run: if [ -f package-lock.json ]; then npm ci; else npm install; fi
+      - if: steps.app.outputs.node == 'true'
+        run: npm run lint --if-present
+      - if: steps.app.outputs.node == 'true'
+        run: npm test --if-present
+      - if: steps.app.outputs.node == 'true'
+        run: npm run build --if-present

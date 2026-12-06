@@ -19,7 +19,9 @@ yet, and nothing is registered.
 The sketch is the in-memory upload when serving passes it, or it is re-read from `drawing_ref` (`gs://`
 or `file://`). `sketch.py` makes it white strokes on black, pads it to a square and resizes it. Children
 draw dark on light, and the scribble model was trained on light on dark. One diffusion call follows, and
-the PNG is written under a random name. `characters` is accepted but not yet used.
+the PNG is written under a random name, in a local folder or under a `gs://` prefix. `characters` is
+accepted but not yet used. On Cloud Run, `worker.py` serves one page per `POST /v1/pages:illustrate`
+and reports the `ModelVersion` (the config's SHA-256 and the pinned revisions) with every page.
 
 ## Metrics
 
@@ -44,8 +46,10 @@ None measured yet. The planned slices are subject category, and skin-tone and or
   then.
 - **Shapes are kept, and details drift.** In the baseline, a single round window became three windows,
   and cloud ellipses became coloured orbs. The scribble model follows outlines, not what they mean.
-- **Not usable from `build_book` yet.** `consistency()` raises until the stage 6 ConsistencyScorer is wired in, and
-  `build_book` calls it on every book. Use `illustrate()` directly until then.
+- **`consistency()` scores against approved references only.** It is the stage 6 `ConsistencyScorer`
+  (KAN-105), wired in. A book with no parent-approved `reference_image_ref` scores 0.0 with no verdict,
+  which today is every real book, since nothing renders references yet (KAN-38/KAN-64). Until KAN-104
+  sets a threshold, books get a score but no pass/fail.
 - **Faint and unusual drawings.** The stroke threshold is set relative to the paper, so pencil, yellow
   crayon, transparent canvas exports and dim photos keep their strokes. The paper level is the median
   brightness, so a vignetted phone photo keeps only its ink. Three control images are refused rather

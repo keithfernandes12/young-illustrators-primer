@@ -59,7 +59,10 @@ def test_building_the_model_loads_nothing(config):
 
 @pytest.mark.parametrize("module", ["model.py", "smoke.py"])
 def test_the_heavy_imports_are_not_at_module_level(module):
-    """`torch`, `transformers` and `PIL` come from the `drawing` extra, which CI does not install.
+    """`torch` and `transformers` come from the `drawing` extra, which `ci.yml`'s test job omits.
+
+    `checks-by-type.yml` installs that extra. `PIL` has been a base dependency since #13, and stays
+    lazy here with the other two.
 
     An import at the top of `model.py` would break every area's tests and serving's start-up, and
     it is the kind of thing an editor's auto-import adds back without anyone noticing. Checked by

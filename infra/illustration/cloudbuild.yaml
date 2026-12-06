@@ -1,0 +1,23 @@
+# Submit from the repository root. _IMAGE must include an immutable git-SHA tag.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: [build, --file, src/primer/illustration/Dockerfile, --build-arg,
+           'GIT_SHA=${_GIT_SHA}', --tag, '${_IMAGE}', .]
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - run
+      - --rm
+      - --entrypoint
+      - python
+      - '${_IMAGE}'
+      - -c
+      - >-
+        import torch; import diffusers; import transformers; import primer.illustration.worker;
+        assert torch.version.cuda; print(torch.__version__, diffusers.__version__, transformers.__version__)
+images: ['${_IMAGE}']
+substitutions:
+  _IMAGE: REQUIRED
+  _GIT_SHA: REQUIRED
+timeout: 1800s
+options:
+  machineType: E2_HIGHCPU_8

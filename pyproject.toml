@@ -28,8 +28,8 @@ dependencies = [
 dashboard = ["streamlit>=1.40"]
 dvc = ["dvc[gs]>=3.50"]
 dev = ["pytest>=8.0", "ruff>=0.6", "mypy>=1.10"]
-# The diffusion stack for illustration/model.py. Gigabytes with CUDA wheels, so CI does not install it:
-# the tests use a fake pipeline, and only the smoke run and the GPU worker need the real one.
+# The diffusion stack for illustration/model.py. Gigabytes with CUDA wheels, so ci.yml's test job does
+# not install it (the tests use a fake pipeline); checks-by-type.yml installs it on CPU torch.
 illustration = [
     "torch>=2.4",
     "diffusers>=0.30",
@@ -37,9 +37,10 @@ illustration = [
     "accelerate>=0.33",
     "safetensors>=0.4",
 ]
-# The drawing recogniser's weights. Deliberately not in `dependencies`: CI never installs torch,
-# and `tests/drawing/` runs against a fake encoder instead. requirements.txt does not pin these --
-# tests/test_requirements.py covers the dependencies, dev and dvc sets, which CI installs.
+# The drawing recogniser's weights. Deliberately not in `dependencies`: ci.yml's test job never
+# installs torch, and `tests/drawing/` runs against a fake encoder there; checks-by-type.yml
+# installs this extra on CPU torch and runs the tests with it. requirements.txt does not pin these --
+# tests/test_requirements.py covers the dependencies, dev and dvc sets (ci.yml installs the first two).
 # 5.x is the `transformers` API the encoder was written and run against: it returns a
 # `BaseModelOutputWithPooling` from `get_text_features`, where the model card's 4.x example shows a
 # bare tensor. `model.pooled` handles both, but only the 5.x path has been exercised.
@@ -56,15 +57,16 @@ drawing = ["torch>=2.4", "transformers==5.23.0", "mlflow>=2.14", "safetensors>=0
 # the local-GPU reinstall that matches the two is in AGENTS.md -> Commands. Not pinned in
 # requirements.txt, for the same reason as `drawing`.
 sheet = ["torch>=2.4", "transformers==5.23.0", "torchvision>=0.19"]
-# Stage 6 character consistency: pretrained CLIP / DINOv2, and MLflow for the threshold experiment.
+# Stage 6 character consistency: pretrained CLIP / DINOv2, and MLflow and matplotlib (the per-slice
+# chart) for the threshold experiment.
 # The same torch floor as `drawing` and a 5.x transformers range (`drawing` pins 5.23.0 exactly
 # for its recorded numbers; this experiment has no such pin yet). The 5.x `get_image_features`
 # output is the path that has been run (embedders.py also accepts 4.x's bare tensor). Not pinned
 # in requirements.txt, for the same reason as `drawing`.
-consistency = ["torch>=2.4", "transformers>=5.0,<6", "mlflow>=2.14"]
+consistency = ["torch>=2.4", "transformers>=5.0,<6", "mlflow>=2.14", "matplotlib>=3.8"]
 # Story generation (src/primer/story): small pretrained instruct models on the member's Mac (MPS), the
 # grid's MLflow runs and its comparison charts. Not needed for tests, which drive the writer with a stub
-# model; CI does not install it. Same torch floor as `drawing`, with transformers in 5.x
+# model; ci.yml's test job does not install it, checks-by-type.yml does. Same torch floor as `drawing`, with transformers in 5.x
 # (`drawing` pins 5.23.0 for its recorded numbers).
 story = ["torch>=2.4", "transformers>=5.0,<6", "mlflow>=2.14", "matplotlib>=3.8"]
 # Read-aloud ASR (src/primer/speech). Not needed for tests, which never load weights.

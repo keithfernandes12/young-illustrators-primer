@@ -887,6 +887,36 @@ CANDIDATE = {
 }
 
 
+def test_a_candidates_report_does_not_say_the_mitigation_is_not_applied(world):
+    rows, metrics = world
+
+    base = bias_report.findings(build_report(rows, metrics))[0]
+    candidate = bias_report.findings(build_report(rows, metrics | {"candidate": CANDIDATE}))[0]
+
+    assert "not applied here" in base and "then re-run this report on the candidate" in base
+    assert "not applied here" not in candidate and "re-run this report" not in candidate
+    assert "max_country_share" in candidate, "says where the cap is recorded"
+    assert "difference_low" in candidate, "the bar the candidate is held to stays"
+    assert "train_config.max_country_share" in candidate
+    assert "is 44% of the drawings" not in candidate, "no dangling share without the clause it belonged to"
+
+
+def test_a_candidates_report_with_no_country_named_does_not_talk_as_if_it_were_the_baseline():
+    even = make_rows([("X", 0, "easy", 1000, 900), ("Y", 0, "easy", 1000, 900)])
+
+    base = bias_report.findings(build_report(even, metrics_for(even)))
+    candidate = bias_report.findings(build_report(even, metrics_for(even, candidate=CANDIDATE)))
+
+    assert (
+        "*Mitigation ruled out* for country at this sample size, which is not the same as no gap: " in base[0]
+    )
+    assert "Mitigation ruled out" not in candidate[0] and "No country gap is named" in candidate[0]
+    assert "S6d re-runs this report on the fine-tuned model" in base[0]
+    assert "S6d re-runs this report" not in candidate[0] and "read it against the baseline" in candidate[0]
+    assert "Mitigation, proposed for S6d:" in base[-1]
+    assert "Mitigation, proposed for S6d:" not in candidate[-1] and "for a candidate" in candidate[-1]
+
+
 def test_a_candidates_identity_is_in_the_provenance_and_the_markdown_summary(world):
     rows, metrics = world
 
