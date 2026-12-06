@@ -166,9 +166,14 @@ aspirations:
   `top_labels(k)` returns the top k. That *is* the mockup's "ZIGGY IS A… Dragon / Dog / Robot"
   row. Show the top few as chips and let the child pick; never present one guess as fact. This is
   also why the recogniser is measured on top-5 rather than top-1.
-- **A refusal is a required screen, not an edge case.** Safety is checked twice, and
-  `build_book` returns a `Book` with `safety.flagged` set and no story. Design that state: calm,
-  blameless, never implying the child did something wrong.
+- **A refusal is a required screen, and `safety.flagged` is what decides it.** Safety is checked
+  twice, and the two checks return different shapes. The prompt check returns an empty `Story()`;
+  the generated-story check returns the *populated* story alongside the flag
+  (`src/primer/serving/book.py:111`). So a screen that asks "is there a story?" will happily
+  render text that failed safety. Read the flag, never the story's absence: whenever
+  `safety.flagged` is set, show the refusal state and suppress the story text, the illustrations
+  and the narration, even when `Book.story` has pages in it. Design that state: calm, blameless,
+  never implying the child did something wrong.
 - **Narration has no owner** (KAN-43) and consistency is not measured. `SketchIllustrator`'s
   `consistency` raises (`src/primer/illustration/model.py:224`), but `FakeIllustrator`'s
   (`interface.py:120`) returns a score and `build_book` calls it (`serving/book.py:143`), so
