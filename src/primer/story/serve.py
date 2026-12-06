@@ -84,10 +84,16 @@ def load_serve_config(path: Path = DEFAULT_CONFIG, env: Mapping[str, str] | None
         top_p=float(raw["top_p"]),
         seed=int(raw["seed"]),
     )
+    metrics = dict(raw.get("production_metrics") or {})
+    if (name, settings.temperature, settings.max_new_tokens) != (
+            str(raw["model"]), float(raw["temperature"]), int(raw["max_new_tokens"])):
+        # The config's numbers were measured on the config's choice, not on an override; a retrained
+        # choice's numbers are in the production record and the retrain verdict instead.
+        metrics = {"note": "served configuration overrides story_serve.yaml; see the production record"}
     return ServeConfig(
         label=str(raw["label"]), gate_passing=bool(raw["gate_passing"]), spec=models[name],
         settings=settings, max_attempts=int(raw["max_attempts"]),
-        production_metrics=dict(raw.get("production_metrics") or {}),
+        production_metrics=metrics,
     )
 
 

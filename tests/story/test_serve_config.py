@@ -25,3 +25,11 @@ def test_env_overrides_choose_among_pinned_models_only():
 
 def test_the_config_file_exists_beside_the_grid_config():
     assert DEFAULT_CONFIG.exists() and (Path(DEFAULT_CONFIG).parent / "story_grid.yaml").exists()
+
+
+def test_an_override_does_not_report_the_configs_metrics_as_its_own():
+    assert load_serve_config(env={}).production_metrics["target_word_inclusion"] == 0.20
+    overridden = load_serve_config(env={"STORY_MODEL": "qwen2.5-0.5b-instruct"})
+    assert "target_word_inclusion" not in overridden.production_metrics
+    # Restating the config's own choice is not an override.
+    assert "target_word_inclusion" in load_serve_config(env={"STORY_TEMPERATURE": "0.7"}).production_metrics

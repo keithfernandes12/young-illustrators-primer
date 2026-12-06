@@ -79,6 +79,12 @@ def test_a_high_raw_safety_flag_rate_retrains_whatever_production_had():
     assert decay_reasons(rates, PRODUCTION, CFG["decay"]) == ["decay: raw_safety_flag_rate 0.50 > 0.20"]
 
 
+def test_a_drift_check_that_parsed_nothing_fails_instead_of_meaning_no_drift():
+    with pytest.raises(RuntimeError, match="no columns"):
+        decide([record()] * CFG["min_requests"], [record()], PRODUCTION, CFG,
+               drift_fn=lambda *_: {"columns": {}})
+
+
 def test_evidently_flags_a_shift_in_target_word_count(tmp_path):
     pytest.importorskip("evidently")
     from primer.story.drift import evidently_drift

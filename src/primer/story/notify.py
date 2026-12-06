@@ -31,7 +31,7 @@ def _choice(side: dict[str, Any]) -> str:
     return f"{side.get('model')} t{side.get('temperature')} n{side.get('max_new_tokens')}"
 
 
-def _metrics(side: dict[str, Any]) -> str:
+def _metrics_line(side: dict[str, Any]) -> str:
     m = side.get("metrics") or {}
     keys = ("target_word_inclusion", "success_rate", "first_attempt_valid_json_rate", "raw_safety_flag_rate")
     return ", ".join(f"{k} {m.get(k)}" for k in keys)
@@ -49,8 +49,8 @@ def triggered(decision: dict[str, Any], run_url: str) -> tuple[str, str]:
 
 def rejected(verdict: dict[str, Any], run_url: str, why: str | None = None) -> tuple[str, str]:
     lines = ["The retrained yip-story candidate was rejected; production is unchanged.", "",
-             f"Candidate:  {_choice(verdict.get('candidate', {}))}: {_metrics(verdict.get('candidate', {}))}",
-             f"Production: {_choice(verdict.get('production', {}))}: {_metrics(verdict.get('production', {}))}",
+             f"Candidate:  {_choice(verdict.get('candidate', {}))}: {_metrics_line(verdict.get('candidate', {}))}",
+             f"Production: {_choice(verdict.get('production', {}))}: {_metrics_line(verdict.get('production', {}))}",
              f"Measured on: {json.dumps(verdict.get('measured_on', {}))}", "", "Why:"]
     lines += [f"  - {r}" for r in ([why] if why else verdict.get("reasons") or [])]
     lines += ["", f"Run: {run_url}"]
@@ -63,8 +63,8 @@ def deployed(revision: str, reason: str, run_url: str, verdict: dict[str, Any] |
     if verdict:
         cand = verdict.get("candidate", {})
         label = "selected under selection@1" if verdict.get("gate_passing") else LABEL
-        lines += ["", f"Configuration: {_choice(cand)} ({label})", f"Metrics: {_metrics(cand)}",
-                  f"Replaced: {_choice(verdict.get('production', {}))}: {_metrics(verdict.get('production', {}))}"]
+        lines += ["", f"Configuration: {_choice(cand)} ({label})", f"Metrics: {_metrics_line(cand)}",
+                  f"Replaced: {_choice(verdict.get('production', {}))}: {_metrics_line(verdict.get('production', {}))}"]
     else:
         lines += ["", f"Configuration: from story_serve.yaml or the production record ({LABEL})."]
     lines += ["", f"Run: {run_url}"]
@@ -73,7 +73,7 @@ def deployed(revision: str, reason: str, run_url: str, verdict: dict[str, Any] |
 
 def deploy_failed(revision: str, reason: str, run_url: str) -> tuple[str, str]:
     body = (f"The yip-story deploy ({reason}) did not promote. Canary revision: {revision}.\n"
-            "The canary held 0% traffic, so callers kept the previous revision; the rollback step pinned it.\n"
+            "Traffic only moves after a passing smoke test, so callers kept the previous revision.\n"
             f"Read the deploy log in the run: {run_url}")
     return "yip-story deploy failed, previous revision kept", body
 

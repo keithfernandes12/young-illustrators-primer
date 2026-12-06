@@ -5,8 +5,8 @@
 #     --config src/primer/story/deploy/cloudbuild.yaml \
 #     --ignore-file src/primer/story/deploy/.gcloudignore --substitutions _TAG=<sha>
 #
-# The previous `latest` image seeds the layer cache, so the ~4 GB weights layer is reused unless a pin
-# in story_grid.yaml changed.
+# The previous `latest` image seeds the layer cache, so the ~4 GB weights layer is reused unless
+# story_grid.yaml changed.
 substitutions:
   _REGION: us-central1
   _REPO: yip

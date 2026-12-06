@@ -10,7 +10,8 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# 1. Weights first, from the pins alone, so this ~4 GB layer is rebuilt only when a pin changes.
+# 1. Weights first, from the grid config alone, so this ~4 GB layer is rebuilt only when
+#    story_grid.yaml changes (any edit to it, not only a pin), never on a code change.
 #    Every pinned model (both), because the retraining job may switch between them with an env var
 #    and no rebuild. The served weights are then fixed by the image digest, and a cold start reads
 #    local disk instead of Hugging Face.

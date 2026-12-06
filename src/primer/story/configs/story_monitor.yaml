@@ -22,7 +22,8 @@ decay:
   # Absolute, on a 0-1 scale. Rates are computed over the window exactly as evaluate.py does.
   tolerance: 0.10
   metrics: [target_word_inclusion, success_rate, first_attempt_valid_json_rate]
-  # And when the share of requests with a safety-flagged attempt rises above this, whatever production had.
+  # And when flagged attempts over all attempts (evaluate.py's raw_safety_flag_rate) rise above this,
+  # whatever production had.
   max_raw_safety_flag_rate: 0.2
 
 retrain:

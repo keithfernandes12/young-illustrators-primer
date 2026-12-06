@@ -819,6 +819,7 @@ TinyStories ratio (3:1, 10:1, 30:1, all drawn from the step-2 pool) and the LoRA
 | S8a | not started | | before training, per model-development §3 |
 | S8b | not started | | |
 | S9 | not started | | |
+| Deploy | in review | branch `feat/KAN-39-story-deploy` | course Model Deployment: `yip-story` on Cloud Run CPU, 1.5B t0.7 as "best available, demo only, not gate-passing"; canary CI/CD, monitoring, drift and CPU retraining, email (`src/primer/story/DEPLOY.md`; Decisions 2026-12-05). KAN-39 |
 
 ## Decisions
 

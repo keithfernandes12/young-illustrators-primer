@@ -95,7 +95,7 @@ story_smoke() {
   if [[ "$code" != 200 ]] || ! "$PY" -c 'import json,sys; b=json.load(open(sys.argv[1])); sys.exit(0 if b["status"]=="ok" and b["gate_passing"] is False and "demo only" in b["label"] else 1)' "$body"; then
     status "story-smoke FAIL GET /health -> $code"; return 1
   fi
-  status "story-smoke GET /health -> 200 $("$PY" -c 'import json,sys; b=json.load(open(sys.argv[1])); print(f"model={b[\"model\"]} revision={b[\"model_revision\"][:12]} label=\"{b[\"label\"]}\"")' "$body")"
+  status "story-smoke GET /health -> 200 $("$PY" -c 'import json,sys; b=json.load(open(sys.argv[1])); print("model=%s revision=%s label=%r" % (b["model"], b["model_revision"][:12], b["label"]))' "$body")"
 
   # One real story. 200 (a story) and 422 with status generation_failed (no attempt passed the checks)
   # both prove the model loaded, generated and was checked; the model's quality is the gate's job, not
@@ -103,7 +103,7 @@ story_smoke() {
   code=$(curl -s -o "$body" -w '%{http_code}' --max-time 600 -H "Authorization: Bearer $token" \
     -H 'Content-Type: application/json' --data @"$HERE/smoke_story_request.json" "$url/story" || echo 000)
   if [[ "$code" == 200 ]] || { [[ "$code" == 422 ]] && grep -q '"generation_failed"' "$body"; }; then
-    status "story-smoke POST /story -> $code $("$PY" -c 'import json,sys; b=json.load(open(sys.argv[1])); print(f"status={b[\"status\"]} attempts={len(b[\"attempts\"])} latency_s={b[\"latency_s\"]}")' "$body")"
+    status "story-smoke POST /story -> $code $("$PY" -c 'import json,sys; b=json.load(open(sys.argv[1])); print("status=%s attempts=%d latency_s=%s" % (b["status"], len(b["attempts"]), b["latency_s"]))' "$body")"
     return 0
   fi
   status "story-smoke FAIL POST /story -> $code"; return 1

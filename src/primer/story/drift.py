@@ -6,7 +6,8 @@ Run by the `story-monitor` workflow on a schedule (DEPLOY.md, "Drift and retrain
 
 - `--logs`: `gcloud logging read --format=json` output for the window -- the `story_request` lines
   `telemetry.py` writes, which hold features and outcomes and no child text;
-- `--requests`: the validation requests production was measured on (`data.py`).
+- `--requests`: the validation requests built at the data version production was measured on
+  (`data.py`; all 30 of them, of which the grid scored the first 20).
 
 Two checks, thresholds in `configs/story_monitor.yaml`:
 
@@ -113,6 +114,10 @@ def evidently_drift(reference: list[dict[str, Any]], current: list[dict[str, Any
         # p-value tests drift when the p-value is small; distance tests when the distance is large.
         drifted = value < threshold if "p_value" in method else value >= threshold
         columns[str(config["column"])] = {"method": method, "value": round(value, 4), "drifted": drifted}
+    if set(columns) != set(FEATURES):
+        # A changed report shape must fail loudly: read as zero columns, it would mean "never drifts".
+        raise RuntimeError(f"Evidently reported drift for {sorted(columns)}, expected {sorted(FEATURES)}; "
+                           "has the evidently version or its report format changed?")
     return {"columns": columns}
 
 
@@ -128,8 +133,10 @@ def decide(records: list[dict[str, Any]], reference: list[dict[str, Any]], produ
     reasons = decay_reasons(rates, production, cfg["decay"])
     drift = drift_fn(reference, records, cfg["drift"], html)
     columns = drift["columns"]
-    share = sum(c["drifted"] for c in columns.values()) / len(columns) if columns else 0.0
-    if columns and share >= float(cfg["drift"]["drifted_share"]):
+    if not columns:
+        raise RuntimeError("the drift check returned no columns; refusing to read that as 'no drift'")
+    share = sum(c["drifted"] for c in columns.values()) / len(columns)
+    if share >= float(cfg["drift"]["drifted_share"]):
         drifted = sorted(k for k, c in columns.items() if c["drifted"])
         reasons.append(f"drift: {len(drifted)}/{len(columns)} feature columns drifted ({', '.join(drifted)})")
     return {**decision, "status": "retrain" if reasons else "ok", "retrain": bool(reasons), "rates": rates,

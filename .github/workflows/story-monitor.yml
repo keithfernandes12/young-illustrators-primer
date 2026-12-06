@@ -22,6 +22,12 @@ on:
 permissions:
   contents: read
 
+# `shell: bash` runs every step with -eo pipefail; the default for run steps has no pipefail, so a
+# crash piped through tee or grep would pass unnoticed.
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: yip-story-monitor
   cancel-in-progress: false
@@ -91,7 +97,8 @@ jobs:
           [[ -f work/production.json ]] && args+=(--production work/production.json)
           python -m primer.story.drift "${args[@]}" | tee work/drift.log
           retrain=$(grep -oE 'RETRAIN: (true|false)' work/drift.log | cut -d' ' -f2)
-          [[ "$FORCE" == "true" ]] && retrain=true && echo "forced by a manual run"
+          [[ "$retrain" == "true" || "$retrain" == "false" ]] || { echo "drift.py printed no RETRAIN line"; exit 1; }
+          if [[ "$FORCE" == "true" ]]; then retrain=true; echo "forced by a manual run"; fi
           echo "retrain=$retrain" >> "$GITHUB_OUTPUT"
           { echo "### yip-story drift: retrain=$retrain"; echo '```json'; cat work/drift/decision.json; echo '```'; } \
             >> "$GITHUB_STEP_SUMMARY"

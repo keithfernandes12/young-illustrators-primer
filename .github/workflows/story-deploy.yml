@@ -43,6 +43,12 @@ on:
 permissions:
   contents: read
 
+# `shell: bash` runs every step with -eo pipefail; the default for run steps has no pipefail, so a
+# crash piped through tee or grep would pass unnoticed.
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: yip-story-deploy
   cancel-in-progress: false   # never cancel a deploy half way through
