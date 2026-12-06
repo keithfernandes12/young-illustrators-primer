@@ -3,12 +3,15 @@
 A recording pipeline stands in for diffusers, so nothing here loads weights or reaches the network.
 """
 
+import logging
+import re
 import subprocess
 import sys
 import types
 from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 import pytest
 from PIL import Image
@@ -20,8 +23,11 @@ from primer.illustration.model import (
     GenerationRequest,
     IllustrationConfig,
     IllustratorModel,
+    keep_prompts_out_of_logs,
 )
 from primer.illustration.sketch import prepare_sketch
+
+SRC = Path(__file__).resolve().parents[2] / "src" / "primer" / "illustration"
 
 
 class RecordingPipeline:
@@ -96,7 +102,7 @@ def test_the_page_reference_points_at_the_written_image(tmp_path, model, child_s
     assert page.page_index == 3
     parsed = urlparse(page.image_ref)
     assert parsed.scheme == "file"
-    written = Path(parsed.path)
+    written = Path(url2pathname(parsed.path))  # `/C:/...` on Windows is not a drive path
     assert written.parent == (tmp_path / "pages").resolve()
     assert written.name == "page-003-fixed.png"
     with Image.open(written) as image:
@@ -231,6 +237,64 @@ def test_without_a_gpu_the_pipeline_falls_back_to_cpu(stub_frameworks):
     assert pipeline.device == "cpu"
 
 
+def test_a_pipeline_that_requires_a_gpu_refuses_to_load_without_one(stub_frameworks):
+    """The worker's setting: on CPU it would say ready and then time out on every page."""
+    with pytest.raises(RuntimeError, match="CUDA GPU is required"):
+        DiffusersPipeline(IllustrationConfig.from_yaml(), require_gpu=True).load()
+
+    assert stub_frameworks == [], "refused before any weights were read"
+
+
+def test_a_pipeline_that_requires_a_gpu_loads_on_one(stub_frameworks, monkeypatch):
+    monkeypatch.setattr(sys.modules["torch"].cuda, "is_available", lambda: True)
+    pipeline = DiffusersPipeline(IllustrationConfig.from_yaml(), require_gpu=True)
+
+    pipeline.load()
+
+    assert pipeline.device == "cuda"
+
+
+@pytest.fixture
+def diffusers_log_level():
+    """Put the `diffusers` logger's level back, so one test's setting does not leak into the next."""
+    logger = logging.getLogger("diffusers")
+    level = logger.level
+    logger.setLevel(logging.NOTSET)
+    yield logger
+    logger.setLevel(level)
+
+
+def test_loading_keeps_the_prompt_truncation_warning_out_of_the_logs(stub_frameworks, diffusers_log_level):
+    """CLIP reads 77 tokens; diffusers logs the cut-off end of a longer prompt -- the page text."""
+    truncation = logging.getLogger("diffusers.pipelines.controlnet.pipeline_controlnet")
+    assert truncation.isEnabledFor(logging.WARNING), "precondition: the warning would be logged"
+
+    DiffusersPipeline(IllustrationConfig.from_yaml()).load()
+
+    assert not truncation.isEnabledFor(logging.WARNING)
+    assert truncation.isEnabledFor(logging.ERROR), "real errors still reach the log"
+
+
+def test_the_real_diffusers_pipeline_loggers_stay_silenced(diffusers_log_level):
+    """Against the installed diffusers: its loggers sit under `diffusers`, and a later import keeps it."""
+    pytest.importorskip("diffusers", reason="diffusers comes from the `illustration` extra; CI omits it")
+    from diffusers.pipelines.controlnet import pipeline_controlnet
+
+    keep_prompts_out_of_logs()
+    from diffusers.pipelines.stable_diffusion import pipeline_stable_diffusion
+
+    for module in (pipeline_controlnet, pipeline_stable_diffusion):
+        assert not module.logger.isEnabledFor(logging.WARNING), module.__name__
+
+
+def test_the_image_pins_the_libraries_that_decide_the_output():
+    """ModelVersion promises one config hash, one output; a rebuild must not change the libraries."""
+    text = (SRC / "Dockerfile").read_text(encoding="utf-8")
+    code = "\n".join(line for line in text.splitlines() if not line.strip().startswith("#"))
+    for library in ("diffusers", "transformers"):
+        assert re.search(rf"\b{library}==\d", code), f"{library} is not pinned in the image"
+
+
 def test_build_book_cannot_use_the_model_until_consistency_is_wired(model):
     """build_book calls consistency() on every book; until the scorer is wired in it must fail loudly."""
     with pytest.raises(NotImplementedError, match="build_book"):
@@ -332,3 +396,16 @@ def test_lines_that_run_off_the_page_are_kept(scribble_style_sketch):
     control = prepare_sketch(_png(image)).convert("L")
     # The 200x120 sketch is padded to 200x200 (40 px above), then scaled by 2.56: y 60-64 lands at 256-266.
     assert control.crop((0, 250, 8, 272)).getextrema()[1] == 255
+
+
+def test_a_file_uri_output_writes_locally(tmp_path, pipeline, child_style_sketch):
+    model = IllustratorModel((tmp_path / "pages").as_uri(), pipeline=pipeline, new_id=lambda: "fixed")
+
+    page = model.illustrate(0, "a house on a cloud", "crayon", "house", sketch=child_style_sketch)
+
+    assert page.image_ref == (tmp_path / "pages" / "page-000-fixed.png").resolve().as_uri()
+
+
+def test_an_output_scheme_it_cannot_write_is_refused_before_any_page(pipeline):
+    with pytest.raises(ValueError, match="output scheme 's3' is not writable"):
+        IllustratorModel("s3://bucket/pages", pipeline=pipeline)

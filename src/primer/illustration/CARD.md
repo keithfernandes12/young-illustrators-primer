@@ -19,7 +19,9 @@ yet, and nothing is registered.
 The sketch is the in-memory upload when serving passes it, or it is re-read from `drawing_ref` (`gs://`
 or `file://`). `sketch.py` makes it white strokes on black, pads it to a square and resizes it. Children
 draw dark on light, and the scribble model was trained on light on dark. One diffusion call follows, and
-the PNG is written under a random name. `characters` is accepted but not yet used.
+the PNG is written under a random name, in a local folder or under a `gs://` prefix. `characters` is
+accepted but not yet used. On Cloud Run, `worker.py` serves one page per `POST /v1/pages:illustrate`
+and reports the `ModelVersion` (the config's SHA-256 and the pinned revisions) with every page.
 
 ## Metrics
 

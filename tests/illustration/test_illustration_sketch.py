@@ -1,11 +1,20 @@
 """Loading a drawing from its reference, and turning it into a ControlNet-Scribble control image."""
 
 import io
+import logging
+import sys
+import types
 
 import pytest
 from PIL import Image
 
-from primer.illustration.sketch import load_drawing, prepare_sketch
+from primer.illustration.sketch import (
+    DrawingError,
+    DrawingReadError,
+    keep_drawing_refs_out_of_logs,
+    load_drawing,
+    prepare_sketch,
+)
 
 
 def _pixels(image: Image.Image) -> bytes:
@@ -151,6 +160,95 @@ def test_an_unreadable_gs_ref_does_not_expose_the_object_name():
         load_drawing("gs://drawings/zip-the-dragon-by-maya.png", readers={"gs": failing_gs})
     assert "maya" not in str(caught.value)
     assert caught.value.__context__ is None and caught.value.__cause__ is None
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        PermissionError("403 Forbidden: yip-illustrate cannot read gs://drawings/zip-the-dragon-by-maya.png"),
+        TimeoutError("read timed out: gs://drawings/zip-the-dragon-by-maya.png"),
+        ConnectionResetError("connection reset reading gs://drawings/zip-the-dragon-by-maya.png"),
+        OSError("out of retries on gs://drawings/zip-the-dragon-by-maya.png"),
+    ],
+    ids=["403", "timeout", "reset", "retries"],
+)
+def test_a_server_side_read_failure_is_not_the_drawings_fault(failure):
+    """A 403 or an outage is the worker's problem: never a DrawingError, which the worker answers 422."""
+
+    def failing_gs(ref: str) -> bytes:
+        raise failure
+
+    with pytest.raises(DrawingReadError) as caught:
+        load_drawing("gs://drawings/zip-the-dragon-by-maya.png", readers={"gs": failing_gs})
+
+    assert not isinstance(caught.value, DrawingError)
+    assert type(failure).__name__ in str(caught.value)
+    assert "maya" not in str(caught.value)
+    assert caught.value.__context__ is None and caught.value.__cause__ is None
+
+
+@pytest.fixture
+def gcsfs_log_level():
+    """Put the `gcsfs` logger's level back, so one test's setting does not leak into the next."""
+    logger = logging.getLogger("gcsfs")
+    level = logger.level
+    logger.setLevel(logging.NOTSET)
+    yield logger
+    logger.setLevel(level)
+
+
+def test_reading_from_gcs_silences_the_clients_failure_log_that_names_the_object(
+    gcsfs_log_level, monkeypatch, child_style_sketch
+):
+    """gcsfs logs a failed request with its URL, the drawing's object name, at ERROR."""
+    fsspec = types.ModuleType("fsspec")
+    fsspec.open = lambda ref, mode: io.BytesIO(child_style_sketch)
+    monkeypatch.setitem(sys.modules, "fsspec", fsspec)
+    retry = logging.getLogger("gcsfs.retry")
+    assert retry.isEnabledFor(logging.ERROR), "precondition: the failure would be logged"
+
+    assert load_drawing("gs://drawings/zip-the-dragon-by-maya.png") == child_style_sketch
+
+    assert not retry.isEnabledFor(logging.ERROR)
+
+
+def test_the_real_gcsfs_failure_logger_is_silenced(gcsfs_log_level):
+    """Against the installed gcsfs: the module that logs a request it gave up on sits under `gcsfs`."""
+    pytest.importorskip("gcsfs", reason="gcsfs comes with the GCS data dependencies")
+    from gcsfs import retry
+
+    keep_drawing_refs_out_of_logs()
+
+    assert not retry.logger.isEnabledFor(logging.ERROR)
+
+
+@pytest.mark.parametrize(
+    ("width", "height"),
+    [(20_000, 20_000), (9_000, 9_000)],
+    ids=["past-pillows-bomb-error", "in-pillows-warning-band"],
+)
+def test_an_oversized_drawing_is_refused_before_it_is_decoded(png_header, width, height):
+    """400 MP raised Pillow's DecompressionBombError, not an OSError; 81 MP only warned and decoded."""
+    with pytest.raises(DrawingError, match=r"larger than 64 megapixels"):
+        prepare_sketch(png_header(width, height))
+
+
+def test_a_large_phone_photo_is_still_read(png_header):
+    """A 48 MP photo is under the limit: it gets as far as decoding (here, a header with no pixels)."""
+    with pytest.raises(DrawingError, match="not a readable image"):
+        prepare_sketch(png_header(8_000, 6_000))
+
+
+@pytest.mark.parametrize(
+    ("ref", "echoed"),
+    [("file://maya-laptop/drawings/d.png", "maya-laptop"), ("ftp-of-maya://drawings/d.png", "ftp-of-maya")],
+)
+def test_a_refused_drawing_ref_is_not_repeated_in_the_message(ref, echoed):
+    """DrawingError's message is shown to the caller and promises never to contain the reference."""
+    with pytest.raises(DrawingError) as refused:
+        load_drawing(ref)
+
+    assert echoed not in str(refused.value)
 
 
 def test_bytes_that_are_not_an_image_are_refused():
