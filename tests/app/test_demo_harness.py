@@ -648,25 +648,33 @@ def test_the_parents_target_word_reaches_every_story(demo):
     target word, so "sometimes omits it" is a failure mode the real writer does not have, and a
     stand-in that invents one teaches the wrong thing about the stage it stands in for.
 
-    Every page count, because the shuffle made it a function of how many pages were asked for.
+    Every page count, because the shuffle made it a function of how many pages were asked for --
+    and **both ways through the function**, because the first version of this test passed
+    `feedback=None` every time and could not see that a revision overwrites page one. The fix
+    it was written for was still half missing, in the branch the test did not walk; the seed's
+    own `revising` book walks it.
     """
     from tools.demo import mocks
 
     for pages in (2, 4, 5, 6, 8):
-        missing = [
-            seed
-            for seed in range(60)
-            if not any(
-                "enormous" in page
-                for page in mocks.write_story(
-                    seed=f"seed-{seed}",
-                    name="Ziggy",
-                    label="dragon",
-                    pages=pages,
-                    age_mode="learn_to_read",
-                    target_words=["enormous"],
-                    feedback=None,
-                )["pages"]
+        for feedback in (None, "Could it be a bit less sad at the end?"):
+            missing = [
+                seed
+                for seed in range(60)
+                if not any(
+                    "enormous" in page
+                    for page in mocks.write_story(
+                        seed=f"seed-{seed}",
+                        name="Ziggy",
+                        label="dragon",
+                        pages=pages,
+                        age_mode="learn_to_read",
+                        target_words=["enormous"],
+                        feedback=feedback,
+                    )["pages"]
+                )
+            ]
+            kind = "a revision" if feedback else "a first build"
+            assert missing == [], (
+                f"{pages} pages, {kind}: {len(missing)} of 60 stories dropped the target word"
             )
-        ]
-        assert missing == [], f"{pages} pages: {len(missing)} of 60 stories dropped the target word"

@@ -203,9 +203,15 @@ def write_story(
     # about half the time. `presets.LEARN_TO_READ` guarantees the target word, so "sometimes
     # omits it" is not one of the real writer's failure modes, and a stand-in that invents a
     # failure mode teaches the wrong thing about the stage it stands in for.
+    #
+    # A revision overwrites page one with its own opening line, so page one is not a slot the
+    # carrier can use. Placing it there and then writing over it put the first fix only half
+    # in: guaranteed on a first build, dropped from 11% of eight-page revisions and 49% of
+    # two-page ones. `locked` keeps the carrier out of the slot that is about to be replaced.
+    locked = 1 if feedback else 0
     carrier = next(shape for shape in shapes if "{target}" in shape)
-    if carrier not in chosen:
-        chosen[rng.randrange(count)] = carrier
+    if carrier not in chosen[locked:]:
+        chosen[rng.randrange(locked, count)] = carrier
     texts = [shape.format(name=name, label=label, target=target) for shape in chosen]
     if feedback:
         texts[0] = f"{name} the {label} began again, a little differently this time."
