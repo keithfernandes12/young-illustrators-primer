@@ -190,16 +190,20 @@ environment needs admin on the repository; if yours cannot, Keith can.
 gh variable set GCP_STORY_DEPLOYER_SA --body "$DEPLOYER"
 gh api -X PUT repos/$REPO/environments/yip-story --input - <<'JSON'
 {"reviewers": [{"type": "User", "id": 166542390}, {"type": "User", "id": 133400799}],
- "prevent_self_review": false,
+ "prevent_self_review": true,
  "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
 JSON
 gh api -X POST repos/$REPO/environments/yip-story/deployment-branch-policies -f name=main -f type=branch
-gh api repos/$REPO/environments/yip-story --jq '{reviewers: [.protection_rules[].reviewers[]?.reviewer.login]}'
+gh api repos/$REPO/environments/yip-story \
+  --jq '[.protection_rules[] | select(.type == "required_reviewers") | {prevent_self_review, reviewers: [.reviewers[].reviewer.login]}]'
 ```
 
 The ids are DiyaKaswa11 (166542390) and keithfernandes12 (133400799), from `gh api users/<login>`.
-Either reviewer can approve, including the person who started the run. That is deliberate with two
-reviewers, so a deploy is not stuck while one is away. Only `main` may deploy to the environment.
+**Self-review is prevented** (Keith's suggestion on #121): the person whose push or merge started the
+run cannot approve its promotion, so the other reviewer does. A change always gets a second pair of
+eyes before it serves, at the cost that a deploy waits while the other reviewer is away. A retrain
+proposal runs as whoever last edited `story-monitor.yml`'s schedule, so that person cannot approve
+it either. Only `main` may deploy to the environment.
 
 ### Moving off `yip-ci` (once, after `setup_ci.sh` has made `yip-story-deployer`)
 
