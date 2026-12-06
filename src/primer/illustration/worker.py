@@ -105,7 +105,15 @@ class PageRequest:
         assert drawing_ref is not None and page_text is not None
         # file:// would let any caller make the worker read a path inside the container, so it is
         # refused unless the worker was started for local development.
-        scheme = urlparse(drawing_ref).scheme
+        scheme: str | None
+        try:
+            scheme = urlparse(drawing_ref).scheme
+        except ValueError:
+            # `gs://[x` and the like: urlparse refuses a malformed host. Refused here, so the caller
+            # is told which field is wrong rather than that the whole body is not JSON.
+            scheme = None
+        if scheme is None:
+            raise RequestError("drawing_ref is not a valid URI")
         if scheme not in allowed_schemes:
             raise RequestError(f"drawing_ref must use one of {allowed_schemes}, not {scheme!r}")
         return cls(page_index, page_text, drawing_ref, style, subject)

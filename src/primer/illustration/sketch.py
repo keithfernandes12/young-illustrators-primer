@@ -13,6 +13,7 @@ The drawing is a child's. Nothing here logs it, writes it anywhere, or derives a
 from __future__ import annotations
 
 import io
+import logging
 from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlparse
@@ -74,9 +75,21 @@ def _read_file(ref: str) -> bytes:
     return path.read_bytes()  # an OSError here names the file; load_drawing strips it
 
 
+def keep_drawing_refs_out_of_logs() -> None:
+    """Silence the GCS client's own failure logs, which name the object -- the child's drawing.
+
+    gcsfs logs a request it gives up on with ``logger.exception``, at ERROR, and the message holds the
+    request URL with the object name in it. It installs no handler, so Python's last-resort handler
+    prints it to stderr, which on Cloud Run is Cloud Logging. Only CRITICAL is let through. The failure
+    itself still surfaces: ``load_drawing`` raises, and the worker logs its type.
+    """
+    logging.getLogger("gcsfs").setLevel(logging.CRITICAL)
+
+
 def _read_gs(ref: str) -> bytes:
     import fsspec  # imported here so a file:// read never touches the GCS client
 
+    keep_drawing_refs_out_of_logs()
     with fsspec.open(ref, "rb") as handle:
         data: bytes = handle.read()
     return data

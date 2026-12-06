@@ -245,6 +245,7 @@ def test_an_unexpected_failure_is_still_a_generic_500_that_hides_the_prompt(tmp_
         ({"subject": 7}, "subject must be a non-empty string"),
         ({"sketch": "iVBORw0KGgo="}, "unknown fields: sketch"),
         ({"drawing_ref": "https://example.com/d.png"}, "drawing_ref must use one of"),
+        ({"drawing_ref": "gs://[drawings/a.png"}, "drawing_ref is not a valid URI"),
     ],
 )
 def test_a_malformed_page_request_is_refused_with_a_reason(overrides, message):
@@ -410,6 +411,48 @@ def test_every_malformed_body_is_a_400_not_a_dropped_connection(ready, logs, bod
 
     assert response.status == 400
     assert logs[-1]["status"] == 400
+
+
+@pytest.fixture
+def started(monkeypatch, tmp_path):
+    """Run ``main`` up to serving, and hand back the worker it built instead of serving forever."""
+    from primer.illustration import worker as worker_module
+
+    built: list[Worker] = []
+
+    class Server:
+        def serve_forever(self) -> None:
+            pass
+
+        def server_close(self) -> None:
+            pass
+
+    def fake_make_server(worker: Worker, host: str, port: int, **kwargs: object) -> Server:
+        built.append(worker)
+        return Server()
+
+    monkeypatch.setattr(worker_module, "make_server", fake_make_server)
+    monkeypatch.setattr(Worker, "start", lambda self: None)
+
+    def start(*flags: str) -> Worker:
+        assert worker_module.main(["--output-uri", str(tmp_path / "pages"), *flags]) == 0
+        return built[-1]
+
+    return start
+
+
+def test_the_worker_requires_a_gpu_unless_started_with_allow_cpu(started):
+    """On Cloud Run a lost GPU must fail the load, not serve every page at CPU speed."""
+    assert started().model.pipeline().require_gpu is True
+    assert started("--allow-cpu").model.pipeline().require_gpu is False
+
+
+def test_the_worker_reports_its_pipelines_device_on_readyz(started):
+    worker = started()
+    worker.model.pipeline().device = "cuda"
+    worker.state = "ready"
+
+    assert worker.handle("GET", "/readyz").body["device"] == "cuda"
 
 
 def test_readyz_names_the_device_so_a_lost_gpu_is_visible(tmp_path, logs):
