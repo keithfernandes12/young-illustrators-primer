@@ -50,6 +50,10 @@ const THEMES = {
   fernback: "Fernback Valley",
   thistle: "Thistle Keep",
   lanternwood: "Lanternwood",
+  starfield: "Twin Suns",
+  puddleday: "Muddy Puddles",
+  ballroom: "The Royal Ball",
+  comicboom: "Comic Panel",
 };
 
 /* --- getting in ------------------------------------------------------------------------- */

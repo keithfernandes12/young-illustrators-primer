@@ -323,8 +323,50 @@ def theme_blocks() -> dict[str, dict[str, str]]:
     }
 
 
-def test_the_five_themes_are_all_there():
-    assert set(theme_blocks()) == {"moonrise", "reef", "fernback", "thistle", "lanternwood"}
+#: Every theme, written once. The server's `store.THEMES` and the parent's picker in
+#: `dashboard.js` carry the same list, and a slug in one but not the others is a child whose
+#: shelf silently falls back to the default.
+THEME_SLUGS = {
+    "moonrise",
+    "reef",
+    "fernback",
+    "thistle",
+    "lanternwood",
+    "starfield",
+    "puddleday",
+    "ballroom",
+    "comicboom",
+}
+
+
+def test_every_theme_is_all_there():
+    assert set(theme_blocks()) == THEME_SLUGS
+
+
+def test_the_picker_offers_exactly_the_themes_that_exist():
+    """A theme the parent can pick and the CSS does not define is an invisible failure."""
+    picker = read(APP / "js" / "dashboard.js")
+    block = re.search(r"const THEMES = \{(.*?)\};", picker, re.DOTALL)
+    assert block, "dashboard.js no longer lists the themes"
+    assert set(re.findall(r"^\s*([a-z]+):", block.group(1), re.MULTILINE)) == THEME_SLUGS
+
+
+@pytest.mark.parametrize("name", sorted(theme_blocks()))
+def test_a_theme_ships_the_display_face_it_names(name: str):
+    """Self-hosted, licensed, and actually present.
+
+    A missing file falls back to Baloo 2 and looks deliberate, so only this catches it. The
+    licence is checked here too: a font file in a public repository without one is the kind of
+    omission that is nobody's job to notice.
+    """
+    face = theme_blocks()[name].get("--font-display", "")
+    family = re.match(r'"([^"]+)"', face)
+    assert family, f"{name} names no display face"
+    slug = family.group(1).lower().replace(" ", "")
+    assert (APP / "fonts" / f"{slug}.woff2").is_file(), f"{name}: {slug}.woff2 is not shipped"
+    assert (APP / "fonts" / f"{slug}-LICENSE.txt").is_file(), f"{slug} ships no licence"
+    faces = read(APP / "css" / "tokens.css")
+    assert f'font-family: "{family.group(1)}"' in faces, f"{family.group(1)} has no @font-face"
 
 
 @pytest.mark.parametrize("name", sorted(theme_blocks()))
@@ -372,7 +414,7 @@ THEME_AWARE = {"api.js", "dashboard.js"}
 def test_no_theme_slug_reaches_anything_that_generates():
     for path in SCRIPTS:
         text = read(path)
-        for slug in ("moonrise", "reef", "fernback", "thistle", "lanternwood"):
+        for slug in sorted(THEME_SLUGS):
             if slug not in text:
                 continue
             assert path.name in THEME_AWARE, (

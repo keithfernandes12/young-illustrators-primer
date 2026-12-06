@@ -122,7 +122,7 @@ def seed(reset: bool) -> None:
     make_book(uid, wren, "wren", "Marmalade", pages=5)
 
     # --- Bramble: older, mid-revision ---------------------------------------------------------
-    bramble = store.create_child(uid, "Bramble", "fox", "reef", 8, "grow_vocabulary")
+    bramble = store.create_child(uid, "Bramble", "fox", "comicboom", 8, "grow_vocabulary")
     store.record_consent(
         uid, bramble, mocks_scopes(), "granted", "demo_checkbox_not_verifiable", "demo-2026-12-05"
     )
@@ -140,7 +140,7 @@ def seed(reset: bool) -> None:
     print(f"  refused build: {store.book(refused)['status']}")
 
     # --- Sprig: added but not yet consented ---------------------------------------------------
-    sprig = store.create_child(uid, "Sprig", "moth", "fernback", 4, "learn_to_read")
+    sprig = store.create_child(uid, "Sprig", "moth", "puddleday", 4, "learn_to_read")
     print(f"children: Wren {wren[:8]}, Bramble {bramble[:8]}, Sprig {sprig[:8]} (pending consent)")
 
     # The address and the password are in `tools/demo/README.md` rather than printed here.

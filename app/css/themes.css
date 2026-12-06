@@ -1,4 +1,4 @@
-/* The five themes. One per child, set by the parent, applied as `data-theme` on <html>.
+/* The nine themes. One per child, set by the parent, applied as `data-theme` on <html>.
  *
  * A theme is a PRESENTATION SETTING AND NOTHING ELSE. It dresses the child's three surfaces --
  * library, drawing page, reader -- and it never reaches the story writer or the illustrator.
@@ -30,10 +30,17 @@
  * because the child's drawing is the art direction and a backdrop that competes with it is a
  * backdrop that has misunderstood the product.
  *
- * The brief allows a theme "at most one display font". None of these ships one: every face has
- * to be self-hosted (a CDN would be a request to another origin from a child's screen), and
- * four more licensed subsets is four more files for a difference a four-year-old reads as
- * "the letters look funny". Each theme varies the weight and tracking of Baloo 2 instead.
+ * Type: each theme ships ONE display face, and it dresses TITLES ONLY -- the shelf greeting,
+ * a tile's name, the story's title, the big line at the top of a step. The story's own text,
+ * every label, and every button stay in Baloo 2 in every theme, because a child who is still
+ * assembling letterforms should meet one set of them; a face chosen to say "space" or "castle"
+ * is decoration, and decoration belongs on the sign over the door rather than inside the
+ * sentence. MedievalSharp is a good joke on a shelf title and a bad way to learn a lowercase a.
+ *
+ * All nine faces are self-hosted latin subsets under the SIL Open Font License, each with its
+ * licence beside it in `app/fonts/` -- a font CDN would be a request to another origin from a
+ * child's screen, which the kids-ux rules forbid. `--display-weight` matches the weight each
+ * file actually carries, so nothing is synthetically emboldened.
  */
 
 /* Moonrise Observatory — space, without the vacuum. Twilight blue, never black: a sky a
@@ -50,8 +57,9 @@
   --panel-edge: #35406f;
   --backdrop: radial-gradient(120% 90% at 50% 110%, #2b3566 0%, #141a33 62%);
   --scene: url("../themes/moonrise.svg");
-  --display-weight: 800;
+  --display-weight: 700;
   --display-track: -0.03em;
+  --font-display: "Space Grotesk", var(--font-kid);
 }
 
 /* Shallow Reef — the sunlit-from-above layer, not the deep. Teal-dark, warm rather than green. */
@@ -69,6 +77,7 @@
   --scene: url("../themes/reef.svg");
   --display-weight: 700;
   --display-track: -0.01em;
+  --font-display: "Quicksand", var(--font-kid);
 }
 
 /* Fernback Valley — dinosaurs. Mossy near-black with a brown cast, lit by a far volcano. */
@@ -84,8 +93,9 @@
   --panel-edge: #41532f;
   --backdrop: radial-gradient(140% 85% at 80% 105%, #3e3119 0%, #141b13 55%);
   --scene: url("../themes/fernback.svg");
-  --display-weight: 800;
-  --display-track: -0.02em;
+  --display-weight: 400;
+  --display-track: 0em;
+  --font-display: "Titan One", var(--font-kid);
 }
 
 /* Thistle Keep — the fairy-tale castle, and the theme closest to the base palette. */
@@ -101,8 +111,9 @@
   --panel-edge: #4a3465;
   --backdrop: radial-gradient(120% 95% at 50% 115%, #3d2552 0%, #1c1226 60%);
   --scene: url("../themes/thistle.svg");
-  --display-weight: 700;
-  --display-track: -0.02em;
+  --display-weight: 400;
+  --display-track: 0.01em;
+  --font-display: "MedievalSharp", var(--font-kid);
 }
 
 /* Lanternwood — jungle and animals. Deep leaf-dark under hanging lanterns. */
@@ -118,8 +129,9 @@
   --panel-edge: #2c5345;
   --backdrop: radial-gradient(135% 85% at 25% 100%, #355033 0%, #0f221c 58%);
   --scene: url("../themes/lanternwood.svg");
-  --display-weight: 800;
+  --display-weight: 400;
   --display-track: 0em;
+  --font-display: "Patrick Hand", var(--font-kid);
 }
 
 /* Loaded AFTER app.css, which is load-bearing: app.css sets `body { background: var(--ground) }`
@@ -138,12 +150,99 @@ body {
   background-attachment: fixed, fixed;
 }
 
-/* The one typographic difference a theme makes. Varying the weight and tracking of the single
-   self-hosted face, never swapping the face: see the note at the top of this file. */
+
+/* --- The four the owner asked for ----------------------------------------------------------
+ *
+ * Genre, not franchise: a palette, a face and an original scene that evoke a kind of story a
+ * child already loves. No character, mark or logo belonging to anybody appears in any of them,
+ * and the names are our own -- the repository is public, and a traced likeness would be a
+ * distribution, not a mood board. Swapping in licensed art later is these same four slots.
+ */
+
+/* Twin Suns — space opera at dusk. Two suns over dunes; indigo rather than black, so the stars
+   have something to sit in. */
+[data-theme="starfield"] {
+  --ground: #0b0f1f;
+  --ground-raised: #171d38;
+  --ground-sunk: #070a16;
+  --glow: #ffe3a3;
+  --glow-hot: #fff3d6;
+  --line: #2b3360;
+  --panel: #121833;
+  --panel-lit: linear-gradient(168deg, #1b2244, #0f1428);
+  --panel-edge: #2e3766;
+  --backdrop: radial-gradient(120% 90% at 50% 108%, #232b55 0%, #0b0f1f 60%);
+  --scene: url("../themes/starfield.svg");
+  --display-weight: 700;
+  --display-track: 0.02em;
+  --font-display: "Orbitron", var(--font-kid);
+}
+
+/* Muddy Puddles — a rainy hill and the best puddle on it. Dusk plum so the pink lamp can be
+   pink: a pastel ground cannot clear 11.6:1 against anything a child could read. */
+[data-theme="puddleday"] {
+  --ground: #231426;
+  --ground-raised: #351f3a;
+  --ground-sunk: #180e1a;
+  --glow: #ffd9e8;
+  --glow-hot: #fff0f6;
+  --line: #4b2d52;
+  --panel: #2b1830;
+  --panel-lit: linear-gradient(168deg, #3a2240, #241428);
+  --panel-edge: #543059;
+  --backdrop: radial-gradient(120% 90% at 50% 108%, #42264a 0%, #231426 62%);
+  --scene: url("../themes/puddleday.svg");
+  --display-weight: 600;
+  --display-track: -0.01em;
+  --font-display: "Fredoka", var(--font-kid);
+}
+
+/* The Royal Ball — a hall with tall windows and fireworks outside. Plum and candlelight. */
+[data-theme="ballroom"] {
+  --ground: #26101f;
+  --ground-raised: #3a1a2f;
+  --ground-sunk: #1a0a15;
+  --glow: #ffd9b0;
+  --glow-hot: #fff1dd;
+  --line: #55253f;
+  --panel: #2f1426;
+  --panel-lit: linear-gradient(168deg, #401c33, #27101f);
+  --panel-edge: #5e2a47;
+  --backdrop: radial-gradient(120% 90% at 50% 108%, #4a1f39 0%, #26101f 62%);
+  --scene: url("../themes/ballroom.svg");
+  --display-weight: 700;
+  --display-track: 0.02em;
+  --font-display: "Cinzel Decorative", var(--font-kid);
+}
+
+/* Comic Panel — halftone, speed lines and a city at night. The loudest of the nine, which is
+   the point; the scrim keeps it behind the work. */
+[data-theme="comicboom"] {
+  --ground: #101a2c;
+  --ground-raised: #1c2a44;
+  --ground-sunk: #0a1120;
+  --glow: #ffe066;
+  --glow-hot: #fff3b0;
+  --line: #2f4269;
+  --panel: #152138;
+  --panel-lit: linear-gradient(168deg, #1f2f4d, #111b2f);
+  --panel-edge: #35496f;
+  --backdrop: radial-gradient(120% 90% at 50% 108%, #22355a 0%, #101a2c 62%);
+  --scene: url("../themes/comicboom.svg");
+  --display-weight: 400;
+  --display-track: 0.03em;
+  --font-display: "Bangers", var(--font-kid);
+}
+
+/* Where a theme's face is allowed to appear: the shelf greeting, a tile's name, the story's
+   title, and the one big line at the top of a drawing-page step. Nothing here is body text, and
+   nothing here is a control -- see the note at the top of this file. */
 .shelf-hello h1,
 .tile-title,
 .tile-new,
-.read-title {
+.read-title,
+.step > h2 {
+  font-family: var(--font-display, var(--font-kid));
   font-weight: var(--display-weight, 800);
   letter-spacing: var(--display-track, -0.02em);
 }

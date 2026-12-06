@@ -65,7 +65,17 @@ SCOPES = (
 MAX_REVISIONS = 3
 
 #: Brief section 9. Slugs only; the colours live in `app/css/themes.css`.
-THEMES = ("moonrise", "reef", "fernback", "thistle", "lanternwood")
+THEMES = (
+    "moonrise",
+    "reef",
+    "fernback",
+    "thistle",
+    "lanternwood",
+    "starfield",
+    "puddleday",
+    "ballroom",
+    "comicboom",
+)
 
 #: Brief section 1: the thing a non-reading child recognises. A fixed set, never free text.
 AVATARS = ("otter", "moth", "fox", "whale", "beetle", "owl")
