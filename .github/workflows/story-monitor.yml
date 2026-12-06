@@ -238,6 +238,16 @@ jobs:
   record:
     # The new choice becomes the production record only after its canary passed and a person approved
     # its promotion, so a later push deploy keeps serving it (deploy.sh reads the record).
+    # Promotion and this write are separate jobs, so runs can finish out of order (PR #121 review,
+    # Adit). record.py writes only if the promoted revision still serves 100%, and only if the record's
+    # GCS generation is unchanged since it looked (--if-generation-match). Otherwise it writes nothing,
+    # and notify-redeploy emails why and turns the run red.
+    #
+    # No shared concurrency group with `promote` (considered and rejected): a job waiting for approval
+    # would hold the group for up to 30 days and stall every other deploy's promotion and record, which
+    # is review F4 again. A newer pending job also cancels an older pending one in its group, so a
+    # record job could be cancelled. And a group per job cannot make promote-then-record one step
+    # anyway. The two checks above are what keep the record ordered.
     needs: [retrain, redeploy]
     if: needs.redeploy.outputs.result == 'deployed'
     runs-on: ubuntu-latest
@@ -245,7 +255,15 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    outputs:
+      outcome: ${{ steps.write.outputs.outcome }}
+      serving: ${{ steps.write.outputs.serving }}
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - run: pip install --no-deps -e .   # record.py needs only the standard library and gcloud
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: story-retrain
@@ -255,7 +273,27 @@ jobs:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_STORY_DEPLOYER_SA }}
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
-      - run: gcloud storage cp work/retrain/candidate_record.json "$RECORD" --project "$YIP_SHARED_PROJECT"
+      - name: Write the record, only for the serving revision and only over the record it read
+        id: write
+        env:
+          REVISION: ${{ needs.redeploy.outputs.revision }}
+        run: |
+          set +e
+          python -m primer.story.record --candidate work/retrain/candidate_record.json \
+            --revision "$REVISION" --uri "$RECORD" --project "$YIP_SHARED_PROJECT" | tee work/record.log
+          code=${PIPESTATUS[0]}
+          set -e
+          case "$code" in
+            0) outcome=written ;;
+            3) outcome=stale ;;
+            4) outcome=conflict ;;
+            *) outcome=error ;;
+          esac
+          serving=$(sed -n 's/^RECORD_SERVING=//p' work/record.log)
+          { echo "outcome=$outcome"; echo "serving=$serving"; } >> "$GITHUB_OUTPUT"
+          # stale and conflict wrote nothing on purpose: notify-redeploy emails them and fails the run.
+          # Any other failure fails here, and is emailed as "deployed but NOT recorded".
+          [[ "$outcome" != error ]]
 
   notify-redeploy:
     # One email for the proposal's outcome: deployed (approved, promoted and recorded) or rejected (the
@@ -278,9 +316,16 @@ jobs:
         env:
           RESULT: ${{ needs.redeploy.outputs.result }}
           RECORDED: ${{ needs.record.result }}
+          OUTCOME: ${{ needs.record.outputs.outcome }}
+          SERVING: ${{ needs.record.outputs.serving }}
           REVISION: ${{ needs.redeploy.outputs.revision }}
         run: |
-          if [[ "$RESULT" == "deployed" && "$RECORDED" == "success" ]]; then
+          if [[ "$RESULT" == "deployed" && ( "$OUTCOME" == "stale" || "$OUTCOME" == "conflict" ) ]]; then
+            # Refused on purpose (record.py): a newer deploy serves, or another run wrote the record.
+            python -m primer.story.notify record-skipped --revision "$REVISION" --serving "$SERVING" \
+              --why "$OUTCOME" --verdict work/retrain/verdict.json --run-url "$RUN_URL"
+            exit 1   # the run shows red, so a person checks the record
+          elif [[ "$RESULT" == "deployed" && "$RECORDED" == "success" ]]; then
             python -m primer.story.notify deployed --revision "$REVISION" --reason retrain \
               --verdict work/retrain/verdict.json --run-url "$RUN_URL"
           elif [[ "$RESULT" == "deployed" ]]; then

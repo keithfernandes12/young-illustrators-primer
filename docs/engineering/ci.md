@@ -168,6 +168,11 @@ a passing smoke test alone. Every traffic move still has a person behind it:
   them approves it in the run. Only then does it run the shared promotion script on the smoke-tested
   revision, which refuses if the canary tag has moved. A failed smoke test promotes nothing. The
   canary never held traffic, so nothing is rolled back.
+- **The record follows what serves.** For a re-selected choice, `story-monitor.yml`'s `record` job
+  writes the production record (which later push deploys read) only if the promoted revision still
+  serves 100%, and only if the record is unchanged since it was read (a GCS generation
+  precondition). So a delayed run cannot put an older choice back. A refused write is emailed, and
+  the run shows red.
 
 The environment is created by a person with repo admin (`src/primer/story/DEPLOY.md`, step 5)
 **before** the PR that adds the workflow merges. GitHub would otherwise create it on the first run
