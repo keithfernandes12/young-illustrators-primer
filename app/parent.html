@@ -119,9 +119,14 @@
       <!-- Read aloud ----------------------------------------------------------------- -->
       <section class="card" aria-labelledby="aloud-title">
         <h2 id="aloud-title">Read-aloud practice</h2>
+        <!-- Disabled, like the age mode above, and for the same reason: nothing reads
+             `read_aloud`. It persisted and announced "Read-aloud is on" while this card's own
+             badge said it was not wired, which is a worse answer than refusing to move -- a
+             parent who turns a recording switch *off* has to be right about what happened.
+             `kids-ux`: "If the UI cannot honour it end to end, the control does not ship." -->
         <div class="switch-row">
-          <label class="switch">
-            <input type="checkbox" id="read-aloud" name="readAloud" />
+          <label class="switch is-disabled">
+            <input type="checkbox" id="read-aloud" name="readAloud" disabled />
             <span class="switch-track" aria-hidden="true"><span class="switch-dot"></span></span>
             <span class="switch-label">Let your child read pages aloud</span>
           </label>

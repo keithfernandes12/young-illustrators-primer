@@ -168,6 +168,20 @@ body:has(.sheet) {
   opacity: 0.5;
 }
 
+/* Same treatment for a switch that is not wired: the explanation stays readable, the control
+   reads as unavailable, and it does not answer a tap. */
+.switch.is-disabled {
+  cursor: not-allowed;
+}
+
+.switch.is-disabled .switch-track {
+  opacity: 0.5;
+}
+
+.switch.is-disabled .switch-label {
+  color: var(--panel-text-soft);
+}
+
 .hint {
   color: var(--panel-text-soft);
   font-size: 14px;

@@ -317,6 +317,15 @@ def objects_in(demo):
     return demo.store.all("SELECT name, bytes FROM objects")
 
 
+def dropped(demo, name, tries=200):
+    """True once `name` is gone from `objects`, waiting the same way `settled` does."""
+    for _ in range(tries):
+        if name not in [row["name"] for row in objects_in(demo)]:
+            return True
+        time.sleep(0.02)
+    return False
+
+
 def test_withdrawal_leaves_no_copy_of_the_drawing_anywhere(demo, client):
     """The promise is "withdrawal takes the drawings with it", and a copy is not an exception.
 
@@ -363,9 +372,21 @@ def test_a_revision_deletes_the_cover_it_replaced(demo, client):
 
     second = demo.store.book(book_id)["thumb_object"]
     assert second and second != first, "the revision reused the cover"
-    names = [row["name"] for row in objects_in(demo)]
-    assert first not in names, "the superseded cover is still in the store"
-    assert second in names
+
+    # `settled` waits for `status`, and `status` flips on the *reference swap* -- the drop of
+    # the superseded objects is the statement after it, and `store.run` commits one statement
+    # at a time. So there is a real window where a reader sees a finished book and the old
+    # cover, and polling for `status` alone made this test fail about one run in seven.
+    #
+    # The window is the brief's ordering working as intended: swap first, delete second, so a
+    # crash leaves bytes without a reference rather than a reference without bytes. Closing it
+    # means committing the swap and the drop together, which the store has no transaction
+    # helper for. Until it does, wait for the property this test is about instead of for a
+    # signal that precedes it -- and fail loudly rather than sleeping a fixed time.
+    assert dropped(demo, first), "the superseded cover is still in the store"
+    assert second in [row["name"] for row in objects_in(demo)], (
+        "the new cover went with the old one"
+    )
 
 
 # --- rule 5: an open gate belongs to one parent ------------------------------------------------

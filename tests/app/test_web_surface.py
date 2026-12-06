@@ -570,3 +570,32 @@ def test_no_script_sets_an_image_source_to_an_empty_string():
         "an empty src is a request for the page itself; hide the element instead:\n  "
         + "\n  ".join(offenders)
     )
+
+
+def test_the_read_aloud_switch_does_not_answer_a_tap():
+    """The page said "Not wired yet" and the switch beside it answered taps anyway.
+
+    It persisted `read_aloud`, announced "Read-aloud is on", and nothing anywhere consumed the
+    value -- `grep` finds it in `parent.js`, which writes it and reads it back into the checkbox,
+    and in the store's own plumbing, and nowhere else. A parent who turns a *recording* switch off
+    has to be right about what happened, and the only thing telling them they were was the switch.
+    `kids-ux`: "If the UI cannot honour it end to end, the control does not ship." The age mode
+    beside it has shipped `disabled` with a badge since the first commit; this now matches it.
+
+    Pinned to this control rather than written as a rule, deliberately. The general form -- a
+    control that writes a setting nothing reads -- is not visible in the markup, and the rule I
+    tried first ("a card with a `.not-built` badge holds no live controls") flagged seven working
+    controls, because a badge can describe the *output* of a stage rather than the control: the
+    reading screen says painted illustrations are not built while its page-turn buttons work.
+    """
+    markup = read(APP / "parent.html")
+    [tag] = re.findall(r'<input[^>]*id="read-aloud"[^>]*>', markup)
+    assert "disabled" in tag, f"the read-aloud switch is live again: {' '.join(tag.split())}"
+    code = [
+        line
+        for line in read(APP / "js" / "parent.js").splitlines()
+        if not line.strip().startswith(("*", "//", "/*"))
+    ]
+    assert not [line for line in code if "read_aloud:" in line], (
+        "parent.js writes read_aloud again; nothing consumes it, so the switch would lie"
+    )

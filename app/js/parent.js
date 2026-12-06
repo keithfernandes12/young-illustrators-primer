@@ -169,12 +169,14 @@ document.getElementById("avoid-form").addEventListener("submit", async (event) =
   announce.textContent = `Stories will avoid ${value}.`;
 });
 
-/* Read aloud ------------------------------------------------------------------------- */
-
-aloud.addEventListener("change", async () => {
-  await persist({ read_aloud: aloud.checked });
-  announce.textContent = aloud.checked ? "Read-aloud is on." : "Read-aloud is off.";
-});
+/* Read aloud -------------------------------------------------------------------------
+ * No listener: the control is disabled in the markup because nothing consumes
+ * `read_aloud`. Wiring one here would persist a setting that changes nothing, which is how
+ * the switch came to announce "Read-aloud is on" on a card that says it is not wired. When
+ * the speech stage lands, the listener and the `disabled` attribute come back together: a
+ * `change` handler that calls `persist({ read_aloud: aloud.checked })`, and the announcement
+ * that goes with it. `aloud.checked` is still set from the stored value above, so a database
+ * written before this change still shows the truth. */
 
 /* Data ------------------------------------------------------------------------------- */
 
