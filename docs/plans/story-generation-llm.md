@@ -2,6 +2,7 @@
 title: Story generation LLM — candidate bake-off, QLoRA fine-tune and constrained output
 type: plan
 created: 2026-11-14
+updated: 2026-12-05
 status: draft
 author: DiyaKaswa11
 jira: [KAN-39, KAN-92]
@@ -1014,6 +1015,21 @@ corrects. The base model is not decided here: S6 decides it, from logged runs.
     `test_checks_and_prompts.py`). The inflected miss in the re-run's hand check counts as a miss.
   - **For Grow Vocabulary (5–8) only:** simple inflections (-s, -ed, -ing) are to be reconsidered,
     and only together with the gate, so the two never disagree. Not built in M1.
+
+- **2026-12-05** — **Deploy 1.5B at temperature 0.7 as "best available, demo only, not
+  gate-passing", on Cloud Run CPU (Diya, for the course Model Deployment submission; KAN-39).**
+  - Why this configuration: no configuration passed `selection@1`, and the 1.5B t0.7 row is the best by
+    the primary metric (target-word inclusion 0.20 against the 0.95 gate). The label is carried by
+    `configs/story_serve.yaml`, `/health`, `CARD.md`, `DEPLOY.md` and the PR.
+  - Why CPU, and the latency rule: no GPU quota (open question 5), and the rule set in advance was "use
+    0.5B instead if 1.5B takes over ~60 s a story on Cloud Run CPU". Measured locally on 4 CPU threads
+    of an M4 (`latency.py`, 5 validation requests, serving settings, up to 3 attempts): 1.5B 35.5 s a
+    story (max 45.9), 14.8 s an attempt; 0.5B 16.5 s (max 21.2), 5.5 s. 1.5B returned 2 of 5 stories,
+    0.5B none. A Cloud Run vCPU is slower than an M4 core, so the service gets 8 vCPU, and the choice
+    is confirmed on the deployed revision with `latency.py --url` (DEPLOY.md, "Model choice"). Both
+    models are baked into the image, so falling back to 0.5B is `STORY_MODEL`, not a rebuild.
+  - Retraining on CPU means re-running the zero-shot grid on the latest data; QLoRA needs a CUDA GPU
+    and stays S7 (`story_monitor.yaml`, `retrain.py`).
 
 ## Verified facts
 
