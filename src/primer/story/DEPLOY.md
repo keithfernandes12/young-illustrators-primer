@@ -344,7 +344,16 @@ in it is the drift job's to catch.
    Then it **waits for a reviewer's approval** on the `yip-story` environment, the same gate as every
    deploy. Nothing in this loop has passed the release gate, so approve only for the demo. Only after
    the promotion is the choice written to the production record, so later push deploys keep serving
-   it. The retrain's MLflow store (`mlflow.db`, the grid's runs) is uploaded with the run's artifacts,
+   it.
+5. **The record is written only for what serves** (`record.py`). Promotion and the record write are
+   separate jobs, so runs can finish out of order (PR #121 review, Adit). The write is refused unless
+   the promoted revision serves 100% of traffic now. A later promotion or push deploy replaced it
+   otherwise, and its record would make the next push deploy put the older choice back. The copy uses
+   `--if-generation-match` with the generation read before that check, so a concurrent write makes
+   it fail instead of overwriting. A refused write is emailed ("record NOT written") and the run
+   shows red. The record is left as is: check it against what serves before changing it by hand.
+
+   The retrain's MLflow store (`mlflow.db`, the grid's runs) is uploaded with the run's artifacts,
    because a GitHub runner cannot reach the IAP-only shared server.
 
 ## Notifications
@@ -353,8 +362,9 @@ in it is the drift job's to catch.
 `PRIMER_SMTP_PASSWORD`, set as repository secrets): **retraining triggered** (re-selection on CPU; with the reasons),
 **retrain proposal** (approval needed: both configurations' numbers, and the run to approve it in),
 **new model deployed** (revision, configuration, metrics, what it replaced), **retrain rejected**
-(candidate against production, and why, including a failed canary), and **deploy failed** for push
-deploys. Without the secrets the alert is printed in the job log instead, and the job still passes.
+(candidate against production, and why, including a failed canary), **deploy failed** for push
+deploys, **deployed but NOT recorded** (the record write failed; the email gives the command), and
+**record NOT written** (the write was refused as stale or as a concurrent write; check before fixing). Without the secrets the alert is printed in the job log instead, and the job still passes.
 
 ## Known limits
 
