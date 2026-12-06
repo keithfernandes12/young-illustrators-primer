@@ -5,6 +5,19 @@
 consent was given to survive the deletion of everything it refers to, so a foreign key here would
 be the bug rather than the rigour. `tests/serving/test_models.py` fails if one appears.
 
+**`downgrade()` does not drop `consents`, by the product owner's decision of 2026-12-06.** A
+foreign key was not the only way to lose that evidence: a downgrade is sold as the reversible
+direction, and it was the one command that could destroy it irreversibly. `models.RETAINED_TABLES`
+is the list, and it will grow by one when S2b adds the deletion ledger.
+
+That has a consequence, and it is handled here rather than discovered later: a table that survives
+a downgrade is still there on the way back up, so `upgrade()` has to tolerate finding it. It does
+**not** silently skip. It compares the columns it finds with the columns it would have created and
+refuses to continue if they differ, because an upgrade that proceeds against a schema it did not
+make is worse than one that stops. The honest limit of that check: it compares names, not types,
+so a `consents` left behind by a materially different future revision is caught only if its column
+*names* differ.
+
 **CHECK constraints are named after their column alone**, as in the first migration, rather than
 with the full `ck_<table>_<column>`. Alembic's `--autogenerate` writes the full name wrapped in
 `op.f()`, which marks it final so the convention is not applied twice; that is also correct, and
@@ -32,6 +45,22 @@ revision: str = "cbf48deb29ff"
 down_revision: str | None = "0f3a21c7b9d4"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
+
+#: What `upgrade()` creates, so it can tell its own `consents` from somebody else's.
+CONSENT_COLUMNS = frozenset(
+    {
+        "consent_id",
+        "uid",
+        "child_id",
+        "scope",
+        "state",
+        "method",
+        "evidence_ref",
+        "actor_uid",
+        "occurred_at",
+        "policy_version",
+    }
+)
 
 
 def upgrade() -> None:
@@ -78,6 +107,9 @@ def upgrade() -> None:
     )
 
     # No foreign key, by design. See this module's docstring and `models.Consent`.
+    # Created only if a previous downgrade did not leave it standing -- see `RETAINED_TABLES`.
+    if _already_there("consents", CONSENT_COLUMNS):
+        return
     op.create_table(
         "consents",
         sa.Column("consent_id", sa.String(length=36), nullable=False),
@@ -106,9 +138,31 @@ def upgrade() -> None:
     )
 
 
+def _already_there(table: str, columns: frozenset[str]) -> bool:
+    """True if `table` survived an earlier downgrade; raises if what survived is not this table.
+
+    Skipping silently would let an upgrade run against a schema this migration did not create,
+    which is the failure mode worth being noisy about.
+    """
+    inspector = sa.inspect(op.get_bind())
+    if not inspector.has_table(table):
+        return False
+    found = {column["name"] for column in inspector.get_columns(table)}
+    if found != columns:
+        raise RuntimeError(
+            f"{table!r} is already present but its columns are not the ones this migration "
+            f"creates. Missing: {sorted(columns - found)}. Unexpected: {sorted(found - columns)}. "
+            f"{table!r} is in models.RETAINED_TABLES, so a downgrade leaves it standing on "
+            "purpose; resolve this by hand rather than by dropping it."
+        )
+    return True
+
+
 def downgrade() -> None:
-    op.drop_index("ix_consents_child_id_scope_occurred_at", table_name="consents")
-    op.drop_table("consents")
+    # `consents` is deliberately NOT dropped: it is in `models.RETAINED_TABLES`, and the module
+    # docstring says why. Its index stays with it rather than being dropped -- the table is still
+    # there to be read, and `upgrade()` skips the whole block on the way back up, so a dropped
+    # index would never be rebuilt.
     op.drop_table("settings")
     op.drop_index("ix_children_uid", table_name="children")
     op.drop_table("children")

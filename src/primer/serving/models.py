@@ -122,6 +122,25 @@ CONSENT_SCOPES = (
 #: which is also why nothing in this module offers a way to update one.
 CONSENT_RECORD_STATES = ("granted", "withdrawn")
 
+#: Tables a downgrade must **not** drop, decided by the product owner on 2026-12-06.
+#:
+#: Everything else in this schema is recreatable from the application's own data. These are not:
+#: they are the places where *keeping* data is the privacy measure rather than a risk, and losing
+#: one is not an outage that can be fixed by migrating forward again. `consents` is the proof that
+#: consent was given, which COPPA asks us to be able to show and which brief section 6 puts outside
+#: the parent's subtree precisely so that erasing a family does not erase it. A downgrade is sold
+#: as the reversible direction; without this it was the one command that could destroy the evidence
+#: irreversibly, which is a sharp edge pointing the wrong way.
+#:
+#: `deletions` joins this list when S2b adds it, for the same reason: the ledger outlives
+#: everything it refers to.
+#:
+#: The cost, stated rather than hidden: a migration that creates one of these has to tolerate
+#: finding it already there, so `upgrade()` is no longer a clean slate for them. The migration
+#: checks the columns it finds and refuses to continue if they are not the ones it would have
+#: created, because the alternative is a silent wrong schema.
+RETAINED_TABLES = ("consents",)
+
 #: The settings a child starts with, brief §1. Python-side rather than DDL defaults: a server
 #: default has to be written per dialect (a SQLite boolean is an integer and a Postgres one is
 #: not), and a value that differs between the two is exactly the drift the migration test exists

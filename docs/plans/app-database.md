@@ -179,6 +179,21 @@ schema rather than two.
 
 ## Decisions
 
+**2026-12-06 (owner)** — `downgrade()` does not drop `consents`. `models.RETAINED_TABLES` is the
+list, and S2b's `deletions` ledger joins it for the same reason: these are the places where
+*keeping* data is the privacy measure rather than a risk, and losing one is not an outage that
+migrating forward again can fix.
+
+Two things it cost, both handled rather than discovered later. **S1's
+`test_downgrade_removes_everything_it_made` was asserting the defect** — that nothing at all
+survives — so it now asserts that nothing survives *but* `RETAINED_TABLES`, and it is renamed to
+say so. And **a table that survives a downgrade is still there on the way back up**, so `upgrade()`
+has to tolerate finding it; if it did not, the exemption would have turned every re-upgrade into a
+crash instead of a lost record. It does not skip silently: it compares the columns it finds against
+the columns it would have created and refuses to continue if they differ, because an upgrade
+running against a schema it did not make is worse than one that stops. The honest limit is that it
+compares names and not types.
+
 **2026-12-06 (correction)** — S2's table list was wrong in two ways, because it was read off
 `tools/demo/store.py` rather than off the brief. **`objects` is not a table in this product.** The
 demo has one as a stand-in for the bucket, and its own comment says so; brief §2 puts every byte in
@@ -346,15 +361,12 @@ against the provider's email-link and email-action-link documentation.
    and §7 deletes an account unverified after seven days; the provider carries a boolean, not a
    timestamp, so the sweep as written has nothing to measure. *Recommended:* S3 records when the
    row was created and sweeps on that, since the row is made at sign-up. *Decides:* the S3 owner.
-5. **Should `downgrade()` be able to drop `consents` at all?** It does today, which means one
-   production downgrade destroys the consent evidence the whole no-foreign-key design exists to
-   keep — the one thing COPPA asks us to be able to show, removed by a command whose whole promise
-   is that it is reversible. Refusing to drop it collides with S1's
-   `test_downgrade_removes_everything_it_made`, so this is a decision rather than a patch:
-   either the ledger-like tables are exempt from downgrade and that test learns about them, or
-   downgrades are a thing nobody runs outside development and that is written down somewhere a
-   person will read it first. *Recommended:* exempt, and say so in the migration. *Decides:* the
-   product owner. Raised by the S2a review.
+5. **Decided 2026-12-06 by the product owner: no — `consents` is exempt from downgrade.** Kept
+   here because the reasoning is the record. *Was:* should `downgrade()` be able to drop
+   `consents` at all? It did, which meant one production downgrade destroyed the consent evidence
+   the whole no-foreign-key design exists to keep — the one thing COPPA asks us to be able to
+   show, removed by a command whose whole promise is that it is reversible. See the Decisions
+   section for what the exemption cost.
 6. **Carried into S2b by the S2a review, none of them blocking:** `consents` has no index on `uid`,
    while a GDPR subject-access request is per parent; a grant and a withdrawal with the same
    `occurred_at` cannot be ordered, because `consent_id` is random and there is no tiebreaker;
