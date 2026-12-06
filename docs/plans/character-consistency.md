@@ -182,10 +182,10 @@ This slice closes the course-audit gaps in KAN-144, before S2's run, so that run
 | Slice | State | PR | Notes |
 |---|---|---|---|
 | S1 | merged 2026-11-14 | [#24](https://github.com/keithfernandes12/young-illustrators-primer/pull/24) | KAN-103; merged by kushpatel02 (`61cf4e4`) |
-| S2 | not started | | KAN-104; a person runs it, after S4 so the run records the new outputs |
-| S3 | in review | [#110](https://github.com/keithfernandes12/young-illustrators-primer/pull/110) | KAN-105; `IllustratorModel.consistency()` wired (stacked on S4). Golden-set `clip_consistency` from generated books, and re-setting the threshold from them, wait on S2 and on rendered references |
-| S4 | in review | [#109](https://github.com/keithfernandes12/young-illustrators-primer/pull/109) | KAN-144; per-candidate `revision` after review #109-F1 |
-| S5 | in review | [#111](https://github.com/keithfernandes12/young-illustrators-primer/pull/111) | KAN-198; stacked on S3; review #111-F1 to F3 fixed |
+| S2 | in review | [#120](https://github.com/keithfernandes12/young-illustrators-primer/pull/120) | KAN-104; run 2026-12-06 by rutvijsurti, registered as `primer-consistency` v1 (`candidate`); `production` waits on the team's OK of the threshold |
+| S3 | merged 2026-12-06 | [#110](https://github.com/keithfernandes12/young-illustrators-primer/pull/110) | KAN-105; merged by keithfernandes12 (`dd7725b`); `IllustratorModel.consistency()` wired. Golden-set `clip_consistency` from generated books, and re-setting the threshold from them, wait on S2 and on rendered references |
+| S4 | merged 2026-12-06 | [#109](https://github.com/keithfernandes12/young-illustrators-primer/pull/109) | KAN-144; merged by keithfernandes12 (`8803cf7`); its `register.py` 2.17 fix also landed for the illustration model in #118 (KAN-200) |
+| S5 | merged 2026-12-06 | [#111](https://github.com/keithfernandes12/young-illustrators-primer/pull/111) | KAN-198; merged by keithfernandes12 (`2b0aeeb`); review #111-F1 to F3 fixed |
 
 ## Decisions
 
@@ -230,6 +230,12 @@ one. The record dict has no `message` key, because stdlib logging refuses that i
 `register.py --version N` moves an alias without registering, which is what a rollback needs.
 The scorer's environment variable belongs on `yip-api`, not on the page worker.
 
+**2026-12-06** (S2, KAN-104): The calibrated threshold is 0.6883 (CLIP B/32, Youden's J on 997 val
+pairs). It is *proposed* as `clip_consistency ≥ 0.6883` (about 0.69, the registered scorer's own value),
+not written into `thresholds.json`, because that gate needs the team's approval (KAN-42). At the
+blueprint's ≥ 0.80, test recall on page pairs is 0.31. These are page-pair rates; book-level rates
+wait on the golden set (S3).
+
 ## Verified facts
 
 **2026-11-14**: The golden set (`configs/golden/scenarios.jsonl`, KAN-89) holds 100 text scenarios and
@@ -258,6 +264,22 @@ Real `clip-vit-b32` runs through the S4 path on CPU on synthetic shapes. It writ
 `consistency_report.json`, `scorer.json` and `slice_roc_auc.png`, logs slice metrics as
 `slice/<key>/<value>/<metric>` with no `:`, and `load_scorer()` rebuilds the scorer from the written
 file. Checked with a scratch script; synthetic images, not the dataset.
+
+**2026-12-06** (S2): The KAN-104 run on `v1.1`, 1,000 pairs per split (val 997 pairs from 350 books,
+test 993 from 324), CLIP B/32 against DINOv2-small, CPU, git `e3e7bbe`:
+
+- **Selected:** B/32, val ROC-AUC 0.871 and test 0.843. Test precision / recall / F1 at 0.688 are
+  0.800 / 0.738 / 0.768.
+- **Rejected:** DINOv2 (val 0.771, test 0.791). Its worst val slice gap was 0.107, against B/32's 0.034.
+- **Slices:** source slices are both judged (474 and 519 pairs). StoryWeaver is worse (test ROC-AUC
+  0.822 against 0.864, FPR 0.217 against 0.144). Language has one group (English only).
+- **Sensitivity:** downscale −0.055, greyscale −0.049, crop −0.026, JPEG −0.021.
+- **Evidence:** `consistency_report.json`, `scorer.json` (pinned, registrable) and `slice_roc_auc.png`
+  are committed under `src/primer/illustration/consistency/results/2026-12-06/`.
+- **MLflow:** the run was repeated with `--mlflow` through the IAP tunnel, with identical numbers.
+  The runs are `bb9b477e…` (CLIP B/32) and `77d0a61f…` (DINOv2) in `yip-illustration`. `register.py`
+  registered `primer-consistency` version 1 as `candidate` against the 2.17 server, so f6e2dfb's
+  `create_model_version` path works live.
 
 ## Open questions
 
