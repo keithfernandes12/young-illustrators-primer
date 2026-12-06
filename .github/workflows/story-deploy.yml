@@ -1,0 +1,209 @@
+name: story-deploy
+
+# Deploys yip-story (src/primer/story; runbook src/primer/story/DEPLOY.md) when what its image holds
+# changes on main: tests -> build -> 0% canary -> smoke test, unattended; then **promotion waits for a
+# person** to approve it on the `yip-story` environment (required reviewers). Also called by
+# story-monitor.yml for a retrained proposal, which waits on the same approval.
+#
+# Agents never move traffic (deploy-cloud-run skill; guard_cloud.py), and they cannot start this
+# workflow or approve its deployment either (guard_bash.py refuses `gh workflow run`, the dispatch API
+# and the pending-deployments API). docs/engineering/ci.md, "Deploys that move traffic", says why this
+# CI path may promote: only main, only the smoke-tested revision, only after a person approves.
+# A canary that fails its smoke test holds 0% traffic, so nothing is rolled back.
+
+on:
+  push:
+    branches: [main]
+    # What the image holds: the story code and configs, the one shared module it imports at serving
+    # time (primer.safety.interface; the package root), and the pins (PR #104 review F12).
+    paths:
+      - "src/primer/story/**"
+      - "!src/primer/story/**/*.md"
+      - "src/primer/__init__.py"
+      - "src/primer/safety/interface.py"
+      - "pyproject.toml"
+      - ".github/workflows/story-deploy.yml"
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      story_model:
+        description: "STORY_MODEL override (a pinned model name); empty = production record / config"
+        type: string
+        default: ""
+      story_temperature:
+        type: string
+        default: ""
+      story_max_new_tokens:
+        type: string
+        default: ""
+      story_label:
+        description: "STORY_LABEL: the label /health shows for this choice (the candidate record's)"
+        type: string
+        default: ""
+      reason:
+        type: string
+        default: "push"
+    outputs:
+      revision:
+        description: "the canary revision this run deployed"
+        value: ${{ jobs.deploy.outputs.revision }}
+      result:
+        description: "deployed (approved and promoted) | failed (smoke test failed, or not approved)"
+        value: ${{ jobs.promote.outputs.result || 'failed' }}
+
+permissions:
+  contents: read
+
+# `shell: bash` runs every step with -eo pipefail; the default for run steps has no pipefail, so a
+# crash piped through tee or grep would pass unnoticed.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: yip-story-deploy
+  cancel-in-progress: false   # never cancel a deploy half way through
+
+env:
+  YIP_SHARED_PROJECT: ${{ vars.YIP_SHARED_PROJECT || 'young-illustrators-primer' }}
+  YIP_REGION: us-central1
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e ".[dev,story-serve]"
+      - run: pytest tests/story -q
+
+  deploy:
+    # Build, 0% canary, smoke test. No traffic moves here, so it needs no approval.
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 90   # the first build downloads ~4 GB of weights; later builds reuse the layer
+    permissions:
+      contents: read
+      id-token: write     # Workload Identity Federation
+    outputs:
+      revision: ${{ steps.result.outputs.revision }}
+      smoke: ${{ steps.result.outputs.smoke }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_STORY_DEPLOYER_SA }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Build, canary (0% traffic) and smoke test
+        id: canary
+        env:
+          STORY_MODEL: ${{ inputs.story_model }}
+          STORY_TEMPERATURE: ${{ inputs.story_temperature }}
+          STORY_MAX_NEW_TOKENS: ${{ inputs.story_max_new_tokens }}
+          STORY_LABEL: ${{ inputs.story_label }}
+        run: bash src/primer/story/deploy/deploy.sh
+
+      - name: Result
+        id: result
+        if: always()
+        env:
+          CANARY: ${{ steps.canary.outcome }}
+          REASON: ${{ inputs.reason || github.event_name }}
+        run: |
+          rev="$(cat .local-data/deploy/yip-story.canary 2>/dev/null || echo none)"
+          smoke=fail; [[ "$CANARY" == "success" ]] && smoke=pass
+          echo "revision=$rev" >> "$GITHUB_OUTPUT"
+          echo "smoke=$smoke" >> "$GITHUB_OUTPUT"
+          {
+            echo "### yip-story canary: smoke $smoke ($REASON)"
+            echo "Revision: \`$rev\` at 0% traffic."
+            if [[ "$smoke" == pass ]]; then
+              echo "Promotion waits for a reviewer's approval on the \`yip-story\` environment (Review deployments)."
+            else
+              echo "Nothing is promoted; the canary never held traffic."
+            fi
+            echo '```'
+            cat .local-data/deploy/yip-story.deploy.log 2>/dev/null || echo "no deploy log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # A retrain's outcome is emailed by story-monitor.yml, with the verdict; this covers push deploys.
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        if: failure() && inputs.reason != 'retrain'
+        with:
+          python-version: "3.11"
+      - name: Email — deploy failed
+        if: failure() && inputs.reason != 'retrain'
+        env:
+          REVISION: ${{ steps.result.outputs.revision }}
+          REASON: ${{ github.event_name }}
+          PRIMER_ALERT_EMAILS: ${{ secrets.PRIMER_ALERT_EMAILS }}
+          PRIMER_SMTP_USER: ${{ secrets.PRIMER_SMTP_USER }}
+          PRIMER_SMTP_PASSWORD: ${{ secrets.PRIMER_SMTP_PASSWORD }}
+        run: |
+          pip install --no-deps -e .
+          python -m primer.story.notify deploy-failed --revision "$REVISION" --reason "$REASON" --run-url "$RUN_URL"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: yip-story-deploy-log
+          path: .local-data/deploy/
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  promote:
+    # The only step that moves traffic, and it waits for a person: the `yip-story` environment has
+    # required reviewers (DEPLOY.md, step 5), so this job does not start until one approves it in the
+    # run. GitHub emails the reviewers when it is waiting. Rejecting it, or letting it time out,
+    # promotes nothing.
+    needs: deploy
+    if: needs.deploy.outputs.smoke == 'pass'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: yip-story
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      result: ${{ steps.promoted.outputs.result }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_STORY_DEPLOYER_SA }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      # The exact revision the deploy job smoke-tested. The shared script refuses if the canary tag
+      # has moved to another revision since, for example because a later run deployed one.
+      - name: Promote the approved, smoke-tested canary
+        env:
+          REVISION: ${{ needs.deploy.outputs.revision }}
+        run: bash .claude/skills/deploy-cloud-run/scripts/promote.sh yip-story "$REVISION"
+
+      - name: Result
+        id: promoted
+        run: echo "result=deployed" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        if: inputs.reason != 'retrain'
+        with:
+          python-version: "3.11"
+      - name: Email — deployed
+        if: inputs.reason != 'retrain'
+        env:
+          REVISION: ${{ needs.deploy.outputs.revision }}
+          REASON: ${{ github.event_name }}
+          PRIMER_ALERT_EMAILS: ${{ secrets.PRIMER_ALERT_EMAILS }}
+          PRIMER_SMTP_USER: ${{ secrets.PRIMER_SMTP_USER }}
+          PRIMER_SMTP_PASSWORD: ${{ secrets.PRIMER_SMTP_PASSWORD }}
+        run: |
+          pip install --no-deps -e .
+          python -m primer.story.notify deployed --revision "$REVISION" --reason "$REASON" --run-url "$RUN_URL"

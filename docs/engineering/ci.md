@@ -2,6 +2,7 @@
 title: How CI works and the rules it enforces
 type: engineering
 created: 2026-10-25
+updated: 2026-12-06
 status: active
 author: rishiparekh
 tags: [ci, testing, github-actions, process, agents]
@@ -28,6 +29,8 @@ Each rule below is marked:
 | `ci.yml` / `test` | every PR, every push to `main` | `ruff check .` → `mypy src` → `pytest` (includes the hook tests, the no-GCS guard and the docs frontmatter check) | after `protect-main` requires it (framework plan, S3) |
 | `pr-rules.yml` / `pr-rules` | PR opened, edited, new commits | PR title and every commit subject match `type(scope): summary (KAN-<n>)`; PR body has a Jira key. Commits from before the format existed (up to `6240f42`, see `PRE_FORMAT_TIP` in `scripts/check_pr.py`) are not checked | same |
 | `checks-by-type.yml` / one job per file type | PRs and pushes to `main` that touch that type; everything on Mondays, on a manual run and when `checks-by-type.yml` itself changes | see [checks-by-type](#checks-by-type) below | no: warn-only (`continue-on-error`) on PRs, pushes and manual runs until its findings are fixed (principle 11); the Monday run fails on anything outside the known-red list (see below) |
+| `story-deploy.yml` / `test`, `deploy`, `promote` | pushes to `main` that touch what the yip-story image holds (`src/primer/story/**` but not its `.md` files, `src/primer/safety/interface.py`, `src/primer/__init__.py`, `pyproject.toml`); a person's manual run; called by `story-monitor.yml` | story tests, then build → 0% canary → smoke test; `promote` waits for a reviewer on the `yip-story` environment | no: it runs after merge and deploys; see [Deploys that move traffic](#deploys-that-move-traffic) |
+| `story-monitor.yml` / `drift`, `retrain`, `redeploy` | daily schedule; a person's manual run | yip-story drift and decay; on a trigger, re-runs the story grid and *proposes* a configuration that beats production, which then waits for the same approval | no: scheduled |
 
 The full suite takes about 13 seconds, so `ci.yml` runs everything on every PR; there is no
 "only affected tests" selection and none is needed at this size. Only the extra jobs in
@@ -67,7 +70,7 @@ calling job and removing `continue-on-error` is enough (principle 11).
 | `compose` | `docker-compose*.y*ml`, `.env.example` | `docker compose config -q` for the Airflow stack (with and without the GCS override) and the nested stacks (`infra/mlflow`) | `docker compose --env-file .env.example -f docker-compose.yaml config -q` |
 | `dags` | `dags/`, `src/primer/data/`, `configs/`, `infra/airflow/`, `tests/dags/`, `pyproject.toml` | `pytest tests/dags` on Python 3.12 with `apache-airflow==3.3.2` and the package's runtime dependencies installed under Airflow's constraints file, the versions `infra/airflow/Dockerfile` gets from its base image; the dev tools come after, unconstrained. `ci.yml` skips these tests because it does not install Airflow | `pip install "apache-airflow==3.3.2" -e . --constraint https://raw.githubusercontent.com/apache/airflow/constraints-3.3.2/constraints-3.12.txt`, then `pip install "apache-airflow==3.3.2" -e ".[dev]" && airflow db migrate && pytest tests/dags` (Linux/macOS; set `AIRFLOW_HOME` to a scratch folder) |
 | `notebooks` | `*.ipynb` | committed without outputs (`nbstripout --verify`), so no child data or bucket listing lands in git | `nbstripout --verify <notebooks>` |
-| `model-extras` | `pyproject.toml`, `src/primer/{drawing,illustration,speech,story}/`, the shared code they import (`primer.data`, `primer.evaluation`, `primer.safety`, `primer._git`), their tests and `tests/models/` | per extra (`drawing`, `sheet`, `consistency`, `illustration`, `story`, `speech`): installs it on CPU torch (plus torchvision for `sheet` only), imports every module of the area, runs the area's tests. A skipped test fails the job, because the tests `importorskip` the extra's packages. `HF_HUB_OFFLINE=1`, so nothing downloads weights (KAN-106) | `pip install --index-url https://download.pytorch.org/whl/cpu torch` (add `torchvision` for `sheet`), `pip install -e ".[dev,<extra>]"`, then `HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 pytest <tests> -rs` with `<tests>` `tests/drawing`, `tests/drawing/test_sheet.py`, `tests/models/test_consistency.py`, `tests/illustration`, `tests/story` or `tests/speech` |
+| `model-extras` | `pyproject.toml`, `src/primer/{drawing,illustration,speech,story}/`, the shared code they import (`primer.data`, `primer.evaluation`, `primer.safety`, `primer._git`), their tests and `tests/models/` | per extra (`drawing`, `sheet`, `consistency`, `illustration`, `story`, `speech`, `story-drift`): installs it on CPU torch (plus torchvision for `sheet` only; no torch for `story-drift`, whose Evidently needs pandas<3 and so is never beside the lock), imports every module of the area, runs the area's tests. A skipped test fails the job, because the tests `importorskip` the extra's packages. `HF_HUB_OFFLINE=1`, so nothing downloads weights (KAN-106) | `pip install --index-url https://download.pytorch.org/whl/cpu torch` (add `torchvision` for `sheet`), `pip install -e ".[dev,<extra>]"`, then `HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 pytest <tests> -rs` with `<tests>` `tests/drawing`, `tests/drawing/test_sheet.py`, `tests/models/test_consistency.py`, `tests/illustration`, `tests/story`, `tests/speech` or `tests/story_drift` (for `story-drift`, skip the torch line) |
 | `terraform` | `*.tf` | `terraform fmt -check` and `validate` with no backend; never plans or applies | `terraform fmt -check -recursive` |
 | `k8s` | `k8s/`, `infra/k8s/`, `*.k8s.yaml` | kubeconform, strict | `kubeconform -strict -summary <files>` |
 | `frontend` | `app/` | when `app/package.json` exists: install, then `lint`, `test` and `build` if those scripts are defined | `cd app && npm ci && npm test` |
@@ -139,6 +142,33 @@ hold at any size. Each says why, and how it applies here.
     that way, because a job its filter skips never reports (principles 1 and 2).
 12. **Flaky tests are fixed or quarantined, never retried away.** *Convention.* A test that sometimes
     fails teaches everyone to ignore red builds.
+
+## Deploys that move traffic
+
+Agents never move traffic: the `deploy-cloud-run` skill and `.claude/hooks/guard_cloud.py` leave
+promotion and rollback to a person. **`story-deploy.yml` promotes, but only after a person approves
+it**. Diya decided this for KAN-39 on 2026-12-06, after PR #104's review: an earlier draft promoted on
+a passing smoke test alone. Every traffic move still has a person behind it:
+
+- **Who starts it.** It runs only on `main`: after a reviewed and merged PR, a person's manual run, or
+  `story-monitor.yml` proposing a retrained configuration that beat production on the same requests.
+  Agents cannot start it or approve it. `guard_bash.py` refuses `gh workflow run`, the
+  `.../dispatches` API and the `.../pending_deployments` API, and `.claude/settings.json` denies them
+  too.
+- **What runs unattended.** It authenticates as `yip-story-deployer` through Workload Identity
+  Federation, with no key. That account is usable from `main` only, and its Cloud Run role is on the
+  `yip-story` service alone. It deploys a **0%-traffic canary** with the shared `deploy_canary.sh`
+  and smoke-tests that exact revision (`smoke_test.sh` plus a real `POST /story`). None of that moves
+  traffic.
+- **The approval.** The `promote` job runs in the `yip-story` GitHub environment, which has **required
+  reviewers** (DiyaKaswa11, keithfernandes12) and admits only `main`. It does not start until one of
+  them approves it in the run. Only then does it run the shared promotion script on the smoke-tested
+  revision, which refuses if the canary tag has moved. A failed smoke test promotes nothing. The
+  canary never held traffic, so nothing is rolled back.
+
+The environment is created by a person (`src/primer/story/DEPLOY.md`, step 5) **before** the PR that
+adds the workflow merges. Otherwise the first run would create it with no reviewers. A new workflow
+that moves traffic needs the same: an environment with required reviewers, and an entry here.
 
 ## Rules for developers and agents
 

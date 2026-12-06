@@ -125,6 +125,7 @@ jobs:
               - 'tests/models/**'
               - 'tests/speech/**'
               - 'tests/story/**'
+              - 'tests/story_drift/**'
             terraform:
               - '**/*.tf'
               - '**/.terraform.lock.hcl'
@@ -418,6 +419,10 @@ jobs:
           - {extra: illustration, package: primer.illustration, tests: tests/illustration, torch: torch}
           - {extra: story, package: primer.story, tests: tests/story, torch: torch}
           - {extra: speech, package: primer.speech, tests: tests/speech, torch: torch}
+          # Evidently needs pandas<3, so the drift check has its own extra, never installed beside the lock,
+          # and its test its own folder: under tests/story it would skip in the story row (PR #104, F7).
+          # No torch: the drift check does not load a model.
+          - {extra: story-drift, package: primer.story.drift, tests: tests/story_drift, torch: ""}
     env:
       HF_HUB_OFFLINE: "1"
       TRANSFORMERS_OFFLINE: "1"
@@ -429,6 +434,7 @@ jobs:
           cache: pip
       # CPU torch first: an extra cannot choose the build, and the default PyPI wheel pulls CUDA.
       - name: CPU ${{ matrix.torch }}
+        if: matrix.torch != ''
         env:
           TORCH: ${{ matrix.torch }}
         run: |
