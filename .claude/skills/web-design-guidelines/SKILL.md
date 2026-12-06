@@ -51,7 +51,7 @@ win**, and a reviewer should not raise the upstream rule as a finding.
 
 | `command.md` says | Here instead | Why |
 |---|---|---|
-| "URL reflects state — filters, tabs, pagination, expanded panels in query params" | Never put a child's name, drawing, crop, mask, embedding or book content in a URL. Keep that state in the session. | COPPA. `Character` and `StoryRequest` say it in their own docstrings: these fields are child data and never go in a URL or an object name. Deep-linking is allowed only for state that identifies nothing — age mode, a settings tab. |
+| "URL reflects state — filters, tabs, pagination, expanded panels in query params" | Never put a child's name, drawing, crop, mask, embedding or book content in a URL. Keep that state in the session. | COPPA. The field list lives in `kids-ux` ("Child data binds the markup") and is not repeated here, so the two cannot drift. Deep-linking is allowed only for state that identifies nothing — age mode, a settings tab. |
 | "Title Case for headings/buttons (Chicago style)" | Sentence case, in words a five-year-old reads aloud. | Title Case is a typographic convention for adult product copy. It adds no meaning and costs legibility for an emerging reader. Parent and dev screens may use it. |
 | "Error messages include fix/next step" | True for parent and dev screens. On a child screen an error is spoken and shown as a picture, never as a sentence to read. | The user cannot read. An error the child cannot parse is a dead end, and the mockup's whole navigation premise is icon and voice, not text. |
 

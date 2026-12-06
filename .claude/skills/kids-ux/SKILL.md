@@ -18,7 +18,8 @@ and say which you are building before you start.
 
 **Primary child controls are at least 120 CSS px square. Nothing a child taps goes below 104.**
 Nielsen Norman Group measured young children's targets at a physical **2 cm × 2 cm minimum** —
-four times the 1 cm they recommend for adults — after watching children fail to hit small controls.
+twice the linear size of the 1 cm square they recommend for adults, and four times its area —
+after watching children fail to hit small controls.
 
 Converting that to CSS pixels is where this goes wrong, so do it carefully. The `1in = 96px` of the
 CSS spec is a print ratio; on a touch screen a CSS pixel is physically smaller, because the device
@@ -29,16 +30,33 @@ physical inch, which is the panel's ppi divided by its DPR:
 |---|---|---|---|
 | Standard iPad | 264 / 2 | 132 | **104 px** |
 | iPad mini, dense tablets | 326 / 2 | 163 | **128 px** |
-| Phone | 326 / 3 | 109 | **86 px** |
+| iPhone 13–15 | 460 / 3 | 153 | **121 px** |
 
-So 120 px clears 2 cm on a standard iPad and sits just under it on the densest tablets, which is
-the right side of the line to be on. The Figma idea board's "64px or more" is about **1.2 cm** on an
-iPad — well under the floor, and the one number from the mockup not to carry over.
+So 120 px clears 2 cm on a standard iPad and sits just under it on a dense tablet and a current
+phone, which is the right side of the line to be on. **104 is 2 cm on a standard iPad and less
+than that everywhere else** — about 1.6 cm on a dense tablet, 1.7 cm on the phone row. So 120 is
+the rule and 104 is the exception that needs a reason, not a second number to design to freely.
+
+Pairing a ppi with the wrong DPR is the easy mistake here, and it is the one that makes the floor
+look generous: 326 ppi iPhones render at DPR 2, and the DPR 3 phones are 458–476 ppi, so there is
+no 326/3 device and no current phone anywhere near 86 px. Every phone in use lands between about
+112 and 128 px for 2 cm — above the floor, not below it. The Figma idea board's "64px or more" is
+about **1.2 cm** on an iPad — well under the floor, and the one number from the mockup not to
+carry over.
 
 Never write `2cm` in CSS to express this. The browser resolves physical units through the print
 ratio, so `2cm` becomes 76 px and is too small on every device in that table. Write pixels.
 
 Leave at least 12 px between adjacent targets so a fist-grip tap cannot land on two.
+
+**One stated exception: words inside running story text.** They are tappable, so the floor applies
+to their *height* — but not to their width. Forcing every word to a 104 px square turns a sentence
+into a grid of tiles and wraps it mid-phrase, and word shape and phrase rhythm are precisely what
+an emerging reader is learning to see; a reading app that destroys them fails at the thing it
+exists to do. So a word gets the full 104 px of height, its own natural width plus padding (with a
+56 px minimum so "a" and "is" stay comfortable), and the usual 12 px between neighbours. This is
+the only place the floor is relaxed, it is relaxed in one dimension only, and it is written here
+rather than left as a quiet decision in a stylesheet.
 
 **Nothing on a child screen requires reading.** Navigation is icon and voice. Every control carries
 a picture that means something without its label, and every screen can be driven by someone who
@@ -89,7 +107,10 @@ an unbuilt mode block the one that works.
 ## Child data binds the markup
 
 `privacy-guard` is the authority and runs before every PR; these are the parts that change how you
-write components. `Character` and `StoryRequest` state them in their own docstrings.
+write components. This list is the one to keep current: `web-design-guidelines`' override row
+points here rather than repeating it. `Character`'s docstring carries the URL and object-name rule
+itself; `StoryRequest.character_name` says only that it is never logged, so for that field the
+rest of the rule lives here and nowhere else.
 
 - **Never in a URL, a route, a query param, a log line, an analytics event or an object name:** the
   child's name (`StoryRequest.character_name` — it may be the child's own name), the drawing, and
@@ -97,9 +118,13 @@ write components. `Character` and `StoryRequest` state them in their own docstri
   Route on an opaque id or nothing at all.
 - **No third-party analytics, no ad SDK, no social embed, no font CDN.** Self-host fonts and assets.
   A request to another origin from a child's screen is a disclosure.
-- **Read-aloud is off by default** and the audio is never stored. The parent panel promises
-  "Speech is processed on the fly and deleted right away. Nothing is recorded." If the UI cannot
-  honour that end to end, the control does not ship.
+- **Read-aloud is off by default** and the audio is never stored — strictly, never stored unless
+  the parent takes the separate storage opt-in that `docs/project_scoping.md` §2.4 describes. No
+  slice builds that opt-in, so "never" is what to write components against today, and a PR that
+  changes it has to change this line first. The parent panel must carry the promise "Speech is
+  processed on the fly and deleted right away. Nothing is recorded." — that is copy this skill
+  requires, not copy that exists; `app/` has no panel yet. If the UI cannot honour it end to end,
+  the control does not ship.
 
 ## Build only what the backend can serve
 
@@ -114,15 +139,18 @@ aspirations:
 - **A refusal is a required screen, not an edge case.** Safety is checked twice, and
   `build_book` returns a `Book` with `safety.flagged` set and no story. Design that state: calm,
   blameless, never implying the child did something wrong.
-- **Narration has no owner** (KAN-43) and `Illustrator.consistency()` raises on `main`. Anything
-  depending on them is a labelled stand-in or is left out. Do not draw a progress bar for a stage
-  that does not exist.
+- **Narration has no owner** (KAN-43) and consistency is not measured. `SketchIllustrator`'s
+  `consistency` raises (`src/primer/illustration/model.py:224`), but `FakeIllustrator`'s
+  (`interface.py:120`) returns a score and `build_book` calls it (`serving/book.py:143`), so
+  `Book.consistency` is populated on the only path `app/` can run today and still means nothing.
+  Anything depending on these is a labelled stand-in or is left out. Do not draw a progress bar
+  for a stage that does not exist, and do not surface `Book.consistency` as a score.
 
 ## Before opening a PR
 
-```bash
-python .claude/skills/privacy-guard/scripts/privacy_lint.py src app
-```
+Run the `privacy-guard` skill. It owns the lint and its arguments, and `verify` runs the same
+gate, so the invocation is deliberately not repeated here — a second copy is what goes stale when
+the arguments change.
 
 Then review the changed files with `web-design-guidelines`, honouring the overrides it lists, and
 look at the result at the tablet and mobile viewport presets — this demographic is on a tablet, and
