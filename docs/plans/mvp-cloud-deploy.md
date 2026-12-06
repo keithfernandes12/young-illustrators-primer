@@ -197,12 +197,12 @@ training-time augmentation that makes a rendered Quick, Draw! canvas look like a
 Settings in config, not in call sites.
 
 **Arrays in, arrays out. This module does not decode.** Decoding an upload means JPEG, which means
-Pillow, which lives in the `drawing` extra that CI does not install (`pyproject.toml`,
-`.github/workflows/ci.yml`). Keeping decode outside is what lets the module be `numpy`-only and
-therefore covered by CI — the same bargain S6b struck, and worth being exact about why: `render.py`
-is library-free because it only ever *encodes* PNG, and its one test that needs a real decoder is
-skipped wherever Pillow is absent. Decoding is the thing the renderer declined to do, not an
-example of what it did.
+Pillow, which lives in the `drawing` extra that `ci.yml`'s test job does not install
+(`pyproject.toml`, `.github/workflows/ci.yml`; `checks-by-type.yml` has installed it since #84).
+Keeping decode outside is what lets the module be `numpy`-only and therefore covered by CI — the
+same bargain S6b struck, and worth being exact about why: `render.py` is library-free because it
+only ever *encodes* PNG, and its one test that needs a real decoder is skipped wherever Pillow is
+absent. Decoding is the thing the renderer declined to do, not an example of what it did.
 
 Numbered between S6b and S6b2 because that is where it belongs in build order: S6b2 and S6c2 both
 need it and neither can start without it.

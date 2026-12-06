@@ -59,7 +59,7 @@ def test_building_the_model_loads_nothing(config):
 
 @pytest.mark.parametrize("module", ["model.py", "smoke.py"])
 def test_the_heavy_imports_are_not_at_module_level(module):
-    """`torch`, `transformers` and `PIL` come from the `drawing` extra, which CI does not install.
+    """`torch`, `transformers` and `PIL` come from the `drawing` extra, which `ci.yml`'s test job omits.
 
     An import at the top of `model.py` would break every area's tests and serving's start-up, and
     it is the kind of thing an editor's auto-import adds back without anyone noticing. Checked by

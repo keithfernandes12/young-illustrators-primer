@@ -15,9 +15,9 @@ stamp, the PNG -- is integer and exact. IEEE-754 multiply and floor are correctl
 scaling is reproducible too, but it is float arithmetic and worth knowing as such.
 
 No image library is involved, by choice. The pixels therefore do not depend on which Pillow or
-OpenCV happens to be installed, and -- since `numpy` is a declared dependency and Pillow is not
-installed by CI at all -- the whole strokes-to-bytes path is covered by CI rather than skipped
-there. The one test that needs a real PNG decoder is skipped wherever Pillow is absent, so the
+OpenCV happens to be installed, and -- since `numpy` is a declared dependency and `ci.yml`'s test
+job does not install Pillow at all -- the whole strokes-to-bytes path is covered by that job rather
+than skipped there. The one test that needs a real PNG decoder is skipped wherever Pillow is absent, so the
 chunk and CRC checks beside it are written against `zlib` instead.
 
 Strokes may be nested numpy arrays as well as lists: the type alias below names the shape, not the

@@ -429,8 +429,8 @@ def test_a_corrupted_png_does_not_pass_the_chunk_check(tiny):
 
 
 def test_png_is_a_png_that_a_real_decoder_reads(tiny):
-    """Pillow is not installed by CI, so this skips there; the chunk checks above are not gated."""
-    image_module = pytest.importorskip("PIL.Image", reason="needs Pillow, which CI does not install")
+    """`ci.yml`'s test job does not install Pillow, so this skips there; the chunk checks are not gated."""
+    image_module = pytest.importorskip("PIL.Image", reason="needs Pillow; ci.yml's test job omits it")
 
     image = render_strokes([[[0, 2, 4], [0, 3, 1]]], tiny)
 
