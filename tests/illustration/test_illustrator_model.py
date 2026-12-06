@@ -158,8 +158,9 @@ def test_the_config_pins_the_measured_model_revisions():
 def test_importing_the_model_loads_no_ml_framework():
     """Serving imports every area; torch and diffusers must wait until a page is generated.
 
-    The frameworks are blocked outright rather than looked for afterwards: CI does not install them,
-    so "not in sys.modules" would hold there even if model.py imported torch at the top.
+    The frameworks are blocked outright rather than looked for afterwards: `ci.yml`'s test job does
+    not install them (`checks-by-type.yml` does), so "not in sys.modules" would hold there even if
+    model.py imported torch at the top.
     """
     code = (
         "import sys\n"
@@ -228,6 +229,18 @@ def test_every_device_loads_the_pinned_fp16_files(stub_frameworks, device, dtype
     assert controlnet[1]["revision"] == config.controlnet_revision
     assert base[1]["revision"] == config.base_revision
     assert base[1]["safety_checker"] is None, "see model.py: the check belongs in serving (KAN-94)"
+
+
+def test_a_weights_package_is_loaded_from_its_folders_never_the_hub(stub_frameworks, tmp_path):
+    """On Cloud Run the package is a read-only mount: no revision lookup, no network, no lock files."""
+    DiffusersPipeline(IllustrationConfig.from_yaml(), weights_dir=tmp_path).load()
+
+    (controlnet, controlnet_kwargs), (base, base_kwargs) = stub_frameworks
+    assert controlnet == str(tmp_path / "controlnet") and base == str(tmp_path / "base")
+    for kwargs in (controlnet_kwargs, base_kwargs):
+        assert kwargs["local_files_only"] is True
+        assert "revision" not in kwargs
+        assert kwargs["variant"] == "fp16"
 
 
 def test_without_a_gpu_the_pipeline_falls_back_to_cpu(stub_frameworks):

@@ -314,16 +314,20 @@ class Worker:
         )
 
 
-def hash_checked(weights_dir: Path, load: Callable[[], None]) -> Callable[[], None]:
+def hash_checked(
+    weights_dir: Path, load: Callable[[], None], check_device: Callable[[], None] = lambda: None
+) -> Callable[[], None]:
     """``load``, after checking every file of the package against its manifest's SHA-256.
 
     It runs in ``Worker.load``, on the background thread, so ``/healthz`` answers while the weights are
     read, and a mismatch (a ``ValueError``) fails the instance instead of loading the wrong weights.
+    ``check_device`` runs first, so an instance without its GPU fails before reading gigabytes.
     """
 
     def checked() -> None:
         from primer.illustration.artifact import open_model
 
+        check_device()
         open_model(weights_dir, check_hashes=True)
         load()
 
@@ -426,7 +430,7 @@ def main(argv: list[str] | None = None) -> int:
         _, packaged_version = open_model(args.weights_dir, check_hashes=False)
         if packaged_version.config_sha256 != version.config_sha256:
             parser.error("weights package does not match the selected config")
-        load = hash_checked(args.weights_dir, pipeline.load)
+        load = hash_checked(args.weights_dir, pipeline.load, pipeline.check_device)
     worker = Worker(
         IllustratorModel(args.output_uri, config, pipeline=pipeline),
         version,

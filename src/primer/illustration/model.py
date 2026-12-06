@@ -3,7 +3,8 @@
 Importing this module must stay cheap: the serving layer imports every area, and a test that
 imports it must not pull a checkpoint off disk or out of GCS. ``torch`` and ``diffusers`` are
 imported only inside ``DiffusersPipeline``, and only when the first page is generated; they come
-from the ``illustration`` extra (``pip install -e ".[illustration]"``), which CI does not install.
+from the ``illustration`` extra (``pip install -e ".[illustration]"``), which ``ci.yml``'s test job
+does not install; ``checks-by-type.yml``'s ``model-extras`` job does.
 
 This is the pretrained baseline (KAN-42, plan slice S7a): Stable Diffusion 1.5 conditioned on the
 child's sketch through ControlNet-Scribble, one image per page, written to a local folder or a
@@ -158,6 +159,23 @@ class DiffusersPipeline:
         self.require_gpu = require_gpu
         self._pipe: Any = None
 
+    def check_device(self) -> None:
+        """Pick the device, and raise ``RuntimeError`` when ``require_gpu`` is set and it is not CUDA.
+
+        Run before any weights are read: by ``load``, and by the worker before it hashes a weights
+        package, so an instance without its GPU fails without reading gigabytes first. A missing GPU,
+        or a driver too old for this torch build's CUDA (torch then reports CUDA unavailable rather
+        than failing), both land here.
+        """
+        import torch
+
+        if self.device is None:
+            self.device = (
+                "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+            )
+        if self.require_gpu and not self.device.startswith("cuda"):
+            raise RuntimeError(f"a CUDA GPU is required, and the device is {self.device!r}")
+
     def load(self) -> None:
         if self._pipe is not None:
             return
@@ -165,14 +183,8 @@ class DiffusersPipeline:
         from diffusers import ControlNetModel, StableDiffusionControlNetPipeline, UniPCMultistepScheduler
 
         keep_prompts_out_of_logs()
-        if self.device is None:
-            self.device = (
-                "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
-            )
-        # Checked before any weights are read. A missing GPU, or a driver too old for this torch
-        # build's CUDA (torch then reports CUDA unavailable rather than failing), both land here.
-        if self.require_gpu and not self.device.startswith("cuda"):
-            raise RuntimeError(f"a CUDA GPU is required, and the device is {self.device!r}")
+        self.check_device()
+        assert self.device is not None
         # Always the fp16 files: they are the ones pinned, measured and cached, and the full-precision
         # files are another ~5 GB that an offline run cannot fetch. On CPU they are upcast to fp32,
         # because fp16 arithmetic on CPU is slow or unsupported.
