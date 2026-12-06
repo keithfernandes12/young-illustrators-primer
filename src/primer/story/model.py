@@ -2,7 +2,8 @@
 
 Weights load lazily, never at import time: the serving layer imports every area, and a test that
 imports this module must not pull a checkpoint off disk or import torch. `torch` and `transformers`
-come from the `story` extra (`pip install -e ".[story]"`), which CI does not install.
+come from the `story` extra (`pip install -e ".[story]"`), which `ci.yml`'s test job does not install;
+`checks-by-type.yml`'s `model-extras` job does.
 
 For this submission the models are small pretrained instruct checkpoints run on the member's Mac
 (MPS), pinned by revision in `configs/story_grid.yaml`; the 4B candidates and QLoRA are later work
