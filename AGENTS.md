@@ -144,7 +144,11 @@ lost, so an agent could write to Jira or submit a PR review without checking. Sa
   only on this repo.** *Enforced.* The person who owns the work merges it once an independent agent
   review round, run in a separate session, has come back with every finding dispositioned
   (`review-pr`, then `fix-feedback`). A teammate's approval is welcome but not required
-  (`docs/adrs/owner-merges-on-agent-review.md`). The `protect-main` ruleset as written would block
+  (`docs/adrs/owner-merges-on-agent-review.md`). **A review round runs on Sonnet 5.5 with the
+  Opus-backed `advisor`, never on the model that wrote the code** (2026-12-06): as a subagent that
+  is the `pr-reviewer` agent, invoked by name with no `model` argument, since a per-invocation
+  model silently overrides the definition's; as a session, it is started with `model: "sonnet"`.
+  The point is that the reviewer is not the model already talked into the change. The `protect-main` ruleset as written would block
   this (`docs/engineering/ci.md` -> Branch protection says where it stands).
 - Agents may commit and push their own branch, open draft PRs, and comment on PRs and Jira issues.
   They ask first before creating or moving a Jira issue, submitting a PR review, or pushing a tag.
