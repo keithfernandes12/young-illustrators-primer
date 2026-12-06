@@ -83,7 +83,9 @@ def test_the_image_installs_the_package(area):
     text = (SRC / area / "Dockerfile").read_text(encoding="utf-8")
     # Comment lines explain why `|| true` is absent, so only the instructions are searched.
     code = [line for line in text.splitlines() if not line.strip().startswith("#")]
-    install = next(i for i, line in enumerate(code) if "pip install" in line)
+    # The editable install of the package; a dependency layer before it (drawing installs its CUDA
+    # torch first, so the layer is shared across areas) is not the install this test is about.
+    install = next(i for i, line in enumerate(code) if "pip install" in line and " -e " in line)
     copied = " ".join(code[:install])
     assert "pyproject.toml" in copied, "pyproject must be copied before the install"
     assert "README.md" in copied, "pyproject names README.md; the install reads it"

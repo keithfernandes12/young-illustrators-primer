@@ -1,0 +1,16 @@
+{
+  "displayName": "Illustration request error ratio exceeds 2 percent",
+  "combiner": "OR",
+  "enabled": false,
+  "conditions": [{
+    "displayName": "5xx / all requests over 5 minutes",
+    "conditionThreshold": {
+      "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"yip-illustrate\" AND metric.type=\"run.googleapis.com/request_count\" AND metric.labels.response_code_class=\"5xx\"",
+      "denominatorFilter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"yip-illustrate\" AND metric.type=\"run.googleapis.com/request_count\"",
+      "aggregations": [{"alignmentPeriod": "300s", "perSeriesAligner": "ALIGN_RATE", "crossSeriesReducer": "REDUCE_SUM"}],
+      "denominatorAggregations": [{"alignmentPeriod": "300s", "perSeriesAligner": "ALIGN_RATE", "crossSeriesReducer": "REDUCE_SUM"}],
+      "comparison": "COMPARISON_GT", "thresholdValue": 0.02, "duration": "300s"
+    }
+  }],
+  "notificationChannels": []
+}

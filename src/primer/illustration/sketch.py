@@ -13,14 +13,22 @@ The drawing is a child's. Nothing here logs it, writes it anywhere, or derives a
 from __future__ import annotations
 
 import io
+import logging
+import warnings
 from collections.abc import Callable
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 from PIL import Image, ImageOps, ImageStat, UnidentifiedImageError
 
 #: Schemes `load_drawing` resolves, from the `drawing_ref` definition in `interface.py`.
 READABLE_SCHEMES = ("file", "gs")
+
+#: The largest drawing decoded, in pixels. Above a 48 MP phone camera's full-resolution photo, and
+#: below Pillow's own decompression-bomb limit (about 89 MP), between which Pillow would only warn and
+#: decode the image at full size. A mostly blank scan compresses small, so the file size is no guard.
+MAX_DRAWING_PIXELS = 64_000_000
 
 #: The least a pixel must stand out from the paper (out of 255) to count as stroke. The threshold sits
 #: halfway between the paper and the strongest ink, but never closer to the paper than this, so faint
@@ -40,19 +48,54 @@ MAX_STROKE_SHARE = 0.25
 MAX_EDGE_STROKE_SHARE = 0.5
 
 
+class DrawingError(ValueError):
+    """The drawing, or its reference, cannot be used. The caller's problem, and its message is written to
+    be shown: it never contains the drawing or its reference. A ``ValueError``, so existing callers that
+    catch that still do."""
+
+
+class DrawingReadError(OSError):
+    """The drawing could not be read, and it is the server's problem, not the drawing's.
+
+    A 403 from Cloud Storage (the worker's own permissions), a network failure or timeout after the
+    client's retries, a local permission error: nothing the caller can fix by sending another drawing,
+    so it must reach the caller as a 5xx (and the 5xx alert), not as a 422. Its message, like
+    ``DrawingError``'s, never contains the drawing reference.
+    """
+
+
+#: Read failures that mean the reference names no readable drawing: the caller's problem (422).
+#: Every other ``OSError`` is ``DrawingReadError``.
+MISSING_DRAWING_ERRORS = (FileNotFoundError, IsADirectoryError, NotADirectoryError)
+
+
 def _read_file(ref: str) -> bytes:
     parsed = urlparse(ref)
     if parsed.netloc not in ("", "localhost"):
-        raise ValueError(f"file:// drawing_ref must be a local absolute path, got host {parsed.netloc!r}")
-    path = Path(unquote(parsed.path))
+        raise DrawingError("file:// drawing_ref must not name a host")
+    # url2pathname, not the bare path: on Windows `file:///C:/x` has the path `/C:/x`, which is not
+    # absolute there. It also undoes percent-encoding.
+    path = Path(url2pathname(parsed.path))
     if not path.is_absolute():
-        raise ValueError("file:// drawing_ref must be an absolute path")
+        raise DrawingError("file:// drawing_ref must be an absolute path")
     return path.read_bytes()  # an OSError here names the file; load_drawing strips it
+
+
+def keep_drawing_refs_out_of_logs() -> None:
+    """Silence the GCS client's own failure logs, which name the object -- the child's drawing.
+
+    gcsfs logs a request it gives up on with ``logger.exception``, at ERROR, and the message holds the
+    request URL with the object name in it. It installs no handler, so Python's last-resort handler
+    prints it to stderr, which on Cloud Run is Cloud Logging. Only CRITICAL is let through. The failure
+    itself still surfaces: ``load_drawing`` raises, and the worker logs its type.
+    """
+    logging.getLogger("gcsfs").setLevel(logging.CRITICAL)
 
 
 def _read_gs(ref: str) -> bytes:
     import fsspec  # imported here so a file:// read never touches the GCS client
 
+    keep_drawing_refs_out_of_logs()
     with fsspec.open(ref, "rb") as handle:
         data: bytes = handle.read()
     return data
@@ -68,23 +111,29 @@ def load_drawing(drawing_ref: str, readers: dict[str, Callable[[str], bytes]] | 
     and an ``http(s)://`` ref would mean fetching a child's drawing from somewhere unvetted.
     """
     if not drawing_ref:
-        raise ValueError("drawing_ref is empty")
+        raise DrawingError("drawing_ref is empty")
     scheme = urlparse(drawing_ref).scheme
     if scheme not in READABLE_SCHEMES:
-        raise ValueError(f"drawing_ref scheme {scheme!r} is not readable; expected one of {READABLE_SCHEMES}")
+        raise DrawingError(f"drawing_ref must use one of {READABLE_SCHEMES}")
     reader = (readers or DEFAULT_READERS)[scheme]
     # The OS error carries the path, and the path can be the child's file name. Raising inside the
     # `except` would still attach it as `__context__` (even with `from None`), where anything that
     # logs or inspects the chain can read it, so the replacement is raised outside the handler.
-    data: bytes | None
+    data = b""
+    missing = False
+    failure: str | None = None
     try:
         data = reader(drawing_ref)
-    except OSError:
-        data = None
-    if data is None:
-        raise ValueError("the drawing could not be read from its drawing_ref")
+    except MISSING_DRAWING_ERRORS:
+        missing = True
+    except OSError as error:
+        failure = type(error).__name__
+    if missing:
+        raise DrawingError("the drawing could not be read from its drawing_ref")
+    if failure is not None:
+        raise DrawingReadError(f"reading the drawing failed on the server side ({failure})")
     if not data:
-        raise ValueError("drawing_ref resolved to an empty file")
+        raise DrawingError("drawing_ref resolved to an empty file")
     return data
 
 
@@ -100,12 +149,25 @@ def prepare_sketch(data: bytes, size: int = 512) -> Image.Image:
     Three control images are refused rather than generated from, because the page would then claim a
     sketch it never followed: one with no strokes, one that is mostly stroke, and one whose edge
     reads as stroke. The last two mean the paper was misjudged; cropping to the paper is KAN-119.
+
+    A drawing over ``MAX_DRAWING_PIXELS`` is refused before it is decoded.
     """
+    too_large = False
     try:
-        image = Image.open(io.BytesIO(data))
-        image.load()
+        # Pillow warns above its own limit and raises above twice that; both are this check's to make.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+            image = Image.open(io.BytesIO(data))  # reads the header only, so the size is known cheaply
+        too_large = image.width * image.height > MAX_DRAWING_PIXELS
+        if not too_large:
+            image.load()
+    except Image.DecompressionBombError:
+        # Not an OSError, so without this it reached the worker's catch-all as a 500.
+        too_large = True
     except (UnidentifiedImageError, OSError) as error:
-        raise ValueError("the drawing is not a readable image") from error
+        raise DrawingError("the drawing is not a readable image") from error
+    if too_large:
+        raise DrawingError(f"the drawing is larger than {MAX_DRAWING_PIXELS // 1_000_000} megapixels")
 
     gray = _on_paper(ImageOps.exif_transpose(image)).convert("L")
     paper = _percentile(gray, 0.50)
@@ -116,9 +178,9 @@ def prepare_sketch(data: bytes, size: int = 512) -> Image.Image:
     strokes = gray.point(lambda value: 255 if value >= threshold else 0)
 
     if strokes.histogram()[255] > strokes.width * strokes.height * MAX_STROKE_SHARE:
-        raise ValueError("strokes cover more than 25% of the drawing")
+        raise DrawingError("strokes cover more than 25% of the drawing")
     if _edge_stroke_share(strokes) > MAX_EDGE_STROKE_SHARE:
-        raise ValueError("the edge of the drawing reads as strokes; photograph the paper alone")
+        raise DrawingError("the edge of the drawing reads as strokes; photograph the paper alone")
 
     # Pad rather than stretch: squashing a tall drawing changes the shapes ControlNet must keep.
     side = max(strokes.size)
@@ -129,7 +191,7 @@ def prepare_sketch(data: bytes, size: int = 512) -> Image.Image:
     shrunk = square.resize((size, size), Image.Resampling.BOX)
     control = shrunk.point(lambda value: 255 if value >= MIN_STROKE_COVERAGE else 0)
     if control.getextrema()[1] == 0:
-        raise ValueError("no strokes found in the drawing")
+        raise DrawingError("no strokes found in the drawing")
     return control.convert("RGB")
 
 

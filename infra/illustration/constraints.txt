@@ -1,0 +1,4 @@
+# Direct inference dependencies measured by KAN-42. Transitive locking is still required before release.
+diffusers==0.43.0
+transformers==5.23.0
+accelerate==1.15.0
