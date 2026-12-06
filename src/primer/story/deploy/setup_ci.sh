@@ -55,6 +55,21 @@ if gcloud iam workload-identity-pools providers describe "$PROVIDER" --location=
   echo "    exists: provider $PROVIDER (left as it is; check its condition names $REPO)"
   gcloud iam workload-identity-pools providers describe "$PROVIDER" --location=global \
     --workload-identity-pool="$POOL" --project="$PROJECT" --format='value(attributeCondition,attributeMapping)'
+  # The drawing runbook's step 5 creates this provider without attribute.ref. Then step 3's main-only
+  # binding matches no token and story-deploy cannot sign in, so stop here rather than report DONE.
+  mapping="$(gcloud iam workload-identity-pools providers describe "$PROVIDER" --location=global \
+    --workload-identity-pool="$POOL" --project="$PROJECT" --format='value(attributeMapping)')"
+  if [[ "$mapping" != *"attribute.ref="* ]]; then
+    {
+      echo "provider $PROVIDER does not map attribute.ref, so the main-only binding (step 3) would match"
+      echo "no token. Add the mapping (the repository binding keeps working), then re-run this script:"
+      echo "  gcloud iam workload-identity-pools providers update-oidc $PROVIDER --location=global \\"
+      echo "    --workload-identity-pool=$POOL --project=$PROJECT \\"
+      echo "    --attribute-mapping=google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref"
+    } >&2
+    exit 1
+  fi
+  echo "    ok: provider $PROVIDER maps attribute.ref"
 else
   gcloud iam workload-identity-pools providers create-oidc "$PROVIDER" --location=global \
     --workload-identity-pool="$POOL" --issuer-uri=https://token.actions.githubusercontent.com \

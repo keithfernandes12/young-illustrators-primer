@@ -151,8 +151,9 @@ def create_app(
     served = cfg.describe()
 
     def health() -> dict[str, Any]:
-        return {"status": "ok" if "writer" in state else "loading", **served,
-                "production_metrics": cfg.production_metrics}
+        # Always "ok": the lifespan loads the model before the app takes requests, so there is no
+        # "loading" state to report.
+        return {"status": "ok", **served, "production_metrics": cfg.production_metrics}
 
     app.get("/health")(health)
     app.get("/healthz")(health)
@@ -171,7 +172,9 @@ def create_app(
         except Exception as exc:  # noqa: BLE001
             log(to_line(request_record(request_id=request_id, request=request, report=None,
                                        latency_s=clock() - start, serving=served, error=type(exc).__name__)))
-            return JSONResponse(status_code=500, content={"status": "error", "request_id": request_id})
+            # The label rides on every answer, failures included, so no response reads as a gated model.
+            return JSONResponse(status_code=500, content={"status": "error", "request_id": request_id,
+                                                          "label": cfg.label, "model": cfg.spec.name})
         latency = clock() - start
         log(to_line(request_record(request_id=request_id, request=request, report=report,
                                    latency_s=latency, serving=served)))

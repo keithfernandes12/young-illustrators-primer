@@ -115,10 +115,11 @@ def main(argv: list[str] | None = None) -> int:
     report: dict[str, Any] = {"threads": args.threads, "machine": platform.platform(), "processor": platform.processor(),
                               "settings": cfg.describe(), "models": {}}
     for name in args.models or list(models):
-        backend = TimedBackend(HFChatBackend(models[name], device="cpu"))
+        model = HFChatBackend(models[name], device="cpu")
         load_start = time.perf_counter()
-        backend.inner._load()  # type: ignore[attr-defined]
+        model._load()
         load_s = time.perf_counter() - load_start
+        backend = TimedBackend(model)
         writer = LLMStoryWriter(backend=backend, settings=cfg.settings, max_attempts=cfg.max_attempts)
         stories, ok = [], 0
         for item in requests:
