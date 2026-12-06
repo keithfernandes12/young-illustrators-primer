@@ -2817,7 +2817,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   file should carry a children's-drawing figure, reported only, once KAN-111's set exists. Tracked
   as KAN-157, which follows from KAN-111's outcome.
   *Update 2026-12-05:* the kiddraw figure is now written up in `src/primer/drawing/CARD.md` (#87,
-  merged 2026-12-04), and KAN-130 is answered with it below. Still open: whether "beats" should use it.
+  merged 2026-12-04), and KAN-130 is answered with it below. Still open: the verdict file's
+  reported-only children's figure (kiddraw now makes it possible) and whether "beats" should use it.
 - **~~S6g and S6d-1 (#75) both change `evaluate.py`'s write block and spell the hit rule.~~**
   **Answered 2026-12-03:** #45 and #74 merged first, so #75 merged `main` in (not a rebase, so the
   commits quoted in the Verified facts stay valid), dropped its own `write_json_atomic`, and
@@ -3138,8 +3139,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   gated says which way accuracy moved. *Recommended:* S6d's acceptance names a proxy (for example
   hand-labelled Amateur Drawings) so a gain can be told from a stability loss. *Decides:* the
   KAN-38 owner. *Tracked:* KAN-130.
-  **Answered 2026-12-05: the proxy is kiddraw, reported beside Quick, Draw!, not gated.** On kiddraw's
-  children's drawings (7,100 held out, split by session) the S6d-2b candidate scores 0.5679 top-5,
+  **Answered 2026-12-05 by Keith: the proxy is kiddraw, reported beside Quick, Draw!, not gated.** On
+  kiddraw's children's drawings (7,100 held out, split by session) the S6d-2b candidate scores 0.5679 top-5,
   and 0.5475 on ages 3 to 8, against the base model's 0.4123 on the same drawings; its rendered
   Quick, Draw! figure is 0.9249. So the fine-tune's gain carries over to children's drawings and is
   not only a stability effect. `src/primer/drawing/CARD.md` reports both figures together (#87).
