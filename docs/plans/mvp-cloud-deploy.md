@@ -1365,7 +1365,7 @@ install it, and the tests use a recording fake pipeline.
 
 ### S7b · Illustration worker on Cloud Run
 
-*size: medium*
+*size: medium, split into S7b-1 to S7b-4 on 2026-12-05 (Decisions)*
 
 S7a's model behind a GPU worker: pages written to GCS, a container for Cloud Run with an L4 GPU.
 
@@ -1374,9 +1374,77 @@ every book, and in S7a it raises `NotImplementedError`, so wiring the model in n
 book even though `isinstance(model, Illustrator)` passes. Stage 6's `ConsistencyScorer` exists.
 KAN-105 tracks wiring it into `IllustratorModel.consistency()`.
 
-- **Acceptance** — `clip_consistency` reported; p95 time per page measured on staging.
+- **Acceptance (all of S7b)** — `clip_consistency` reported; p95 time per page measured on staging.
 - **Depends on** — S1, S7a, a working `consistency()` (above), and KAN-94 before any real child's
   drawing is illustrated. **Jira** — KAN-42.
+
+#### S7b-1 · The worker and its GPU image, proved locally
+
+*size: small*
+
+`src/primer/illustration/worker.py`: `yip-illustrate`'s HTTP contract, with no cloud. `GET /healthz`
+(liveness; 503 once the weights failed to load), `GET /readyz` (the startup probe; 503 while loading,
+then 200 with the `ModelVersion`), and `POST /v1/pages:illustrate`, one page per request:
+
+```
+request   {page_index: 0..31, page_text, drawing_ref: "gs://…", style?: "crayon", subject?}
+200       {illustration: Illustration, model: ModelVersion, generate_ms}
+400 bad request · 413 body over 16 KiB · 422 unusable drawing · 503 not ready · 500 generation failed
+```
+
+The drawing travels by reference only; a `sketch` field is refused by name. `file://` refs are
+refused unless the worker is started with `--allow-file-refs` (local development). `IllustratorModel`
+writes pages under a `gs://` prefix as well as a local folder. `ModelVersion` is the settings file's
+SHA-256 plus the pinned revisions, the stage's versioned artifact (it trains nothing). One JSON log
+line per page request (route, status, latency, config hash; never the text, subject or reference),
+which S12's log-based metrics read. The `Dockerfile` becomes the CUDA image: drawing's shared torch
+layer, `.[illustration,consistency]`, the worker as the default command.
+
+- **Acceptance** — `tests/illustration/test_worker.py` passes with no weights, bucket or network
+  beyond loopback; the worker serves a real page from the cached weights locally (Verified facts).
+- **Not in this slice** — the weights mirror and registration (S7b-2), any cloud resource (S7b-3), the
+  `yip-api` client and image URLs for the browser (S7b-4), `consistency()` (KAN-105), the image
+  safety check (KAN-94).
+- **Depends on** — S7a. **Jira** — KAN-42 (the Dockerfile half of KAN-143).
+
+#### S7b-2 · Weights in the registry
+
+*size: small*
+
+Mirror the two pinned Hugging Face snapshots to `gs://$YIP_ARTIFACT_BUCKET/models/illustration/<config
+sha256>/hf/` and register the config in MLflow as `primer-illustration` with the `candidate`,
+`production` and `rollback` aliases, as `speech/register.py` does for its pinned pretrained
+weights. `register.py` stops being a stub. Cloud Run mounts the mirror read-only at `/hf` through
+Cloud Storage FUSE with `HF_HUB_OFFLINE=1`, so a cold start never reaches the Hub and the served
+weights are exactly the registered ones.
+
+- **Acceptance** — `register.py` tested hermetically; the worker loads offline from a read-only
+  copy of the cache (to verify: whether `huggingface_hub` writes lock files under a read-only `HF_HOME`).
+- **Depends on** — S7b-1; the upload and the alias moves are a person's (bucket writes), as in S6h.
+  **Jira** — KAN-42.
+
+#### S7b-3 · `yip-illustrate` on staging
+
+*size: medium*
+
+Build the image into Artifact Registry `yip`, have a person create the first revision (private, L4,
+`--concurrency 1`, `--min-instances 0`, `--max-instances` under the quota, startup probe on `/readyz`,
+the FUSE mount from S7b-2), then canary later revisions with `deploy_canary.sh`. `smoke_test.sh`
+gains a page request for `yip-illustrate` against a synthetic sketch in the drawings bucket. Measure
+load time, p50/p95 per page and cost per page on the L4, and record them under Verified facts.
+
+- **Acceptance** — one canary, smoke PASS, promotion and rollback, each run once and recorded.
+- **Depends on** — S7b-2, the cloud prerequisites (Open questions, 2026-12-05), KAN-94 before any real
+  child's drawing. **Jira** — KAN-42.
+
+#### S7b-4 · `yip-api` calls the worker
+
+*size: small*
+
+An `Illustrator` that calls `/v1/pages:illustrate` with an identity token, for `yip-api` to pass to
+`build_book` (KAN-136), and the browser-facing form of `image_ref` (Open questions, 2026-12-05).
+
+- **Depends on** — S7b-3, S9, KAN-105. **Jira** — KAN-42 with KAN-136.
 
 ### S8 · Narration v0
 
@@ -1479,8 +1547,11 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6j | not started | | CI workflow running S6i as a Cloud Run L4 job (about $0.35–0.47 a run, idle under $1 a month); promotes on a strictly higher top-5 and a passing bias bar, after owner approval. Blocked by S6h, S6i, CI credentials, GPU quota, the drawing container. KAN-38 |
 | S6k-1 | in progress | branch `feat/KAN-38-s6k-sweep` | `primer.drawing.sweep`: learning rate × weight decay grid (9 trials at 1,000 steps), 2 seed replicates, selection on 5,000 `val` drawings, main effects, `sweep` tracking kind. KAN-38 |
 | S6k-2 | not started | | run the sweep on the GPU, retrain the winner at 2,000 steps, S6i compare; record in Verified facts and `CARD.md`. Blocked by S6k-1. KAN-38 |
-| S7a | in progress | branch `feat/KAN-42-controlnet-baseline` | pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
-| S7b | not started | | needs S1, GPU quota in region, a working `consistency()`, and KAN-94 |
+| S7a | merged | [#13](https://github.com/keithfernandes12/young-illustrators-primer/pull/13) | merged 2026-11-14 as `741d798`. pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
+| S7b-1 | in review | [#95](https://github.com/keithfernandes12/young-illustrators-primer/pull/95) | the worker, its routes and the CUDA image, local only |
+| S7b-2 | in review | [#96](https://github.com/keithfernandes12/young-illustrators-primer/pull/96), stacked on #95 | local immutable packaging and registry checks; cloud publication awaits real evaluation |
+| S7b-3 | in review; GPU blocked | [#97](https://github.com/keithfernandes12/young-illustrators-primer/pull/97) | CUDA image built, synthetic CPU staging created; L4 serving quota denied, complete smoke/latency and quality gate still required |
+| S7b-4 | not started | | needs S7b-3, S9 (KAN-136) and KAN-105 |
 | S8 | not started | | |
 | S9 | not started | | |
 | S10 | not started | | |
@@ -1675,6 +1746,24 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   question on splitting KAN-117). KAN-166 carries S6b4's rules from KAN-117 unchanged, with one
   update: KAN-117's 12-hour sweep estimate was measured on the CPU wheel, and local GPU training
   has worked since 2026-11-15, so the spike re-estimates before it starts.
+- **2026-12-05 — S7b split into S7b-1 to S7b-4** (Adit Vakil, the KAN-42 owner, who also holds the GPU
+  container and the Cloud Run GPU deploy, `model-development.md` section 4). S7b-1 needs no cloud
+  resource, so it can land while S1 and the GPU quota are outstanding.
+- **2026-12-05 — The worker uses the standard library's HTTP server, not FastAPI.** It serves one page
+  at a time on one GPU (Cloud Run concurrency 1) and is never public, so it needs no framework, and
+  CI can test its real routes without adding a web stack to the `dev` extra that `requirements.txt`
+  pins. `yip-api` (KAN-136) is where FastAPI belongs. Revisit if the two should share middleware.
+- **2026-12-05 — A page request names the drawing by `drawing_ref`; bytes never go over the wire.**
+  The interface already describes `drawing_ref` as the handle "to avoid holding bytes across a
+  queue", and a Pub/Sub push (scoping §9) carries a reference the same way. Only `gs://` is accepted
+  on Cloud Run: a `file://` ref would let a caller make the worker read its own filesystem.
+- **2026-12-05 — The illustration stage's versioned artifact is its config, identified by SHA-256.**
+  Nothing is trained, and the weights are pinned Hugging Face revisions, so the same file pins
+  weights, seed and sampler. S7b-2 registers that file (as `speech/register.py` does) and mirrors
+  the weights it names.
+- **2026-12-05 — The image shares the drawing image's torch layer** (`python:3.13-slim`,
+  `torch==2.14.1` from the cu130 index), so Artifact Registry stores the 3 GB layer once. S7a was
+  measured on torch 2.15.0 on MPS; S7b-3 measures the served numbers on this image and the L4.
 
 ## Verified facts
 
@@ -2874,6 +2963,46 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   - **No plotting library.** `matplotlib` is not in the venv and installing it would be a download,
     so the charts are written as SVG directly, which CI can render and test.
 
+- **2026-12-05 — S7b-1's worker serves real pages locally** (Apple M4, MPS, torch 2.15.0, diffusers
+  0.43.0, transformers 5.23.0, the pinned weights from the local cache with `HF_HUB_OFFLINE=1`; agent
+  run on the uncommitted S7b-1 tree over `987d571`, synthetic house sketch only).
+  - `/readyz` answered 503 while loading, then 200 with `config_sha256` `24a20f3f…cedc5`; the worker
+    logged `load_ms` 11768.
+  - Two `POST /v1/pages:illustrate` requests: 200, `generate_ms` 40904 and 39126 (S7a measured
+    39.8–44.2 s), 512×512 pages that follow the sketch. An `https://` `drawing_ref` was refused
+    with 400.
+  - Each page request logged one JSON line with route, status, latency and the config hash, and
+    nothing else.
+  - **Not verified:** the Docker image was not built (a linux/amd64 CUDA image on this arm64 Mac).
+    The first build is part of S7b-3, or a member's `docker build` on a Windows GPU machine.
+
+- **2026-12-05 — S7b-2/S7b-3 deployment preparation (PR #97).** Agent run; no Cloud Run service,
+  IAM change or GPU inference.
+  - Cloud Build `c8de09cf-ca6c-4364-b2b3-77f4960ef1c3` built the CUDA image and passed library/worker
+    imports. It built uncommitted snapshot `6c12f0672930`, not the final release branch. No GPU
+    inference or Cloud Run endpoint was verified by that build.
+  - `illustration-deployment.md` is the runbook for packaging, candidate evidence checks, immutable
+    config selection, build, private canary, smoke, monitoring and person-run rollback.
+  - This work prepares an authenticated page client; the serving owner still supplies asynchronous
+    job persistence and authorized browser image delivery. The frontend timeout remains an integration
+    decision until L4/full-book latency is measured.
+  - Automated retraining/redeployment is not complete. Illustration's train/evaluate modules remain
+    stubs, and the approved consistency threshold is unset. The monitoring command emits a retraining
+    request; it does not mislabel settings tuning as training. KAN-94 and KAN-105 remain dependencies.
+  - No runtime service account `yip-illustrate` existed when queried. Cloud IAM/bootstrap is a
+    person's operation under the deploy-cloud-run skill. The $5 budget authorized a bounded test,
+    not an always-on deployment or automatic future builds; the trigger template remains disabled.
+- **2026-12-05 — S7b-3 synthetic CPU staging, after runtime bootstrap.** Keith created the runtime
+  account and granted scoped model/input reads and output creates. Cloud Build
+  `3da3602b-bfab-4503-93b9-a43065f14f11` built commit `1be0f0d`; the immutable digest and exact
+  replication steps are in `docs/runbooks/illustration-deployment.md`. Google denied Cloud Run's
+  L4 serving quota in `us-central1`; Vertex training quota is separate. Under the owner's explicit
+  temporary CPU authorization, the private service generated a stored PNG in 594.8 seconds, but
+  its client timed out, so end-to-end smoke failed. A zero-traffic canary bounds CPU threads;
+  its server logged another generated page in 601.5 seconds, without a prompt client response.
+  This fallback does not meet the book latency target and must not be promoted.
+  Monitoring metric/error alert and staging lifecycle are configured. Real quality evaluation,
+  retraining, KAN-94 safety, KAN-105 consistency, gateway integration and rollback remain open.
 - **2026-12-05 — Pillow is a base dependency, so `ci.yml`'s test job installs it (KAN-160).**
   `pyproject.toml` has listed `pillow>=10.3` under `dependencies` since #13 (merged 2026-11-15 UTC,
   for illustration), and the test job of run `47592069345` on `main` installs `pillow-13.0.0`. This
@@ -3240,6 +3369,24 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   not only a stability effect. `src/primer/drawing/CARD.md` reports both figures together (#87).
   Gating on it is the open question "Is Quick, Draw! `test` the right place to select on?"
   (KAN-157); registering kiddraw as a source is KAN-110. KAN-130 closed on 2026-12-05.
+
+- **2026-12-05 — The frontend's single 90-second `buildBook` call cannot hold a whole illustrated
+  book.** `app/js/api.js` (PR #94) waits at most 90 s for one call. A page took 39.8–44.2 s on M4;
+  the L4 figure is unmeasured, and §7 targets 20 s for the first page and 120 s for the book.
+  *Options:* `yip-api` returns the book's text at once and pages as each finishes (status polling or
+  streaming, which is what KAN-50 and S9's "status" endpoint describe); or a few-step sampler
+  (LCM/Turbo) first. *Recommended:* the first, with the second as the latency work. *Decides:* the
+  KAN-136 owner with the KAN-42 and KAN-163 owners.
+- **2026-12-05 — A browser cannot open a `gs://` `image_ref`.** *Options:* `yip-api` returns
+  short-lived signed URLs; or it proxies the bytes. *Recommended:* signed URLs minted by `yip-api` at
+  read time, with `Illustration.image_ref` staying a `gs://` reference in storage. *Decides:* the
+  KAN-136 owner.
+- **2026-12-05 — Cloud prerequisites for S7b-3, all a person's.** In the shared project
+  `young-illustrators-primer`, `us-central1`: the Artifact Registry API and repo `yip`; a pages
+  bucket or prefix and a runtime service account `yip-illustrate` (read on the drawings and model
+  prefixes, write on the pages prefix); L4 quota for Cloud Run services (not only jobs); `yip-api`'s
+  service account granted `roles/run.invoker` on `yip-illustrate`; a budget alert. *Decides:* the
+  S1 owner (Keith Fernandes).
 
 ## Out of scope
 
