@@ -25,6 +25,10 @@ and one page generated with networking disabled. CPU load was 8.79 s and generat
 This validates offline packaging/loading on CPU, not L4 performance. Three builds cost an estimated
 $0.44 in build compute, excluding storage/logs and the CPU demo; actual billing was inaccessible.
 The authorized test budget is $5 total.
+After the first completed test phase, recorded billable instance time plus three build estimates totaled
+approximately **$3.46 in compute**. Storage/logs, discounts and ingestion lag are excluded; this is
+not an invoice. That phase ended with GPU routing cleanup. A final current-source build and smoke
+must be recorded separately rather than attributed to the earlier image.
 
 Google denied the requested Cloud Run L4 serving quota in `us-central1`. The approved Vertex
 training quota does not cover Cloud Run. The alternative L4 request in `us-east4` was also denied.
@@ -41,8 +45,9 @@ frontend's timeout. No complete request/response smoke PASS is recorded for it.
 Runtime access and the 30-day lifecycle for `illustration-staging/pages/` are configured. The
 latency log metric and a 2% server-error alert with an owner email channel are installed; notification
 delivery has not been tested. IAM contains no public invoker grant. Gateway invocation still needs
-the gateway's actual service-account identity. Quality validation, real retraining, production
-promotion/rollback, and the recorded fresh-environment demonstration remain open.
+the gateway's actual service-account identity. Quality validation, real retraining, a production
+release, and the recorded fresh-environment demonstration remain open. Synthetic staging promotion
+and rollback were subsequently verified as recorded below.
 
 ## Verified RTX staging canary
 
@@ -55,10 +60,50 @@ selected package and `conditioned_on_sketch` was true. The stored PNG was downlo
 its PNG signature and visually opened. End-to-end single-page GPU smoke: PASS. This is one page,
 not a p95, a quality evaluation or a full-book measurement.
 
-The canary URL is `https://canary---yip-illustrate-gcrq5dtgma-uc.a.run.app`; it requires IAM and
-receives zero normal traffic. The ordinary service URL still targets the old CPU revision and
-must not be handed to the frontend as a verified GPU endpoint. No production promotion or
-rollback was performed. All invocations remain synthetic until the safety gate is implemented.
+The initial canary used `https://canary---yip-illustrate-gcrq5dtgma-uc.a.run.app`, requiring IAM.
+At the end of the bounded test, its tag was removed and the original CPU route was restored.
+The ordinary service URL must not be handed to the frontend as a verified GPU endpoint. Immutable
+GPU revisions remain available for a later authorized release; there is no active GPU route now.
+All invocations remain synthetic until the safety gate is implemented.
+
+### Six-page sample and staging rollback
+
+The same model/image was deployed as `yip-illustrate-00004-muk`; only a verification label in the
+environment differed. Six sequential pages through `PageClient`, from the same synthetic house
+sketch with six page texts, completed in **15.0 s**, including stored-PNG reads. All six PNGs were
+decoded and verified. Observed response times were 8.2277, 1.0575, 1.0441, 1.0668, 1.0307 and
+1.0788 seconds: sample p50 **1.062 s**, nearest-rank sample p95 **8.228 s**, which with six samples is simply the slowest (first, cold)
+page. Six observations from
+one sketch do not establish a production SLO or the whole story/readability/safety/narration path.
+Interactive developer credentials were used; gateway service-account invocation remains untested.
+
+On this private synthetic staging service, `promote.sh` sent normal routing to `00004-muk`.
+An actual page then returned and its stored PNG verified in **2.252 s** (2116 ms generation).
+`rollback.sh` restored the previously tested GPU revision `00003-kix`. The first readiness call
+returned 429 because the newer revision's retained `canary` tag still occupied the one-instance
+limit. Removing that tag drained the competing revision; the next bounded check returned a real
+page and verified PNG in **8.539 s** (8471 ms generation). Staging promotion/rollback smoke: PASS
+with an explicit drain step, **not a zero-downtime guarantee**.
+
+For a one-instance rollback, remove the newer canary tag, run the existing rollback script with
+the exact previously verified GPU revision, then check readiness before generating a page:
+
+```bash
+gcloud run services update-traffic yip-illustrate --project young-illustrators-primer \
+  --region us-central1 --remove-tags=canary
+YIP_SHARED_PROJECT=young-illustrators-primer YIP_REGION=us-central1 \
+  bash .claude/skills/deploy-cloud-run/scripts/rollback.sh yip-illustrate "$PREVIOUS_GPU_REVISION"
+```
+
+These route changes need the deployment owner's authorization. Bound readiness polling; on
+continued capacity errors stop rather than automatically retrying billed generation or increasing
+the instance cap. At test completion, routing was restored to `00001-6sw`, all GPU tags removed,
+and private IAM rechecked. No ongoing GPU workload was enabled.
+
+Measurements and the complete pinned worker config were logged to the shared MLflow experiment
+`yip-illustration`, run **`bbd8cf74a899458fb240c856881f3187`**, through the existing IAP tunnel.
+The run is `evaluation_kind=deployment_smoke`, `selected=false`, `quality_validated=false`, and
+records synthetic input provenance. No model was retrained or registered from these numbers.
 
 For replication, pass `--gpu-type nvidia-rtx-pro-6000` to the renderer; L4 remains the default.
 Both the service-wide and revision-wide maxima must be one. A leftover service maximum of three
@@ -186,6 +231,13 @@ Use synthetic sketches until generated-image safety is wired under KAN-94.
    Require PASS and record generation time. The caller needs invoke permission plus read access
    to the output artifact. An authenticated non-person identity must mint a token for the worker's
    audience. Do not use a real child's input for this test.
+   Add `--pages 6` to sample six sequential page indices, verify every stored PNG and report sample
+   p50/p95 response times (with at most six pages, the p95 is the slowest page). The CLI refuses more than six requests and stops at the first failure;
+   it performs no generation retry. This command repeats the fixed synthetic smoke text, while
+   the dated live sample above used six different page texts through `PageClient`. Its aggregation
+   and request bound were checked hermetically; the new CLI profile itself was not rerun live after
+   the budgeted GPU test ended. Obtain a fresh token and ADC/storage-read access as above before a
+   future authorized replay. A small sample is not a production SLO or a full-book measurement.
 
 7. Collect enough requests for p50/p95, failure rate, cold start and cost per page. A single
    request is smoke evidence, not a latency percentile or quality evaluation. The worker writes
@@ -230,6 +282,51 @@ fit local six-page generation. Measure the L4 before setting a final timeout. Se
 through a parent-authorized gateway route, or issue short-lived URLs after authorization; `gs://`
 references cannot be used directly by a browser. This PR supplies the page client, not the gateway
 job/database implementation owned by KAN-136. KAN-105 consistency handling is still required.
+
+## Gateway integration handoff
+
+After KAN-105/#110 and its monitoring follow-up #111 land, the asynchronous book consumer can use:
+
+```python
+import os
+from primer.illustration.client import PageClient, RemoteIllustrator
+from primer.illustration.model import IllustratorModel
+
+# These are explicitly selected deployment settings, not browser-controlled request parameters.
+service_url = "https://yip-illustrate-gcrq5dtgma-uc.a.run.app"
+request_url = os.environ["ILLUSTRATION_WORKER_URL"]  # a currently verified GPU route, selected by the deployer
+config_sha = "24a20f3ffe0e7e26881952b3e4bb2fe0d2f761058997eb1cb78cb749859cedc5"
+book_scorer = IllustratorModel("/tmp/unused-illustration-output")
+illustrator = RemoteIllustrator(
+    PageClient(request_url, config_sha, audience=service_url),
+    consistency=book_scorer.consistency,
+)
+# Supply illustrator to build_book from the background job consumer, not a browser request.
+```
+
+The bounded test's GPU tag is no longer configured. Recreate and verify a GPU canary with the
+approved image and budget before setting `ILLUSTRATION_WORKER_URL`; the current normal URL targets
+CPU and is not the final integration setting.
+
+The scoring-only model does not render or load diffusion weights; its `consistency` method owns
+the approved-reference policy and monitoring record. Configure `PRIMER_CONSISTENCY_SCORER` and
+cache its pinned CLIP/DINO weights on this **book consumer**, not on the page-only worker. Until
+KAN-105 lands, main's method raises; do not replace it with a made-up score to mark a book complete.
+
+Cloud Run requires the canonical service URL as the ID-token audience even when the request uses
+a traffic-tag URL ([service authentication](https://docs.cloud.google.com/run/docs/authenticating/service-to-service)).
+`PageClient.audience` defaults to its request URL for ordinary service calls; set it explicitly for
+a canary. Default token acquisition uses the consumer's attached service account, with no keys.
+Grant that actual account `roles/run.invoker` on the worker once the serving owner supplies it.
+An interactive user's successful token smoke does not verify the future gateway's IAM.
+
+The gateway must persist the upload/job before dispatch, store each returned `image_ref`, and
+return job status promptly. Only `gs://` references enter the page worker; the `sketch` and
+`characters` arguments stay local to book composition. This pretrained baseline still does not
+condition IP-Adapter identity. Read generated pages through a parent-authorized gateway route or
+authorize before issuing a short-lived image URL. Never place `gs://` in a browser image source.
+Do not add a second consistency log record in serving: #111 writes it once in the callback.
+No automatic generation retry is supplied: a timed-out call may already have stored a page.
 
 ## Retraining requirement
 

@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from primer.drawing.interface import Character
 from primer.illustration.interface import Illustration
 
 
@@ -32,6 +33,21 @@ def identity_token(audience: str) -> str:
     return str(fetch_id_token(AuthRequest(), audience))
 
 
+def _origin(value: str, label: str) -> str:
+    parsed = urlparse(value)
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+        or parsed.username
+        or parsed.password
+    ):
+        raise ValueError(f"{label} must be an HTTPS origin")
+    return value.rstrip("/")
+
+
 class PageClient:
     """Call an explicitly configured private worker. Token and transport are injectable for tests."""
 
@@ -43,19 +59,11 @@ class PageClient:
         token: Callable[[str], str] = identity_token,
         transport: Callable[..., Any] = authenticated_transport,
         timeout: int = 300,
+        audience: str | None = None,
     ) -> None:
-        parsed = urlparse(url)
-        if (
-            parsed.scheme != "https"
-            or not parsed.hostname
-            or parsed.path not in ("", "/")
-            or parsed.query
-            or parsed.fragment
-            or parsed.username
-            or parsed.password
-        ):
-            raise ValueError("worker URL must be an HTTPS origin")
-        self.url = url.rstrip("/")
+        self.url = _origin(url, "worker URL")
+        # A tag changes the request URL, not Cloud Run's canonical token audience.
+        self.audience = self.url if audience is None else _origin(audience, "token audience")
         self.config_sha256 = config_sha256
         self.token = token
         self.transport = transport
@@ -77,7 +85,7 @@ class PageClient:
             self.url + "/v1/pages:illustrate",
             data=json.dumps(payload).encode(),
             headers={
-                "Authorization": "Bearer " + self.token(self.url),
+                "Authorization": "Bearer " + self.token(self.audience),
                 "Content-Type": "application/json",
             },
         )
@@ -92,3 +100,43 @@ class PageClient:
         if page.get("page_index") != page_index or page.get("conditioned_on_sketch") is not True:
             raise ValueError("worker returned an unconditioned or mismatched page")
         return Illustration(**page)
+
+
+class RemoteIllustrator:
+    """The Illustrator contract for an asynchronous book consumer calling the GPU worker.
+
+    Uploads are durable before generation. Only their gs:// handles cross the HTTP boundary;
+    in-memory sketch bytes and character embeddings never enter the page request. The pretrained
+    worker conditions structure, not IP-Adapter identity. Scoring the whole book is a separate,
+    required callback, normally the Stage 6-enabled ``IllustratorModel.consistency``. It owns
+    reference approval, weight loading and the single monitoring record; this adapter adds none.
+    """
+
+    def __init__(
+        self,
+        client: PageClient,
+        *,
+        consistency: Callable[[list[Illustration], tuple[Character, ...]], float],
+    ) -> None:
+        self.client = client
+        self._consistency = consistency
+
+    def illustrate(
+        self,
+        page_index: int,
+        page_text: str,
+        style: str,
+        subject: str | None = None,
+        drawing_ref: str | None = None,
+        sketch: bytes | None = None,
+        characters: tuple[Character, ...] = (),
+    ) -> Illustration:
+        ref = urlparse(drawing_ref or "")
+        if ref.scheme != "gs" or not ref.netloc or not ref.path.strip("/") or ref.query or ref.fragment:
+            raise ValueError("remote illustration requires a durable gs:// drawing reference")
+        return self.client.illustrate(
+            page_index, page_text, style, subject=subject, drawing_ref=drawing_ref or ""
+        )
+
+    def consistency(self, illustrations: list[Illustration], characters: tuple[Character, ...] = ()) -> float:
+        return self._consistency(illustrations, characters)
