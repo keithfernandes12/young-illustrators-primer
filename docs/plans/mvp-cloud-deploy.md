@@ -1460,7 +1460,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6j | not started | | CI workflow running S6i as a Cloud Run L4 job (about $0.35–0.47 a run, idle under $1 a month); promotes on a strictly higher top-5 and a passing bias bar, after owner approval. Blocked by S6h, S6i, CI credentials, GPU quota, the drawing container. KAN-38 |
 | S7a | merged | [#13](https://github.com/keithfernandes12/young-illustrators-primer/pull/13) | merged 2026-11-14 as `741d798`. pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b-1 | in review | [#95](https://github.com/keithfernandes12/young-illustrators-primer/pull/95) | the worker, its routes and the CUDA image, local only |
-| S7b-2 | in progress | branch `feat/KAN-42-registry-release` | offline package + registry evidence checks; publication awaits real evaluation |
+| S7b-2 | in review | [#96](https://github.com/keithfernandes12/young-illustrators-primer/pull/96), stacked on #95 | offline package + registry evidence checks; publication awaits real evaluation |
 | S7b-3 | not started | | needs the cloud prerequisites (Open questions, 2026-12-05) and KAN-94 |
 | S7b-4 | not started | | needs S7b-3, S9 (KAN-136) and KAN-105 |
 | S8 | not started | | |

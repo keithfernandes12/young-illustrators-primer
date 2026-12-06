@@ -96,6 +96,134 @@ def test_packaged_weights_are_complete_and_hash_checked(tmp_path):
         open_model(folder, check_hashes=True)
 
 
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "base/tokenizer/tokenizer_config.json",
+        "base/tokenizer/special_tokens_map.json",
+        "base/feature_extractor/preprocessor_config.json",
+    ],
+)
+def test_a_snapshot_without_the_tokenizer_or_feature_extractor_config_is_not_packaged(tmp_path, missing):
+    """Without tokenizer_config.json, CLIP's 77-token limit is lost and every page fails after ready."""
+    from primer.illustration.artifact import REQUIRED_FILES, package
+
+    def downloaded(repo, revision, patterns, target):
+        prefix = "controlnet" if "control" in repo else "base"
+        for file in REQUIRED_FILES:
+            if file.startswith(prefix + "/") and file != missing:
+                path = target / file.split("/", 1)[1]
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("{}")
+
+    with pytest.raises(FileNotFoundError, match=missing):
+        package(tmp_path / "out", downloaded)
+
+
+def _fake_mlflow(monkeypatch, tmp_path, *, tags=None, run_id="run-1"):
+    """`mlflow` and `mlflow.tracking` stand-ins: a client serving the committed config, and a recorder."""
+    import sys
+    import types
+
+    _, good_tags, metrics = evidence()
+    calls: list = []
+    config = tmp_path / "downloaded" / "illustration.yaml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_bytes(CONFIG_PATH.read_bytes())
+
+    class Client:
+        def __init__(self) -> None:
+            calls.append(("client",))
+
+        def get_run(self, rid):
+            data = types.SimpleNamespace(tags=good_tags if tags is None else tags, metrics=metrics)
+            return types.SimpleNamespace(data=data)
+
+        def download_artifacts(self, rid, path):
+            calls.append(("download", rid, path))
+            return str(config)
+
+        def get_model_version(self, name, number):
+            return types.SimpleNamespace(run_id=run_id)
+
+        def set_registered_model_alias(self, name, alias, number):
+            calls.append(("alias", name, alias, number))
+
+    def register_model(uri, name):
+        calls.append(("register", uri, name))
+        return types.SimpleNamespace(version="7")
+
+    mlflow = types.ModuleType("mlflow")
+    mlflow.register_model = register_model
+    tracking = types.ModuleType("mlflow.tracking")
+    tracking.MlflowClient = Client
+    mlflow.tracking = tracking
+    monkeypatch.setitem(sys.modules, "mlflow", mlflow)
+    monkeypatch.setitem(sys.modules, "mlflow.tracking", tracking)
+    return calls
+
+
+@pytest.mark.parametrize("alias", ["production", "rollback"])
+def test_moving_production_or_rollback_needs_a_persons_confirm(monkeypatch, tmp_path, alias):
+    from primer.illustration.register import main
+
+    calls = _fake_mlflow(monkeypatch, tmp_path)
+    with pytest.raises(SystemExit) as refused:
+        main(["--run-id", "run-1", "--min-consistency", "0.85", "--alias", alias])
+
+    assert refused.value.code == 2
+    assert calls == [], "refused before any MLflow client was made"
+
+
+def test_registration_refuses_evidence_for_another_config_before_registering(monkeypatch, tmp_path):
+    from primer.illustration.register import main
+
+    _, tags, _ = evidence()
+    calls = _fake_mlflow(monkeypatch, tmp_path, tags={**tags, "model_config_sha256": "another"})
+    with pytest.raises(SystemExit) as refused:
+        main(["--run-id", "run-1", "--min-consistency", "0.85"])
+
+    assert refused.value.code == 1
+    assert not [call for call in calls if call[0] in ("register", "alias")]
+
+
+def test_registration_registers_the_config_and_moves_the_alias(monkeypatch, tmp_path):
+    from primer.illustration.register import MODEL_NAME, main
+
+    calls = _fake_mlflow(monkeypatch, tmp_path)
+    assert main(["--run-id", "run-1", "--min-consistency", "0.85", "--alias", "production", "--confirm"]) == 0
+
+    assert ("register", "runs:/run-1/illustration.yaml", MODEL_NAME) in calls
+    assert calls[-1] == ("alias", MODEL_NAME, "production", "7")
+
+
+def test_resolving_a_registry_version_writes_its_verified_config_once(monkeypatch, tmp_path):
+    from primer.illustration.registry import main
+
+    _fake_mlflow(monkeypatch, tmp_path)
+    out = tmp_path / "release.yaml"
+    args = ["--version", "7", "--sha256", ModelVersion.from_yaml().config_sha256, "--out", str(out)]
+
+    assert main(args) == 0
+    assert out.read_bytes() == CONFIG_PATH.read_bytes()
+    with pytest.raises(FileExistsError):
+        main(args)  # a selected release config is never replaced
+    with pytest.raises(ValueError, match="hash"):
+        main([*args[:3], "different", "--out", str(tmp_path / "other.yaml")])
+
+
+def test_a_registry_version_without_its_evaluation_run_is_refused(monkeypatch, tmp_path):
+    from primer.illustration.registry import main
+
+    _fake_mlflow(monkeypatch, tmp_path, run_id="")
+    out = tmp_path / "release.yaml"
+    with pytest.raises(SystemExit) as refused:
+        main(["--version", "7", "--sha256", ModelVersion.from_yaml().config_sha256, "--out", str(out)])
+
+    assert refused.value.code == 2
+    assert not out.exists()
+
+
 def test_offline_packaging_materializes_the_global_cache(tmp_path, monkeypatch):
     import sys
     import types
@@ -163,3 +291,72 @@ def test_the_background_load_hashes_the_package_before_loading_it(tmp_path, monk
     assert order == [("open", True)], "a package that fails its hashes is never loaded"
     assert worker.state == "failed"
     assert worker.handle("GET", "/healthz").status == 503
+
+
+def test_an_instance_without_its_gpu_fails_before_hashing_the_weights(tmp_path, monkeypatch):
+    """Hashing reads every weight file (about 2.8 GB); a GPU-less instance must not read them first."""
+    from primer.illustration import artifact
+    from primer.illustration.model import IllustratorModel
+    from primer.illustration.worker import Worker, hash_checked
+
+    order = []
+
+    def opened(folder, *, check_hashes):
+        order.append("hash")
+
+    def no_gpu() -> None:
+        order.append("device")
+        raise RuntimeError("a CUDA GPU is required, and the device is 'cpu'")
+
+    monkeypatch.setattr(artifact, "open_model", opened)
+    logs: list[dict] = []
+    worker = Worker(
+        IllustratorModel(tmp_path / "pages", pipeline=lambda request: None),
+        ModelVersion.from_yaml(),
+        hash_checked(tmp_path, lambda: order.append("load"), no_gpu),
+        log=logs.append,
+    )
+    worker.load()
+
+    assert order == ["device"], "the weights were read before the device was checked"
+    assert worker.state == "failed"
+
+
+def test_the_worker_checks_the_gpu_before_hashing_a_weights_package(tmp_path, monkeypatch):
+    """`main()` wires the pipeline's own device check in ahead of the hash pass."""
+    from primer.illustration import artifact
+    from primer.illustration import worker as worker_module
+    from primer.illustration.model import DiffusersPipeline
+    from primer.illustration.worker import Worker
+
+    order: list = []
+
+    def opened(folder, *, check_hashes):
+        order.append(("hash", check_hashes))
+        return None, ModelVersion.from_yaml()
+
+    monkeypatch.setattr(artifact, "open_model", opened)
+    monkeypatch.setattr(DiffusersPipeline, "check_device", lambda self: order.append("device"))
+    monkeypatch.setattr(DiffusersPipeline, "load", lambda self: order.append("load"))
+    built: list[Worker] = []
+
+    class Server:
+        def serve_forever(self) -> None:
+            pass
+
+        def server_close(self) -> None:
+            pass
+
+    def fake_make_server(worker, host, port, **kwargs):
+        built.append(worker)
+        return Server()
+
+    monkeypatch.setattr(worker_module, "make_server", fake_make_server)
+    monkeypatch.setattr(Worker, "start", lambda self: None)
+    worker_module.main(["--output-uri", str(tmp_path / "pages"), "--weights-dir", str(tmp_path)])
+    assert order == [("hash", False)], "before serving: only the cheap size and config checks"
+
+    order.clear()
+    built[-1].load()
+
+    assert order == ["device", ("hash", True), "load"]

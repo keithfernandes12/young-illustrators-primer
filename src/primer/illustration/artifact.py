@@ -43,6 +43,12 @@ REQUIRED_FILES = (
     "base/scheduler/scheduler_config.json",
     "base/tokenizer/vocab.json",
     "base/tokenizer/merges.txt",
+    # Without these the tokenizer still loads, from vocab.json and merges.txt, but with transformers'
+    # default model_max_length instead of CLIP's 77, so prompts are no longer truncated to fit and
+    # pages fail while /readyz says ready. The feature extractor is read by the pipeline's loader.
+    "base/tokenizer/tokenizer_config.json",
+    "base/tokenizer/special_tokens_map.json",
+    "base/feature_extractor/preprocessor_config.json",
     "base/text_encoder/config.json",
     "base/text_encoder/model.fp16.safetensors",
     "base/unet/config.json",
