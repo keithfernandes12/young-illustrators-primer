@@ -1,12 +1,14 @@
 """Email the team when yip-story's retraining loop acts, through `primer.data.alerts`.
 
     python -m primer.story.notify triggered --decision work/drift/decision.json --run-url <url>
+    python -m primer.story.notify proposed  --verdict work/retrain/verdict.json --run-url <url>
     python -m primer.story.notify rejected  --verdict work/retrain/verdict.json [--why "..."] --run-url <url>
     python -m primer.story.notify deployed  --revision <rev> [--verdict verdict.json] --reason push|retrain --run-url <url>
     python -m primer.story.notify deploy-failed --revision <rev> --reason push|retrain --run-url <url>
 
 Three events from the brief -- retraining triggered, a new model deployed, a retrain rejected -- plus
-a failed deploy, which needs a person as much as the others. The bodies hold configuration names,
+a retrain's proposal, which waits for a person to approve its promotion (nothing promotes by itself),
+and a failed deploy, which needs a person as much as the others. The bodies hold configuration names,
 metrics and reasons only: `decision.json` and `verdict.json` never contain request or story text.
 
 Uses only the standard library and `primer.data.alerts`, so a workflow can install the package with
@@ -25,6 +27,7 @@ from typing import Any
 from primer.data.alerts import send_alert
 
 LABEL = "best available, demo only, not gate-passing"
+SELECTED_LABEL = "selected under selection@1, demo only, not release-gated"  # retrain.SELECTED_LABEL
 
 
 def _choice(side: dict[str, Any]) -> str:
@@ -47,6 +50,20 @@ def triggered(decision: dict[str, Any], run_url: str) -> tuple[str, str]:
     return "yip-story retraining triggered", "\n".join(lines)
 
 
+def proposed(verdict: dict[str, Any], run_url: str) -> tuple[str, str]:
+    cand = verdict.get("candidate", {})
+    label = SELECTED_LABEL if verdict.get("selection_passing") else LABEL
+    lines = ["A retrained yip-story configuration beat production on the same requests. It is a proposal:",
+             "nothing has been promoted. Its canary is deployed at 0% traffic and smoke-tested, and promotion",
+             "waits for a person to approve it (DEPLOY.md, \"Drift and retraining\").", "",
+             f"Candidate:  {_choice(cand)} ({label}): {_metrics_line(cand)}",
+             f"Production: {_choice(verdict.get('production', {}))}: {_metrics_line(verdict.get('production', {}))}",
+             f"Measured on: {json.dumps(verdict.get('measured_on', {}))}", "",
+             "It has not passed the release gate (no golden gate runs on CPU). Approve only for the demo.", "",
+             f"Approve or reject in the run: {run_url}"]
+    return "yip-story retrain proposal: approval needed", "\n".join(lines)
+
+
 def rejected(verdict: dict[str, Any], run_url: str, why: str | None = None) -> tuple[str, str]:
     lines = ["The retrained yip-story candidate was rejected; production is unchanged.", "",
              f"Candidate:  {_choice(verdict.get('candidate', {}))}: {_metrics_line(verdict.get('candidate', {}))}",
@@ -59,10 +76,11 @@ def rejected(verdict: dict[str, Any], run_url: str, why: str | None = None) -> t
 
 def deployed(revision: str, reason: str, run_url: str, verdict: dict[str, Any] | None = None) -> tuple[str, str]:
     lines = [f"A new yip-story revision is serving 100% of traffic: {revision} ({reason}).",
-             "It passed the canary smoke test (/healthz, /health, one POST /story) before promotion."]
+             "It passed the canary smoke test (/healthz, /health, one POST /story), and a person approved",
+             "its promotion."]
     if verdict:
         cand = verdict.get("candidate", {})
-        label = "selected under selection@1" if verdict.get("gate_passing") else LABEL
+        label = SELECTED_LABEL if verdict.get("selection_passing") else LABEL
         lines += ["", f"Configuration: {_choice(cand)} ({label})", f"Metrics: {_metrics_line(cand)}",
                   f"Replaced: {_choice(verdict.get('production', {}))}: {_metrics_line(verdict.get('production', {}))}"]
     else:
@@ -73,14 +91,15 @@ def deployed(revision: str, reason: str, run_url: str, verdict: dict[str, Any] |
 
 def deploy_failed(revision: str, reason: str, run_url: str) -> tuple[str, str]:
     body = (f"The yip-story deploy ({reason}) did not promote. Canary revision: {revision}.\n"
-            "Traffic only moves after a passing smoke test, so callers kept the previous revision.\n"
+            "Traffic only moves after a passing smoke test and a person's approval, so callers kept the\n"
+            "previous revision.\n"
             f"Read the deploy log in the run: {run_url}")
     return "yip-story deploy failed, previous revision kept", body
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("event", choices=["triggered", "rejected", "deployed", "deploy-failed"])
+    parser.add_argument("event", choices=["triggered", "proposed", "rejected", "deployed", "deploy-failed"])
     parser.add_argument("--decision", type=Path)
     parser.add_argument("--verdict", type=Path)
     parser.add_argument("--revision", default="unknown")
@@ -94,6 +113,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.event == "triggered":
         subject, body = triggered(load(args.decision), args.run_url)
+    elif args.event == "proposed":
+        subject, body = proposed(load(args.verdict), args.run_url)
     elif args.event == "rejected":
         subject, body = rejected(load(args.verdict), args.run_url, args.why)
     elif args.event == "deployed":

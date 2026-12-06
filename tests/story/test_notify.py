@@ -6,7 +6,7 @@ import json
 
 from primer.story import notify
 
-VERDICT = {"decision": "keep", "reasons": ["target_word_inclusion gain +0.000 < 0.020"], "gate_passing": False,
+VERDICT = {"decision": "keep", "reasons": ["target_word_inclusion gain +0.000 < 0.020"], "selection_passing": False,
            "candidate": {"model": "qwen2.5-1.5b-instruct", "temperature": 0.3, "max_new_tokens": 512,
                          "metrics": {"target_word_inclusion": 0.2}},
            "production": {"model": "qwen2.5-1.5b-instruct", "temperature": 0.7, "max_new_tokens": 512,
@@ -39,6 +39,18 @@ def test_each_event_sends_one_email_with_its_facts(monkeypatch, tmp_path):
     assert "demo only" in calls[2][1]
 
 
+def test_a_proposal_says_nothing_was_promoted_and_asks_for_approval():
+    subject, body = notify.proposed({**VERDICT, "decision": "propose"}, "https://run")
+    assert subject == "yip-story retrain proposal: approval needed"
+    assert "nothing has been promoted" in body and "approve" in body and "https://run" in body
+    assert "demo only" in body and "not passed the release gate" in body
+
+
+def test_a_selection_passing_candidate_is_labelled_as_such_not_as_gate_passing():
+    _, body = notify.proposed({**VERDICT, "selection_passing": True}, "u")
+    assert notify.SELECTED_LABEL in body and "gate-passing)" not in body
+
+
 def test_a_smoke_failure_reason_replaces_the_verdict_reasons():
     _, body = notify.rejected(VERDICT, "u", why="canary failed the smoke test")
     assert "canary failed the smoke test" in body and "gain" not in body
@@ -48,3 +60,18 @@ def test_missing_files_still_send(monkeypatch, tmp_path):
     calls = sent(monkeypatch)
     assert notify.main(["rejected", "--verdict", str(tmp_path / "absent.json")]) == 0
     assert len(calls) == 1
+
+
+def test_the_labels_match_retrain_which_notify_cannot_import():
+    # notify.py runs with `pip install --no-deps`, so it keeps its own copies of retrain's labels.
+    from primer.story import retrain
+
+    assert (notify.LABEL, notify.SELECTED_LABEL) == (retrain.DEMO_LABEL, retrain.SELECTED_LABEL)
+
+
+def test_the_proposed_event_is_a_cli_event(monkeypatch, tmp_path):
+    calls = sent(monkeypatch)
+    verdict = tmp_path / "verdict.json"
+    verdict.write_text(json.dumps({**VERDICT, "decision": "propose"}))
+    notify.main(["proposed", "--verdict", str(verdict), "--run-url", "u"])
+    assert calls[0][0] == "yip-story retrain proposal: approval needed"

@@ -91,7 +91,10 @@ def load_serve_config(path: Path = DEFAULT_CONFIG, env: Mapping[str, str] | None
         # choice's numbers are in the production record and the retrain verdict instead.
         metrics = {"note": "served configuration overrides story_serve.yaml; see the production record"}
     return ServeConfig(
-        label=str(raw["label"]), gate_passing=bool(raw["gate_passing"]), spec=models[name],
+        # A retrained choice carries its own label (the production record's, via deploy.sh), so /health
+        # says what is served. gate_passing stays the config's: nothing on CPU is release-gated.
+        label=env.get("STORY_LABEL") or str(raw["label"]), gate_passing=bool(raw["gate_passing"]),
+        spec=models[name],
         settings=settings, max_attempts=int(raw["max_attempts"]),
         production_metrics=metrics,
     )
@@ -150,9 +153,9 @@ def create_app(
     app = FastAPI(title="yip-story", lifespan=lifespan)
     served = cfg.describe()
 
+    # The lifespan loads the model before the app serves, so /health only ever answers "ok".
     def health() -> dict[str, Any]:
-        return {"status": "ok" if "writer" in state else "loading", **served,
-                "production_metrics": cfg.production_metrics}
+        return {"status": "ok", **served, "production_metrics": cfg.production_metrics}
 
     app.get("/health")(health)
     app.get("/healthz")(health)
@@ -171,7 +174,8 @@ def create_app(
         except Exception as exc:  # noqa: BLE001
             log(to_line(request_record(request_id=request_id, request=request, report=None,
                                        latency_s=clock() - start, serving=served, error=type(exc).__name__)))
-            return JSONResponse(status_code=500, content={"status": "error", "request_id": request_id})
+            return JSONResponse(status_code=500, content={"status": "error", "request_id": request_id,
+                                                          "label": cfg.label, "model": cfg.spec.name})
         latency = clock() - start
         log(to_line(request_record(request_id=request_id, request=request, report=report,
                                    latency_s=latency, serving=served)))

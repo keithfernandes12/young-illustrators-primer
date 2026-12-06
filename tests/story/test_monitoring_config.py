@@ -55,3 +55,16 @@ def test_alerts_route_to_the_channel_apply_sh_fills_in():
         policy = json.loads(path.read_text())
         assert policy["notificationChannels"] == ["${CHANNEL}"], path.name
         assert policy["displayName"].startswith("yip-story: ")
+
+
+def test_a_retrain_gain_must_exceed_twice_the_sampling_noise():
+    """PR #104 review F6: one word of noise must never propose a candidate. The bound is the one
+    story_monitor.yaml states: two SDs of the difference of two binomial rates over >= 2 words a request,
+    at production's own inclusion."""
+    configs = Path(__file__).parents[2] / "src/primer/story/configs"
+    retrain = yaml.safe_load((configs / "story_monitor.yaml").read_text())["retrain"]
+    p = yaml.safe_load((configs / "story_serve.yaml").read_text())["production_metrics"]["target_word_inclusion"]
+    words = 2 * retrain["max_requests"]
+    noise = (2 * p * (1 - p) / words) ** 0.5
+    assert retrain["min_improvement"] >= 2 * noise
+    assert retrain["min_improvement"] * words >= 5  # several words, not one

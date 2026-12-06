@@ -33,3 +33,12 @@ def test_an_override_does_not_report_the_configs_metrics_as_its_own():
     assert "target_word_inclusion" not in overridden.production_metrics
     # Restating the config's own choice is not an override.
     assert "target_word_inclusion" in load_serve_config(env={"STORY_TEMPERATURE": "0.7"}).production_metrics
+
+
+def test_a_retrained_choice_serves_its_own_label_but_never_claims_the_release_gate():
+    """Review F10: deploy.sh passes the production record's label; /health must show it, and
+    gate_passing keeps the config's meaning (the release gate), which nothing on CPU passes."""
+    label = "selected under selection@1, demo only, not release-gated"
+    cfg = load_serve_config(env={"STORY_MODEL": "qwen2.5-0.5b-instruct", "STORY_LABEL": label})
+    assert cfg.describe()["label"] == label and cfg.describe()["gate_passing"] is False
+    assert load_serve_config(env={}).label == "best available, demo only, not gate-passing"

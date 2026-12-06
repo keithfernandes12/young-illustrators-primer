@@ -7,15 +7,17 @@
 #   bash src/primer/story/deploy/deploy.sh --print-bootstrap <image>
 #                                                             # print (never run) the first deploy
 #
-# Promotion is a separate, visible step: a person, or the story-deploy workflow after a passing smoke
-# test, runs .claude/skills/deploy-cloud-run/scripts/promote.sh yip-story (rollback.sh on a failure).
+# Promotion is a separate step that a person approves: they run
+# .claude/skills/deploy-cloud-run/scripts/promote.sh yip-story themselves, or approve it in the
+# story-deploy workflow's `yip-story` environment. rollback.sh is used on a failure.
 # This script reuses the shared deploy-cloud-run scripts (deploy_canary.sh, smoke_test.sh) rather than
 # repeating them, and adds the story-specific part: the serving choice and a real POST /story.
 #
-# The serving choice (model, temperature, token budget) comes, in order, from STORY_MODEL /
-# STORY_TEMPERATURE / STORY_MAX_NEW_TOKENS in the environment (the retraining job sets them), then the
-# production record gs://$YIP_MODELS_BUCKET/models/story/production.json, then story_serve.yaml. It is
-# always passed in full, so a revision never inherits a stale choice from the one before it.
+# The serving choice (model, temperature, token budget) and its label come, in order, from STORY_MODEL /
+# STORY_TEMPERATURE / STORY_MAX_NEW_TOKENS / STORY_LABEL in the environment (the retraining job sets
+# them), then the production record gs://$YIP_MODELS_BUCKET/models/story/production.json, then
+# story_serve.yaml. It is always passed in full, so a revision never inherits a stale choice from the
+# one before it.
 #
 # Every step appends a `DEPLOY_STATUS:` line to .local-data/deploy/yip-story.deploy.log and stdout.
 set -euo pipefail
@@ -60,7 +62,8 @@ build() {
 }
 
 serving_env() {
-  # Prints KEY=VALUE,... for --set-env-vars: the serving choice, plus the thread count.
+  # Prints ^@^KEY=VALUE@... for --set-env-vars: the serving choice and its label, plus the thread count.
+  # `^@^` makes @ the separator (gcloud topic escaping), since the label holds commas.
   local record=""
   if [[ -z "${STORY_MODEL:-}" ]]; then
     record="$(gcloud storage cat "$RECORD" --project "$PROJECT" 2>/dev/null || true)"
@@ -70,11 +73,13 @@ import json, os, sys
 env = {"STORY_TORCH_THREADS": sys.argv[1]}
 record = json.loads(os.environ["RECORD_JSON"]) if os.environ.get("RECORD_JSON") else {}
 for key, field in (("STORY_MODEL", "model"), ("STORY_TEMPERATURE", "temperature"),
-                   ("STORY_MAX_NEW_TOKENS", "max_new_tokens")):
+                   ("STORY_MAX_NEW_TOKENS", "max_new_tokens"), ("STORY_LABEL", "label")):
     value = os.environ.get(key) or record.get(field)
     if value not in (None, ""):
         env[key] = str(value)
-print(",".join(f"{k}={v}" for k, v in env.items()))
+if any("@" in v for v in env.values()):
+    sys.exit("serving_env: a value contains @, the --set-env-vars separator")
+print("^@^" + "@".join(f"{k}={v}" for k, v in env.items()))
 PY
 }
 
@@ -121,7 +126,7 @@ esac
 if [[ "$MODE" == bootstrap ]]; then
   # Printed, never run: the first revision takes all traffic, which is a person's action.
   echo "gcloud run deploy $SERVICE --project $PROJECT --region $REGION --image $IMAGE \\"
-  echo "  --set-env-vars $(serving_env) \\"
+  echo "  --set-env-vars '$(serving_env)' \\"
   echo "  ${SERVICE_FLAGS[*]}"
   exit 0
 fi

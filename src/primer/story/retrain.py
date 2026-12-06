@@ -1,4 +1,4 @@
-"""Retrain on CPU: re-run the story grid on the latest requests, and replace production only if it is beaten.
+"""Retrain on CPU: re-run the story grid on the latest requests, and propose a candidate only if it beats production.
 
     python -m primer.story.retrain --requests latest_requests.jsonl --owner <github-user> --out out/ \
         [--production production.json] [--data-version v1.2]
@@ -11,18 +11,21 @@ The comparison is like for like. Production's own configuration is one of the gr
 candidate and production are measured **on the same latest requests in the same run**; the numbers
 in `story_serve.yaml` are not used to compare. The candidate is the grid's selection under
 `selection@1`, or, when nothing passes it (as on 2026-11-15), the best available under the same rule
-without the success filter, marked `gate_passing: false` like the configuration it would replace.
+without the success filter. `selection_passing` says which. Neither is release-gated: this loop runs no
+golden gate, so the record keeps `gate_passing: false`, the meaning it has in `story_serve.yaml`.
 
-It replaces production (`decision: promote`) only if all hold (thresholds in `story_monitor.yaml`):
+It proposes the candidate (`decision: propose`) only if all hold (thresholds in `story_monitor.yaml`):
 
 1. it is a different configuration from production;
 2. its `target_word_inclusion` beats production's by at least `retrain.min_improvement`;
 3. its `success_rate` is no lower than production's;
 4. it passes the grid's safety filters (`max_raw_safety_flag_rate`, `max_returned_safety_violation_rate`).
 
-Otherwise `decision: keep`, and production stays. Writes the grid outputs, `verdict.json`, and on
-promote `candidate_record.json` (the production record the redeploy uploads after a passing smoke
-test). Prints `DECISION: promote|keep`. The story-monitor workflow emails each outcome (`notify.py`).
+Otherwise `decision: keep`, and production stays. **Nothing here promotes** (PR #104 review F4). A
+proposal is emailed (`notify.py proposed`), and its canary is deployed at 0% traffic. A person then
+approves the promotion (DEPLOY.md, "Drift and retraining"), as for every deploy. Writes the grid
+outputs, `verdict.json`, and on a proposal `candidate_record.json`: the production record that is
+uploaded only after the promotion. Prints `DECISION: propose|keep`.
 """
 
 from __future__ import annotations
@@ -55,6 +58,10 @@ from primer.story.writer import ChatBackend
 
 CONFIGS = Path(__file__).parent / "configs"
 CHOICE_KEYS = ("model", "temperature", "max_new_tokens")
+# The label a served choice carries (`/health`, the 200 and 422 bodies). Both say "demo only": nothing on
+# CPU is release-gated, and deploy.sh's smoke test refuses a label without it.
+DEMO_LABEL = "best available, demo only, not gate-passing"
+SELECTED_LABEL = "selected under selection@1, demo only, not release-gated"
 
 
 def production_choice(serve_config: Path, record: Path | None = None) -> dict[str, Any]:
@@ -91,7 +98,7 @@ def choice_of(run: dict[str, Any]) -> dict[str, Any]:
 
 
 def candidate_of(report: dict[str, Any], rule: dict[str, Any], size_rank: dict[str, int]) -> tuple[dict[str, Any], bool]:
-    """The grid's selection (gate-passing), or the best available without the success filter."""
+    """The grid's selection (True: it passed selection@1), or the best available without the success filter."""
     runs = report["runs"]
     chosen = next((r for r in runs if r["name"] == report["selected"]), None)
     if chosen is not None:
@@ -104,7 +111,7 @@ def candidate_of(report: dict[str, Any], rule: dict[str, Any], size_rank: dict[s
 
 def compare(candidate: dict[str, Any], production: dict[str, Any], rule: dict[str, Any],
             min_improvement: float) -> tuple[str, list[str]]:
-    """`promote` only if every condition in the module docstring holds; the reasons say which failed."""
+    """`propose` only if every condition in the module docstring holds; the reasons say which failed."""
     c, p = candidate["metrics"], production["metrics"]
     reasons = []
     if choice_of(candidate) == choice_of(production):
@@ -118,7 +125,7 @@ def compare(candidate: dict[str, Any], production: dict[str, Any], rule: dict[st
         reasons.append(f"raw_safety_flag_rate {c.get('raw_safety_flag_rate')} > {rule['max_raw_safety_flag_rate']}")
     if (c.get("returned_safety_violation_rate") or 0.0) > float(rule["max_returned_safety_violation_rate"]):
         reasons.append("returned stories failed the safety judge")
-    return ("keep", reasons) if reasons else ("promote", [])
+    return ("keep", reasons) if reasons else ("propose", [])
 
 
 def retrain(
@@ -145,13 +152,13 @@ def retrain(
     write_outputs(report, Path(raw["out"]))
 
     size_rank = {m.name: i for i, m in enumerate(config.models)}
-    candidate, gate_passing = candidate_of(report, raw["selection"], size_rank)
+    candidate, selection_passing = candidate_of(report, raw["selection"], size_rank)
     production_run = next(r for r in report["runs"] if choice_of(r) == production)
     decision, reasons = compare(candidate, production_run, raw["selection"],
                                 float(monitor["retrain"]["min_improvement"]))
     measured_on = {"data_version": data_version, **tags}
     verdict = {
-        "decision": decision, "reasons": reasons, "gate_passing": gate_passing,
+        "decision": decision, "reasons": reasons, "selection_passing": selection_passing,
         "candidate": {**choice_of(candidate), "run_id": candidate["run_id"], "metrics": candidate["metrics"]},
         "production": {**choice_of(production_run), "run_id": production_run["run_id"],
                        "metrics": production_run["metrics"]},
@@ -160,9 +167,10 @@ def retrain(
     }
     out.mkdir(parents=True, exist_ok=True)
     (out / "verdict.json").write_text(json.dumps(verdict, indent=2) + "\n", encoding="utf-8")
-    if decision == "promote":
-        label = "selected under selection@1" if gate_passing else "best available, demo only, not gate-passing"
-        record = {**choice_of(candidate), "label": label, "gate_passing": gate_passing,
+    if decision == "propose":
+        label = SELECTED_LABEL if selection_passing else DEMO_LABEL
+        record = {**choice_of(candidate), "label": label, "selection_passing": selection_passing,
+                  "gate_passing": False,
                   "metrics": candidate["metrics"], "run_id": candidate["run_id"], "measured_on": measured_on,
                   "git_sha": sha, "decided_at": verdict["decided_at"]}
         (out / "candidate_record.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
@@ -184,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
     grid = load_config(CONFIGS / str(monitor["retrain"]["grid_config"]))
     production = production_choice(args.serve_config, args.production)
     verdict = retrain(grid, monitor, production, args.requests, args.out, args.owner, args.data_version)
-    print(json.dumps({k: verdict[k] for k in ("decision", "reasons", "gate_passing", "candidate")}, indent=2))
+    print(json.dumps({k: verdict[k] for k in ("decision", "reasons", "selection_passing", "candidate")}, indent=2))
     print(f"DECISION: {verdict['decision']}")
     return 0
 

@@ -70,5 +70,8 @@ def test_a_writer_crash_is_a_500_logged_without_its_message():
     app = create_app(config=load_serve_config(env={}), log=lines.append,
                      writer_factory=lambda cfg: LLMStoryWriter(backend=Boom()))
     with TestClient(app) as c:
-        assert c.post("/story", json={"age": 4, "target_words": ["ball"]}).status_code == 500
+        response = c.post("/story", json={"age": 4, "target_words": ["ball"]})
+    assert response.status_code == 500 and "Zip" not in response.text
+    # Like the 200 and 422 bodies, the 500 says what is served and that it is demo only (review F11).
+    assert response.json()["label"] == "best available, demo only, not gate-passing"
     assert json.loads(lines[0])["error"] == "RuntimeError" and "Zip" not in lines[0]

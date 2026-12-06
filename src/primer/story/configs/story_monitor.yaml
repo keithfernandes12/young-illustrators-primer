@@ -30,9 +30,16 @@ retrain:
   # Retraining on CPU = re-running the zero-shot grid (grid.py) on validation requests rebuilt from the
   # latest data version. QLoRA fine-tuning needs a CUDA GPU and is not part of this loop (CARD.md).
   grid_config: story_grid.yaml
-  # A smaller grid than the Mac's, so the job fits a GitHub-hosted runner (4 vCPU, 6 h job limit):
-  # both models x 2 temperatures on 10 requests, ~1 h at the measured CPU latency.
-  max_requests: 10
-  # The candidate replaces production only if, on the same latest requests, its target_word_inclusion
-  # is at least this much higher, its success_rate is no lower, and it passes the grid's safety filters.
-  min_improvement: 0.02
+  # Every validation request (there are 30, asking for 75 target words), both models x 2 temperatures:
+  # ~120 stories, ~3 h on a GitHub-hosted runner (4 vCPU) at ~90 s a story, inside its 6 h job limit.
+  # Fewer requests make the comparison noise (PR #104 review F6): at 10 requests (25 words) one word
+  # included is 0.04.
+  max_requests: 30
+  # The candidate is proposed only if, on the same latest requests, its target_word_inclusion is at
+  # least this much higher, its success_rate is no lower, and it passes the grid's safety filters.
+  # Why 0.15: inclusion is a rate over >= 60 target words (>= 2 per request), around production's 0.20.
+  # One config's rate then has a binomial SD of sqrt(0.2 x 0.8 / 60) = 0.052, and the difference of two
+  # configs sqrt(2) x 0.052 = 0.073. 0.15 is about 2 of those SDs, so a gain this size is unlikely to
+  # be sampling noise; it is 9 more words of 60 (11 of 75), never one. test_monitoring_config.py
+  # checks the bound holds whenever either number is edited.
+  min_improvement: 0.15
