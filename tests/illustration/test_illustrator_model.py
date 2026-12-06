@@ -158,8 +158,9 @@ def test_the_config_pins_the_measured_model_revisions():
 def test_importing_the_model_loads_no_ml_framework():
     """Serving imports every area; torch and diffusers must wait until a page is generated.
 
-    The frameworks are blocked outright rather than looked for afterwards: CI does not install them,
-    so "not in sys.modules" would hold there even if model.py imported torch at the top.
+    The frameworks are blocked outright rather than looked for afterwards: `ci.yml`'s test job does
+    not install them (`checks-by-type.yml` does), so "not in sys.modules" would hold there even if
+    model.py imported torch at the top.
     """
     code = (
         "import sys\n"

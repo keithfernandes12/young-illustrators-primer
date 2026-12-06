@@ -15,10 +15,10 @@ stamp, the PNG -- is integer and exact. IEEE-754 multiply and floor are correctl
 scaling is reproducible too, but it is float arithmetic and worth knowing as such.
 
 No image library is involved, by choice. The pixels therefore do not depend on which Pillow or
-OpenCV happens to be installed, and -- since `numpy` is a declared dependency and Pillow is not
-installed by CI at all -- the whole strokes-to-bytes path is covered by CI rather than skipped
-there. The one test that needs a real PNG decoder is skipped wherever Pillow is absent, so the
-chunk and CRC checks beside it are written against `zlib` instead.
+OpenCV happens to be installed, and the whole strokes-to-bytes path needs only `numpy`, a declared
+dependency, so `ci.yml`'s test job covers all of it. Pillow is a base dependency too (since #13), so
+the one test that needs a real PNG decoder runs there as well; it still skips wherever Pillow is
+absent, which is why the chunk and CRC checks beside it are written against `zlib` instead.
 
 Strokes may be nested numpy arrays as well as lists: the type alias below names the shape, not the
 container, and every run is materialised before it is used.
@@ -383,10 +383,10 @@ def to_png(image: Image) -> bytes:
     """Encode a ``uint8`` greyscale array as an 8-bit PNG.
 
     Written against `zlib` and `struct` rather than Pillow so that the whole strokes-to-bytes path
-    has one set of dependencies and is exercised by CI, which does not install Pillow. A greyscale
-    PNG is a header and one deflated block; there is no image processing here, and
-    `test_render.py` walks the chunks, recomputes every CRC, and -- wherever Pillow is installed --
-    checks that a real decoder reads the result.
+    has one set of dependencies, `numpy` and the standard library, whatever image library is
+    installed. A greyscale PNG is a header and one deflated block; there is no image processing
+    here, and `test_render.py` walks the chunks, recomputes every CRC, and -- wherever Pillow is
+    installed -- checks that a real decoder reads the result.
     """
     if image.ndim != 2:
         raise ValueError(f"expected a 2-D greyscale array, got shape {image.shape}")

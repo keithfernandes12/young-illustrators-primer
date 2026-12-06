@@ -6,7 +6,7 @@ area's fakes module the moment one is added.
 
 Nothing here touches a checkpoint, the network or `PIL`. The "drawings" are arbitrary bytes: the
 fake encoder never decodes them, and nothing in this slice does either beyond handing them to the
-tower, so a real PNG would only buy a dependency CI does not install.
+tower, so a real PNG would only add a decode step that none of these tests needs.
 """
 
 from __future__ import annotations
