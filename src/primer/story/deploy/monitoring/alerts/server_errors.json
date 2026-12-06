@@ -1,0 +1,35 @@
+{
+  "displayName": "yip-story: server errors",
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "A /story request crashed (HTTP 500, `status=error` in the log line). Not a model miss: those are `generation_failed` and expected for this demo-only model. Read the ERROR log lines for the exception class.\n\nRunbook: src/primer/story/DEPLOY.md, \"Monitoring\"."
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "requests with status=error > 0 in 5 min",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/story_requests\" AND resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"yip-story\" AND metric.label.status=\"error\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "300s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM"
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "0s",
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "1800s"
+  },
+  "notificationChannels": [
+    "${CHANNEL}"
+  ]
+}
