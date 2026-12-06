@@ -9,7 +9,8 @@
 #
 # Promotion is a separate step that a person approves: they run
 # .claude/skills/deploy-cloud-run/scripts/promote.sh yip-story themselves, or approve it in the
-# story-deploy workflow's `yip-story` environment. rollback.sh is used on a failure.
+# story-deploy workflow's `yip-story` environment. A canary that fails its smoke test holds 0% traffic,
+# so it needs no rollback; a person rolls back a promoted revision with rollback.sh.
 # This script reuses the shared deploy-cloud-run scripts (deploy_canary.sh, smoke_test.sh) rather than
 # repeating them, and adds the story-specific part: the serving choice and a real POST /story.
 #

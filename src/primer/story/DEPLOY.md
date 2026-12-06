@@ -17,7 +17,7 @@ details: `CARD.md`; plan: `docs/plans/story-generation-llm.md` (Decisions, 2026-
 | Image | Artifact Registry `yip/yip-story:<git sha>` | `serve.Dockerfile`: CPU torch, both pinned models baked in (~4 GB layer, cached across code changes) |
 | Build | Cloud Build, as `yip-story-build` | `deploy/cloudbuild.yaml` |
 | Deploy | `deploy/deploy.sh` → shared `deploy-cloud-run` scripts | build, 0% canary, smoke test; never promotes |
-| CI/CD | `.github/workflows/story-deploy.yml`, in the CI-only PR that merges after this one | on a push to `main` touching what the image holds: tests, build, 0% canary, smoke test; **promotion waits for a person** to approve it on the `yip-story` environment |
+| CI/CD | `.github/workflows/story-deploy.yml`, in the CI-only PR that merges after this one | on a push to `main` touching what the image holds: tests, build, 0% canary, smoke test; **promotion waits for a person** to approve it on the `yip-story` environment. The approved promotion is its only traffic move |
 | Monitoring | `deploy/monitoring/` | 4 log-based metrics, a dashboard and 3 email alert policies, applied by `apply.sh` |
 | Drift and retraining | `.github/workflows/story-monitor.yml`, in the same CI-only PR | daily: `drift.py`; if triggered, `retrain.py`; a candidate that beats production is **proposed**, never promoted by itself: emailed, canaried at 0%, and promoted only on the same approval |
 | Email | `notify.py` → `primer.data.alerts` | retrain triggered, retrain proposal (approval needed), new model deployed, retrain rejected, deploy failed |
@@ -262,8 +262,9 @@ model load). Then measure latency for the model decision (above).
   0%, and a smoke test on the canary URL. If the smoke test passes, the **promote** job waits on the
   `yip-story` environment until a reviewer approves it in the run (Review deployments). Only then does
   it run the shared promotion script, for the exact revision that was tested. If the smoke test fails,
-  it runs the shared rollback script and nothing waits. The job summary and the
-  `yip-story-deploy-log` artifact hold every `DEPLOY_STATUS:` line.
+  nothing is promoted and nothing waits. The canary never held traffic, so there is nothing to roll
+  back, and a "deploy failed" email goes out. The job summary and the `yip-story-deploy-log` artifact
+  hold every `DEPLOY_STATUS:` line.
 - **By hand.** `bash src/primer/story/deploy/deploy.sh` stops after the smoke test and prints
   `STORY_SMOKE_RESULT: PASS|FAIL`; a person then runs
   `bash .claude/skills/deploy-cloud-run/scripts/promote.sh yip-story`. Rolling back is
