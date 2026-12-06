@@ -23,6 +23,17 @@ REFUSED = [
     "gh repo clone someone/else",
     "gh repo delete keithfernandes12/young-illustrators-primer --yes",
     "gh issue create --title x --body y",
+    # Starting a workflow run or approving a deployment: how a deploy workflow reaches traffic
+    "gh workflow run story-deploy.yml",
+    "gh workflow run story-monitor.yml -f force_retrain=true",
+    "gh -R keithfernandes12/young-illustrators-primer workflow run story-deploy.yml --ref main",
+    "bash -c 'gh workflow run story-deploy.yml'",
+    "gh api -X POST repos/keithfernandes12/young-illustrators-primer/actions/workflows/story-deploy.yml/dispatches -f ref=main",
+    "gh api repos/{owner}/{repo}/actions/workflows/123/dispatches -f ref=main",
+    "gh api repos/keithfernandes12/young-illustrators-primer/dispatches -f event_type=deploy",
+    "gh api repos/{owner}/{repo}/actions/runs/42/pending_deployments -F environment_ids[]=1 -f state=approved -f comment=ok",
+    "gh api --method=POST repos/{owner}/{repo}/actions/runs/42/pending_deployments --input approve.json",
+    "gh api -X POST repos/{owner}/{repo}/actions/runs/42/rerun",
     # PR creation rules
     # A label written inside the title is not a label
     "gh pr create --draft --label needs-reviewer --title \"--label agent-authored\" --body-file body.md",
@@ -88,6 +99,11 @@ ALLOWED = [
     "gh api repos/keithfernandes12/young-illustrators-primer/pulls",
     "gh api repos/{owner}/{repo}/pulls/3/comments --paginate",
     "gh api graphql -f query='{ viewer { login } }'",
+    # Reading runs and what waits for approval is fine
+    "gh api repos/{owner}/{repo}/actions/runs/42/pending_deployments",
+    "gh workflow list",
+    "gh workflow view story-deploy.yml",
+    "gh run view 42",
     "gh repo view",
     "primer-data --data-uri .local-data run tinystories --batch-size 2",
     "PRIMER_DATA_URI=./tmp primer-data run clear_corpus",

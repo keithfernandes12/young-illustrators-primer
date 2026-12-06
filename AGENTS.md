@@ -235,7 +235,7 @@ review, apply `docs/engineering/review-checklist.md`.
 | `privacy-guard` | lint for child PII in logs, URLs, object names and stored audio |
 | `loop-worker` | run one unattended engineering-loop iteration on a plan (for `/goal`, `/loop`, Ralph) |
 | `train-vertex` | launch and track a Vertex AI training job |
-| `deploy-cloud-run` | canary and smoke-test a Cloud Run service; a person promotes and rolls back |
+| `deploy-cloud-run` | canary and smoke-test a Cloud Run service; a person promotes and rolls back, or approves the promotion in a deploy workflow |
 
 Loop prompts for `/goal`, `/loop` and Ralph live in `.claude/loops/`; a bare `/loop` reads
 `.claude/loop.md`. Unattended work follows `docs/plans/autonomous-loops.md`. Google Cloud is one
@@ -243,7 +243,10 @@ Loop prompts for `/goal`, `/loop` and Ralph live in `.claude/loops/`; a bare `/l
 project per member for their own jobs (`$YIP_COMPUTE_PROJECT`); `.claude/hooks/guard_cloud.py`
 accepts both and refuses any third. It guards the live serving path rather than a project name:
 agents may read cloud state and deploy canaries with `--no-traffic`, while traffic changes,
-deletes, IAM writes and training launches are left to a person.
+deletes, IAM writes and training launches are left to a person. The one CI path that promotes,
+`story-deploy.yml`, waits for a person to approve each promotion on its GitHub environment. Agents
+neither start workflow runs nor approve deployments: `guard_bash.py` refuses `gh workflow run` and the
+dispatch and pending-deployment APIs (`docs/engineering/ci.md`, "Deploys that move traffic").
 
 ## Tracking and communication
 

@@ -141,6 +141,26 @@ def normalize_repo(value: str) -> str:
     return value.removesuffix(".git").strip("/").lower()
 
 
+# Starting a workflow run, or approving a deployment that waits for a reviewer, is how a deploy
+# workflow (story-deploy.yml) reaches traffic. A person does both; an agent holding the person's gh
+# login must not (docs/engineering/ci.md, "Deploys that move traffic"). Reading them is fine.
+RUN_STARTING_API = re.compile(r"/dispatches/?$|/pending_deployments/?$|/actions/runs/[^/]+/(approve|rerun)")
+WORKFLOW_RUN_REFUSAL = (
+    "Agents do not start GitHub workflow runs or approve deployments: a workflow can deploy and promote "
+    "(story-deploy.yml), and its approval is a person's. Ask the person to run it from the Actions tab. "
+    "See docs/engineering/ci.md -> Deploys that move traffic."
+)
+GH_API_BODY_FLAGS = {"-f", "-F", "--field", "--raw-field", "--input"}
+
+
+def api_method(args: list[str]) -> str:
+    """The method `gh api` will use: -X/--method, else POST when it sends fields or a body, else GET."""
+    methods = flag_values(args, {"-X", "--method"})
+    if methods:
+        return methods[-1].upper()
+    return "POST" if has_flag(args, *GH_API_BODY_FLAGS) else "GET"
+
+
 def check_gh(args: list[str], cwd: str) -> str | None:
     for repo in flag_values(args, {"-R", "--repo"}):
         if normalize_repo(repo) != REPO:
@@ -156,6 +176,10 @@ def check_gh(args: list[str], cwd: str) -> str | None:
         match = re.match(r"/?repos/([^/]+/[^/?]+)", sub)
         if match and "{" not in match.group(1) and normalize_repo(match.group(1)) != REPO:
             return f"`gh api` may only call {REPO}. See {GIT_RULES}."
+    if top == "workflow" and sub == "run":
+        return WORKFLOW_RUN_REFUSAL
+    if top == "api" and sub and RUN_STARTING_API.search(sub) and api_method(args) != "GET":
+        return WORKFLOW_RUN_REFUSAL
     if top == "issue" and sub == "create":
         return "GitHub Issues are not used here; Jira project KAN is the tracker. Ask the person before creating a Jira issue."
     if top == "pr" and sub == "merge":
