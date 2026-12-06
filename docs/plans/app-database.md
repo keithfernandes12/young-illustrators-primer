@@ -131,8 +131,16 @@ leaves a gap S1's schema does not yet fill.
 - **Acceptance** — an unverified user reaches no endpoint; a provider user with no row, and a row
   with no provider user, are both detected and named; the server learns that a verification link
   was clicked only at the next sign-in, and says so where a parent can see it.
-- **Depends on** — S3a, the person-run steps under *Open questions*, and an answer to Question 3,
-  which now governs two tables rather than one. **Jira** — KAN-68.
+- **And the acceptance that pays for Option B** — the sign-in and sign-up routes never log their
+  request body, and the password reaches nothing but the single outbound call to the provider.
+  **Enforced by a test or a `privacy_lint.py` rule, not by a comment**, because an intention is
+  not a mitigation and this is the cost the owner accepted rather than a cost that was avoided.
+  S3a has nothing to carry this: `primer.serving.identity` imports no logger at all, which is why
+  it lands here with the first route that takes a password from a request.
+- **Depends on** — S3a, the person-run steps under *Open questions*, and an answer to Question 3.
+  Option B is what sharpens that question: it leaves **two** kinds of session at rest, the
+  sign-in session and the gate session, so a plaintext `sid` is two bearer tokens rather than one.
+  **Jira** — KAN-68.
 
 ### S4 · The parent gate
 
@@ -242,6 +250,12 @@ call to fix, and a caller that backs off and retries on "unavailable" should do 
 **2026-12-06 (review)** — `FakeIdentity` refuses a malformed address and a password under six
 characters, which the real provider refuses first. A fake that accepts what production rejects
 lets an S3b test pass on input that would never have reached an account.
+
+**2026-12-06 (owner, side conversation)** — The verification link stays the provider's, and the
+`oobCode` is POSTed **from our page to our API** rather than sent from the browser to Google. So
+`connect-src 'self'` holds for that round trip too, and the browser still reaches no origin but
+ours — which was the whole reason Option B was chosen over the SDK. The server, which already
+holds the API key, is what talks to the provider.
 
 **2026-12-06** — No JWT verification, and so no `google-auth` and no `firebase-admin`. On this
 route an ID token reaches us from Google over TLS, in the answer to a call we made; it never
