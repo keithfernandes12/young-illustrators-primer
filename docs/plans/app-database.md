@@ -82,17 +82,36 @@ first migration; `infra/app/docker-compose.yml`; `sqlalchemy` and `alembic` as d
   `ON DELETE CASCADE` → the gate outlives its parent), one head, up and down.
 - **Depends on** — nothing. **Jira** — KAN-51.
 
-### S2 · The rest of the schema
+### S2a · The child profile, its settings, and the consent record
 
 *size: medium*
 
-`children`, `settings`, `consents`, `drawings`, `books`, `pages`, `deletions`, `objects`, as
-migrations, with the brief's state machines as constraints where a constraint can hold them.
+`children`, `settings` and `consents` as models and one migration, with the brief's §6 machine as
+CHECK constraints where a constraint can hold it.
 
-- **Why separate** — S1 is new design the ADR changed; this is largely transcription from a schema
-  that already runs, and mixing the two would hide which is which.
-- **Acceptance** — the demo's SQLite schema and these migrations describe the same tables.
+- **Why separate from S2b** — S2's table list was written from `tools/demo/store.py` and turned
+  out to be wrong in two ways (see the dated correction below), and the three tables here are the
+  ones that decide *whether* anything may be processed. The content tables are what gets made
+  afterwards. Reviewing a consent design in the same diff as twenty-five book columns would bury
+  it.
+- **Touches** — `src/primer/serving/models.py`, `alembic/versions/`, `tests/serving/`.
+- **Acceptance** — deleting a parent takes the children and their settings and **leaves the
+  consent records standing**; a value outside `consent_state`, `scope` or `state` is refused by
+  the database rather than only by the caller; no table but `children` can hold a nickname.
 - **Depends on** — S1. **Jira** — KAN-51.
+
+### S2b · Drawings, books, pages, the word jar and the deletion ledger
+
+*size: large*
+
+`drawings`, the drawing's private character sheet, `books`, `pages`, `words` and `deletions`.
+
+- **Why separate** — `books` alone has twenty-five columns and two state machines (§8), and
+  `pages` carries the word timings. This is also where the brief's §10 "deliberately not stored"
+  list has to be checked field by field.
+- **Acceptance** — the two book axes are separate columns with separate CHECKs, so a state like
+  "failed and approved" cannot be written; `deletions` holds no `child_id` and no `uid`.
+- **Depends on** — S2a. **Jira** — KAN-51.
 
 ### S3 · Parent accounts on Identity Platform
 
@@ -140,20 +159,55 @@ schema rather than two.
 
 - **Why last** — until S2 the models cannot hold a book, and the harness is what the product is
   demonstrated on in the meantime.
-- **Depends on** — S2, and PR #101 merging. **Jira** — KAN-164.
+- **Depends on** — S2b, and PR #101 merging. **Jira** — KAN-164.
 
 ## Status
 
 | Slice | State | PR | Notes |
 |---|---|---|---|
 | S1 | in review | | Identity tables, Alembic, compose |
-| S2 | not started | | |
+| S2a | in review | | Children, settings, consents |
+| S2b | not started | | Drawings, books, pages, words, deletions |
 | S3 | not started | | Blocked on the Identity Platform tenant |
 | S4 | not started | | |
 | S5 | not started | | |
 | S6 | not started | | Blocked on #101 |
 
 ## Decisions
+
+**2026-12-06 (correction)** — S2's table list was wrong in two ways, because it was read off
+`tools/demo/store.py` rather than off the brief. **`objects` is not a table in this product.** The
+demo has one as a stand-in for the bucket, and its own comment says so; brief §2 puts every byte in
+`gs://yip-user-content` and has a document hold an object *name*. Creating an `objects` table would
+have built the demo's scaffolding into the real schema. **And two entities were missing:** the word
+jar (`children/{child_id}/words/{word}`, brief §1) and the drawing's private character sheet, which
+is split out precisely so a handler that reads a drawing cannot leak an embedding. Both are S2b.
+
+**2026-12-06** — Which closed sets are the database's rule, and which are not. `consent_state`,
+`scope`, `state` and `age_mode` are CHECK constraints: the first three decide whether a child's
+drawing may be processed at all and the fourth picks the pipeline preset, so a bad value is a
+behaviour bug rather than a cosmetic one. `avatar` and `theme` are **not** constrained — brief §9
+makes a theme a set of static assets, the worst an unknown value does is fail to find a picture,
+and pinning them would mean a migration to ship a colour. `consents.method` is not constrained
+either, because the brief's list ends in an ellipsis and its Question 2 is open; inventing a closed
+set here would be the schema answering a question the brief left to a person.
+
+**2026-12-06** — `consents` has no foreign key to `parents` or to `children`, so no cascade reaches
+it. This is the one place where *keeping* data is the privacy measure: brief §6 requires the proof
+that consent was given to outlive the family it refers to. The price is stated rather than designed
+away — a surviving record keeps `uid` and `child_id` linked after everything else about that child
+is gone — and it is survivable only because the nickname is not in it.
+
+**2026-12-06** — `children.age_mode` allows the brief's two values, while
+`primer.story.presets.MODES` builds one and `tools/demo/store.py` pins its own tuple to that one.
+The schema records the design; `mode_for` already refuses an unbuilt mode by name, so a parent's
+stored preference for one is a product state and not a corrupt row.
+
+**2026-12-06** — Defaults for `settings` are Python-side, not DDL. A server default has to be
+written per dialect — a SQLite boolean is an integer and a Postgres one is not — and a default that
+differs between the two is exactly the drift the migration test exists to catch. `consent_state`
+has no default at all, in either place: a row that arrives without it is refused rather than
+quietly taking the value that decides whether a drawing may be processed.
 
 **2026-12-06** — `staff` carries no email column, for the same reason `parents` carries none: the
 provider holds the address. The cost is that the roles page resolves a UID to an address through
@@ -181,6 +235,29 @@ pinned list fails on *any* new column until someone widens it deliberately, whic
 that rule is worth.
 
 ## Verified facts
+
+**2026-12-06** — **A foreign key is not the only way to delete a consent record, and the other
+way leaves no trace in the schema.** SQLAlchemy's ORM cascades independently of the database: a
+`relationship("Consent", primaryjoin=..., cascade="all, delete-orphan")` declared on `Parent` —
+the kind of line somebody adds to get "a parent's consent records" — makes `session.delete(parent)`
+issue DELETEs for those rows at flush time, with **no foreign key anywhere** and the migration
+looking exactly as it does now. Measured: with that one line added, the consent record was gone
+(`consents left: 0`) and the whole S2a suite stayed green, because the survival test deleted with
+raw SQL and the no-cascade test reads `__table__.foreign_keys`, which is the database's view.
+
+Two changes, so that two independent tests now catch it: the survival test deletes through the ORM
+(`session.delete(parent)`), which is the path an application takes, and
+`test_no_orm_relationship_can_delete_a_consent_record` walks `Base.registry.mappers` and asserts no
+relationship touches `Consent` in either direction. Re-measured with the same line added: both
+fail. Found by a review agent that ran out of budget before it could report; its last line was the
+question, and the question was right.
+
+**2026-12-06** — `alembic revision --autogenerate` writes CHECK names in full, wrapped in
+`op.f()`, which marks a name final so the convention is not applied to it twice. That is correct
+and is *not* the bug the first migration hit; the bug is a full name written **without** `op.f()`.
+The generated migration was converted to bare names so the repository has one convention rather
+than two, and `test_check_constraints_in_migrations_are_named_bare` is what keeps it that way.
+Worth knowing before the next person runs `--autogenerate` and wonders why its output fails a test.
 
 **2026-12-06** — SQLAlchemy 2.1.10 and Alembic 1.20.1 install on this project's Python with one new
 transitive dependency, Mako 1.4.3; MarkupSafe was already pinned. Checked by installing into the

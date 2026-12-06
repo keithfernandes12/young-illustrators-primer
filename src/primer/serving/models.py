@@ -1,4 +1,4 @@
-"""The app store's identity tables, as SQLAlchemy models.
+"""The app store's tables, as SQLAlchemy models.
 
 `docs/adrs/app-store-postgres-and-identity-platform.md` decided the shape: Postgres holds the
 app's operational data, Google Identity Platform holds the parent's credential, and schema changes
@@ -24,6 +24,25 @@ Column types stay portable on purpose. The migration that creates these tables h
 where there is no Postgres service, so nothing here uses a type SQLite cannot make — no `JSONB`,
 no `UUID`. The cost is real and small: `display_order` is a JSON array that Postgres cannot index
 as it could a `JSONB` one, and nothing reads it by content.
+
+**Which closed sets are the database's rule, and which are not.** Every set that decides behaviour
+is a CHECK constraint: `consent_state` and the consent `scope` and `state` govern whether a child's
+drawing may be processed at all, and `age_mode` picks the pipeline preset. A value outside one of
+those is not a cosmetic problem, so the database refuses it even if every caller forgets to.
+
+`avatar` and `theme` are deliberately *not* constrained here, and `consents.method` is not either.
+The first two belong to the app: brief §9 makes a theme a set of static assets shipped with it, and
+pinning the set in SQL would mean a migration every time somebody adds a theme — a schema change to
+ship a colour. **That is a cost argument, not a safety one, and the difference matters.** An earlier
+draft of this paragraph said the worst an unknown theme does is fail to find a picture. That is
+wrong: `tools/demo/store.py` records that before anything read those tuples a theme could be
+`javascript:alert(1)`, and brief §1 says a theme is "never a colour or a URL". So the app's
+validation is load-bearing rather than tidy, and leaving the column open means **the guard lives in
+exactly one place and that place is not here** — which is a thing to know, not a thing to shrug at.
+A portable shape check on this column is an open question in the plan.
+
+`method` is different again: the brief's list ends in an ellipsis and its Question 2 is open, so a
+closed set invented here would be this schema answering a question the brief left to a person.
 """
 
 from __future__ import annotations
@@ -31,9 +50,11 @@ from __future__ import annotations
 import datetime as dt
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     MetaData,
     String,
@@ -65,6 +86,48 @@ PARENT_STATUSES = ("active", "deletion_requested", "deleted")
 #: `staff.role`. Two, deliberately: someone who can read the model-health and app-tracking pages,
 #: and someone who can also change who else may. A third role is a decision, not a convenience.
 STAFF_ROLES = ("admin", "viewer")
+
+#: A random UUIDv4, written out. Derived from nothing -- brief §2 rejects any id computed from
+#: something about the child, because a derivable id is an identifier wearing a disguise.
+CHILD_ID = String(36)
+
+#: `children.nickname`, brief §1. The cap is the brief's own, and the field is the single place in
+#: the whole schema where a child may be named at all: it must never be copied into a consent
+#: record, a book, an object name, a prompt or a log. Blank is allowed and means "use the avatar's
+#: word", which is why there is no NOT NULL fight to have here.
+NICKNAME_MAX = 24
+
+#: `children.age_mode`, brief §1. Two values, though `primer.story.presets.MODES` builds only
+#: `learn_to_read` today and `tools/demo/store.py` pins its own tuple to that one. The brief is
+#: what this schema records, and `mode_for` already refuses an unbuilt mode by name, so a parent's
+#: stored preference for a mode nobody has built yet is a product state and not a corrupt row.
+AGE_MODES = ("learn_to_read", "grow_vocabulary")
+
+#: `children.consent_state`, brief §6. The denormalised cache of the consent records, which stay
+#: authoritative: when the two disagree the record wins. It is here so the request path can refuse
+#: in one read rather than a query, and `pending_consent` is where every new profile starts.
+CONSENT_STATES = ("pending_consent", "active", "withdrawn")
+
+#: `consents.scope`, brief §6. Consent is per scope and never one boolean, because "books yes,
+#: training no" is a thing a parent will say and a boolean cannot hear.
+CONSENT_SCOPES = (
+    "core_processing",
+    "store_drawings",
+    "store_narration",
+    "read_aloud_audio",
+    "train_on_contributions",
+)
+
+#: `consents.state`. A withdrawal is a new record, never an edit, so the history stays intact --
+#: which is also why nothing in this module offers a way to update one.
+CONSENT_RECORD_STATES = ("granted", "withdrawn")
+
+#: The settings a child starts with, brief §1. Python-side rather than DDL defaults: a server
+#: default has to be written per dialect (a SQLite boolean is an integer and a Postgres one is
+#: not), and a value that differs between the two is exactly the drift the migration test exists
+#: to catch. Every opt-in here is off, which is the brief's position and not a convenience.
+DEFAULT_PAGES = 6
+DEFAULT_VOICE = "warm"
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -171,3 +234,123 @@ class GateSession(Base):
         UID, ForeignKey("parents.uid", ondelete="CASCADE"), nullable=False, index=True
     )
     expires_at: Mapped[dt.datetime] = _timestamp()
+
+
+class Child(Base):
+    """A child profile: a pseudonym, a presentation and a consent state. Never an account.
+
+    Only a parent has an account (KAN-68), so this row has no credential and no provider identity.
+    Everything about the child hangs off `child_id`, which is random and derived from nothing.
+    """
+
+    __tablename__ = "children"
+
+    child_id: Mapped[str] = mapped_column(CHILD_ID, primary_key=True)
+    #: Indexed because the dashboard reads every child of one parent on every load, and because
+    #: the deletion walk starts here.
+    uid: Mapped[str] = mapped_column(
+        UID, ForeignKey("parents.uid", ondelete="CASCADE"), nullable=False, index=True
+    )
+    #: The one field in this schema that may hold something a person is called. Brief §1 allows it
+    #: on four conditions, and the one this table can keep is the fourth: it is child data, so the
+    #: deletion walk takes it. The other three live in the UI and in the rule above.
+    nickname: Mapped[str] = mapped_column(String(NICKNAME_MAX), nullable=False, default="")
+    #: What a three-year-old recognises their shelf by. No CHECK: see the module docstring.
+    avatar: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: Presentation only. It never reaches the story writer and is not stored on a book, so an old
+    #: book renders with whatever theme the child has now (brief §9). No CHECK: see the docstring.
+    theme: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: Years, and never a date of birth, which would be an identifier rather than a preset input.
+    #: The bound is a sanity rail, not a product rule -- `presets.mode_for` owns the real one.
+    age: Mapped[int] = mapped_column(Integer, nullable=False)
+    age_mode: Mapped[str] = mapped_column(String(20), nullable=False)
+    #: No default on purpose. A row that reaches the database without this named is refused rather
+    #: than quietly taking some value, because the value it would quietly take decides whether a
+    #: child's drawing may be processed at all.
+    consent_state: Mapped[str] = mapped_column(String(20), nullable=False)
+    created_at: Mapped[dt.datetime] = _timestamp()
+
+    __table_args__ = (
+        CheckConstraint(_in("age_mode", AGE_MODES), name="age_mode"),
+        CheckConstraint(_in("consent_state", CONSENT_STATES), name="consent_state"),
+        CheckConstraint("age >= 0 AND age <= 18", name="age"),
+    )
+
+
+class Settings(Base):
+    """What the parent chose for one child. Parent-authored, so none of it observes the child."""
+
+    __tablename__ = "settings"
+
+    child_id: Mapped[str] = mapped_column(
+        CHILD_ID, ForeignKey("children.child_id", ondelete="CASCADE"), primary_key=True
+    )
+    pages: Mapped[int] = mapped_column(Integer, nullable=False, default=DEFAULT_PAGES)
+    #: Words to teach, drawn from the public Dolch/Fry/Kuperman lists, so not child data.
+    #: `none_as_null` is what makes `nullable=False` mean anything here. Plain `JSON` encodes a
+    #: Python `None` as the JSON document `null`, which is a perfectly good non-NULL value, so the
+    #: column accepted it and read it back as `None` where the annotation promises a list -- and
+    #: the first caller to iterate it raises `TypeError`. With this, `None` becomes SQL NULL and
+    #: the NOT NULL refuses it.
+    target_words: Mapped[list[str]] = mapped_column(
+        JSON(none_as_null=True), nullable=False, default=list
+    )
+    #: Themes to keep out, in the parent's own words. Treated as child data: "no stories about
+    #: hospitals" can be about the child. Never logged, never exported.
+    avoid: Mapped[list[str]] = mapped_column(
+        JSON(none_as_null=True), nullable=False, default=list
+    )
+    #: The ASR opt-in, and whether synthesised narration is kept. Both off, and both only the UI's
+    #: copy of a consent scope -- the `consents` record is what actually decides.
+    read_aloud: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    store_narration: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    voice: Mapped[str] = mapped_column(String(32), nullable=False, default=DEFAULT_VOICE)
+
+    __table_args__ = (CheckConstraint("pages >= 1 AND pages <= 24", name="pages"),)
+
+
+class Consent(Base):
+    """One recorded act of consent or withdrawal. Append-only, and outside the parent's subtree.
+
+    **The two absences here are the whole design.** There is no foreign key to `parents` and none
+    to `children`, so no cascade reaches this table: deleting a family removes everything about
+    them *except* the proof that consent was given, which is the one thing COPPA asks us to be
+    able to show afterwards. A foreign key here would be the bug, not the rigour.
+
+    Nothing updates a row. A withdrawal is a new row with `state='withdrawn'`, so the history is
+    the table and not a column. The database cannot enforce that without a trigger; the test that
+    deleting a parent leaves these rows standing is what guards the part that matters.
+
+    The price is stated rather than designed away: a surviving record keeps `uid` and `child_id`
+    linked after everything else about that child is gone. That linkage is the COPPA-versus-GDPR
+    tension made concrete (brief §6), and it is survivable only because the nickname is not here.
+    """
+
+    __tablename__ = "consents"
+
+    consent_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    #: Plain columns, not foreign keys. See the class docstring: this is the point of the table.
+    uid: Mapped[str] = mapped_column(UID, nullable=False)
+    child_id: Mapped[str] = mapped_column(CHILD_ID, nullable=False)
+    scope: Mapped[str] = mapped_column(String(32), nullable=False)
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    #: How the consent was verified. **No CHECK**: the brief's list ends in an ellipsis and its
+    #: Question 2 -- which methods count, and who decides -- is open. A closed set invented here
+    #: would be this schema answering a question the brief deliberately left to a person.
+    method: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: The object name of the signed form, if there is one. Brief §10 makes this the single place
+    #: a child's real name may legitimately exist, because a consent form normally carries one --
+    #: and it is a name in a bucket, never a column here.
+    evidence_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    #: Which parent performed it. Not a foreign key, for the same reason as `uid` above.
+    actor_uid: Mapped[str] = mapped_column(UID, nullable=False)
+    #: "Before any processing" is a claim about ordering, and without this it cannot be shown.
+    occurred_at: Mapped[dt.datetime] = _timestamp()
+    policy_version: Mapped[str] = mapped_column(String(32), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(_in("scope", CONSENT_SCOPES), name="scope"),
+        CheckConstraint(_in("state", CONSENT_RECORD_STATES), name="state"),
+        #: The request path asks one question: what is the latest record for this child and scope.
+        Index("ix_consents_child_id_scope_occurred_at", "child_id", "scope", "occurred_at"),
+    )
