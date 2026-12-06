@@ -1,0 +1,14 @@
+{
+  "stage": "illustration",
+  "component": "consistency",
+  "embedder": "clip-vit-b32",
+  "model_id": "openai/clip-vit-base-patch32",
+  "revision": "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268",
+  "resolved_revision": "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268",
+  "threshold": 0.6883,
+  "identity_weight": 1.0,
+  "aggregate": "mean",
+  "data_version": "v1.1",
+  "git_sha": "e3e7bbe",
+  "test_roc_auc": 0.8429
+}

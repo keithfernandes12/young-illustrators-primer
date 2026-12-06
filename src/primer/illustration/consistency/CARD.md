@@ -1,18 +1,18 @@
 # Model card: character consistency (stage 6)
 
 Pretrained, never trained. The tuned values are the threshold and the choice of embedder, both set by
-`experiment.py` on held-out picture books. Numbers marked _pending_ are filled in from
-`consistency_report.json` after a person runs the experiment, never by hand.
+`experiment.py` on held-out picture books. Every number below is copied from
+`results/2026-12-06/consistency_report.json` (KAN-104's run), never typed by hand.
 
 | Field | Value |
 |---|---|
 | Stage | 6 · character consistency, inside `illustration/` (owns no gated key of its own: `clip_consistency` belongs to `illustration` in `contract.METRIC_OWNERS`) |
 | Purpose | Score each book: do the pages look like the character the child drew? One score per book, in the request path |
 | Base model | Baseline **`clip-vit-b32`** (`openai/clip-vit-base-patch32`, image tower). Candidates `clip-vit-l14`, `dinov2-small` must beat it on val ROC-AUC without widening its worst val slice gap (see Slices) |
-| Registry | `primer-consistency` in the MLflow Model Registry: the selected run's `scorer.json` (embedder, pinned revision, threshold, scorer settings), registered by `python -m primer.illustration.consistency.register --run-id <run>`. Moving `production` or `rollback` needs `--confirm`. `embedders.load_scorer()` rebuilds the scorer from that file. _No version registered yet (needs KAN-104's run)._ |
-| Weights revision | _pending_: pin the commit from the report's `revisions` into `configs/consistency.yaml` |
+| Registry | `primer-consistency` in the MLflow Model Registry: the selected run's `scorer.json` (embedder, pinned revision, threshold, scorer settings), registered by `python -m primer.illustration.consistency.register --run-id <run>`. Moving `production` or `rollback` needs `--confirm`. `embedders.load_scorer()` rebuilds the scorer from that file. _Not registered yet:_ the KAN-104 run wrote a registrable `scorer.json` (pinned revision, threshold, test ROC-AUC 0.843 ≥ the 0.70 floor) but was not logged to the shared MLflow server, so there is no run id to register. Re-run with `--mlflow` once the server is reachable, then `register.py --run-id`. |
+| Weights revision | `clip-vit-b32` at `3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268` (`dinov2-small` at `ed25f3a3…`), pinned per candidate in `configs/consistency.yaml` |
 | Data version | `v1.1` (`storybook_pages`) |
-| Threshold | _pending_. `thresholds.json` keeps `null` until the team agrees a value (KAN-42 needs human approval for it) |
+| Threshold | **0.6883** (Youden's J on val). Proposed as `clip_consistency ≥ 0.69` for the team to approve; `thresholds.json` stays `null` until it does |
 | Owner | Rutvij Surti (stage 6, KAN-48); coordinates with the KAN-42 illustration owner |
 | Jira | KAN-48 (benchmark): KAN-103 code, KAN-104 experiment run, KAN-105 serving and golden set; KAN-42 (where it is wired in) |
 
@@ -34,12 +34,23 @@ so it is a latency cache key only.
 
 ## Metrics
 
-| Metric | Split | Selected | Baseline | Run id |
-|---|---|---|---|---|
-| ROC-AUC, same book vs other book | test | _pending_ | _pending_ | _pending_ |
-| Precision / recall / F1 at the threshold | test | _pending_ | _pending_ | |
-| False-positive rate at the threshold | test | _pending_ | _pending_ | |
-| `clip_consistency` on golden books | golden | _blocked: needs generated pages (KAN-42)_ | | |
+Run: 2026-12-06, data `v1.1`, git `e3e7bbe`, 1,000 pairs per split (val 997 pairs from 350 books, test
+993 from 324), local CPU, not logged to MLflow. Each candidate's threshold is set on its own val pairs.
+
+| Metric | Split | Selected: `clip-vit-b32` (baseline) | Challenger: `dinov2-small` |
+|---|---|---|---|
+| ROC-AUC, same book vs other book | val | **0.871** | 0.771 |
+| ROC-AUC, same book vs other book | test | **0.843** | 0.791 |
+| Precision / recall / F1 at its threshold | test | 0.800 / 0.738 / 0.768 | 0.744 / 0.667 / 0.704 |
+| False-positive rate at its threshold | test | 0.182 | 0.226 |
+| Threshold | val | 0.688 | 0.447 |
+| Worst val slice gap (ROC-AUC) | val | 0.034 | 0.107 |
+| Verdict | | selected | rejected: val ROC-AUC 0.771 does not beat 0.871 |
+| `clip_consistency` on golden books | golden | _blocked: needs generated pages with approved references (KAN-38/KAN-64)_ | |
+
+`clip-vit-l14` was not compared: on a laptop CPU it is several times slower than B/32. A first run
+(200 pairs per split, same day) gave B/32 test ROC-AUC 0.804 at threshold 0.735, so the larger run's
+numbers are the ones to use.
 
 ## Slices
 
@@ -48,15 +59,28 @@ Every metric is computed per `source` (picture-book origin: African Storybook, S
 report use. Slices under `primer.data.bias.SMALL_SLICE` (100) pairs are listed but not judged.
 `slice_roc_auc.png` charts test ROC-AUC per slice, with unjudged slices hatched in grey. It is
 written to `--out` and attached to the selected MLflow run, and the per-slice numbers are logged
-as `slice/<key>/<value>/<metric>`. Record the largest ROC-AUC gap from the report's `slice_gaps`
-here:
+as `slice/<key>/<value>/<metric>`.
 
-- _pending_
+| Slice (test, `clip-vit-b32`) | Pairs | ROC-AUC | Precision | Recall | FPR |
+|---|---|---|---|---|---|
+| source = african_storybook | 474 | 0.864 | 0.840 | 0.755 | 0.144 |
+| source = storyweaver | 519 | 0.822 | 0.765 | 0.723 | 0.217 |
+| language = en | 993 | 0.843 | 0.800 | 0.738 | 0.182 |
+
+- **Named disparity:** StoryWeaver books are separated worse than African Storybook ones. The ROC-AUC
+  gap is 0.042 on test and 0.034 on val, and the false-positive rate is half again as high (0.217
+  against 0.144), so two StoryWeaver books are more often taken for the same character. A plausible
+  cause, not measured: StoryWeaver's house illustration style is more uniform across books.
+- **Language is not measured:** `storybook_pages` in `v1.1` is the English subset only, so the slice
+  has one group. Say so rather than read it as "no language gap".
+- `results/2026-12-06/slice_roc_auc.png` is the chart.
 
 **Applied mitigation: selection after the bias check.** A candidate that beats the baseline on val
 ROC-AUC is still rejected if it widens the worst judged val slice gap beyond the baseline's by more
 than `max_gap_increase` (0 in `configs/consistency.yaml`). Each candidate's verdict and reason are in
-the report and on its MLflow run as the `verdict` tag. The trade-off: a model that is better on
+the report and on its MLflow run as the `verdict` tag. In the KAN-104 run DINOv2 lost on ROC-AUC, and
+its worst val gap (0.107) was three times the baseline's (0.034), so the gap rule would also have
+rejected it. The trade-off: a model that is better on
 average but worse for one origin or language does not ship. If every challenger is rejected that way,
 the baseline stays.
 
@@ -66,10 +90,28 @@ chosen under the rule above, is the fix that serving can actually use.
 
 ## Sensitivity
 
-- **Threshold sweep** (0.50 to 1.00): what each candidate threshold trades in precision against recall.
-- **Perturbations** applied to one image of each test pair: greyscale, 64 px downscale, centre crop,
-  JPEG at quality 15. A large drop under greyscale means the score keys on colour, which suits a
-  child's purple dragon but makes a lighting change look like a different character.
+- **Threshold sweep** (test, `clip-vit-b32`): what moving the gate trades.
+
+  | Threshold | 0.60 | 0.65 | **0.69** (chosen) | 0.70 | 0.75 | 0.80 |
+  |---|---|---|---|---|---|---|
+  | Precision | 0.591 | 0.706 | 0.800 | 0.819 | 0.905 | 0.981 |
+  | Recall | 0.919 | 0.842 | 0.738 | 0.708 | 0.519 | 0.310 |
+  | F1 | 0.720 | 0.768 | 0.768 | 0.760 | 0.660 | 0.472 |
+
+  At 0.80, the intuitive value the blueprint proposed, recall falls to 0.31: seven in ten consistent
+  books would be flagged.
+- **Perturbations** applied to one image of each test pair (test ROC-AUC 0.843 clean):
+
+  | Perturbation | ROC-AUC | Change |
+  |---|---|---|
+  | 64 px downscale | 0.788 | −0.055 |
+  | greyscale | 0.794 | −0.049 |
+  | centre crop | 0.817 | −0.026 |
+  | JPEG, quality 15 | 0.822 | −0.021 |
+
+  The score leans most on fine detail and on colour. That suits a child's purple dragon, but a heavily
+  compressed or recoloured page can look like a different character, so serving should score pages at
+  full resolution and in colour.
 - **Raw CLIP cosines are compressed.** In a CPU smoke test on synthetic shapes (2026-11-14, not a
   measurement on real data), a purple circle scored 0.77 against green squares. Four green-square pages
   scored 0.83 as a book once cohesion was weighted at 0.25. The threshold must therefore come from the

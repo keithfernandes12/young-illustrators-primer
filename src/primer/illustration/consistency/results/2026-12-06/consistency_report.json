@@ -1,0 +1,320 @@
+{
+  "stage": "illustration",
+  "component": "consistency",
+  "data_version": "v1.1",
+  "git_sha": "e3e7bbe",
+  "config": {
+    "name": "consistency-baseline",
+    "data_version": "v1.1",
+    "baseline": "clip-vit-b32",
+    "candidates": [
+      "clip-vit-b32",
+      "dinov2-small"
+    ],
+    "pairs_per_split": 1000,
+    "val_fraction": 0.5,
+    "seed": 7,
+    "batch_size": 32,
+    "revision": {
+      "clip-vit-b32": "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268"
+    },
+    "slice_keys": [
+      "source",
+      "language"
+    ],
+    "perturbations": [
+      "greyscale",
+      "downscale",
+      "centre_crop",
+      "jpeg"
+    ],
+    "max_gap_increase": 0.0
+  },
+  "selected": "clip-vit-b32",
+  "baseline": "clip-vit-b32",
+  "selection_rule": "beat the baseline's val ROC-AUC without widening its worst val slice gap by more than 0.0",
+  "threshold": 0.6883,
+  "selected_test": {
+    "n": 993,
+    "roc_auc": 0.8429,
+    "accuracy": 0.7784,
+    "precision": 0.8,
+    "recall": 0.7383,
+    "f1": 0.7679,
+    "false_positive_rate": 0.182
+  },
+  "baseline_test": {
+    "n": 993,
+    "roc_auc": 0.8429,
+    "accuracy": 0.7784,
+    "precision": 0.8,
+    "recall": 0.7383,
+    "f1": 0.7679,
+    "false_positive_rate": 0.182
+  },
+  "candidates": {
+    "clip-vit-b32": {
+      "threshold": 0.6883,
+      "val": {
+        "n": 997,
+        "roc_auc": 0.8709,
+        "accuracy": 0.7974,
+        "precision": 0.8285,
+        "recall": 0.7485,
+        "f1": 0.7865,
+        "false_positive_rate": 0.154
+      },
+      "test": {
+        "n": 993,
+        "roc_auc": 0.8429,
+        "accuracy": 0.7784,
+        "precision": 0.8,
+        "recall": 0.7383,
+        "f1": 0.7679,
+        "false_positive_rate": 0.182
+      },
+      "val_slice_gaps": {
+        "source": {
+          "metric": "roc_auc",
+          "worst": "storyweaver",
+          "best": "african_storybook",
+          "gap": 0.034
+        }
+      },
+      "val_worst_gap": 0.034,
+      "verdict": "selected (baseline: no challenger beat it without widening a slice gap)"
+    },
+    "dinov2-small": {
+      "threshold": 0.447,
+      "val": {
+        "n": 997,
+        "roc_auc": 0.7712,
+        "accuracy": 0.7192,
+        "precision": 0.7483,
+        "recall": 0.6579,
+        "f1": 0.7002,
+        "false_positive_rate": 0.22
+      },
+      "test": {
+        "n": 993,
+        "roc_auc": 0.7909,
+        "accuracy": 0.721,
+        "precision": 0.7443,
+        "recall": 0.6673,
+        "f1": 0.7037,
+        "false_positive_rate": 0.226
+      },
+      "val_slice_gaps": {
+        "source": {
+          "metric": "roc_auc",
+          "worst": "storyweaver",
+          "best": "african_storybook",
+          "gap": 0.107
+        }
+      },
+      "val_worst_gap": 0.107,
+      "verdict": "rejected: val ROC-AUC 0.7712 does not beat the baseline's 0.8709"
+    }
+  },
+  "pairs": {
+    "val": {
+      "n": 997,
+      "positives": 497,
+      "books": 350
+    },
+    "test": {
+      "n": 993,
+      "positives": 493,
+      "books": 324
+    }
+  },
+  "slices": [
+    {
+      "key": "source",
+      "value": "african_storybook",
+      "n": 474,
+      "too_small": false,
+      "metrics": {
+        "n": 474,
+        "roc_auc": 0.8641,
+        "accuracy": 0.8059,
+        "precision": 0.8404,
+        "recall": 0.7553,
+        "f1": 0.7956,
+        "false_positive_rate": 0.1435
+      }
+    },
+    {
+      "key": "source",
+      "value": "storyweaver",
+      "n": 519,
+      "too_small": false,
+      "metrics": {
+        "n": 519,
+        "roc_auc": 0.8217,
+        "accuracy": 0.7534,
+        "precision": 0.7645,
+        "recall": 0.7227,
+        "f1": 0.743,
+        "false_positive_rate": 0.2167
+      }
+    },
+    {
+      "key": "language",
+      "value": "en",
+      "n": 993,
+      "too_small": false,
+      "metrics": {
+        "n": 993,
+        "roc_auc": 0.8429,
+        "accuracy": 0.7784,
+        "precision": 0.8,
+        "recall": 0.7383,
+        "f1": 0.7679,
+        "false_positive_rate": 0.182
+      }
+    }
+  ],
+  "slice_gaps": {
+    "source": {
+      "metric": "roc_auc",
+      "worst": "storyweaver",
+      "best": "african_storybook",
+      "gap": 0.0424
+    }
+  },
+  "sweep": [
+    {
+      "threshold": 0.5,
+      "n": 993,
+      "roc_auc": 0.8429,
+      "accuracy": 0.5217,
+      "precision": 0.5094,
+      "recall": 0.9858,
+      "f1": 0.6717,
+      "false_positive_rate": 0.936
+    },
+    {
+      "threshold": 0.55,
+      "n": 993,
+      "roc_auc": 0.8429,
+      "accuracy": 0.568,
+      "precision": 0.5363,
+      "recall": 0.9594,
+      "f1": 0.688,
+      "false_positive_rate": 0.818
+    },
+    {
+      "threshold": 0.6,
+      "n": 993,
+      "roc_auc": 0.8429,
+      "accuracy": 0.6445,
+      "precision": 0.5914,
+      "recall": 0.9189,
+      "f1": 0.7196,
+      "false_positive_rate": 0.626
+    },
+    {
+      "threshold": 0.65,
+      "n": 993,
+      "roc_auc": 0.8429,
+      "accuracy": 0.7472,
+      "precision": 0.7058,
+      "recall": 0.8418,
+      "f1": 0.7678,
+      "false_positive_rate": 0.346
+    },
+    {
+      "threshold": 0.7,
+      "n": 993,
+      "roc_auc": 0.8429,
+      "accuracy": 0.7774,
+      "precision": 0.8192,
+      "recall": 0.7079,
+      "f1": 0.7595,
+      "false_positive_rate": 0.154
+    },
+    {
+      "threshold": 0.75,
+      "n": 993,
+      "roc_auc": 0.8429,
+      "accuracy": 0.7341,
+      "precision": 0.9046,
+      "recall": 0.5193,
+      "f1": 0.6598,
+      "false_positive_rate": 0.054
+    },
+    {
+      "threshold": 0.8,
+      "n": 993,
+      "roc_auc": 0.8429,
+      "accuracy": 0.6546,
+      "precision": 0.9808,
+      "recall": 0.3103,
+      "f1": 0.4715,
+      "false_positive_rate": 0.006
+    },
+    {
+      "threshold": 0.85,
+      "n": 993,
+      "roc_auc": 0.8429,
+      "accuracy": 0.57,
+      "precision": 1.0,
+      "recall": 0.1339,
+      "f1": 0.2361,
+      "false_positive_rate": 0.0
+    },
+    {
+      "threshold": 0.9,
+      "n": 993,
+      "roc_auc": 0.8429,
+      "accuracy": 0.5206,
+      "precision": 1.0,
+      "recall": 0.0345,
+      "f1": 0.0667,
+      "false_positive_rate": 0.0
+    },
+    {
+      "threshold": 0.95,
+      "n": 993,
+      "roc_auc": 0.8429,
+      "accuracy": 0.5086,
+      "precision": 1.0,
+      "recall": 0.0101,
+      "f1": 0.0201,
+      "false_positive_rate": 0.0
+    },
+    {
+      "threshold": 1.0,
+      "n": 993,
+      "roc_auc": 0.8429,
+      "accuracy": 0.5045,
+      "precision": 1.0,
+      "recall": 0.002,
+      "f1": 0.004,
+      "false_positive_rate": 0.0
+    }
+  ],
+  "sensitivity": {
+    "greyscale": {
+      "roc_auc": 0.7944,
+      "delta": -0.0485
+    },
+    "downscale": {
+      "roc_auc": 0.7877,
+      "delta": -0.0551
+    },
+    "centre_crop": {
+      "roc_auc": 0.8168,
+      "delta": -0.0261
+    },
+    "jpeg": {
+      "roc_auc": 0.8216,
+      "delta": -0.0212
+    }
+  },
+  "revisions": {
+    "clip-vit-b32": "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268",
+    "dinov2-small": "ed25f3a31f01632728cabb09d1542f84ab7b0056"
+  }
+}
