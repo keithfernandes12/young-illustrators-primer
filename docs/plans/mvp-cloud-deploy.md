@@ -1741,6 +1741,17 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   rows written by S6c's scoring pass, never a second loop, so it cannot drift from the gated
   number.
 
+- **2026-12-04 — The drawing model's registered run goes on Vertex AI in the shared project, not
+  in a member's compute project.** Decided by the project owner, at the request of the member who
+  launches it. Clause 4 of `bounded-local-training-for-agents` needs a Vertex run before a drawing
+  model is registered. That run is one hand-launched job of about 30 minutes on one L4, and its
+  image repository (`yip`) and output bucket (`gs://yip-models`) already live in the shared project.
+  This is the second exception to `train-vertex`'s compute-project rule; S6j's `yip-eval` was the
+  first. Everything else stays in `$YIP_COMPUTE_PROJECT`.
+  - It runs as `yip-trainer`.
+  - The setup and the grants (write on `gs://yip-models` only under `runs/drawing/`) are in
+    `drawing-candidate-ci-setup.md` step 4, "The training service account".
+  - The launch and the MLflow logging are in `drawing-vertex-training.md` (PR #91).
 - **2026-12-05 — KAN-117 is split, and S6b4 moves to KAN-166.** KAN-117 closed because S6b3 merged
   in #29. S6b4 has not started, so it would otherwise have read as done with it (the Open
   question on splitting KAN-117). KAN-166 carries S6b4's rules from KAN-117 unchanged, with one
@@ -3279,6 +3290,13 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   answer covers the drawing stage only. S7b and S5b still need quota, which stays a person-only
   step (S7a's Why-separate); `story-generation-llm`'s open question 5, "Where the GPU runs come
   from", is the story side of it and is not answered here.
+  **Answered 2026-12-04 for the drawing stage's registered run: `us-central1`, in the shared
+  project.** The Vertex AI quota "Custom model training Nvidia L4 GPUs per region" in
+  `us-central1` was requested from 0 to 1 on 2026-12-04 and granted: the Cloud Quotas API showed
+  1 granted on 2026-12-06 (last updated 2026-12-05 01:59 UTC). One L4, because `train.py`'s
+  30-minute clock rules out a T4. Cloud Run's L4 quota is separate and was not granted (S7b-3).
+  See the 2026-12-04 decision on where that run happens.
+  S7b and S5b are still not answered here.
 - Does the course's GCP credit cover Claude models on Vertex AI? Recommended: check the billing account's
   credit scope before routing Claude Code through Vertex. Rishi checks. **Answered 2026-11-24: no.**
   The course credit does not cover Claude on Vertex AI, and each member uses a university-provided
