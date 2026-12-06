@@ -357,7 +357,9 @@ it — S6b3 ships the samplers, and S6b4 can only ever add a stratum.
   encoder independent of both candidates, or decide on the distinctive terms, which are neutral.
 - **Why person-only** — the full sweep is 178,000 images × 2 encoders ≈ **12 hours** on this
   machine's CPU wheel (0.12 s is S6a's measured warm `analyse` for SigLIP, **assumed** for DINOv2,
-  and counts forward passes only — not PNG decode, not reading ~48 GB), and captioning is
+  and counts forward passes only — not PNG decode, not reading ~48 GB). That estimate predates the
+  CUDA build (Verified facts, 2026-11-15), so re-estimate it before starting (Decisions,
+  2026-12-05). Captioning is
   autoregressive, so its per-image cost is well above a single forward pass and has **not been
   measured at all**. `bounded-local-training-for-agents.md` governs training and does not reach
   this, so it is precedent rather than rule. **An agent must not start the embedding sweep
@@ -396,7 +398,8 @@ it — S6b3 ships the samplers, and S6b4 can only ever add a stratum.
   Decision naming the encoder, the method, `k`, and the comparison agreed beforehand; or
   inconclusive against the budget above.
 - **Depends on** — S6b3 for the strata it is measured against, S6a for the SigLIP tower, KAN-24's
-  ingest, and the two external models above. **Jira** — KAN-117.
+  ingest, and the two external models above. **Jira** — KAN-166 (split from KAN-117 on
+  2026-12-05, when KAN-117 closed with S6b3).
 
 ### S6b2 · Rendered QuickDraw split for the recogniser
 
@@ -1369,7 +1372,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6b | merged | [#19](https://github.com/keithfernandes12/young-illustrators-primer/pull/19) | `render_strokes` + config + PNG; numpy only, so CI covers it. KAN-87 |
 | S6b1 | merged | [#31](https://github.com/keithfernandes12/young-illustrators-primer/pull/31) | `prepare_drawing` + `augment_canvas`, numpy only, wired into the encoder; binarising is local after two global thresholds failed on real drawings. Unblocks S6b2 and S6c2. KAN-31 |
 | S6b3 | merged | [#29](https://github.com/keithfernandes12/young-illustrators-primer/pull/29) | strata and two samplers, measured over the real 174,981 rows. KAN-117 |
-| S6b4 | not started | | **spike, person-only**: waits on S6b3, S6a and KAN-24, plus DINOv2 and a captioner that no slice supplies. Can only add a stratum. KAN-117 |
+| S6b4 | not started | | **spike, person-only**: waits on S6b3, S6a and KAN-24, plus DINOv2 and a captioner that no slice supplies. Can only add a stratum. KAN-166 |
 | S6b2 | merged | [#32](https://github.com/keithfernandes12/young-illustrators-primer/pull/32) | `data.py`: hashed 80/10/10 split of v1.1 (506k/63k/63k), rendered on demand through `render_strokes` → `augment_canvas` (train only) → `prepare_drawing`. Unblocks S6c |
 | S6c | merged | [#37](https://github.com/keithfernandes12/young-illustrators-primer/pull/37) | baseline `drawing_top5_acc` **0.5436** over all 63,310 rendered test drawings (GPU, bf16) under the prompt `a child's drawing of a {label}.` (switched 2026-11-16; was 0.4956 under the model card's prompt): gate FAIL against 0.85, chance 0.0145. MLflow run `b72bc442`, superseding `c2b68187`, in `yip-drawing`. The gate's number, not the product's. KAN-38 |
 | S6c2 | merged | [#33](https://github.com/keithfernandes12/young-illustrators-primer/pull/33) | 1,000 frozen drawings (unstratified), four variants: under the model card's prompt, top-1 moves 25% / 50% / 41% between adjacent variants and over half the drawings come out `squiggle`; under the shipped prompt (re-measured 2026-11-16) 34% / 66% / 50% and the most common answer is `The Great Wall of China`. Reproduces exactly. KAN-109 |
@@ -1577,6 +1580,12 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   No ticket was filed: the data function is not wrong for its own purpose. And the report reads
   rows written by S6c's scoring pass, never a second loop, so it cannot drift from the gated
   number.
+
+- **2026-12-05 — KAN-117 is split, and S6b4 moves to KAN-166.** KAN-117 closed because S6b3 merged
+  in #29. S6b4 has not started, so it would otherwise have read as done with it (the Open
+  question on splitting KAN-117). KAN-166 carries S6b4's rules from KAN-117 unchanged, with one
+  update: KAN-117's 12-hour sweep estimate was measured on the CPU wheel, and local GPU training
+  has worked since 2026-11-15, so the spike re-estimates before it starts.
 
 ## Verified facts
 
@@ -2921,11 +2930,13 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   before S6d. Not before S6b1: that module is specified to make greyscale optional, so it can be
   built either way, and S6c2 — which needs it — is what produces the number this decision wants.
   Deciding earlier would mean deciding without the measurement.
-- **Should KAN-117 be split in two?** It covers S6b3 — an ordinary slice an agent builds — and
+- **~~Should KAN-117 be split in two?~~** It covers S6b3 — an ordinary slice an agent builds — and
   S6b4, a person-only spike that may conclude "we tried and it did not help". Different
   actors, different risk, different definitions of done, and when S6b3 lands and the issue
   transitions, S6b4 silently reads as done. *Recommended:* split it, for the same reason the
   slice was split. *Decides:* whoever picks up S6b3 first, before they transition anything.
+  **Answered 2026-12-05 by Keith: split.** KAN-117 closed with S6b3 (#29), and S6b4 is now KAN-166
+  (Decisions, same date).
 - **Does the recogniser get a `humanoid` class?** **Tracked as KAN-111.** The 345 name no whole
   person while Amateur Drawings is ~178,000 drawings of human figures **whose label is free** — the
   corpus definition supplies it, so nothing needs hand-labelling. *Recommended:* add the class,
