@@ -14,7 +14,7 @@
       "baseline": 0.5436,
       "target": 0.85,
       "gate": "pass",
-      "source": "src/primer/drawing/CARD.md; S6k-2 tuned candidate, PR #89",
+      "source": "src/primer/drawing/CARD.md; the S6k tuned candidate over 63,310 drawings",
       "caveat": "0.944 is the rendered Quick, Draw! test split. On kiddraw -- real children's drawings -- the same model scores 0.5713. Nothing is registered: the candidate is a capped local run (training ADR clause 4)."
     },
     {
@@ -66,12 +66,12 @@
       "serving": "not wired",
       "steps_done": 3,
       "metric": "asr_wer",
-      "value": 0.335,
-      "baseline": 0.476,
+      "value": 0.26,
+      "baseline": 0.416,
       "target": 0.25,
       "gate": "fail",
-      "source": "src/primer/speech/CARD.md; 500 Speechocean762 clips, distil-small-en-guarded",
-      "caveat": "No configuration met the 0.25 target, so train.py selected none. distil-small-en-guarded is recorded as the team's best available, not as a pass. Sensitivity was skipped for want of a selected candidate."
+      "source": "src/primer/speech/CARD.md; 500 Speechocean762 clips, whisper-small-en-guarded (MLflow f5d9914c)",
+      "caveat": "No candidate meets the 0.25 WER target, so train.py selected none. whisper-small-en-guarded is its best_available, served as a labelled demo (gate_passing=false), not as a pass. The card itself is proposed, pending team approval."
     },
     {
       "id": "narration",

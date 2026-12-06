@@ -1,0 +1,56 @@
+# Render placeholders before a PERSON bootstraps the first revision. Never apply as-is.
+# Subsequent revisions use deploy_canary.sh --no-traffic. Keep the image digest immutable.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: yip-illustrate
+  annotations:
+    # Service-wide as well as revision-wide: otherwise a default of 3 can exceed RTX CPU/RAM quota.
+    run.googleapis.com/maxScale: '1'
+    # Private by IAM, not by network: never grant allUsers run.invoker. Ingress stays "all" because the
+    # person running the smoke test calls the tagged canary URL from their own machine, which
+    # "internal" would refuse. Revisit when yip-api reaches the worker over a VPC connector.
+    run.googleapis.com/ingress: all
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: '0'
+        autoscaling.knative.dev/maxScale: '1'
+        run.googleapis.com/cpu-throttling: 'false'
+        run.googleapis.com/gpu-zonal-redundancy-disabled: 'true'
+    spec:
+      serviceAccountName: RUNTIME_SERVICE_ACCOUNT
+      containerConcurrency: 1
+      timeoutSeconds: 300
+      nodeSelector:
+        run.googleapis.com/accelerator: nvidia-l4
+      containers:
+        - image: IMAGE_BY_DIGEST
+          args: [primer.illustration.worker, --config, /models/config.yaml,
+                 --config-sha256, CONFIG_SHA256, --weights-dir, /models]
+          ports: [{containerPort: 8080}]
+          resources:
+            limits: {cpu: '4', memory: 16Gi, nvidia.com/gpu: '1'}
+          env:
+            - {name: ILLUSTRATION_OUTPUT_URI, value: OUTPUT_GS_PREFIX}
+            - {name: HF_HUB_OFFLINE, value: '1'}
+            - {name: TRANSFORMERS_OFFLINE, value: '1'}
+          startupProbe:
+            httpGet: {path: /readyz, port: 8080}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            periodSeconds: 30
+            timeoutSeconds: 5
+          volumeMounts: [{name: model, mountPath: /models}]
+      volumes:
+        - name: model
+          csi:
+            driver: gcsfuse.run.googleapis.com
+            readOnly: true
+            volumeAttributes:
+              bucketName: MODEL_BUCKET
+              mountOptions: only-dir=MODEL_PREFIX

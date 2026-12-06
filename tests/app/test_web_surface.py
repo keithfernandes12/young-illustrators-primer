@@ -24,9 +24,10 @@ FIXTURES = sorted((APP / "fixtures").glob("*.json"))
 
 #: Stage ids whose figure was measured in a pull request this branch does not carry yet, each
 #: with the PR that closes the exemption. Here rather than read out of `stages.json`, because a
-#: number must not be able to excuse itself. Empty is the goal; the test fails once the figure
-#: it waits for is in the tree, which is what makes the entry temporary.
-AWAITING_MERGE = {"drawing": "PR #89"}
+#: number must not be able to excuse itself. **Empty, and that is the goal** -- `drawing` sat here
+#: for PR #89 and came off when the merge brought the card in, which the test demanded rather than
+#: waited for: it fails while an entry claims a figure that is in the tree.
+AWAITING_MERGE: dict[str, str] = {}
 
 #: The one http(s) string that is not a network request: SVG's namespace, which is an identifier.
 SVG_NS = "http://www.w3.org/2000/svg"

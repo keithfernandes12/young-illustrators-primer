@@ -644,8 +644,8 @@ def test_the_recogniser_prepares_drawings_with_this_modules_function():
 
 
 #: Everything `preprocess.py` may import. An allowlist rather than a list of image libraries, so a
-#: new one cannot slip in under a name nobody thought to ban -- and CI, which installs no Pillow,
-#: is what keeps the module honest.
+#: new one cannot slip in under a name nobody thought to ban. Pillow is a base dependency, so CI
+#: would not notice an image import here; this allowlist is what keeps the module honest.
 ALLOWED_IMPORTS = frozenset(
     {
         "__future__",

@@ -172,7 +172,8 @@ lost, so an agent could write to Jira or submit a PR review without checking. Sa
 ## Tests and CI
 
 CI (`.github/workflows/`) runs exactly the commands above — `ruff check .`, `mypy src`, `pytest` —
-plus the PR title, commit and Jira-key checks, on every PR. Full rules, and which are enforced versus
+plus the PR title, commit and Jira-key checks, on every PR. `checks-by-type.yml` adds warn-only
+checks for the other file types and the model extras; their local commands are in `ci.md`. Full rules, and which are enforced versus
 conventions: `docs/engineering/ci.md`. Planned CI changes: `docs/plans/ci-hardening.md`.
 
 - **A red CI run on the PR's latest commit means not ready.** Use the `fix-ci` skill: read the failing

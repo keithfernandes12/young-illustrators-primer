@@ -1,7 +1,9 @@
 """Synthetic sketches and books for the illustration tests. No child data: every image here is generated."""
 
 import io
+import struct
 import uuid
+import zlib
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -36,6 +38,25 @@ def draw_house(size=(200, 120), ink=0, paper=255, mode="L") -> bytes:
 def draw():
     """`draw_house` itself, for tests that vary the medium."""
     return draw_house
+
+
+def _png_header(width: int, height: int) -> bytes:
+    """A PNG that declares ``width`` x ``height`` and holds no pixels: a huge image, never allocated.
+
+    Pillow reads the size from the header alone, so a check made before decoding sees the full size;
+    decoding it would fail, which no test here reaches.
+    """
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)  # 8-bit greyscale
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IEND", b"")
+
+
+@pytest.fixture
+def png_header():
+    return _png_header
 
 
 @pytest.fixture
