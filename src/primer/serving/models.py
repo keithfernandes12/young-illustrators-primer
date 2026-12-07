@@ -53,12 +53,14 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
     MetaData,
     Select,
     String,
+    Text,
     case,
     select,
 )
@@ -125,6 +127,24 @@ CONSENT_SCOPES = (
 #: which is also why nothing in this module offers a way to update one.
 CONSENT_RECORD_STATES = ("granted", "withdrawn")
 
+#: `drawings.status`. A drawing is either the child's current contribution or a row kept only so
+#: that the book which used it still has something to point at. There is no `deleted` state that
+#: keeps the bytes: deletion removes the object and writes a `deletions` row.
+DRAWING_STATUSES = ("active", "removed")
+
+#: `books.status`, brief §1 -- **the pipeline's axis**. The reader polls this, and a refusal is a
+#: `Book` rather than an error, which is why `refused` is a status and not an exception.
+BOOK_STATUSES = ("building", "ready", "refused", "failed")
+
+#: `books.review_state`, brief §1 and §8 -- **the human axis**. Two axes rather than one, because
+#: merging them produces states like "failed and approved" that nobody can act on.
+BOOK_REVIEW_STATES = ("draft", "awaiting_review", "changes_requested", "approved", "archived")
+
+#: `deletions.reason`, brief §1. Closed, unlike `consents.method`, because the brief's list is
+#: complete and each value changes what a later freeze must honour: "they asked" and "it expired"
+#: are different facts about the same missing row.
+DELETION_REASONS = ("parent_delete", "account_delete", "consent_withdrawn", "retention")
+
 #: Tables a downgrade must **not** drop, decided by the product owner on 2026-12-06.
 #:
 #: Everything else in this schema is recreatable from the application's own data. These are not:
@@ -142,7 +162,7 @@ CONSENT_RECORD_STATES = ("granted", "withdrawn")
 #: finding it already there, so `upgrade()` is no longer a clean slate for them. The migration
 #: checks the columns it finds and refuses to continue if they are not the ones it would have
 #: created, because the alternative is a silent wrong schema.
-RETAINED_TABLES = ("consents",)
+RETAINED_TABLES = ("consents", "deletions")
 
 #: The settings a child starts with, brief §1. Python-side rather than DDL defaults: a server
 #: default has to be written per dialect (a SQLite boolean is an integer and a Postgres one is
@@ -410,4 +430,257 @@ def latest_consent(child_id: str, scope: str) -> Select[Consent]:
         .where(Consent.child_id == child_id, Consent.scope == scope)
         .order_by(Consent.occurred_at.desc(), withdrawn_first, Consent.consent_id)
         .limit(1)
+    )
+
+
+class Drawing(Base):
+    """One contribution by one child: the lines they drew, and what the recogniser made of them.
+
+    The bytes are not here. `image_object` is a name in the bucket, which is what lets a deletion
+    remove the picture without rewriting this row, and what keeps a child's drawing out of every
+    query result that merely counts drawings.
+
+    `analysis` holds the **projection** the API returns -- `{description, characters:[…]}` without
+    the embedding, the keypoints or the crops. Everything the pipeline needs and nobody else may
+    see lives in `DrawingSheet`, one table over. That split is the whole of the least-privilege
+    argument in brief §1: a handler that reads this row *cannot* leak an embedding, because it
+    does not have one.
+    """
+
+    __tablename__ = "drawings"
+
+    drawing_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    child_id: Mapped[str] = mapped_column(
+        CHILD_ID, ForeignKey("children.child_id", ondelete="CASCADE"), nullable=False
+    )
+    #: A name in the drawings bucket, generated at write time. Never derived from the nickname,
+    #: the label or an upload's filename: brief §2 and §10 both turn on an object name saying
+    #: nothing about the child who made it.
+    image_object: Mapped[str] = mapped_column(String(255), nullable=False)
+    #: sha256 of the bytes, so that a later exclusion still works when the same drawing was
+    #: admitted twice under different ids. Derived from the image, so it is child data.
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: The public projection. Not the sheet. `none_as_null` for the reason `Settings` gives.
+    analysis: Mapped[dict[str, object]] = mapped_column(
+        JSON(none_as_null=True), nullable=False, default=dict
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_at: Mapped[dt.datetime] = _timestamp()
+
+    __table_args__ = (
+        CheckConstraint(_in("status", DRAWING_STATUSES), name="status"),
+        #: Access pattern: a child's drawings, newest first.
+        Index("ix_drawings_child_id_created_at", "child_id", "created_at"),
+    )
+
+
+class DrawingSheet(Base):
+    """The private character sheet: everything about a drawing that only the pipeline may read.
+
+    **Its own table for one reason, and it is not tidiness.** An embedding is a biometric-shaped
+    derivative of a child's own lines, and `identity_key` makes it stable across books -- so a
+    handler that accidentally serialises the drawing row would be serialising that. It cannot,
+    because the embedding is not in that row. Least privilege by construction rather than by a
+    reviewer noticing.
+
+    One row per drawing, with the per-character detail as JSON rather than a second table. The
+    cost is that no query can reach inside `characters`, which is right: nothing should. The
+    alternative -- a row per character -- would make an embedding one `SELECT *` away from any
+    join that touched the drawing, which is the thing this table exists to prevent.
+
+    `ON DELETE CASCADE` from the drawing is deliberate and is the deletion path: removing a
+    drawing removes its sheet, and brief §5's walk collects the crop, mask and reference objects
+    from here before it does.
+    """
+
+    __tablename__ = "drawing_sheets"
+
+    drawing_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("drawings.drawing_id", ondelete="CASCADE"), primary_key=True
+    )
+    #: `[{embedding, keypoints, crop_object, mask_object, reference_object, approved}]`, brief §1.
+    #: Shapeless here on purpose: the recogniser, SAM and ViTPose each decide their own field, and
+    #: pinning the shape in SQL would mean a migration every time one of them changes a key.
+    characters: Mapped[list[dict[str, object]]] = mapped_column(
+        JSON(none_as_null=True), nullable=False, default=list
+    )
+    created_at: Mapped[dt.datetime] = _timestamp()
+
+
+class Book(Base):
+    """One story, on two axes.
+
+    `status` is the pipeline's and `review_state` is the parent's, and they are separate columns
+    because a book can be `failed` *and* `awaiting_review` -- a single enum would have to invent a
+    state for that, and every caller would then have to guess which half it meant.
+
+    The shelf sorts on `approved_at`, not `created_at`: a book joins the shelf when a grown-up
+    approves it, and ordering by when the child drew it would drop a long revision round into the
+    past where nobody looks.
+    """
+
+    __tablename__ = "books"
+
+    book_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    child_id: Mapped[str] = mapped_column(
+        CHILD_ID, ForeignKey("children.child_id", ondelete="CASCADE"), nullable=False
+    )
+    #: Null once the drawing is deleted, which is why this is nullable and not a cascade: the book
+    #: survives the drawing (brief §5, option C). A cascade here would delete a child's storybook
+    #: because a parent tidied up a picture.
+    drawing_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("drawings.drawing_id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[dt.datetime] = _timestamp()
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    review_state: Mapped[str] = mapped_column(String(24), nullable=False)
+    #: The shelf's sort key. Null until a parent approves.
+    approved_at: Mapped[dt.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    archived_at: Mapped[dt.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    #: 0 for the first build; each feedback round increments it. It caps the loop and it names the
+    #: superseded objects a rebuild has to delete.
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: The parent's current change request, in their own words about a child's story. Child data:
+    #: never logged, never exported, and dropped to NULL on approval.
+    feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: The parent's opinion, not an observation of the child.
+    rating: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rated_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: Which model builds made this book. Here only because a rating is partly for evaluation,
+    #: and a rating with no record of what was rated cannot compare two models. No child data.
+    model_versions: Mapped[dict[str, object]] = mapped_column(
+        JSON(none_as_null=True), nullable=False, default=dict
+    )
+    title: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    cover_object: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    #: Derived from the cover, never from the child's raw drawing, and named like every other
+    #: object rather than after anything in the book.
+    thumb_object: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    #: The projection of `Book.subject` -- `{label, confidence, candidates, body_type}`, not the
+    #: `Character`, which would drag the embedding along with it.
+    subject: Mapped[dict[str, object]] = mapped_column(
+        JSON(none_as_null=True), nullable=False, default=dict
+    )
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    reading_level: Mapped[float | None] = mapped_column(Float, nullable=True)
+    consistency: Mapped[float | None] = mapped_column(Float, nullable=True)
+    #: `{flagged, reasons}`. For a refused book the verdict is kept and the text is not (§10).
+    safety: Mapped[dict[str, object]] = mapped_column(
+        JSON(none_as_null=True), nullable=False, default=dict
+    )
+    page_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    #: What was asked for, so the dashboard can show it and a rebuild can reproduce it. Carries
+    #: `character_name`, so it is child data. **No theme** (§9) and **no pronoun or gender** (§1).
+    request_snapshot: Mapped[dict[str, object]] = mapped_column(
+        JSON(none_as_null=True), nullable=False, default=dict
+    )
+
+    __table_args__ = (
+        CheckConstraint(_in("status", BOOK_STATUSES), name="status"),
+        CheckConstraint(_in("review_state", BOOK_REVIEW_STATES), name="review_state"),
+        CheckConstraint("revision >= 0", name="revision"),
+        CheckConstraint("page_count >= 0", name="page_count"),
+        #: Brief §8's scale. Null is allowed and means "not rated"; 0 is not a rating.
+        CheckConstraint("rating IS NULL OR (rating >= 1 AND rating <= 5)", name="rating"),
+        #: The shelf: one child, the approved books, newest approval first.
+        Index("ix_books_child_id_review_state_approved_at", "child_id", "review_state",
+              "approved_at"),
+    )
+
+
+class Page(Base):
+    """One page of one book. Keyed by position, because a page has no identity of its own."""
+
+    __tablename__ = "pages"
+
+    book_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("books.book_id", ondelete="CASCADE"), primary_key=True
+    )
+    idx: Mapped[int] = mapped_column(Integer, primary_key=True)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    illustration_object: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    #: Narration, which **may** be stored under the `store_narration` consent scope. The child's
+    #: own recorded voice is a different sound with a different rule and is never stored at all
+    #: (brief §0, third finding).
+    narration_object: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    alt_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: Whether this page's picture was conditioned on the child's sketch, which is what the
+    #: consistency score is about.
+    conditioned_on_sketch: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    __table_args__ = (CheckConstraint("idx >= 0", name="idx"),)
+
+
+class Word(Base):
+    """The word jar: counts of how one child is getting on with one word.
+
+    **Counts, not events.** There is no per-tap row anywhere, so there is no behavioural timeline
+    to leak, to subpoena or to forget to delete. `times_tapped` means "did not know it", which is
+    the only thing the learner loop needs.
+
+    The word itself is never something the child typed or said: brief §1 constrains it to the
+    public Dolch/Fry/Kuperman lists and the parent's target words, so the jar cannot accidentally
+    hold a name. **That rule is not a CHECK here** -- the lists live in `primer.story` and change
+    with the curriculum, and a schema that pinned them would need a migration to teach a new word.
+    The write path owns it, which means the write path is where to look when it goes wrong.
+    """
+
+    __tablename__ = "words"
+
+    child_id: Mapped[str] = mapped_column(
+        CHILD_ID, ForeignKey("children.child_id", ondelete="CASCADE"), primary_key=True
+    )
+    word: Mapped[str] = mapped_column(String(64), primary_key=True)
+    #: Which list admitted it, mirroring `WORD_LISTS.list_name`.
+    list_name: Mapped[str] = mapped_column(String(32), nullable=False)
+    first_seen_at: Mapped[dt.datetime] = _timestamp()
+    times_seen: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    times_tapped: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    mastered_at: Mapped[dt.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        CheckConstraint("times_seen >= 0", name="times_seen"),
+        CheckConstraint("times_tapped >= 0", name="times_tapped"),
+    )
+
+
+class Deletion(Base):
+    """The deletion ledger. Top-level, outside the parent's subtree, and safe to keep forever.
+
+    **It holds no `child_id`, no `uid`, and nothing about a parent** -- deliberately, and this is
+    the second table in this schema whose foreign keys are absent by design rather than by
+    omission (`Consent` is the first). It outlives everything it refers to, which is only
+    acceptable because what it refers to cannot be traced back to a person from here.
+
+    What it is for: a drawing that was admitted to a training set and then deleted must stay out
+    of every later freeze. `content_hash` is what makes that work when the same bytes were
+    admitted twice under different ids -- without it, deleting one copy would leave the other
+    in the corpus.
+
+    It is in `RETAINED_TABLES` with `consents`, for the same reason: losing it is not an outage
+    that migrating forward again can repair. It is the record that something was *removed*, and
+    the only copy of that fact.
+    """
+
+    __tablename__ = "deletions"
+
+    entry_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    #: The `drawing_id` of the deleted contribution. A plain column, not a foreign key: the row
+    #: it names is gone, which is the entire point.
+    record_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: Which freezes must honour it.
+    deleted_at: Mapped[dt.datetime] = _timestamp()
+    reason: Mapped[str] = mapped_column(String(32), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(_in("reason", DELETION_REASONS), name="reason"),
+        #: The exclusion question: has anything with these bytes been deleted?
+        Index("ix_deletions_content_hash", "content_hash"),
     )

@@ -209,7 +209,7 @@ schema rather than two.
 |---|---|---|---|
 | S1 | merged | [#106](https://github.com/keithfernandes12/young-illustrators-primer/pull/106) | merged 2026-12-07 UTC as `3a123f4`. Identity tables, Alembic, compose |
 | S2a | in review | #122 | Children, settings, consents |
-| S2b | not started | | Drawings, books, pages, words, deletions |
+| S2b | in review | #138 | Drawings, the private sheet, books, pages, the word jar, the deletion ledger. Stacked on #122 |
 | S3a | merged | [#107](https://github.com/keithfernandes12/young-illustrators-primer/pull/107) | merged 2026-12-07 UTC as `c6d54e9`. The identity client, its Protocol and its fake |
 | S3b | not started | | Blocked on the Identity Platform tenant, and on Question 3 |
 | S4 | not started | | |
