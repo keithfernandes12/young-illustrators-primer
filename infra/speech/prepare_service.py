@@ -2,7 +2,9 @@
 """Render the yip-asr Cloud Run service for one immutable image and one model package.
 
 With ``--canary-of REVISION`` the rendered service keeps all traffic on that serving revision and
-gives the new one a ``canary`` tag at 0%, so applying it cannot move a child's traffic. A person
+gives the new one a ``canary`` tag at 0%, so applying it cannot move a child's traffic. The new
+revision is named (``--revision-suffix``) and tagged by that name, so an apply that would create no
+revision fails instead of tagging the serving one as the canary (review of #114, F11). A person
 promotes afterwards with the shared ``promote.sh``. Without it (``--first``), the file creates the
 service's first revision, which only a person may do.
 """
@@ -26,6 +28,7 @@ def render(
     model_prefix: str,
     *,
     canary_of: str | None = None,
+    revision_suffix: str | None = None,
 ) -> str:
     if not re.fullmatch(r"[a-z0-9.-]+-docker.pkg.dev/[a-z0-9_./-]+@sha256:[a-f0-9]{64}", image):
         raise ValueError("select an Artifact Registry image by immutable SHA256 digest")
@@ -42,6 +45,10 @@ def render(
         raise ValueError("the package id must be the start of the config SHA256: they name the same model")
     if canary_of is not None and not re.fullmatch(rf"{SERVICE}-[a-z0-9-]+", canary_of):
         raise ValueError(f"--canary-of must be a {SERVICE} revision name")
+    if canary_of is not None and revision_suffix is None:
+        raise ValueError("a canary needs --revision-suffix, so it is tagged by its own name")
+    if revision_suffix is not None and not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?", revision_suffix):
+        raise ValueError("--revision-suffix must be lowercase letters, digits and dashes")
     text = Path(__file__).with_name("service.yaml").read_text(encoding="utf-8")
     for key, value in {
         "IMAGE_BY_DIGEST": image,
@@ -53,12 +60,19 @@ def render(
     }.items():
         text = text.replace(key, value)
     service = yaml.safe_load(text)
+    if revision_suffix is not None:
+        service["spec"]["template"]["metadata"]["name"] = revision_name(revision_suffix)
     if canary_of is not None:
         service["spec"]["traffic"] = [
             {"revisionName": canary_of, "percent": 100},
-            {"latestRevision": True, "percent": 0, "tag": "canary"},
+            {"revisionName": revision_name(str(revision_suffix)), "percent": 0, "tag": "canary"},
         ]
     return yaml.safe_dump(service, sort_keys=False)
+
+
+def revision_name(suffix: str) -> str:
+    """Cloud Run requires a named revision to start with the service name."""
+    return f"{SERVICE}-{suffix}"
 
 
 def main() -> None:
@@ -68,6 +82,7 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--canary-of", help="the revision serving traffic now; the new one takes 0%")
     mode.add_argument("--first", action="store_true", help="the service's first revision (a person only)")
+    parser.add_argument("--revision-suffix", help="names the new revision yip-asr-<suffix>; needed for a canary")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     text = render(
@@ -77,6 +92,7 @@ def main() -> None:
         args.model_bucket,
         args.model_prefix,
         canary_of=args.canary_of,
+        revision_suffix=args.revision_suffix,
     )
     with args.out.open("x", encoding="utf-8") as handle:
         handle.write(text)

@@ -7,7 +7,7 @@ SHA-256, uploaded once to ``gs://yip-models/models/speech/<id>/`` and mounted wi
 are not baked into the image (deploy-cloud-run skill, "Never"), so a new model is a new mount, not a
 new build.
 
-Three commands, each run by `infra/speech/deploy.sh`:
+Three commands, each run by `infra/speech/deploy_asr.sh`:
 
 - ``resolve --alias candidate`` reads the registry: the version the alias points at, its
   ``recognizer.json`` and the ``model_config_sha256`` tag `register.py` wrote, and checks they agree.

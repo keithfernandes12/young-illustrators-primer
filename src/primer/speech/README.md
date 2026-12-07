@@ -48,7 +48,7 @@ Selection rejects a candidate whose WER gap between age bands is over `selection
 
 `worker.py` puts the selected recogniser behind HTTP for Cloud Run, on the same pattern as the illustration worker: standard-library server, no FastAPI, private behind an identity token, one JSON log line per scored request.
 
-**Deploying it** is `infra/speech/deploy.sh`: registry pull, pinned-weights package (`artifact.py`), upload, Cloud Build, a zero-traffic canary on Cloud Run as `yip-asr`, and the smoke test, each step logged. A person promotes. Step by step, from a fresh machine: [docs/runbooks/speech-deployment.md](../../../docs/runbooks/speech-deployment.md).
+**Deploying it** is `infra/speech/deploy_asr.sh`: registry pull, pinned-weights package (`artifact.py`), upload, Cloud Build, a zero-traffic canary on Cloud Run as `yip-asr`, and the smoke test, each step logged. A person promotes. Step by step, from a fresh machine: [docs/runbooks/speech-deployment.md](../../../docs/runbooks/speech-deployment.md).
 
 | Route | Answer |
 |---|---|

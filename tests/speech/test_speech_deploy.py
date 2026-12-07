@@ -144,7 +144,7 @@ def test_an_uploaded_package_is_trusted_only_if_its_manifest_is_identical(tmp_pa
 
 
 def test_the_deploy_compares_an_existing_remote_manifest_before_skipping_the_upload():
-    text = (INFRA / "deploy.sh").read_text()
+    text = (INFRA / "deploy_asr.sh").read_text()
     upload = text[text.index("STEP=upload") : text.index("STEP=build")]
     assert "primer.speech.artifact compare" in upload and "refusing to mount it" in upload
 
@@ -214,11 +214,18 @@ def prepare():
 
 
 def test_a_canary_render_keeps_all_traffic_on_the_serving_revision(prepare):
-    service = yaml.safe_load(prepare.render(*ARGS, canary_of="yip-asr-00007-abc"))
+    service = yaml.safe_load(prepare.render(*ARGS, canary_of="yip-asr-00007-abc", revision_suffix="1a2b3c4-120000"))
+    assert service["spec"]["template"]["metadata"]["name"] == "yip-asr-1a2b3c4-120000"
     assert service["spec"]["traffic"] == [
         {"revisionName": "yip-asr-00007-abc", "percent": 100},
-        {"latestRevision": True, "percent": 0, "tag": "canary"},
-    ]
+        {"revisionName": "yip-asr-1a2b3c4-120000", "percent": 0, "tag": "canary"},
+    ], "#114-F11: tagged by name, so an unchanged template cannot tag the serving revision"
+
+
+@pytest.mark.parametrize("suffix", [None, "Has_Caps", "-leading", "x" * 60])
+def test_a_canary_needs_a_valid_revision_name(prepare, suffix):
+    with pytest.raises(ValueError, match="revision-suffix"):
+        prepare.render(*ARGS, canary_of="yip-asr-00007-abc", revision_suffix=suffix)
 
 
 def test_the_rendered_service_is_private_cpu_only_and_mounts_the_package(prepare):
@@ -298,7 +305,7 @@ needs_bash = pytest.mark.skipif(BASH is None, reason="needs bash (Git Bash on Wi
 
 
 @needs_bash
-@pytest.mark.parametrize("script", ["deploy.sh", "bootstrap-runtime.sh"])
+@pytest.mark.parametrize("script", ["deploy_asr.sh", "bootstrap-runtime.sh"])
 def test_the_scripts_parse_and_are_executable(script):
     path = INFRA / script
     assert subprocess.run([BASH, "-n", str(path)], check=False).returncode == 0
@@ -319,16 +326,23 @@ exit 0
 
 
 def run_deploy(tmp_path: Path, *args: str, **env_extra: str):
-    """deploy.sh with a fake gcloud. A missing --recognizer file stops it at `resolve` if it gets there."""
+    """deploy_asr.sh with a fake gcloud. A missing --recognizer file stops it at `resolve` if it gets there.
+
+    CLOUDSDK_CONFIG points at an empty folder, so a real gcloud reached by mistake has no account to
+    act with, and CLAUDECODE is cleared, because the script refuses to run in an agent session.
+    """
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
+    sdk_config = tmp_path / "gcloud-config"
+    sdk_config.mkdir()
     fake = bin_dir / "gcloud"
     fake.write_text(FAKE_GCLOUD, encoding="utf-8")
     fake.chmod(0o755)
     log = tmp_path / "gcloud.log"
     env = (
-        os.environ
+        {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "YIP_ALLOW_PROD")}
         | {
+            "CLOUDSDK_CONFIG": str(sdk_config),
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
             "FAKE_LOG": str(log),
             "DESCRIBE_OUT": "ERROR: Cannot find service [yip-asr]",
@@ -338,7 +352,7 @@ def run_deploy(tmp_path: Path, *args: str, **env_extra: str):
         | env_extra
     )
     done = subprocess.run(
-        [BASH, str(INFRA / "deploy.sh"), *args],
+        [BASH, str(INFRA / "deploy_asr.sh"), *args],
         cwd=ROOT,
         env=env,
         capture_output=True,
@@ -365,6 +379,7 @@ def run_first(tmp_path: Path, describe_out: str, describe_code: int):
 def test_first_refuses_a_service_that_already_exists(tmp_path):
     """Review of #114, F4: --first on an existing service would send all traffic to an untested revision."""
     done, calls = run_first(tmp_path, "yip-asr", 0)
+    assert "run services describe" in calls, "the fake gcloud answered, not a real one"
     assert done.returncode == 1 and "already exists" in done.stderr
     assert "builds submit" not in calls and "services replace" not in calls
 
@@ -373,6 +388,7 @@ def test_first_refuses_a_service_that_already_exists(tmp_path):
 @pytest.mark.skipif(os.name == "nt", reason="the fake gcloud is a POSIX script")
 def test_first_refuses_when_it_cannot_tell_whether_the_service_exists(tmp_path):
     done, calls = run_first(tmp_path, "ERROR: PERMISSION_DENIED", 1)
+    assert "run services describe" in calls, "the fake gcloud answered, not a real one"
     assert done.returncode == 1 and "could not tell" in done.stderr
     assert "builds submit" not in calls
 
@@ -380,8 +396,28 @@ def test_first_refuses_when_it_cannot_tell_whether_the_service_exists(tmp_path):
 @needs_bash
 @pytest.mark.skipif(os.name == "nt", reason="the fake gcloud is a POSIX script")
 def test_first_goes_on_when_the_service_does_not_exist(tmp_path):
-    done, _ = run_first(tmp_path, "ERROR: Cannot find service [yip-asr]", 1)
+    done, calls = run_first(tmp_path, "ERROR: Cannot find service [yip-asr]", 1)
+    assert "run services describe" in calls, "the fake gcloud answered, not a real one"
     assert "refusing --first" not in done.stderr
+
+
+@needs_bash
+@pytest.mark.skipif(os.name == "nt", reason="the fake gcloud is a POSIX script")
+def test_the_deploy_refuses_to_run_in_an_agent_session_before_any_cloud_call(tmp_path):
+    """Review of #114, F8: a caller the hook never sees (cd, a subshell, Python) still stops here."""
+    done, calls = run_deploy(tmp_path, "--first", CLAUDECODE="1")
+    assert done.returncode == 3 and "agent session" in done.stderr
+    assert calls == "", "no gcloud call at all"
+
+
+@needs_bash
+@pytest.mark.skipif(os.name == "nt", reason="the fake gcloud is a POSIX script")
+def test_a_person_who_allows_prod_in_an_agent_session_gets_past_the_refusal(tmp_path):
+    done, _ = run_deploy(
+        tmp_path, "--first", "--recognizer", str(tmp_path / "r.json"), CLAUDECODE="1", YIP_ALLOW_PROD="1",
+        DESCRIBE_OUT="yip-asr", DESCRIBE_CODE="0",
+    )
+    assert "agent session" not in done.stderr and "already exists" in done.stderr
 
 
 posix_fake = pytest.mark.skipif(os.name == "nt", reason="the fake gcloud is a POSIX script")
@@ -432,7 +468,21 @@ def test_the_real_gcloudignore_keeps_the_source_the_image_needs():
 
 
 def test_deploy_never_moves_traffic_or_opens_the_service():
-    text = (INFRA / "deploy.sh").read_text()
+    text = (INFRA / "deploy_asr.sh").read_text()
     assert "update-traffic" not in text, "promotion is a person's promote.sh"
     assert "allow-unauthenticated" not in text
     assert "--canary-of" in text and "SMOKE_RESULT" in text
+    assert "--revision-suffix" in text, "#114-F11: the canary is named, then checked by name"
+
+
+def test_the_deploy_checks_everything_the_image_copies_for_uncommitted_changes():
+    """#114-F10: serve.Dockerfile copies pyproject.toml, README.md and all of src."""
+    text = (INFRA / "deploy_asr.sh").read_text()
+    assert "status --porcelain -- pyproject.toml README.md src infra/speech" in text
+
+
+def test_the_deploy_ends_by_printing_both_promotion_steps():
+    """#114-F9: Cloud Run's traffic and MLflow's production alias move together."""
+    text = (INFRA / "deploy_asr.sh").read_text()
+    assert "promote.sh $SERVICE $REV" in text
+    assert "primer.speech.register --promote" in text

@@ -1,4 +1,4 @@
-# Build the read-aloud worker image. Submit from the repository root (infra/speech/deploy.sh does):
+# Build the read-aloud worker image. Submit from the repository root (infra/speech/deploy_asr.sh does):
 #   gcloud builds submit --config infra/speech/cloudbuild.yaml \
 #     --substitutions _IMAGE=us-central1-docker.pkg.dev/young-illustrators-primer/yip/yip-asr:<git-sha>,_GIT_SHA=<git-sha> .
 # _IMAGE must carry an immutable git-SHA tag. The weights are not in the image: they are mounted from

@@ -102,12 +102,9 @@ HELPER_SCRIPTS = {
     "bootstrap-runtime.sh": "writes IAM for a runtime service account",
     # The speech and story CI setups grant a deployer account IAM and write repository settings.
     "setup_ci.sh": "writes IAM and repository settings for a CI deployer",
-}
-
-#: Helpers whose file name is too generic to refuse alone ("deploy.sh"), so they are matched by the end
-#: of their path instead. A person runs them; the hook cannot see the gcloud calls inside.
-HELPER_PATHS = {
-    "infra/speech/deploy.sh": "applies a Cloud Run service YAML for yip-asr, which can move its traffic",
+    # Named uniquely so it can be refused by name: matching "deploy.sh" by path was stepped around with
+    # `cd infra/speech && bash deploy.sh` (review of #114, F1 and F8). The script also refuses itself.
+    "deploy_asr.sh": "applies a Cloud Run service YAML for yip-asr, which can move its traffic",
 }
 
 RISKY = [
@@ -418,10 +415,6 @@ def helper_refusal(tokens: list[str]) -> str | None:
     """Deployment helpers are refused by name: a hook never sees the gcloud call inside them."""
     for token in tokens:
         reason = HELPER_SCRIPTS.get(_basename(token))
-        path = token.replace("\\", "/").removeprefix("./")
-        for helper, why in HELPER_PATHS.items():
-            if path == helper or path.endswith("/" + helper):
-                reason = reason or why
         if reason:
             return f"this command {reason}."
     return None

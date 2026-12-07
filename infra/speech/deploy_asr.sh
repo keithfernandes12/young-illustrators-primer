@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Deploy the read-aloud worker (yip-asr) to Cloud Run as a zero-traffic canary, end to end.
 #
-#   infra/speech/deploy.sh                       # the model on the registry's `candidate` alias
-#   infra/speech/deploy.sh --alias production    # redeploy what is in production (e.g. after a code fix)
-#   infra/speech/deploy.sh --recognizer FILE     # a recognizer.json from disk instead of the registry
-#   infra/speech/deploy.sh --first ...           # the service's first revision; takes all traffic
+#   infra/speech/deploy_asr.sh                       # the model on the registry's `candidate` alias
+#   infra/speech/deploy_asr.sh --alias production    # redeploy what is in production (e.g. after a code fix)
+#   infra/speech/deploy_asr.sh --recognizer FILE     # a recognizer.json from disk instead of the registry
+#   infra/speech/deploy_asr.sh --first ...           # the service's first revision; takes all traffic
 #
 # Steps, each logged as a DEPLOY_STATUS line to .local-data/deploy/yip-asr.deploy.log and to Cloud
 # Logging (log name yip-deploy):
@@ -16,10 +16,13 @@
 #   6. apply    gcloud run services replace: the new revision is tagged `canary` at 0%
 #   7. smoke    src/primer/speech/release.py against the canary URL, checking the model hash
 #
-# A PERSON runs this: `run services replace` can move traffic, so the agent hook refuses it. The script
-# never promotes. After SMOKE_RESULT: PASS a person runs the shared promote.sh, which moves traffic to the
-# exact revision tested here; rollback.sh moves it back. Needs gcloud signed in, and for --alias,
-# MLFLOW_TRACKING_URI pointing at the shared server (docs/runbooks/mlflow-server.md).
+# A PERSON runs this: `run services replace` can move traffic, so the agent hook refuses it by name, and
+# the script refuses to run inside an agent session (CLAUDECODE set) unless YIP_ALLOW_PROD=1. The name
+# is unique on purpose: a hook matching "deploy.sh" by path could be stepped around with `cd`.
+# The script never promotes. After SMOKE_RESULT: PASS a person runs the shared promote.sh, which moves
+# traffic to the exact revision tested here, then moves MLflow's `production` alias to the same model
+# version (both commands are printed at the end); rollback.sh moves traffic back. Needs gcloud signed
+# in, and for --alias, MLFLOW_TRACKING_URI pointing at the shared server (docs/runbooks/mlflow-server.md).
 set -euo pipefail
 
 ROOT="$(git rev-parse --show-toplevel)"
@@ -41,10 +44,17 @@ while [[ $# -gt 0 ]]; do
     --alias) ALIAS="$2"; shift 2 ;;
     --recognizer) RECOGNIZER="$2"; shift 2 ;;
     --first) FIRST=1; shift ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+
+# Hooks never see the gcloud calls inside a script, and a caller such as Python's subprocess never
+# shows the hook a command at all, so the script checks for an agent session itself (review of #114, F8).
+if [[ -n "${CLAUDECODE:-}" && "${YIP_ALLOW_PROD:-}" != 1 ]]; then
+  echo "[yip-asr] refusing: this is an agent session (CLAUDECODE is set). A person runs the deploy from their own terminal." >&2
+  exit 3
+fi
 
 # `--first` renders a service with no traffic block, so on an existing service `services replace` would
 # route everything to a revision nobody tested. Only "the service does not exist" lets it through: any
@@ -60,8 +70,9 @@ if [[ $FIRST -eq 1 ]]; then
 fi
 
 GIT_SHA="$(git -C "$ROOT" rev-parse --short HEAD)"
-if [[ -n "$(git -C "$ROOT" status --porcelain -- src/primer/speech infra/speech)" ]]; then
-  echo "[yip-asr] refusing: src/primer/speech or infra/speech has uncommitted changes; the image would not match $GIT_SHA" >&2
+# Everything the image copies (serve.Dockerfile), not only the speech folders (review of #114, F10).
+if [[ -n "$(git -C "$ROOT" status --porcelain -- pyproject.toml README.md src infra/speech)" ]]; then
+  echo "[yip-asr] refusing: pyproject.toml, README.md, src or infra/speech has uncommitted changes; the image would not match $GIT_SHA" >&2
   exit 1
 fi
 LOG="$STATE_DIR/$SERVICE.deploy.log"
@@ -104,6 +115,7 @@ fi
 status preflight ok "mlflow, gcloud sign-in, build upload"
 
 STEP=resolve
+MODEL_VERSION=""
 if [[ -n "$RECOGNIZER" ]]; then
   CONFIG_SHA="$("$PYTHON" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$RECOGNIZER")"
   status resolve ok "source=file sha=$CONFIG_SHA"
@@ -111,7 +123,8 @@ else
   "$PYTHON" -m primer.speech.artifact resolve --alias "$ALIAS" --out "$RUN/registry" | tee "$RUN/resolve.txt"
   RECOGNIZER="$(value RECOGNIZER "$RUN/resolve.txt")"
   CONFIG_SHA="$(value MODEL_CONFIG_SHA256 "$RUN/resolve.txt")"
-  status resolve ok "source=registry alias=$ALIAS version=$(value MODEL_VERSION "$RUN/resolve.txt") sha=$CONFIG_SHA"
+  MODEL_VERSION="$(value MODEL_VERSION "$RUN/resolve.txt")"
+  status resolve ok "source=registry alias=$ALIAS version=$MODEL_VERSION sha=$CONFIG_SHA"
 fi
 
 STEP=package
@@ -156,7 +169,11 @@ else
   PREV="$(serving_revision "$SERVICE")"
   [[ -n "$PREV" ]] || { echo "no revision serves $SERVICE; a person creates the first one with --first" >&2; false; }
   echo "$PREV" > "$STATE_DIR/$SERVICE.prev"
-  MODE=(--canary-of "$PREV")
+  # A name of its own, so an apply that makes no new revision fails rather than tagging the serving
+  # one as the canary (review of #114, F11).
+  SUFFIX="$GIT_SHA-$(date -u +%m%d%H%M%S)"
+  REV="$SERVICE-$SUFFIX"
+  MODE=(--canary-of "$PREV" --revision-suffix "$SUFFIX")
 fi
 "$PYTHON" "$ROOT/infra/speech/prepare_service.py" --image "$IMAGE" --config-sha256 "$CONFIG_SHA" \
   --service-account "$RUNTIME_SA" --model-bucket "$BUCKET" --model-prefix "$PREFIX" "${MODE[@]}" --out "$SPEC"
@@ -168,7 +185,8 @@ if [[ $FIRST -eq 1 ]]; then
   URL="$(gcloud run services describe "$SERVICE" "${G[@]}" --format='value(status.url)')"
   status apply ok "first revision, all traffic"
 else
-  REV="$(tagged_revision "$SERVICE" canary)"
+  TAGGED_REV="$(tagged_revision "$SERVICE" canary)"
+  [[ "$TAGGED_REV" == "$REV" ]] || { echo "the canary tag is on $TAGGED_REV, not the new revision $REV" >&2; false; }
   echo "$REV" > "$STATE_DIR/$SERVICE.canary"   # promote.sh moves traffic to exactly this revision
   URL="$(tag_url "$SERVICE" canary)"
   status apply ok "canary=$REV traffic=0% serving=$PREV"
@@ -182,6 +200,15 @@ trap - ERR
 if [[ $FIRST -eq 1 ]]; then
   echo "[yip-asr] first revision live at $URL (private: callers need roles/run.invoker)"
 else
-  echo "[yip-asr] canary $REV passed the smoke test and serves no traffic. A person promotes it:"
-  echo "  YIP_SHARED_PROJECT=$PROJECT bash $SCRIPTS/promote.sh $SERVICE $REV"
+  echo "[yip-asr] canary $REV passed the smoke test and serves no traffic. A person promotes it in two steps:"
+  echo "  1. YIP_SHARED_PROJECT=$PROJECT bash $SCRIPTS/promote.sh $SERVICE $REV"
+fi
+# The registry must name the version that now serves, or the next registration compares against the
+# old one and `--alias production` deploys it (review of #114, F9).
+PROMOTE_VERSION="${MODEL_VERSION:-<the registry version of $RECOGNIZER>}"
+if [[ $FIRST -eq 1 ]]; then
+  echo "[yip-asr] it serves now, so record it as production in the registry:"
+  echo "  $PYTHON -m primer.speech.register --promote $PROMOTE_VERSION --confirm"
+else
+  echo "  2. $PYTHON -m primer.speech.register --promote $PROMOTE_VERSION --confirm"
 fi

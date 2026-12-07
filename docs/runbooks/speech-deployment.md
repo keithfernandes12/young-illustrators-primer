@@ -15,7 +15,7 @@ related: [illustration-deployment, mlflow-server, model-development]
 
 To put a registered read-aloud recogniser on Cloud Run, from a fresh machine, or to redeploy after a new model or a code change. The service is **`yip-asr`**: CPU-only Cloud Run in `young-illustrators-primer` / `us-central1`, private by IAM. It serves `POST /v1/readings:score` (page text and a WAV clip in, misread words out), with `/health` and `/ready`. Code: `src/primer/speech/worker.py`; infra: `infra/speech/`.
 
-**What is automated:** `infra/speech/deploy.sh` runs every step from "pull the model from the registry" to "smoke-test the canary", and logs each step. **What is a person's:** signing in, the one-time IAM, applying a service YAML (it can move traffic), and promoting.
+**What is automated:** `infra/speech/deploy_asr.sh` runs every step from "pull the model from the registry" to "smoke-test the canary", and logs each step. **What is a person's:** signing in, the one-time IAM, applying a service YAML (it can move traffic), and promoting.
 
 ## Before you start
 
@@ -62,20 +62,24 @@ To put a registered read-aloud recogniser on Cloud Run, from a fresh machine, or
 
 ### Deploy
 
-4. **First revision** (once; it takes all traffic, so it is a person's step):
+4. **First revision** (once; it takes all traffic, so it is a person's step). Run it from your own terminal: the script refuses inside an agent session.
    ```bash
-   bash infra/speech/deploy.sh --first
+   bash infra/speech/deploy_asr.sh --first
+   .venv/bin/python -m primer.speech.register --promote <version it printed> --confirm
    ```
+   The second line records the version that now serves as MLflow's `production`.
 5. **Every later deploy** (a new model on `candidate`, or a code change with `--alias production`):
    ```bash
-   bash infra/speech/deploy.sh
+   bash infra/speech/deploy_asr.sh
    ```
    Each step prints a `DEPLOY_STATUS:` line, also appended to `.local-data/deploy/yip-asr.deploy.log` and written to Cloud Logging as log `yip-deploy`:
-   `resolve` (registry pull, hash checked) → `package` (pinned weights plus SHA-256 manifest) → `upload` (to `gs://yip-models/models/speech/<id>/`, skipped if present) → `build` (Cloud Build, image by digest) → `render` → `apply` (new revision tagged `canary` at 0% traffic) → `smoke`. It ends with `SMOKE_RESULT: PASS` and the promote command.
-6. **Promote** the exact revision that passed (a person):
+   `resolve` (registry pull, hash checked) → `package` (pinned weights plus SHA-256 manifest) → `upload` (to `gs://yip-models/models/speech/<id>/`, skipped if present) → `build` (Cloud Build, image by digest) → `render` → `apply` (new revision tagged `canary` at 0% traffic) → `smoke`. It ends with `SMOKE_RESULT: PASS` and the two promotion commands. Every deploy names its revision `yip-asr-<git sha>-<time>` and checks the `canary` tag is on that name.
+6. **Promote** the exact revision that passed, then record its model as `production` (a person, both lines):
    ```bash
-   bash .claude/skills/deploy-cloud-run/scripts/promote.sh yip-asr <canary revision printed by deploy.sh>
+   YIP_SHARED_PROJECT=young-illustrators-primer bash .claude/skills/deploy-cloud-run/scripts/promote.sh yip-asr <canary revision printed by deploy_asr.sh>
+   .venv/bin/python -m primer.speech.register --promote <model version printed by deploy_asr.sh> --confirm
    ```
+   The first moves Cloud Run's traffic. The second moves MLflow's `production` alias to that version and keeps the old one on `rollback`, so the next `register.py` compares against what really serves, and `--alias production` redeploys it.
 
 ### Verify
 
@@ -94,14 +98,14 @@ To put a registered read-aloud recogniser on Cloud Run, from a fresh machine, or
 
 ## If something goes wrong
 
-- **A step failed:** `deploy.sh` logs `result=failed` for that step and stops. Nothing it did before moves traffic: the canary takes 0%, the package and image are immutable and reused next time.
-- **Roll back** after a promote (a person): `bash .claude/skills/deploy-cloud-run/scripts/rollback.sh yip-asr`, which returns traffic to the revision `deploy.sh` saved in `.local-data/deploy/yip-asr.prev`. To roll back the model, swap the registry's `production` and `rollback` aliases (`python -m primer.speech.register --rollback --confirm`; promoting to `production` always keeps the version it replaced on `rollback`), then redeploy it with `bash infra/speech/deploy.sh --alias production` and promote that canary. Pointing `production` at an older version with `--alias production` does not work: `register.py` refuses any model that is not better than production.
+- **A step failed:** `deploy_asr.sh` logs `result=failed` for that step and stops. Nothing it did before moves traffic: the canary takes 0%, the package and image are immutable and reused next time.
+- **Roll back** after a promote (a person): `bash .claude/skills/deploy-cloud-run/scripts/rollback.sh yip-asr`, which returns traffic to the revision `deploy_asr.sh` saved in `.local-data/deploy/yip-asr.prev`. To roll back the model, swap the registry's `production` and `rollback` aliases (`python -m primer.speech.register --rollback --confirm`; promoting to `production` always keeps the version it replaced on `rollback`), then redeploy it with `bash infra/speech/deploy_asr.sh --alias production` and promote that canary. Pointing `production` at an older version with `--alias production` does not work: `register.py` refuses any model that is not better than production.
 - **Startup probe fails:** the weights did not mount. Check the runtime account's bucket access (step 1) and that `gs://yip-models/models/speech/<id>/manifest.json` exists.
 - **Cannot be undone:** a pushed image tag and an uploaded package are kept on purpose (immutable). Deleting them is a person's choice and breaks rollback to them.
 
 ## Fresh-environment video (5–10 minutes)
 
-Record on a machine with nothing installed: the clone and install above, sign-in, step 5 (`deploy.sh`, with its `DEPLOY_STATUS` lines), step 6, and step 7 against the live URL showing `SMOKE_RESULT: PASS`. Then show step 8's log line and the metrics.
+Record on a machine with nothing installed: the clone and install above, sign-in, step 5 (`deploy_asr.sh`, with its `DEPLOY_STATUS` lines), step 6, and step 7 against the live URL showing `SMOKE_RESULT: PASS`. Then show step 8's log line and the metrics.
 
 ## Limits
 
