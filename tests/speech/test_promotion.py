@@ -178,6 +178,9 @@ class FakeClient:
             raise MlflowException(f"Registered model alias {alias} not found.", "INVALID_PARAMETER_VALUE")
         return self.versions[self.aliases[alias]]
 
+    def get_model_version(self, name, version):
+        return self.versions[version]
+
     def search_runs(self, experiment_ids, filter_string, max_results):
         wanted = dict(part.split(" = ") for part in filter_string.replace("tags.", "").split(" and "))
         wanted = {k: v.strip("'") for k, v in wanted.items()}
@@ -365,6 +368,27 @@ def test_rollback_needs_confirmation_and_a_version_to_go_back_to(fake):
     with pytest.raises(SystemExit):
         register.main(["--rollback"])
     assert register.main(["--rollback", "--confirm"]) == 1
+
+
+def test_promote_points_production_at_the_deployed_version_and_keeps_the_old_one(fake):
+    """#114-F9: after promote.sh moves traffic, the registry must name the version that now serves."""
+    client, registered = fake
+    client.add_version("1", "old", alias="production")
+    client.add_version("2", "new", alias="candidate")
+    with pytest.raises(SystemExit):
+        register.main(["--promote", "2"])
+    assert register.main(["--promote", "2", "--confirm"]) == 0
+    assert client.aliases == {"production": "2", "rollback": "1", "candidate": "2"}
+    assert client.versions["2"].tags["alias.production.by"]
+    assert registered == [], "promoting moves an alias; it never registers a new version"
+    assert register.main(["--promote", "2", "--confirm"]) == 1, "already production"
+
+
+def test_the_first_promote_has_no_rollback_to_keep(fake):
+    client, _ = fake
+    client.add_version("1", "only", alias="candidate")
+    assert register.main(["--promote", "1", "--confirm"]) == 0
+    assert client.aliases == {"candidate": "1", "production": "1"}
 
 
 def test_gate_passing_follows_the_fixed_target_not_the_cli_override(fake):
