@@ -1,0 +1,19 @@
+# Seconds per /story request, retries included (what a caller waits).
+description: yip-story latency per request, seconds
+filter: >-
+  resource.type="cloud_run_revision" AND resource.labels.service_name="yip-story"
+  AND jsonPayload.event="story_request"
+valueExtractor: EXTRACT(jsonPayload.latency_s)
+metricDescriptor:
+  metricKind: DELTA
+  valueType: DISTRIBUTION
+  unit: s
+  labels:
+    - key: status
+labelExtractors:
+  status: EXTRACT(jsonPayload.status)
+bucketOptions:
+  exponentialBuckets:
+    numFiniteBuckets: 24
+    growthFactor: 1.4
+    scale: 0.5

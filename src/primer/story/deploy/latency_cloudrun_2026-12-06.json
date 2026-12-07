@@ -1,0 +1,29 @@
+{
+  "url": "https://yip-story-163092123071.us-central1.run.app",
+  "served": {
+    "model": "qwen2.5-1.5b-instruct",
+    "model_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+    "label": "best available, demo only, not gate-passing",
+    "max_attempts": 3
+  },
+  "per_story_served": {
+    "n": 5,
+    "mean_s": 75.66,
+    "median_s": 69.92,
+    "max_s": 109.83
+  },
+  "per_story_wall": {
+    "n": 5,
+    "mean_s": 75.86,
+    "median_s": 70.18,
+    "max_s": 110.08
+  },
+  "success": 2,
+  "statuses": [
+    "ok",
+    "generation_failed",
+    "generation_failed",
+    "generation_failed",
+    "ok"
+  ]
+}
