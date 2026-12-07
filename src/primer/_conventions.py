@@ -61,7 +61,9 @@ TAGS_UNCHECKED: dict[str, str] = {
 
 #: Git-state functions other than the shared one, as (file, function name).
 GIT_ALLOWED: dict[tuple[str, str], Allowed] = {
-    ("primer/story/grid.py", "git_sha"): Allowed(1, "the story grid's copy", "KAN-39"),
+    ("primer/story/grid.py", "git_sha"): Allowed(
+        1, "a one-line wrapper over git_state, kept because #104's retrain.py imports it", "KAN-146"
+    ),
     ("primer/illustration/consistency/experiment.py", "git_sha"): Allowed(
         1, "the consistency experiment's copy", "KAN-103"
     ),
