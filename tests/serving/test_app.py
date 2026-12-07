@@ -365,3 +365,95 @@ def test_a_caller_hanging_up_mid_upload_is_a_499_not_a_500():
     response = post_drawing(client(HangsUp(), logs))
     assert response.status_code == 499
     assert (logs[-1]["status"], logs[-1]["error"]) == (499, "ClientDisconnect")
+
+
+# --- S9c: the real story writer, when one is configured ----------------------------------
+
+
+def _dry_run_body() -> dict:
+    """The smallest request `/v1/books:dryRun` accepts, built from the model so it cannot drift."""
+    return {
+        "request_id": "r1",
+        "child": {"age": 4},
+        "drawing": {"expected_label": "dragon"},
+        "story": {"prompt": "a shy dragon", "target_words": ["the"]},
+        "options": {"pages": 2, "style": "storybook"},
+    }
+
+
+class _ScriptedWriter:
+    """A `StoryWriter` that is not a Fake and not a model: it proves which one was called."""
+
+    def __init__(self, story=None, error: Exception | None = None) -> None:
+        self._story = story
+        self._error = error
+        self.calls: list[object] = []
+
+    def write(self, request):
+        self.calls.append(request)
+        if self._error is not None:
+            raise self._error
+        from primer.story.interface import Story
+
+        return self._story or Story(pages=("from the worker",), title="Worker")
+
+
+def test_the_dry_run_uses_the_configured_writer_and_says_so() -> None:
+    """The point of S9c: the composition is unchanged and the words come from somewhere real."""
+    writer = _ScriptedWriter()
+    client = TestClient(app_module.create_app(recognizer=lambda: None, dry_run_writer=lambda: writer))
+    answer = client.post("/v1/books:dryRun", json=FIXTURE)
+
+    assert answer.status_code == 200
+    payload = answer.json()
+    assert payload["writer"] == "remote"
+    assert payload["book"]["story"]["pages"] == ["from the worker"]
+    assert len(writer.calls) == 1
+
+
+def test_without_a_worker_the_fake_still_answers_and_the_flag_says_fake() -> None:
+    """The default stays the Fake, so CI and every test keep working with no worker anywhere."""
+    client = TestClient(app_module.create_app(recognizer=lambda: None, dry_run_writer=lambda: None))
+    payload = client.post("/v1/books:dryRun", json=FIXTURE).json()
+    assert payload["writer"] == "fake"
+    assert payload["book"]["story"]["pages"]
+
+
+def test_a_refusal_from_the_worker_is_422_and_quotes_nothing() -> None:
+    """The worker's guard refused before generating. A product state, and the words never travel."""
+    from primer.story.client import StoryRefused
+
+    writer = _ScriptedWriter(error=StoryRefused("avoid_list"))
+    client = TestClient(app_module.create_app(recognizer=lambda: None, dry_run_writer=lambda: writer))
+    answer = client.post("/v1/books:dryRun", json=FIXTURE)
+
+    assert answer.status_code == 422
+    assert answer.json()["error"] == "story_refused"
+    assert "dragon" not in answer.text
+    assert "avoid_list" not in answer.text, "the category is for our logs, not for the caller"
+
+
+def test_an_unreachable_worker_is_503_and_not_a_500() -> None:
+    """A worker that is asleep is not a bug in the gateway, and the caller can retry a 503."""
+    from primer.story.client import StoryUnavailable
+
+    writer = _ScriptedWriter(error=StoryUnavailable("could not be reached"))
+    client = TestClient(app_module.create_app(recognizer=lambda: None, dry_run_writer=lambda: writer))
+    answer = client.post("/v1/books:dryRun", json=FIXTURE)
+
+    assert answer.status_code == 503
+    assert answer.json()["error"] == "story_unavailable"
+
+
+def test_the_writer_is_built_once_and_not_per_request() -> None:
+    """#139's F1 again: a malformed URL must fail the startup probe, not every request."""
+    built: list[int] = []
+
+    def make():
+        built.append(1)
+        return _ScriptedWriter()
+
+    client = TestClient(app_module.create_app(recognizer=lambda: None, dry_run_writer=make))
+    client.post("/v1/books:dryRun", json=FIXTURE)
+    client.post("/v1/books:dryRun", json=FIXTURE)
+    assert len(built) == 1

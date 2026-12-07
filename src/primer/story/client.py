@@ -1,0 +1,153 @@
+"""Call `yip-story` from the gateway: the `StoryWriter` contract over HTTP.
+
+`src/primer/story/serve.py` runs the writer on Cloud Run and answers `POST /story`. This is the
+other end — a `StoryWriter` the gateway can hand to `build_book` in place of the Fake, so the
+composition does not know whether the words came from a model or from a stand-in.
+
+**The transport is `primer._http`'s**, not a third copy: an identity token for the service's
+canonical audience, redirects refused, and a bare HTTPS origin. The reasons are written there.
+
+**What this adapter deliberately does not do.**
+
+* **It does not retry.** The worker already retries internally (its `attempts` are in the
+  response), and a second request would start a second generation on a GPU that is busy with the
+  first. A caller that wants another story asks for one.
+* **It does not interpret a refusal.** `yip-story` answers 422 `refused_input` when its own
+  avoid-list guard refuses the request's free text, and that is a real product state, not a
+  transport failure: `StoryRefused` carries the **category** and never the text, in the same way
+  the worker's own log does.
+* **It keeps no `request_id`, label or model name.** They are in the worker's log, which is where
+  a run is traced from. Carrying them into `Story` would put serving metadata in the object the
+  reader renders.
+
+**Nothing here logs.** The gateway's middleware records the route, status and latency; a request
+body on this path carries a child's prompt, which is why `serving/AGENTS.md` forbids it.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+from collections.abc import Callable
+from typing import Any
+from urllib.error import HTTPError
+from urllib.request import Request
+
+from primer._http import authenticated_transport, https_origin, identity_token
+from primer.story.interface import Story, StoryRequest
+
+#: The route `story/serve.py` serves. One place, so a rename there is one change here.
+ROUTE = "/story"
+
+#: Long enough for a cold Cloud Run instance to load the model and generate; short enough that a
+#: gateway request does not hang past the browser's own 90-second limit (`app/js/api.js`).
+TIMEOUT_S = 75
+
+
+class StoryUnavailable(RuntimeError):
+    """The worker could not be reached, or answered in a way that is not a story.
+
+    One type for every transport failure, carrying no response text: a worker's body can echo the
+    prompt, and the prompt is a child's words.
+    """
+
+
+class StoryRefused(RuntimeError):
+    """The worker's own guard refused the request before generating.
+
+    A product state rather than a fault — the caller shows a refusal screen. The category is the
+    worker's own (`avoid_list`, and whatever it grows); the free text that triggered it is never
+    carried here.
+    """
+
+    def __init__(self, category: str) -> None:
+        super().__init__(f"the story service refused the request: {category}")
+        self.category = category
+
+
+class RemoteStoryWriter:
+    """A `StoryWriter` that calls `yip-story`. Token and transport are injectable for tests."""
+
+    def __init__(
+        self,
+        url: str,
+        *,
+        token: Callable[[str], str] = identity_token,
+        transport: Callable[..., Any] = authenticated_transport,
+        timeout_s: int = TIMEOUT_S,
+        audience: str | None = None,
+    ) -> None:
+        self.url = https_origin(url, "story worker URL")
+        # A tag changes the request URL, not Cloud Run's canonical token audience.
+        self.audience = self.url if audience is None else https_origin(audience, "token audience")
+        self._token = token
+        self._transport = transport
+        self._timeout_s = timeout_s
+
+    def write(self, request: StoryRequest) -> Story:
+        """The `StoryWriter` contract: a request in, a `Story` out, or one of two exceptions."""
+        body = json.dumps(
+            {
+                "age": request.age,
+                "target_words": list(request.target_words),
+                "prompt": request.prompt,
+                "character_name": request.character_name,
+                "setting": request.setting,
+            }
+        ).encode("utf-8")
+        call = Request(
+            f"{self.url}{ROUTE}",
+            data=body,
+            method="POST",
+            headers={
+                "content-type": "application/json",
+                "authorization": f"Bearer {self._token(self.audience)}",
+            },
+        )
+        try:
+            with self._transport(call, timeout=self._timeout_s) as answer:
+                payload = json.loads(answer.read().decode("utf-8"))
+        except HTTPError as error:
+            raise _from_status(error) from None
+        except (OSError, http.client.HTTPException, ValueError):
+            # Raised outside the `except` block would chain the original, whose text can quote the
+            # request. `from None` keeps the cause out of a traceback that may be logged.
+            raise StoryUnavailable("the story service could not be reached") from None
+
+        story = payload.get("story") if isinstance(payload, dict) else None
+        if not isinstance(story, dict) or not isinstance(story.get("pages"), list):
+            raise StoryUnavailable("the story service answered without a story")
+        return Story(
+            pages=tuple(str(page) for page in story["pages"]),
+            title=str(story.get("title", "")),
+        )
+
+
+def _from_status(error: HTTPError) -> RuntimeError:
+    """A refusal or a fault, decided by the status and the one field we trust in the body."""
+    if error.code == 422:
+        try:
+            payload = json.loads(error.read().decode("utf-8"))
+        except (ValueError, UnicodeDecodeError, OSError):
+            # A malformed body is a fault, not a refusal. `json.JSONDecodeError` is a ValueError;
+            # a half-sent body raises OSError when read.
+            return StoryUnavailable("the story service answered 422 without a reason")
+        if payload.get("status") == "refused_input":
+            # The category only. `serve.py` is careful never to log the word; so is this.
+            return StoryRefused(str(payload.get("category") or "unknown"))
+        return StoryUnavailable("the story service could not generate a story")
+    return StoryUnavailable(f"the story service answered {error.code}")
+
+
+def story_writer_from(environ: dict[str, str] | Any) -> RemoteStoryWriter | None:
+    """The writer named by `STORY_WORKER_URL`, or None when it is unset.
+
+    Built once, at startup, so a malformed URL fails the revision's startup probe rather than
+    every request (the lesson of #139's F1). None means "use the Fake", which is the default and
+    is what keeps `tests/` and CI free of a worker.
+    """
+    url = (environ.get("STORY_WORKER_URL") or "").strip()
+    if not url:
+        return None
+    audience = (environ.get("STORY_WORKER_AUDIENCE") or "").strip() or None
+    return RemoteStoryWriter(url, audience=audience)
