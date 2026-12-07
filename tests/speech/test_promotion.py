@@ -133,12 +133,13 @@ class MlflowException(Exception):
         self.error_code = error_code
 
 
-def run_record(run_id, metrics, tags):
+def run_record(run_id, metrics, tags, params=None):
     info = types.SimpleNamespace(
         run_id=run_id, experiment_id="7", artifact_uri=f"gs://bucket/7/{run_id}/artifacts"
     )
     return types.SimpleNamespace(
-        info=info, data=types.SimpleNamespace(metrics=dict(metrics), tags=dict(tags))
+        info=info,
+        data=types.SimpleNamespace(metrics=dict(metrics), tags=dict(tags), params=dict(params or {})),
     )
 
 
@@ -156,8 +157,8 @@ class FakeClient:
         self.models: set[str] = set()
         self.sources: list[str] = []
 
-    def add_run(self, run_id, metrics, **tags):
-        self.runs[run_id] = run_record(run_id, metrics, {"stage": "speech"} | tags)
+    def add_run(self, run_id, metrics, params=None, **tags):
+        self.runs[run_id] = run_record(run_id, metrics, {"stage": "speech"} | tags, params)
 
     def add_version(self, version, run_id, alias=None, **tags):
         self.versions[version] = types.SimpleNamespace(version=version, run_id=run_id, tags=dict(tags))
@@ -301,6 +302,39 @@ def test_a_candidate_is_compared_with_production_re_measured_in_the_same_batch(f
     client.add_run("new", PROD | {"asr_wer": 0.25}, **CANDIDATE_TAGS)
     assert register.main(["--run-id", "new", "--allow-below-target"]) == 0
     assert client.run_tags["new"]["promotion.compared_with"] == "again"
+
+
+def test_production_scored_on_fewer_clips_under_the_same_tags_is_not_compared(fake):
+    """#112-F11: data_version leaves out max_clips, misread_rate and seed, so equal tags are not enough."""
+    client, registered = fake
+    client.add_run("old", PROD | {"asr_clips": 500}, params={"data.split": "test"}, **SAME)
+    client.add_version("1", "old", alias="production", model_config_sha256="cfg-old")
+    client.add_run(
+        "small",
+        PROD | {"asr_wer": 0.30, "asr_clips": 50},
+        params={"data.split": "test", "data.max_clips": "50"},
+        **CANDIDATE_TAGS,
+    )
+    assert register.main(["--run-id", "small", "--allow-below-target"]) == 1
+    assert registered == []
+    assert "other data or code" in client.dicts["small/promotion/verdict.json"]["reason"]
+
+
+def test_a_failed_registration_is_recorded_as_failed_not_registered(fake, monkeypatch):
+    """#112-F12: the verdict said "registered" before the version existed."""
+    client, _ = fake
+    client.add_run("new", PROD, **CANDIDATE_TAGS)
+
+    def refuse(name):
+        raise MlflowException("permission denied", "PERMISSION_DENIED")
+
+    monkeypatch.setattr(client, "create_registered_model", refuse)
+    with pytest.raises(MlflowException, match="permission denied"):
+        register.main(["--run-id", "new", "--allow-below-target"])
+    verdict = client.dicts["new/promotion/verdict.json"]
+    assert verdict["result"] == "failed" and verdict["version"] is None
+    assert "permission denied" in verdict["reason"]
+    assert client.run_tags["new"]["promotion.result"] == "failed"
 
 
 def test_a_registry_error_is_not_mistaken_for_an_empty_production(fake):

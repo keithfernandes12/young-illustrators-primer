@@ -150,17 +150,35 @@ def new_version(client: Any, name: str, run: Any) -> str:
     return str(client.create_model_version(name, source, run_id=run.info.run_id).version)
 
 
+def same_clips(a: Any, b: Any) -> bool:
+    """Both runs scored the same clips: the same ``data.*`` params and the same ``asr_clips``.
+
+    ``data_version`` names only the dataset, revision and split, so a ``--max-clips 50`` run (or another
+    ``misread_rate`` or ``seed``) carries the same tag as a 500-clip one; its WER is not comparable.
+    """
+
+    def data_params(run: Any) -> dict[str, str]:
+        return {k: v for k, v in (run.data.params or {}).items() if k.startswith("data.")}
+
+    return data_params(a) == data_params(b) and a.data.metrics.get("asr_clips") == b.data.metrics.get(
+        "asr_clips"
+    )
+
+
 def champion_metrics(client: Any, run: Any, production: Any) -> tuple[dict[str, float] | None, str]:
     """Production's metrics measured the way the candidate's were, and which run they came from.
 
     Production's own run is used when it was scored on the same ``data_version`` with the same
-    ``scoring_sha256``. Otherwise the candidate's ``batch`` is searched for a run of production's
+    ``scoring_sha256`` and on the same clips (``same_clips``). Otherwise the candidate's ``batch`` is searched for a run of production's
     configuration (``train.py`` re-measures the deployed model alongside the candidates). Otherwise
     there is nothing fair to compare with, and None says so.
     """
     tags = run.data.tags
     own = client.get_run(production.run_id)
-    if all(own.data.tags.get(k) == tags.get(k) and tags.get(k) for k in ("data_version", "scoring_sha256")):
+    same_tags = all(
+        own.data.tags.get(k) == tags.get(k) and tags.get(k) for k in ("data_version", "scoring_sha256")
+    )
+    if same_tags and same_clips(own, run):
         return dict(own.data.metrics), str(production.run_id)
     production_config = (production.tags or {}).get("model_config_sha256")
     batch = tags.get("batch")
@@ -264,19 +282,29 @@ def main(argv: list[str] | None = None) -> int:
                 k: champion.get(k) for k in ("asr_wer", "asr_misread_f1", "asr_runaway_rate", GAP)
             }
             reason = beats_production(run.data.metrics, champion, rule)
-    verdict |= {"result": "refused" if reason else "registered", "reason": reason}
-    _record_verdict(client, args.run_id, verdict)
     if reason:
+        _record_verdict(client, args.run_id, verdict | {"result": "refused", "reason": reason})
         print(f"not registered, production unchanged: {reason}", file=sys.stderr)
         return 1
 
-    version = new_version(client, args.name, run)
-    passing = run.data.metrics["asr_wer"] <= MAX_WER
-    client.set_model_version_tag(args.name, version, "model_config_sha256", config_sha256(config_path))
-    client.set_model_version_tag(args.name, version, "gate_passing", str(passing).lower())
-    if args.alias == "production" and production is not None:
-        _move_alias(client, args.name, "rollback", str(production.version))
-    _move_alias(client, args.name, args.alias, version)
+    # The verdict says "registered" only once the version and its alias exist; a failure part-way
+    # is recorded as "failed" (with the version, if one was made) and re-raised.
+    made: str | None = None
+    try:
+        made = version = new_version(client, args.name, run)
+        passing = run.data.metrics["asr_wer"] <= MAX_WER
+        client.set_model_version_tag(args.name, version, "model_config_sha256", config_sha256(config_path))
+        client.set_model_version_tag(args.name, version, "gate_passing", str(passing).lower())
+        if args.alias == "production" and production is not None:
+            _move_alias(client, args.name, "rollback", str(production.version))
+        _move_alias(client, args.name, args.alias, version)
+    except Exception as error:
+        failed = {"result": "failed", "reason": f"registration failed: {error}", "version": made}
+        _record_verdict(client, args.run_id, verdict | failed)
+        raise
+    _record_verdict(
+        client, args.run_id, verdict | {"result": "registered", "reason": None, "version": version}
+    )
     print(f"registered {args.name} version {version} as {args.alias!r} (gate_passing={str(passing).lower()})")
     return 0
 
