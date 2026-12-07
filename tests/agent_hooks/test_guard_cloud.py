@@ -271,6 +271,35 @@ def test_the_speech_deploy_and_iam_scripts_are_refused(guard_cloud, command):
     assert guard_cloud.check(command, SPLIT_ENV), command
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh workflow run speech-promote -f revision=yip-asr-x -f model_version=2",
+        "gh workflow run speech-promote.yml --ref main",
+        "gh workflow run .github/workflows/speech-deploy.yml",
+        "cd /tmp && gh workflow run speech-deploy -f alias=production",
+        "gh api -X POST repos/o/r/actions/runs/1/pending_deployments -f state=approved",
+        "gh api repos/o/r/actions/runs/1/pending_deployments --input approve.json",
+    ],
+)
+def test_ci_cannot_be_used_to_move_traffic(guard_cloud, command):
+    """Review of #116, F7: what the hook refuses directly must not go through GitHub Actions."""
+    assert guard_cloud.check(command, SPLIT_ENV), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh workflow run speech-monitor",
+        "gh workflow view speech-promote",
+        "gh run list --workflow speech-deploy.yml",
+        "gh api repos/o/r/actions/runs/1/pending_deployments -X GET",
+    ],
+)
+def test_reading_or_monitoring_through_gh_is_still_allowed(guard_cloud, command):
+    assert guard_cloud.check(command, SPLIT_ENV) is None, command
+
+
 def test_a_generic_deploy_script_is_not_caught_by_the_speech_name(guard_cloud):
     """`deploy.sh` alone is generic; only the speech script's own name is refused."""
     assert guard_cloud.check("bash scripts/docs/deploy.sh", SPLIT_ENV) is None

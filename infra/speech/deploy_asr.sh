@@ -194,7 +194,8 @@ fi
 
 STEP=smoke
 "$PYTHON" -m primer.speech.release --url "$URL" --expect-sha "$CONFIG_SHA" | tee "$RUN/smoke.txt"
-status smoke ok "$(value SMOKE_RESULT "$RUN/smoke.txt") url=$URL"
+# speech-promote.yml's gate looks for this line, with the revision's name, before it promotes (#116-F4).
+status smoke ok "$(value SMOKE_RESULT "$RUN/smoke.txt") canary=${REV:-first} url=$URL"
 
 trap - ERR
 if [[ $FIRST -eq 1 ]]; then
