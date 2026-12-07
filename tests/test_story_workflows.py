@@ -115,3 +115,31 @@ def test_the_record_emails_get_the_record_and_project_they_name():
     assert {c.split()[0] for c in calls} == {"unrecorded", "record-skipped"}
     for call in calls:
         assert '--record "$RECORD"' in call and '--project "$YIP_SHARED_PROJECT"' in call, call
+
+
+def signed_in_as() -> dict[str, str]:
+    """Job name -> the service account its google-github-actions/auth step uses, over both workflows."""
+    accounts = {}
+    for name in ("story-deploy.yml", "story-monitor.yml"):
+        for job_name, job in yaml.safe_load(WORKFLOW.with_name(name).read_text())["jobs"].items():
+            for step in job.get("steps", []):
+                if str(step.get("uses", "")).startswith("google-github-actions/auth@"):
+                    accounts[f"{name}:{job_name}"] = step["with"]["service_account"]
+    return accounts
+
+
+def test_only_deploy_and_promote_sign_in_as_the_account_that_moves_traffic():
+    """#121-F7: drift, retrain and record run unattended (retrain for ~3 h on an unpinned install), so
+    they sign in as yip-story-monitor, which cannot deploy or move traffic (setup_ci.sh, step 6)."""
+    deployer = {job for job, sa in signed_in_as().items() if sa == "${{ vars.GCP_STORY_DEPLOYER_SA }}"}
+    monitor = {job for job, sa in signed_in_as().items() if sa == "${{ vars.GCP_STORY_MONITOR_SA }}"}
+    assert deployer == {"story-deploy.yml:deploy", "story-deploy.yml:promote"}
+    assert monitor == {"story-monitor.yml:drift", "story-monitor.yml:retrain", "story-monitor.yml:record"}
+
+
+def test_the_monitor_reads_the_record_with_the_helper_that_stops_on_a_failed_read():
+    """#121-F10: a plain copy ending in `|| true` made a failed read look like "no record"."""
+    text = WORKFLOW.with_name("story-monitor.yml").read_text()
+    assert text.count('bash src/primer/story/deploy/read_record.sh "$RECORD" "$YIP_SHARED_PROJECT" '
+                      "work/production.json") == 2
+    assert "storage cp \"$RECORD\"" not in text

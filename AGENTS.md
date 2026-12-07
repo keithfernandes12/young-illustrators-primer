@@ -270,8 +270,9 @@ accepts both and refuses any third. It guards the live serving path rather than 
 agents may read cloud state and deploy canaries with `--no-traffic`, while traffic changes,
 deletes, IAM writes and training launches are left to a person. The one CI path that promotes,
 `story-deploy.yml`, waits for a person to approve each promotion on its GitHub environment. Agents
-neither start workflow runs nor approve deployments: `guard_bash.py` refuses `gh workflow run` and the
-dispatch and pending-deployment APIs (`docs/engineering/ci.md`, "Deploys that move traffic").
+must neither start workflow runs nor approve deployments. `guard_bash.py` refuses the direct forms
+(`gh workflow run`, the dispatch and pending-deployment APIs), but it is not a sandbox: the environment's
+reviewers are the control (`docs/engineering/ci.md`, "Deploys that move traffic"; KAN-213).
 
 ## Tracking and communication
 

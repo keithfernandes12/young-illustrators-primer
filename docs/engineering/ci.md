@@ -166,10 +166,15 @@ promotion and rollback to a person. **`story-deploy.yml` promotes, but only afte
 it**. Diya decided this for KAN-39 on 2026-12-06, after PR #104's review: an earlier draft promoted on
 a passing smoke test alone. Every traffic move still has a person behind it:
 
-- **Who starts it.** It runs only on `main`: after a reviewed and merged PR, a person's manual run, or
+- **Who starts it.** It deploys only from `main` (a run started on another branch cannot sign in,
+  because only `refs/heads/main` may act as the deploy account): after a reviewed and merged PR, a person's manual run, or
   `story-monitor.yml` proposing a re-selected configuration (nothing is trained) that beat production
   on the same requests.
-  Agents cannot start it or approve it. `guard_bash.py` refuses `gh workflow run`. It also refuses
+  Agents must not start it or approve it, and the hooks refuse the direct forms. They are a guard
+  against mistakes, not a sandbox: a call wrapped in `curl` with `gh auth token`, `xargs` or a
+  `python -c` subprocess gets past them (PR #121 review F6; KAN-213 tracks closing those). The control
+  that holds is the `yip-story` environment's required reviewers with self-review prevented, below.
+  `guard_bash.py` refuses `gh workflow run`. It also refuses
   writes to the `.../dispatches`, `.../pending_deployments` and run or job re-run APIs, and the
   GraphQL deployment-review mutations (and any GraphQL call with `--input`). Nor can they change the
   approval: it refuses every write under `.../environments/`, and the GraphQL environment mutations. Paths are matched ignoring case.

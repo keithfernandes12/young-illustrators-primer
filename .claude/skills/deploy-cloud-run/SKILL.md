@@ -84,7 +84,8 @@ into the image.
    its own. Report the recommendation and the command; do not run it. A deploy workflow may run
    `promote.sh` only from a job on a GitHub environment with required reviewers, so a person still
    approves it (`story-deploy.yml`; `docs/engineering/ci.md`, "Deploys that move traffic"). An agent
-   does not start that workflow or approve its deployment; `guard_bash.py` refuses both.
+   does not start that workflow or approve its deployment. `guard_bash.py` refuses the direct forms of
+   both; it is not a sandbox, so this is a rule to follow, not only a block (KAN-213).
    ```bash
    bash .claude/skills/deploy-cloud-run/scripts/promote.sh <service>    # 100% to the tested canary revision
    bash .claude/skills/deploy-cloud-run/scripts/rollback.sh <service>   # 100% to the previous serving revision

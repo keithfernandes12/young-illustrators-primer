@@ -70,7 +70,7 @@ jobs:
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_STORY_DEPLOYER_SA }}
+          service_account: ${{ vars.GCP_STORY_MONITOR_SA }}
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
       - name: Read the window's request log lines
@@ -85,8 +85,9 @@ jobs:
       - name: Production record and its reference requests
         id: reference
         run: |
-          gcloud storage cp "$RECORD" work/production.json --project "$YIP_SHARED_PROJECT" 2>/dev/null \
-            || echo "no production record yet: story_serve.yaml is production"
+          # Not found is right until the first promotion; any other failure stops the job, or the
+          # reference would silently be story_serve.yaml's (PR #121 review F10).
+          bash src/primer/story/deploy/read_record.sh "$RECORD" "$YIP_SHARED_PROJECT" work/production.json
           version=$(python - <<'PY'
           import json, os, yaml
           record = json.load(open("work/production.json")) if os.path.exists("work/production.json") else {}
@@ -157,7 +158,7 @@ jobs:
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_STORY_DEPLOYER_SA }}
+          service_account: ${{ vars.GCP_STORY_MONITOR_SA }}
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
       - name: Validation requests from the latest data version
@@ -168,7 +169,8 @@ jobs:
           [[ -n "$version" ]] || { echo "no data-v* tag found"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
           python -m primer.story.data --data-uri "$DATA_URI" --version "$version" --out work/latest_requests.jsonl
-          gcloud storage cp "$RECORD" work/production.json --project "$YIP_SHARED_PROJECT" 2>/dev/null || true
+          # A failed read must not make the candidate compare with a choice that no longer serves (F10).
+          bash src/primer/story/deploy/read_record.sh "$RECORD" "$YIP_SHARED_PROJECT" work/production.json
 
       - name: Re-run the story grid on CPU and compare with production
         env:
@@ -271,7 +273,7 @@ jobs:
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_STORY_DEPLOYER_SA }}
+          service_account: ${{ vars.GCP_STORY_MONITOR_SA }}
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
       - name: Write the record, only for the serving revision and only over the record it read
         id: write
@@ -338,5 +340,5 @@ jobs:
             exit 1   # and the run shows red, so it is not missed
           else
             python -m primer.story.notify rejected --verdict work/retrain/verdict.json --run-url "$RUN_URL" \
-              --why "the candidate beat production but was not promoted: smoke test failed, or not approved (deploy: ${RESULT:-not run}, record: $RECORDED); production kept"
+              --why "the candidate beat production but was not promoted: smoke test failed, not approved, or its canary was replaced by a newer deploy (deploy: ${RESULT:-not run}, record: $RECORDED); production kept"
           fi

@@ -5,9 +5,11 @@ name: story-deploy
 # person** to approve it on the `yip-story` environment (required reviewers). Also called by
 # story-monitor.yml for a retrained proposal, which waits on the same approval.
 #
-# Agents never move traffic (deploy-cloud-run skill; guard_cloud.py), and they cannot start this
-# workflow or approve its deployment either (guard_bash.py refuses `gh workflow run`, the dispatch API
-# and the pending-deployments API). docs/engineering/ci.md, "Deploys that move traffic", says why this
+# Agents must not move traffic, start this workflow or approve its deployment (deploy-cloud-run skill).
+# guard_cloud.py and guard_bash.py refuse the direct forms (`gh workflow run`, the dispatch and
+# pending-deployments APIs); they are not a sandbox, and a wrapped call can get past them (PR #121
+# review F6, KAN-213). What stops an unapproved promotion is the yip-story environment: its required
+# reviewers, and prevent_self_review, which `promote` checks before any credential. docs/engineering/ci.md, "Deploys that move traffic", says why this
 # CI path may promote: only main, only the smoke-tested revision, only after a person approves.
 # A canary that fails its smoke test holds 0% traffic, so nothing is rolled back.
 
