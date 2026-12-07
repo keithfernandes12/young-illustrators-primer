@@ -221,13 +221,12 @@ before either writes a loader.
   against the character embeddings it was conditioned on, *not only* against the other pages" — and
   `build_book` passes `analysis.characters` into it, so the identity comparison is live in the serving
   path. Page-to-page similarity alone would score six identical pages of the *wrong* character at 1.0,
-  which is exactly the failure the metric exists to catch. Proposed threshold **≥ 0.80**, to be re-set
-  from the spread the baseline configuration actually produces.
-  KAN-104's calibration chose 0.6883 on page pairs (`consistency/CARD.md`). Until the KAN-48 gate PR
-  writes it in, `thresholds.json` holds `null`. That does not make the group safe: a missing
-  `clip_consistency` still prints `FAIL … metric missing`, and gating the illustration group alone
-  returns `GATE_RESULT: INCONCLUSIVE` with a non-zero exit, because nothing in the selection has a
-  threshold to compare. Today the illustration group cannot *pass* — it can certainly fail.
+  which is exactly the failure the metric exists to catch. The gate is **≥ 0.6883** (KAN-48): the
+  threshold KAN-104 calibrated on page pairs (`consistency/CARD.md`), and the same value the
+  registered `primer-consistency` scorer uses. The blueprint's first guess, ≥ 0.80, would have put
+  about seven in ten same-book page pairs below it. 0.6883 is a placeholder: the gate compares a
+  book's mean over its pages with a threshold set on single pairs, so S3 re-sets it from generated
+  books. A missing `clip_consistency` still prints `FAIL … metric missing`.
 - **Sketch preservation** is a separate measurement, because `clip_consistency` can be perfect while
   every page ignores the child's drawing — and keeping that drawing is the product. Measure edge recall
   of the generated page against the input sketch. A local SD 1.5 + ControlNet-Scribble run reported
