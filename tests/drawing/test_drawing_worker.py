@@ -260,6 +260,11 @@ def test_the_http_server_carries_the_token_and_the_body_end_to_end():
         ({"email": "someone@example.com", "email_verified": True}, "Bearer t", False),
         ({"email": worker_module.DEFAULT_CALLER, "email_verified": False}, "Bearer t", False),
         ({"email": worker_module.DEFAULT_CALLER, "email_verified": True}, "t", False),
+        # A token minted without its email (gcloud impersonation without --include-email): no
+        # `email` claim at all, so only the unique account id can recognise the caller.
+        ({"sub": worker_module.DEFAULT_CALLER_ID}, "Bearer t", True),
+        ({"sub": "999"}, "Bearer t", False),
+        ({"sub": "999", "email": "someone@example.com", "email_verified": True}, "Bearer t", False),
     ],
 )
 def test_only_a_verified_listed_identity_passes(monkeypatch, claims, header, ok):
@@ -272,7 +277,7 @@ def test_only_a_verified_listed_identity_passes(monkeypatch, claims, header, ok)
         lambda token, request, audience: seen.update(audience=audience) or claims,
     )
     verify_real = worker_module.google_token_verifier(
-        "https://draw.example.com", (worker_module.DEFAULT_CALLER,)
+        "https://draw.example.com", (worker_module.DEFAULT_CALLER,), (worker_module.DEFAULT_CALLER_ID,)
     )
     if ok:
         verify_real(header)
@@ -280,6 +285,28 @@ def test_only_a_verified_listed_identity_passes(monkeypatch, claims, header, ok)
     else:
         with pytest.raises(Unauthorized):
             verify_real(header)
+
+
+def test_the_cli_recognises_yip_api_by_id_by_default(monkeypatch):
+    """The default wiring, not only the function: a token with only `sub` from yip-api passes."""
+    built = {}
+    real = worker_module.google_token_verifier
+
+    def capture(audience, allowed, allowed_ids=()):
+        built.update(audience=audience, allowed=allowed, allowed_ids=allowed_ids)
+        return real(audience, allowed, allowed_ids)
+
+    monkeypatch.setattr(worker_module, "google_token_verifier", capture)
+    monkeypatch.setattr(
+        worker_module, "make_server", lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt)
+    )
+    with pytest.raises(KeyboardInterrupt):
+        worker_module.main(["--audience", "https://draw.example.com/"])
+    assert built == {
+        "audience": "https://draw.example.com",
+        "allowed": (worker_module.DEFAULT_CALLER,),
+        "allowed_ids": (worker_module.DEFAULT_CALLER_ID,),
+    }
 
 
 def test_a_token_google_rejects_is_unauthorised(monkeypatch):

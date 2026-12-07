@@ -77,8 +77,10 @@ export URL=https://<the address from step 1>
 
 - **Expect:** `"listening"`, then, after a minute or two, `"weights loaded"` with the model id.
 - **Only `yip-api` may call it.** It accepts a request only with a Google-signed identity token for
-  `$URL`, issued to `yip-api@young-illustrators-primer.iam.gserviceaccount.com`. Every other request
-  gets 401, even though the address is public.
+  `$URL`, issued to `yip-api@young-illustrators-primer.iam.gserviceaccount.com`. It recognises that
+  account by its email, or by its unique id `100198409963848080841` (the token's `sub`), which is
+  there even when a token carries no email. Every other request gets 401, even though the address
+  is public.
 - **It listens on `127.0.0.1` only.** The tunnel connects from this machine; nothing else on your
   network can reach it.
 - **To serve the tuned model** without promoting it, add `--weights-folder .local-data/s6k-winner`.
@@ -87,10 +89,11 @@ export URL=https://<the address from step 1>
 
 ```bash
 curl -s "$URL/healthz"
-curl -s -o /dev/null -w "%{http_code}\n" -X POST --data-binary @some-drawing.png "$URL/v1/drawings:analyse"
+curl -s -o /dev/null -w "%{http_code}\n" -X POST --data-binary "not-a-drawing" "$URL/v1/drawings:analyse"
 ```
 
-- **Expect** `{"status": "ok"}`, then **401** for the unauthenticated POST.
+- **Expect** `{"status": "ok"}`, then **401** for the unauthenticated POST. The token is checked
+  before the body, so the body needn't be a drawing.
 
 **Optional, to test with the real identity:** let yourself mint `yip-api`'s token for a few
 minutes, call the worker as `yip-api`, then remove the grant. It's powerful, so don't leave it in
@@ -99,7 +102,7 @@ place.
 ```bash
 gcloud iam service-accounts add-iam-policy-binding yip-api@young-illustrators-primer.iam.gserviceaccount.com \
   --member=user:<your Google account> --role=roles/iam.serviceAccountTokenCreator --project=young-illustrators-primer
-TOKEN=$(gcloud auth print-identity-token \
+TOKEN=$(gcloud auth print-identity-token --include-email \
   --impersonate-service-account=yip-api@young-illustrators-primer.iam.gserviceaccount.com --audiences="$URL")
 curl -s -H "Authorization: Bearer $TOKEN" "$URL/readyz"
 gcloud iam service-accounts remove-iam-policy-binding yip-api@young-illustrators-primer.iam.gserviceaccount.com \
@@ -122,7 +125,9 @@ quick tunnel, give the new address every time the tunnel restarts.
 
 - **Every call gets 401:**
   - check that `--audience` is exactly the address callers use, with no trailing path;
-  - check that the caller is `yip-api@…`;
+  - check that the caller is `yip-api@…`. A token without an `email` claim (gcloud impersonation
+    without `--include-email`) is still accepted by the account's unique id, unless the worker was
+    started with its own `--allowed-caller-id`;
   - check the caller fetched its token for that audience.
 - **`/readyz` stays 503:** the weights are still loading, or they failed. A failure shows as
   `"weights failed to load"` with an error type.

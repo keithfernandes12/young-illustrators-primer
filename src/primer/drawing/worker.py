@@ -10,7 +10,9 @@ HTTPS address with no open port. The same module runs on Cloud Run unchanged if 
 
 **Who may call it.** A laptop has no Cloud Run invoker check in front of it, so the worker checks
 every request itself: a Google-signed identity token, for ``--audience``, whose email is one of
-``--allowed-caller`` (default ``yip-api``'s service account). Anyone else gets 401, whatever the URL.
+``--allowed-caller`` (default ``yip-api``'s service account), or whose unique account id (``sub``) is
+one of ``--allowed-caller-id`` (default ``yip-api``'s): the id is present even in a token minted
+without its email. Anyone else gets 401, whatever the URL.
 ``/healthz`` is the only unauthenticated route, and says only ``ok``.
 
 Three routes, as the illustration worker's:
@@ -59,6 +61,11 @@ MAX_BODY_BYTES = 15 * 1024 * 1024
 MAX_DRAIN_BYTES = 1024 * 1024
 SOCKET_TIMEOUT_S = 30.0
 DEFAULT_CALLER = "yip-api@young-illustrators-primer.iam.gserviceaccount.com"
+#: The same account's unique id: the token's ``sub``, present whether or not the token carries an
+#: email. Read 2026-12-07 with ``gcloud iam service-accounts describe … --format='value(uniqueId)'``.
+#: A token minted without its email (``gcloud auth print-identity-token --impersonate-service-account``
+#: without ``--include-email``) is still recognised by it.
+DEFAULT_CALLER_ID = "100198409963848080841"
 DEFAULT_MODELS_URI = "gs://yip-models"
 
 
@@ -69,11 +76,20 @@ class Unauthorized(Exception):
 Verifier = Callable[[str], None]
 
 
-def google_token_verifier(audience: str, allowed: tuple[str, ...]) -> Verifier:
-    """Accept only a Google-signed identity token for ``audience`` from one of ``allowed``.
+def google_token_verifier(
+    audience: str, allowed: tuple[str, ...], allowed_ids: tuple[str, ...] = ()
+) -> Verifier:
+    """Accept only a Google-signed identity token for ``audience`` from an allowed caller.
 
-    The signature, issuer, expiry and audience are checked by ``google.oauth2.id_token``; the email
-    must be verified and listed. A Cloud Run service gets this from IAM; a laptop must do it itself.
+    The signature, issuer, expiry and audience are checked by ``google.oauth2.id_token``. The caller
+    is then recognised by either claim:
+    - its unique account id, the token's ``sub``, if listed in ``allowed_ids``; or
+    - its ``email``, if listed in ``allowed`` and ``email_verified``.
+
+    The id is always in the token; the email only when the token was minted in the full format.
+    `RemoteRecognizer`'s `fetch_id_token` asks the metadata server for ``format=full``, but a token
+    impersonated with gcloud lacks the email unless ``--include-email`` is passed. A Cloud Run service
+    gets this check from IAM; a laptop must do it itself.
     """
 
     def verify(header: str) -> None:
@@ -88,7 +104,9 @@ def google_token_verifier(audience: str, allowed: tuple[str, ...]) -> Verifier:
             )
         except ValueError as error:  # bad signature, wrong audience, expired, malformed
             raise Unauthorized(type(error).__name__) from error
-        if not claims.get("email_verified") or claims.get("email") not in allowed:
+        by_id = claims.get("sub") in allowed_ids
+        by_email = bool(claims.get("email_verified")) and claims.get("email") in allowed
+        if not (by_id or by_email):
             raise Unauthorized("caller not allowed")
 
     return verify
@@ -411,7 +429,13 @@ def main(argv: list[str] | None = None) -> int:
         "--allowed-caller",
         action="append",
         default=None,
-        help=f"an identity allowed to call (default {DEFAULT_CALLER})",
+        help=f"an email allowed to call (default {DEFAULT_CALLER})",
+    )
+    parser.add_argument(
+        "--allowed-caller-id",
+        action="append",
+        default=None,
+        help=f"a unique account id (the token's sub) allowed to call (default {DEFAULT_CALLER_ID}, yip-api's)",
     )
     # Loopback by default: the tunnel connects from this machine, and nothing else should.
     parser.add_argument("--host", default="127.0.0.1")
@@ -432,6 +456,7 @@ def main(argv: list[str] | None = None) -> int:
     if audience.scheme != "https" or not audience.hostname:
         parser.error("--audience must be the https address callers use")
     allowed = tuple(args.allowed_caller or (DEFAULT_CALLER,))
+    allowed_ids = tuple(args.allowed_caller_id or (DEFAULT_CALLER_ID,))
 
     worker = Worker(
         load_sheet(
@@ -441,7 +466,7 @@ def main(argv: list[str] | None = None) -> int:
             artifact_uri=args.artifact_uri,
             device=args.device,
         ),
-        google_token_verifier(args.audience.rstrip("/"), allowed),
+        google_token_verifier(args.audience.rstrip("/"), allowed, allowed_ids),
     )
     server = make_server(worker, args.host, args.port)
     worker.start()
