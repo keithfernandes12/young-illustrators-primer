@@ -34,7 +34,8 @@ import secrets
 import sqlite3
 import threading
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -346,7 +347,9 @@ class Store:
 
     def __init__(self, path: Path = DB_PATH) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
+        # Re-entrant so `transaction()` can hold the lock while the helpers below take it again.
+        self._lock = threading.RLock()
+        self._tx_depth = 0
         self._conn = sqlite3.connect(path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         with self._lock:
@@ -359,7 +362,31 @@ class Store:
     def run(self, sql: str, args: Iterable[Any] = ()) -> None:
         with self._lock:
             self._conn.execute(sql, tuple(args))
-            self._conn.commit()
+            if self._tx_depth == 0:
+                self._conn.commit()
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Hold the lock and commit once at the end, or roll everything back if anything raises.
+
+        `run()` commits per call and releases the lock between calls, so two writes that must
+        agree (a consent record and the profile flag cached from it) could be split by a failure
+        or seen half-done by another thread. Inside this block `run()` defers its commit and no
+        other thread can read between the writes. Nesting joins the outer transaction.
+        """
+        with self._lock:
+            self._tx_depth += 1
+            try:
+                yield
+            except BaseException:
+                if self._tx_depth == 1:
+                    self._conn.rollback()
+                raise
+            else:
+                if self._tx_depth == 1:
+                    self._conn.commit()
+            finally:
+                self._tx_depth -= 1
 
     def one(self, sql: str, args: Iterable[Any] = ()) -> dict[str, Any] | None:
         with self._lock:
@@ -654,14 +681,18 @@ class Store:
         # landed first was not even the same twice. `tuple` first because an exhausted
         # generator would otherwise leave a child marked consented with no records at all.
         wanted = [one_of("scope", scope, SCOPES) for scope in tuple(scopes)]
-        for scope in wanted:
-            self.run(
-                "INSERT INTO consents (consent_id, uid, child_id, scope, state, method,"
-                " evidence_ref, actor_uid, occurred_at, policy_version)"
-                " VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)",
-                (new_id(), uid, child_id, scope, state, method, uid, now(), policy_version),
-            )
-        self.set_consent_state(child_id, "active" if state == "granted" else "withdrawn")
+        # One transaction: validation covers bad input, this covers a failing write. If any
+        # INSERT or the state update raises, neither the records nor the flag change, and no
+        # other thread sees the records without the flag.
+        with self.transaction():
+            for scope in wanted:
+                self.run(
+                    "INSERT INTO consents (consent_id, uid, child_id, scope, state, method,"
+                    " evidence_ref, actor_uid, occurred_at, policy_version)"
+                    " VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)",
+                    (new_id(), uid, child_id, scope, state, method, uid, now(), policy_version),
+                )
+            self.set_consent_state(child_id, "active" if state == "granted" else "withdrawn")
 
     def granted_scopes(self, child_id: str) -> set[str]:
         """The latest record per scope wins, which is what makes withdrawal-then-regrant work."""

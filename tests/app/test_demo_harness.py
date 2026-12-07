@@ -604,6 +604,45 @@ def test_a_consent_write_is_all_or_nothing(demo, client):
     assert demo.store.child(child_id)["consent_state"] == "pending_consent"
 
 
+def test_a_failed_second_write_leaves_neither_the_records_nor_the_flag(demo, client, monkeypatch):
+    """Validating every scope first covers bad input; it does not cover a write that fails.
+
+    `record_consent` used to commit each INSERT through `run()` and the profile flag in a separate
+    commit, so a failure on the last write left permanent consent records -- `consents` is
+    append-only -- with `children.consent_state` still saying `pending_consent`. The records are
+    authoritative and the flag is only a cache of them, so the two disagreeing is the one state
+    the brief says must not exist. The second write is made to fail *after* the inserts landed,
+    which is the case a pre-check cannot see.
+    """
+    child_id = a_child(client)
+    parent = demo.store.parent_by_email(EMAIL)
+
+    def fails(*_args, **_kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(demo.store, "set_consent_state", fails)
+    with pytest.raises(RuntimeError):
+        demo.store.record_consent(
+            parent["uid"],
+            child_id,
+            ["store_drawings", "core_processing"],
+            "granted",
+            "a_test",
+            "test-policy",
+        )
+    monkeypatch.undo()
+
+    assert demo.store.all("SELECT 1 FROM consents WHERE child_id = ?", (child_id,)) == [], (
+        "consent records survived a failed profile update"
+    )
+    assert demo.store.child(child_id)["consent_state"] == "pending_consent"
+    # The lock must also have been released and the connection left usable.
+    demo.store.record_consent(
+        parent["uid"], child_id, ["core_processing"], "granted", "a_test", "test-policy"
+    )
+    assert demo.store.granted_scopes(child_id) == {"core_processing"}
+
+
 def test_the_gate_closes_when_a_child_surface_loads_without_being_asked_to(demo, client):
     """Brief section 7 drops the gate the moment a child surface opens.
 
