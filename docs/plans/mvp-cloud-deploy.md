@@ -81,11 +81,12 @@ on personal billing until their credits are spent.
   existed): Cloud SQL instance `yip-db`; service account `yip-api` with bindings for
   `roles/cloudsql.instanceUser` and `roles/cloudsql.client`, and its database user inside the
   instance; secret `primer-identity-api-key`.
-- **What this slice must create rather than import**: the `yip-migrate` service account, its two
-  Cloud SQL role bindings, and its database user (`google_sql_user`, type
-  `cloud_iam_service_account`). It does not exist yet — see `app-database`'s 2026-12-07 "the plan
-  is ahead of the database" entry — so a `plan` that shows it being created is correct, and a
-  `plan` that shows `yip-api` being created is not. The two accounts are not interchangeable:
+- **`yip-migrate` is made by hand first, then imported like the rest.** It does not exist yet;
+  `docs/runbooks/app-database-identities.md` steps 1–2 create the service account, its two Cloud
+  SQL role bindings and its database user. This slice imports them afterwards. Creating it here
+  *and* there is the collision the #131 review found (F30), so whichever of the two runs second
+  must import rather than create. If this slice runs first, the runbook's steps 1–2 are skipped
+  and it starts at step 3. The two accounts are not interchangeable:
   `yip-migrate` holds DDL and `yip-api` holds DML (`app-database`, 2026-12-07). **`yip-api` must
   not hold `roles/iam.serviceAccountUser` or `roles/iam.serviceAccountTokenCreator` on
   `yip-migrate`**, or it can impersonate its way back to DDL; this slice is where that becomes
@@ -1579,6 +1580,16 @@ Dockerfiles, Cloud Build, and the `deploy-cloud-run` scripts wired for `yip-api`
 
 - **Acceptance** — a canary at 10%, a passing smoke test, promotion, and a rollback have each been run
   once on staging and recorded under Verified facts.
+- **And the migration job** (#131 review, F16), because no other slice owns it: a Cloud Run Job
+  that runs `alembic upgrade head` as **`yip-migrate`**, to completion, *before* traffic shifts —
+  the ordering the connection arithmetic in `app-database` assumes. Its environment sets
+  `PRIMER_DML_ROLE` to `yip-api`'s database-user name; without it the migration refuses to run,
+  by design. Acceptance checks the privilege rather than the revision:
+  `has_table_privilege('<dml role>', '<a real table>', 'INSERT')` is true after the job, since
+  Alembic records a revision as applied whether or not it granted anything.
+- **And the first canary answers a question the sizing rests on**: whether Cloud Run applies
+  `max-instances` per revision or per service. Record it in Verified facts
+  (`app-database` decision 2 assumes per revision, and says it is unverified).
 - **Depends on** — S1, S9. **Jira** — to create.
 
 ### S11 · CI eval gate (own PR, `.github/` rules apply)

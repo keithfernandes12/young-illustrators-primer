@@ -60,6 +60,15 @@ deployed environment is the single one S1 provisions, and that nobody wants a se
   column, no privilege on a parent row, and a migration that is proved to match the models rather
   than assumed to. Fakes replace the identity provider until S3.
 
+## A note on slice names
+
+Two plans are in play and both number their slices. **Unqualified `S1`…`S7` on this page are this
+plan's.** Where a slice of `docs/plans/mvp-cloud-deploy.md` is meant it is written with the plan's
+slug in front — `mvp-cloud-deploy S1` (the Terraform foundation), `mvp-cloud-deploy S9` (the
+serving API), `mvp-cloud-deploy S10` (build and canary deploy). The #131 review (F28) found the
+two sets being used interchangeably, which sent an obligation to a slice whose acceptance says
+something else entirely.
+
 ## Slices
 
 ### S1 · Identity tables, migrations, and a database per developer
@@ -177,6 +186,30 @@ token (owner, 2026-12-06, replacing the web-SDK text this slice was written with
   code change.
 - **Depends on** — S1 and S3b. **Jira** — KAN-51.
 
+### S7 · The grants migration, and the test that proves it
+
+*size: small*
+
+The migration that gives `yip-api` its rights: `GRANT SELECT, INSERT, UPDATE, DELETE` on the
+tables that exist and `USAGE, SELECT` on their sequences, then `ALTER DEFAULT PRIVILEGES … IN
+SCHEMA public` so later tables are covered without a hand-written grant. It runs as `yip-migrate`,
+reads the grantee from `PRIMER_DML_ROLE`, and refuses when that is unset unless
+`PRIMER_NO_DML_ROLE=1`.
+
+- **Why separate** — it is the only migration whose subject is a *role* rather than a table, it is
+  the one that cannot be written until the identity decision exists (2026-12-07), and the #131
+  review found that no slice claimed it (F28). It is not part of S2b, which would hide a privilege
+  change inside a schema change.
+- **Touches** — `alembic/versions/` (one new revision after `0f3a21c7b9d4`), `tests/serving/`,
+  `infra/app/docker-compose.yml` (a second role, so the real path is testable).
+- **Acceptance** — **the two-role compose test**: a DDL role and a DML role in the compose
+  database, `PRIMER_DML_ROLE` set, `alembic upgrade head`, then an `INSERT` as the DML role that
+  succeeds and a `DROP TABLE` as the same role that fails. Plus: with neither variable set the
+  migration *fails* rather than passing; with `PRIMER_NO_DML_ROLE=1` it is a recorded no-op; and
+  a table created by a later migration is reachable by the DML role without a new grant, which is
+  what proves the default privileges rather than the explicit ones.
+- **Depends on** — S1 (there must be a table to grant on). Independent of S2b. **Jira** — KAN-51.
+
 ### S6 · The demo harness moves onto the models
 
 *size: medium*
@@ -199,6 +232,7 @@ schema rather than two.
 | S4 | not started | | |
 | S5 | not started | | Reworked 2026-12-06: the admin check reads `staff` per request |
 | S6 | not started | | Its blocker, #101 (the web app and demo harness), merged 2026-12-07 |
+| S7 | not started | | The grants migration and its two-role compose test. Needs the 2026-12-07 identity decision, which is in #131 |
 
 ## Decisions
 
@@ -259,7 +293,8 @@ be able to drop a table. `yip-api` was granted `ALL PRIVILEGES` by hand while th
 being set up, which made the service that answers a child's page request also the service that
 could delete the book it is reading.
 
-Five obligations come with it. The first four fail loudly; the last only shows under load.
+Five obligations come with it. All fail loudly except the connection one, fourth in the list,
+which only shows under load.
 
 - **The grants live in a migration of their own, and it is a no-op where the roles do not
   exist.** One mechanism, not two: an earlier draft said a person sets them by hand while
@@ -283,14 +318,21 @@ Five obligations come with it. The first four fail loudly; the last only shows u
      PRIVILEGES … IN SCHEMA public` for everything created afterwards. Doing both also makes the
      ordering question disappear.
 
-  **And it must not break the places where those roles do not exist.** `infra/app/docker-compose.yml`
-  has one role, `primer`, and CI has no IAM at all, so a migration that hard-codes
-  `"yip-api@…iam"` fails every local run and every CI run. The grantee is read from the
-  environment (`PRIMER_DML_ROLE`), and with it unset the migration does nothing and says so. The
-  cost is that the path which matters most in production is the path that is skipped by default,
-  which is why the test is named rather than assumed: **S9's acceptance owns a compose test with
-  two roles** — a DDL role, a DML role, `PRIMER_DML_ROLE` set, migrate, then an insert as the DML
-  role that must succeed and a `DROP TABLE` as the same role that must fail.
+  **And it must not break the places where those roles do not exist** — but it must not skip
+  silently either, which is where the first draft of this plan was wrong (#131 review, F27).
+  `infra/app/docker-compose.yml` has one role, `primer`, and CI has no IAM, so a migration that
+  hard-codes `"yip-api@…iam"` fails every local and CI run. The grantee is therefore read from
+  `PRIMER_DML_ROLE`. The trap is what "no-op when unset" would have meant: **Alembic records the
+  revision as applied whether or not `upgrade()` did anything**, so a deployment that forgot the
+  variable would never re-run it, every later table would stay ungranted, and nothing would say
+  so — a `/healthz` canary touches no table as `yip-api`.
+
+  So the migration **refuses** when `PRIMER_DML_ROLE` is unset, unless `PRIMER_NO_DML_ROLE=1`
+  says the absence is deliberate. Compose and CI set the opt-out; a deployment that forgets the
+  variable fails at migrate time, which is the moment someone is watching. The deployed job sets
+  `PRIMER_DML_ROLE` explicitly, and `mvp-cloud-deploy` S10's acceptance checks the result with
+  `has_table_privilege(<dml role>, <a real table>, 'INSERT')` rather than trusting that the
+  migration ran — the privilege is the thing that matters, not the revision number.
 
   Skip the grants however they are run and the *migration* succeeds while the first request after
   it fails on a table that plainly exists, which points at the wrong component.
@@ -472,8 +514,11 @@ database user for `yip-api`, holding `ALL PRIVILEGES` on `primer` and on `public
 during setup. What does not exist yet: the `yip-migrate` service account, its two Cloud SQL role
 bindings, its database user, the revoke-and-regrant that reduces `yip-api` to DML, and the default
 privileges. **`docs/runbooks/app-database-identities.md` is what a person runs**, and its last
-step is to replace this entry with a dated note saying the split is applied. Until then the live
-database is the *old* arrangement and the plan describes the intended one. Nothing uses the database yet, so the gap costs nothing today; it is
+step replaces this entry with a dated note of exactly what that run applied — the identities and
+the one-time split — and of what is still pending, because the default privileges arrive with S7's
+migration and not with the runbook. "The split is applied" would overclaim while no table has been
+granted to anybody (#131 review, F33). Until then the live database is the *old* arrangement and
+the plan describes the intended one. Nothing uses the database yet, so the gap costs nothing today; it is
 written here because a plan that reads as if it were applied is how a missing grant is discovered
 in production. Raised by the #131 review (F11).
 
@@ -619,7 +664,8 @@ against the provider's email-link and email-action-link documentation.
    request-serving identity can drop a table, and privilege separation is a thing this plan
    insists on everywhere else. *Recommended:* a second service account, `yip-migrate`, holding
    DDL, with `yip-api` reduced to DML. The costs, stated rather than discovered: a second identity
-   for S1 to create (not import — it does not exist yet); grants so each new table is usable by `yip-api`
+   created by `docs/runbooks/app-database-identities.md` and imported afterwards by
+   `mvp-cloud-deploy` S1, like every other hand-made resource; grants so each new table is usable by `yip-api`
    without a manual grant — forget them and the first request *after* a successful migration
    fails, which is a confusing place to find out; and one more connection. **Where those default
    privileges are set, and the rest of the mechanics, are in the 2026-12-07 Decisions entry,
