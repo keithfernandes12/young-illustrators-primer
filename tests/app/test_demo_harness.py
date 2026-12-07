@@ -841,6 +841,8 @@ def test_a_page_count_outside_the_products_bounds_is_a_400_not_a_500(demo, clien
         response = client.put(f"/v1/children/{child_id}/settings", json={"pages": pages})
         assert response.status_code == 400, pages
         assert response.json()["error"] == "bad_value"
+        # Refused before anything is written, not after a partial write.
+        assert demo.store.settings(child_id)["pages"] == 6
     for pages in (1, 24):
         assert client.put(f"/v1/children/{child_id}/settings", json={"pages": pages}).status_code == 200
 
@@ -851,6 +853,7 @@ def test_an_age_outside_the_products_bounds_is_a_400_not_a_500(demo, client):
         response = client.post("/v1/children", json={"nickname": "Tester", "age": age})
         assert response.status_code == 400, age
         assert response.json()["error"] == "bad_value"
+        assert demo.store.all("SELECT child_id FROM children") == [], "a refused child was written"
     assert client.post("/v1/children", json={"nickname": "T", "age": 18}).status_code == 201
 
 
