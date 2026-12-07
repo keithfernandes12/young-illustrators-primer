@@ -22,8 +22,8 @@ invoker; `infra/serving/service.yaml`), and only synthetic or consented drawings
 
 **Never logged** (`AGENTS.md` here): request or response bodies, the drawing, labels, descriptions,
 the prompt, the story, ``child_id`` or any query string. The one log line per request is method,
-route template, status, latency and, on failure, the exception's type, as JSON on stdout. uvicorn's access log, which prints the query
-string, is off.
+route template, status, latency and, on failure, the exception's type, as JSON on stdout.
+uvicorn's access log, which prints the query string, is off.
 """
 
 from __future__ import annotations
@@ -46,7 +46,8 @@ from starlette.concurrency import run_in_threadpool
 
 from primer.drawing.interface import Character, DrawingAnalysis, DrawingRecognizer, FakeDrawingRecognizer
 
-# `_stdout_log` is the worker's one-line JSON logger, reused so a third copy does not appear.
+# `_stdout_log` is the drawing worker's one-line JSON logger, borrowed (a private name) so a third
+# copy does not appear. A shared logger module is a follow-up, not a reason to depend on the worker.
 from primer.drawing.worker import MAX_BODY_BYTES as WORKER_MAX_BODY_BYTES
 from primer.drawing.worker import _stdout_log
 from primer.illustration.interface import FakeIllustrator

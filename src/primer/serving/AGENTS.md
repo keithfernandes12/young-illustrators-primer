@@ -23,8 +23,8 @@ refusal from the drawing worker, `HTTPError <code>`). Nothing else. An exception
 is caught in the request-log middleware, answered as a 500 in the `{error, message}` shape, and
 logged the same way, so its text never reaches uvicorn's traceback. uvicorn's access log is off
 (`--no-access-log` in `infra/serving/Dockerfile`), because it prints the full path with its query
-string. Cloud Run's own request log may still record the URL; see the Jira follow-up from #139's
-review (F9) before `child_id` carries a real child.
+string. Cloud Run's own request log may still record the URL; KAN-223 checks that, and must
+land before `child_id` carries a real child.
 
 ## Errors
 

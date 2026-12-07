@@ -8,7 +8,7 @@
 #
 # Here, not under src/primer/serving/: checks-by-type.yml's smoke test treats
 # src/primer/<area>/Dockerfile as a model area and imports primer.<area>.train, which serving has no
-# reason to own. Under infra/ it is smoke-tested with `import primer`.
+# reason to own. Under infra/ it is smoke-tested with `import primer.serving.app`.
 FROM python:3.13-slim
 
 WORKDIR /work
