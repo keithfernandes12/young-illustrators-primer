@@ -1,6 +1,6 @@
 """The sign-in session, and gate sessions keyed by a digest rather than by the token
 
-Question 3, answered by the product owner on 2026-12-07: a session row stores the SHA-256 of a
+Question 3, answered by the product owner on 2026-12-06: a session row stores the SHA-256 of a
 256-bit random token and never the token. It governs **both** bearer-token tables, so this
 migration adds `auth_sessions` and converts `gate_sessions` in one step rather than leaving one
 of them as the odd one out.

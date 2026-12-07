@@ -2,7 +2,7 @@
 
 Two session kinds exist and both are bearer tokens — the sign-in session that says which parent is
 here, and the gate session that says the grown-up proved it recently (brief §7). The product owner
-decided on 2026-12-07 how both are stored: **issue a 256-bit random token, store its SHA-256, and
+decided on 2026-12-06 how both are stored: **issue a 256-bit random token, store its SHA-256, and
 look the row up by that digest.** `docs/plans/app-database.md`, Question 3.
 
 **Why plain SHA-256 and not Argon2.** Argon2 exists to make guessing expensive when the secret is
@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-from typing import NamedTuple
+from dataclasses import dataclass, field
 
 #: Bytes of entropy in a session token. 32 bytes is 256 bits — the owner's figure, and the point
 #: below which the "guessing is not the attack" argument above stops holding.
@@ -35,19 +35,25 @@ TOKEN_BYTES = 32
 DIGEST_CHARS = 64
 
 
-class Session(NamedTuple):
+@dataclass(frozen=True)
+class MintedSession:
     """A freshly minted token and the digest to store for it.
 
     Two fields rather than one return value, because the caller has to do two different things
     with them: `token` goes to the browser in a cookie and is never written down here, and
     `sid_hash` goes in the row and is never sent anywhere.
+
+    **`token` is left out of `repr()`**, and so out of `str()`, an f-string, a log line that formats
+    the object and a traceback that shows locals. A `NamedTuple` printed it, which is how a bearer
+    token ends up in a log nobody meant to put one in. (Named `MintedSession` so it cannot be
+    mistaken for `sqlalchemy.orm.Session`, which every module beside it imports.)
     """
 
-    token: str
+    token: str = field(repr=False)
     sid_hash: str
 
 
-def new_session() -> Session:
+def new_session() -> MintedSession:
     """Mint a token and the digest that will stand for it.
 
     `secrets.token_urlsafe` rather than `uuid4`: a UUID is 122 bits with structure, and it is
@@ -55,7 +61,7 @@ def new_session() -> Session:
     travel in a cookie without further encoding.
     """
     token = secrets.token_urlsafe(TOKEN_BYTES)
-    return Session(token=token, sid_hash=digest(token))
+    return MintedSession(token=token, sid_hash=digest(token))
 
 
 def digest(token: str) -> str:

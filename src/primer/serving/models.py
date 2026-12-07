@@ -299,7 +299,7 @@ class GateSession(Base):
     parent endpoint checks; the row is deleted the moment a child surface is opened rather than
     being left to expire.
 
-    Stored as a digest for the same reason `AuthSession` is, and the owner's 2026-12-07 answer to
+    Stored as a digest for the same reason `AuthSession` is, and the owner's 2026-12-06 answer to
     Question 3 covers both tables rather than one: anyone who can read this table could otherwise
     walk into an open gate, which is the whole thing the gate exists to stop.
     """

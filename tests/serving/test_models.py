@@ -1016,17 +1016,31 @@ def test_a_ledger_entry_outlives_the_child_it_refers_to(with_drawing: sa.Engine)
 def test_no_table_stores_a_session_token() -> None:
     """A bearer token is never a column. Only its digest is, and the name says which.
 
-    The owner answered Question 3 on 2026-12-07: store a SHA-256 of a 256-bit random token, for
+    The owner answered Question 3 on 2026-12-06: store a SHA-256 of a 256-bit random token, for
     **both** session tables. A column called `sid` would invite somebody to store the value they
     were handed, and no type distinguishes a token from its digest — so the name carries the rule
     and this test enforces it.
     """
     offenders = [
-        f"{name}.{column}"
-        for name, columns in SCHEMA.items()
-        for column in sorted(columns)
-        if column in {"sid", "token", "session_id", "bearer"}
+        f"{table.name}.{column.name}"
+        for table in Base.metadata.tables.values()
+        for column in table.columns
+        if column.name in {"sid", "session_id", "bearer"} or column.name.endswith("token")
     ]
+    assert offenders == []
+
+
+def test_the_migrated_database_has_no_token_column(migrated: str) -> None:
+    """The same rule against what Alembic built, which is what ships."""
+    engine = sa.create_engine(migrated)
+    inspector = sa.inspect(engine)
+    offenders = [
+        f"{table}.{column['name']}"
+        for table in inspector.get_table_names()
+        for column in inspector.get_columns(table)
+        if column["name"] in {"sid", "session_id", "bearer"} or column["name"].endswith("token")
+    ]
+    engine.dispose()
     assert offenders == []
 
 
