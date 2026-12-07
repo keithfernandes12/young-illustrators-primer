@@ -15,19 +15,23 @@ WORKDIR /app
 #    Every pinned model (both), because the retraining job may switch between them with an env var
 #    and no rebuild. The served weights are then fixed by the image digest, and a cold start reads
 #    local disk instead of Hugging Face.
+#    The downloader's pins are written here, not read from constraints.txt, so a pin change elsewhere
+#    does not re-download the weights; a test holds them equal to the file (PR #104 review F25).
 COPY src/primer/story/configs/story_grid.yaml /tmp/story_grid.yaml
 COPY src/primer/story/deploy/prefetch.py /tmp/prefetch.py
-RUN pip install "huggingface_hub==2.4.0" "pyyaml==6.0.3" \
+RUN pip install "huggingface_hub==2.6.0" "pyyaml==6.0.4" \
  && python /tmp/prefetch.py /tmp/story_grid.yaml
 
 # 2. CPU torch from PyTorch's own index: PyPI's default Linux wheel bundles CUDA (~2 GB more) that
 #    Cloud Run CPU never uses. No `|| true`: a failed install must stop the build.
 RUN pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.15.0"
 
-# 3. The package with the story and serving extras.
+# 3. The package with the story and serving extras, held to the versions the grid measured the
+#    configuration on (constraints.txt; PR #104 review F25). Unpinned, it installed transformers 5.26.0
+#    while the grid chose on 5.23.0.
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN pip install ".[story,story-serve]"
+RUN pip install -c src/primer/story/constraints.txt ".[story,story-serve]"
 
 ENV HF_HUB_OFFLINE=1
 RUN useradd --system --no-create-home primer
