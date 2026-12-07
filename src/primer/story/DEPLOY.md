@@ -128,11 +128,14 @@ The model-comparison grid can also run from the story training image, `src/prime
 (its grid entrypoint and build arguments come with #124; build it as the Dockerfile's comment says).
 Mount the git-ignored `.local-data`, which holds the requests the grid reads and is where its outputs
 and the MLflow store (`mlflow.db`, `mlartifacts`) are written. `.dockerignore` keeps it out of the
-image, so without the mount the run stops at a missing requests file and its runs are lost:
+image, so without the mount the run stops at a missing requests file and its runs are lost. Give the
+container its own MLflow experiment: `mlflow.db` stores each experiment's artifact root as an absolute
+path, so the native `yip-story` experiment's root (`/Users/...`, `C:/...`) does not exist inside the
+container, and the grid stops at start on such a mismatch (PR #124 review F3):
 
 ```bash
 docker run --rm -v "$PWD/.local-data:/work/.local-data" -v "$HOME/.cache/huggingface:/hf" \
-  story:<sha> --owner <github-user>
+  story:<sha> --owner <github-user> --experiment yip-story-image
 ```
 
 ## One-time cloud setup
@@ -191,6 +194,12 @@ What it does:
     These read and write the source, but cannot change the bucket's IAM.
   - `roles/storage.objectViewer` on the data bucket.
   - `roles/storage.objectUser` on `gs://yip-models/models/story/` only.
+- **4b. `yip-story-monitor`, for the unattended monitor jobs** (drift, retrain, record; PR #121 review
+  F7). Bound to `main` the same way. `roles/logging.viewer` on the project, `roles/run.viewer` on
+  `yip-story` only (to check what serves), `roles/storage.objectViewer` on the data bucket and
+  `roles/storage.objectUser` on `gs://yip-models/models/story/` only. It holds no role that deploys,
+  builds, acts as another account or moves traffic, so a bad release of a package the 3-hour retrain
+  installs cannot reach production. Only `story-deploy`'s deploy and promote jobs sign in as the deployer.
 
 **5. GitHub.** The variables are not secrets: neither is a credential. `GCP_WIF_PROVIDER`, `GCP_CI_SA`
 (the drawing workflow's) and the three mail secrets were set on 2026-12-06. The story workflows add
@@ -199,6 +208,7 @@ environment needs admin on the repository; if yours cannot, Keith can.
 
 ```bash
 gh variable set GCP_STORY_DEPLOYER_SA --body "$DEPLOYER"
+gh variable set GCP_STORY_MONITOR_SA --body "yip-story-monitor@$PROJECT.iam.gserviceaccount.com"
 gh api -X PUT repos/$REPO/environments/yip-story --input - <<'JSON'
 {"reviewers": [{"type": "User", "id": 166542390}, {"type": "User", "id": 133400799}],
  "prevent_self_review": true,
@@ -323,7 +333,8 @@ gcloud logging read 'resource.labels.service_name="yip-story" AND jsonPayload.ev
 | `story_retries` (distribution) | `retries` | mean retries |
 
 The dashboard "yip-story (KAN-39)" adds instance count and CPU. Alerts, emailed to the
-"yip-story alerts" channel: **server errors** (any `status=error` in 5 min), **p95 latency over 180 s**
+"yip-story alerts" channel: **server errors** (any `status=error` line, or any 5xx in Cloud Run's own
+request count, such as a 504 timeout or a crashed instance, in 5 min), **p95 latency over 180 s**
 for 15 min, and the **safety guardrail tripping** on more than 3 requests in an hour. A
 `generation_failed` is not alerted: at this model's 20% success rate it is the normal case, and decay
 in it is the drift job's to catch.

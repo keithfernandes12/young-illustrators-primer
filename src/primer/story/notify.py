@@ -58,19 +58,23 @@ def triggered(decision: dict[str, Any], run_url: str) -> tuple[str, str]:
 def proposed(verdict: dict[str, Any], run_url: str) -> tuple[str, str]:
     cand = verdict.get("candidate", {})
     label = SELECTED_LABEL if verdict.get("selection_passing") else LABEL
-    lines = ["A retrained yip-story configuration beat production on the same requests. It is a proposal:",
+    noise = verdict.get("noise") or {}
+    lines = ["A re-selected yip-story configuration beat production on the same requests. It is a proposal:",
              "nothing has been promoted. Its canary is deployed at 0% traffic and smoke-tested, and promotion",
              "waits for a person to approve it (DEPLOY.md, \"Drift and retraining\").", "",
              f"Candidate:  {_choice(cand)} ({label}): {_metrics_line(cand)}",
              f"Production: {_choice(verdict.get('production', {}))}: {_metrics_line(verdict.get('production', {}))}",
-             f"Measured on: {json.dumps(verdict.get('measured_on', {}))}", "",
+             f"Measured on: {json.dumps(verdict.get('measured_on', {}))}",
+             (f"Noise test: paired bootstrap over requests, lower bound of the inclusion gain "
+              f"{noise.get('lower_bound')} at alpha {noise.get('alpha')} ({noise.get('family_alpha')} split over "
+              f"{noise.get('comparisons')} configurations compared, {noise.get('draws')} draws)"), "",
              "It has not passed the release gate (no golden gate runs on CPU). Approve only for the demo.", "",
              f"Approve or reject in the run: {run_url}"]
     return "yip-story retrain proposal: approval needed", "\n".join(lines)
 
 
 def rejected(verdict: dict[str, Any], run_url: str, why: str | None = None) -> tuple[str, str]:
-    lines = ["The retrained yip-story candidate was rejected; production is unchanged.", "",
+    lines = ["The re-selected yip-story candidate was rejected; production is unchanged.", "",
              f"Candidate:  {_choice(verdict.get('candidate', {}))}: {_metrics_line(verdict.get('candidate', {}))}",
              f"Production: {_choice(verdict.get('production', {}))}: {_metrics_line(verdict.get('production', {}))}",
              f"Measured on: {json.dumps(verdict.get('measured_on', {}))}", "", "Why:"]

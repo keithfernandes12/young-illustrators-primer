@@ -66,9 +66,10 @@ calling job and removing `continue-on-error` is enough (principle 11).
 | `config` | `*.yml`, `*.yaml`, `*.json`, `*.dvc`, `.dvc/` | yamllint with `.yamllint.yaml` (syntax fails, style is relaxed); every JSON file parses | `pip install yamllint==1.38.0`, then `git ls-files -z -- '*.yml' '*.yaml' '*.dvc' ':!:.claude/**' \| xargs -0 yamllint` (not `yamllint .`, which also walks `.venv/`) |
 | `shell` | `*.sh`, `*.bash`, `.githooks/` | `shellcheck -S warning` | `shellcheck -S warning <files>` |
 | `hadolint` | a `Dockerfile` | hadolint; warnings are printed, errors fail | `docker run --rm -i hadolint/hadolint:v2.15.1 < <Dockerfile>` |
-| `docker-build` | a `Dockerfile`; every image when `pyproject.toml`, `requirements.txt` or `.dockerignore` changes | builds the image (never pushes). Area images: `primer.<area>.train` (the ENTRYPOINT) imports and every package of the area's extra is installed, so an image built from `.[dev]` alone fails (KAN-106). Airflow: `import airflow, primer`. MLflow: `mlflow --version`. Every run reads the build cache; only runs on `main` (pushes, the Monday run, a manual run from `main`) write it | `docker build -f <Dockerfile> .` |
+| `docker-build` | a `Dockerfile`; every image when `pyproject.toml`, `requirements.txt` or `.dockerignore` changes | builds the image (never pushes). Area images: `primer.<area>.train` (the ENTRYPOINT) imports and every package of the area's extra is installed, so an image built from `.[dev]` alone fails (KAN-106). Airflow: `import airflow, primer`. MLflow: `mlflow --version`. `app/Dockerfile` (not an area image) builds with `app/` as its context and renders its nginx config (`nginx -t`); see "Build context" below. Every run reads the build cache; only runs on `main` (pushes, the Monday run, a manual run from `main`) write it | `docker build -f <Dockerfile> .` |
 | `compose` | `docker-compose*.y*ml`, `.env.example` | `docker compose config -q` for the Airflow stack (with and without the GCS override) and the nested stacks (`infra/mlflow`) | `docker compose --env-file .env.example -f docker-compose.yaml config -q` |
 | `dags` | `dags/`, `src/primer/data/`, `configs/`, `infra/airflow/`, `tests/dags/`, `pyproject.toml` | `pytest tests/dags` on Python 3.12 with `apache-airflow==3.3.2` and the package's runtime dependencies installed under Airflow's constraints file, the versions `infra/airflow/Dockerfile` gets from its base image; the dev tools come after, unconstrained. `ci.yml` skips these tests because it does not install Airflow | `pip install "apache-airflow==3.3.2" -e . --constraint https://raw.githubusercontent.com/apache/airflow/constraints-3.3.2/constraints-3.12.txt`, then `pip install "apache-airflow==3.3.2" -e ".[dev]" && airflow db migrate && pytest tests/dags` (Linux/macOS; set `AIRFLOW_HOME` to a scratch folder) |
+| `grants` | `alembic.ini`, `alembic/`, `src/primer/serving/`, `tests/serving/`, `pyproject.toml` | `pytest tests/serving/test_grants.py` against a `postgres:16` service: the request-serving role may write rows and may not drop a table, and a table created after the grants migration is reachable without a further grant. A step asserts the database is reachable **before** pytest runs, and the pytest step fails on any skip, because the Postgres-only tests skip themselves without a database and skips in a green job are the hole this closes (KAN-224) | bring up `infra/app/docker-compose.yml`, then `PRIMER_TEST_POSTGRES_URL=postgresql+psycopg://primer:primer@127.0.0.1:5433/primer pytest tests/serving/test_grants.py -rs` (5433 is the app stack's port; 5432 is often the Airflow stack's Postgres, and `127.0.0.1` rather than `localhost`, which hung on Windows) |
 | `notebooks` | `*.ipynb` | committed without outputs (`nbstripout --verify`), so no child data or bucket listing lands in git | `nbstripout --verify <notebooks>` |
 | `model-extras` | `pyproject.toml`, `src/primer/{drawing,illustration,speech,story}/`, the shared code they import (`primer.data`, `primer.evaluation`, `primer.safety`, `primer._git`), their tests and `tests/models/` | per extra (`drawing`, `sheet`, `consistency`, `illustration`, `story`, `speech`, `story-drift`): installs it on CPU torch (plus torchvision for `sheet` only; no torch for `story-drift`, whose Evidently needs pandas<3 and so is never beside the lock), imports every module of the area, runs the area's tests. A skipped test fails the job, because the tests `importorskip` the extra's packages. `HF_HUB_OFFLINE=1`, so nothing downloads weights (KAN-106) | `pip install --index-url https://download.pytorch.org/whl/cpu torch` (add `torchvision` for `sheet`), `pip install -e ".[dev,<extra>]"`, then `HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 pytest <tests> -rs` with `<tests>` `tests/drawing`, `tests/drawing/test_sheet.py`, `tests/models/test_consistency.py`, `tests/illustration`, `tests/story`, `tests/speech` or `tests/story_drift` (for `story-drift`, skip the torch line) |
 | `terraform` | `*.tf` | `terraform fmt -check` and `validate` with no backend; never plans or applies | `terraform fmt -check -recursive` |
@@ -77,6 +78,21 @@ calling job and removing `continue-on-error` is enough (principle 11).
 
 Terraform, Kubernetes and the frontend are not in the repository yet; their jobs check the first PR
 that adds them.
+
+### Build context
+
+`docker-build` builds every Dockerfile with the repo root as its context, because the area images
+and `docker-compose.yaml` expect it (they `COPY pyproject.toml`, `README.md` and `src/`). A
+Dockerfile that is **not** an area image and copies only files beside itself needs its own
+directory as the context instead. `app/Dockerfile` is the first (KAN-202): under the root context it
+fails with `"/fonts": not found`, and prefixing its `COPY` paths with `app/` does not help, because
+the root `.dockerignore` excludes `app` to keep the Airflow build context small. Removing that line
+is the wrong fix, since every image shares the file.
+
+To add another such image: give it a context in `docker-build`'s `context:` expression, add a
+`case` branch to its smoke test (an area image's `primer.<area>.train` check does not apply), and
+keep the build command in the table's last column honest. Do not put a working image on the
+known-red list to silence it: that excuses the image permanently and hides a real break later.
 
 ## Where each rule is enforced
 

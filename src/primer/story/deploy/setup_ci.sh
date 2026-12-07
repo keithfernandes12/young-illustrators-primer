@@ -20,6 +20,11 @@ REGION=us-central1
 REPO=keithfernandes12/young-illustrators-primer
 DEPLOYER_NAME=yip-story-deployer
 DEPLOYER=$DEPLOYER_NAME@$PROJECT.iam.gserviceaccount.com
+# The unattended monitor jobs (drift, retrain, record) sign in as this account, which cannot deploy or
+# move traffic: a bad dependency in the 3-hour retrain install must not reach production (PR #121
+# review F7). Only story-deploy's deploy and promote jobs use the deployer.
+MONITOR_NAME=yip-story-monitor
+MONITOR=$MONITOR_NAME@$PROJECT.iam.gserviceaccount.com
 RUNTIME=yip-story@$PROJECT.iam.gserviceaccount.com
 BUILDER=yip-story-build@$PROJECT.iam.gserviceaccount.com
 
@@ -34,7 +39,7 @@ grant() { echo "    $*"; }
 echo "project=$PROJECT ($PROJECT_NUMBER) region=$REGION repo=$REPO"
 echo "deployer=$DEPLOYER runtime=$RUNTIME builder=$BUILDER"
 
-step "0/5 preconditions: the runtime and build accounts and the yip-story service exist"
+step "0/6 preconditions: the runtime and build accounts and the yip-story service exist"
 for account in "$RUNTIME" "$BUILDER"; do
   gcloud iam service-accounts describe "$account" --project="$PROJECT" --format=none \
     || { echo "missing account $account: create it first (DEPLOY.md, step 2)" >&2; exit 1; }
@@ -44,11 +49,11 @@ gcloud run services describe yip-story --region="$REGION" --project="$PROJECT" -
   || { echo "missing service yip-story: do the first deploy first (DEPLOY.md, \"First deploy\")" >&2; exit 1; }
 echo "    ok: service yip-story"
 
-step "1/5 STS API (Workload Identity Federation exchanges GitHub tokens through it)"
+step "1/6 STS API (Workload Identity Federation exchanges GitHub tokens through it)"
 gcloud services enable sts.googleapis.com --project="$PROJECT"
 echo "    enabled: sts.googleapis.com"
 
-step "2/5 Workload Identity pool '$POOL' and provider '$PROVIDER', with attribute.ref mapped"
+step "2/6 Workload Identity pool '$POOL' and provider '$PROVIDER', with attribute.ref mapped"
 if gcloud iam workload-identity-pools describe "$POOL" --location=global --project="$PROJECT" --format=none 2>/dev/null; then
   echo "    exists: pool $POOL"
 else
@@ -100,7 +105,7 @@ if [[ "$providers" != "$PROVIDER" ]]; then
 fi
 echo "    ok: $PROVIDER is the pool's only provider"
 
-step "3/5 the deploy account $DEPLOYER_NAME"
+step "3/6 the deploy account $DEPLOYER_NAME"
 if gcloud iam service-accounts describe "$DEPLOYER" --project="$PROJECT" --format=none 2>/dev/null; then
   echo "    exists: $DEPLOYER"
 else
@@ -109,12 +114,12 @@ else
   echo "    created: $DEPLOYER"
 fi
 
-step "4/5 only this repository's main branch may act as $DEPLOYER_NAME"
+step "4/6 only this repository's main branch may act as $DEPLOYER_NAME"
 gcloud iam service-accounts add-iam-policy-binding "$DEPLOYER" --project="$PROJECT" \
   --role=roles/iam.workloadIdentityUser --member="$MAIN_ONLY" --format=none
 grant "roles/iam.workloadIdentityUser on $DEPLOYER for refs/heads/main"
 
-step "5/5 what $DEPLOYER_NAME may do"
+step "5/6 what $DEPLOYER_NAME may do"
 # Cloud Run: deploy revisions of yip-story and move its traffic, and call it for smoke tests. On the
 # service only, so no other Cloud Run service in the project is reachable.
 gcloud run services add-iam-policy-binding yip-story --region="$REGION" --project="$PROJECT" \
@@ -150,7 +155,33 @@ gcloud storage buckets add-iam-policy-binding gs://yip-models \
   --condition="expression=resource.name.startsWith('projects/_/buckets/yip-models/objects/models/story/'),title=story-production-record" >/dev/null
 grant "roles/storage.objectUser on gs://yip-models/models/story/ only (the production record)"
 
+step "6/6 the monitor account $MONITOR_NAME: reads logs, data and the record, writes the record, deploys nothing"
+if gcloud iam service-accounts describe "$MONITOR" --project="$PROJECT" --format=none 2>/dev/null; then
+  echo "    exists: $MONITOR"
+else
+  gcloud iam service-accounts create "$MONITOR_NAME" --project="$PROJECT" \
+    --display-name="yip-story drift and retrain monitor (GitHub Actions, main only)" --format=none
+  echo "    created: $MONITOR"
+fi
+gcloud iam service-accounts add-iam-policy-binding "$MONITOR" --project="$PROJECT" \
+  --role=roles/iam.workloadIdentityUser --member="$MAIN_ONLY" --format=none
+grant "roles/iam.workloadIdentityUser on $MONITOR for refs/heads/main"
+gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$MONITOR" --role=roles/logging.viewer \
+  --condition=None --format=none
+grant "roles/logging.viewer on project $PROJECT (the request log lines)"
+gcloud run services add-iam-policy-binding yip-story --region="$REGION" --project="$PROJECT" \
+  --member="serviceAccount:$MONITOR" --role=roles/run.viewer --format=none
+grant "roles/run.viewer on service yip-story only (record.py checks what serves)"
+gcloud storage buckets add-iam-policy-binding gs://young-illustrators-primer-data \
+  --member="serviceAccount:$MONITOR" --role=roles/storage.objectViewer >/dev/null
+grant "roles/storage.objectViewer on gs://young-illustrators-primer-data (validation requests)"
+gcloud storage buckets add-iam-policy-binding gs://yip-models \
+  --member="serviceAccount:$MONITOR" --role=roles/storage.objectUser \
+  --condition="expression=resource.name.startsWith('projects/_/buckets/yip-models/objects/models/story/'),title=story-production-record" >/dev/null
+grant "roles/storage.objectUser on gs://yip-models/models/story/ only (the production record)"
+
 echo
 echo "SETUP_CI: DONE. Next: DEPLOY.md, step 5 (GitHub variables and the yip-story environment)."
 echo "  GCP_WIF_PROVIDER = projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/$POOL/providers/$PROVIDER"
 echo "  GCP_STORY_DEPLOYER_SA = $DEPLOYER"
+echo "  GCP_STORY_MONITOR_SA = $MONITOR"

@@ -94,9 +94,11 @@ into the image.
 
 ## Never
 
-- Never use `--allow-unauthenticated` on GPU workers; only `yip-api` and `yip-web`
-  are public, and workers are invoked by a service account through Pub/Sub push or
-  IAM-authenticated calls.
+- Never use `--allow-unauthenticated` on GPU workers; workers are invoked by a service
+  account through Pub/Sub push or IAM-authenticated calls. `yip-web` is public, but `yip-api`
+  stays private (no invoker, no `allUsers`; `infra/serving/service.yaml`) until sessions
+  and consent exist (app-database S3b/S4), because `/v1/drawings` would otherwise let anyone
+  send images to the drawing worker. Do not pass `--allow-unauthenticated` for it.
 - Never put secrets in env vars or images; use Secret Manager (`--set-secrets`).
 - Never log child names, raw drawings, or audio (see `privacy-guard`).
 - Never delete revisions, services, buckets, or Artifact Registry images from a loop

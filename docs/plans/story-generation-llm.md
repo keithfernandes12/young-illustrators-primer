@@ -807,7 +807,7 @@ TinyStories ratio (3:1, 10:1, 30:1, all drawn from the step-2 pool) and the LoRA
 | Slice | State | PR | Notes |
 |---|---|---|---|
 | S0 | merged | [#28](https://github.com/keithfernandes12/young-illustrators-primer/pull/28) | this plan; level decided by Keith (option B, with conditions); other four defaults revisable in review; Keith's review fixes; all in Decisions |
-| M1 | in review | [#36](https://github.com/keithfernandes12/young-illustrators-primer/pull/36) | small pretrained models on the Mac, ages 3–5; built and measured. Reduced grid (4 configurations × 20 requests) re-run 2026-11-15 on the post-fix requests: **nothing selected**, best inclusion 0.20 against 0.95 (Verified facts) |
+| M1 | merged | [#36](https://github.com/keithfernandes12/young-illustrators-primer/pull/36) | merged 2026-11-16 UTC as `c4b4f97`. small pretrained models on the Mac, ages 3–5; built and measured. Reduced grid (4 configurations × 20 requests) re-run 2026-11-15 on the post-fix requests: **nothing selected**, best inclusion 0.20 against 0.95 (Verified facts) |
 | S1 | not started | | KAN-92's scope, built by Diya on KAN-39; M1 delivers the types and the 3–5 preset |
 | S2 | not started | | KAN-127. Expect the 0–1 level floor to fail (3.8% of val books, Verified facts). pure-hash split, one pair per book, cross-source dedupe, shared `fk_grade` (review F1–F5); helper moves to `src/primer/data` with KAN-120 |
 | S2b | not started | | runs on the hash-sampled pool, not 1.8M rows |

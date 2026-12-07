@@ -39,7 +39,7 @@ a defect there:
 
 | Here | There |
 |---|---|
-| `scrypt` password hashes in a `parents` table | Firebase Auth holds the credential; the schema has no password hash at all (brief §7) |
+| `scrypt` password hashes in a `demo_credentials` table (`parents` is the product's, with no address or hash) | Firebase Auth holds the credential; the schema has no password hash at all (brief §7) |
 | A tickbox grants consent, and the record says `demo_checkbox_not_verifiable` | A signed form or a card check, with `evidence_ref` to the evidence |
 | `DELETE FROM`, and a ledger nothing reads | Expiring buckets, propagation, exclusion from future dataset versions (brief §5) |
 | An opaque session id in a cookie stands in for a signed URL | Short-lived signed URLs, scoped per object |

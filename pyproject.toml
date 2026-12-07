@@ -48,6 +48,11 @@ db = ["psycopg[binary]>=3.1"]
 # throwaway harness; if it ever costs an afternoon, add `--extra demo` to the regeneration
 # command in requirements.txt's header and recompile, rather than pinning by hand there.
 demo = ["fastapi>=0.110", "uvicorn>=0.29", "httpx>=0.27"]
+# `yip-api`, the serving gateway (`src/primer/serving/app.py`, KAN-136), and what
+# `infra/serving/Dockerfile` installs. The same FastAPI and uvicorn floors as `demo`, so ci.yml's
+# test job, which installs `demo`, runs `tests/serving/test_app.py` too. Not in requirements.txt,
+# for `demo`'s reason.
+serving = ["fastapi>=0.110", "uvicorn>=0.29"]
 # The diffusion stack for illustration/model.py. Gigabytes with CUDA wheels, so ci.yml's test job does
 # not install it (the tests use a fake pipeline); checks-by-type.yml installs it on CPU torch.
 illustration = [
