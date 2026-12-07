@@ -96,10 +96,18 @@ Three names exist for the same role — `drawing/worker.py`, `illustration/worke
 
 ### What this makes buildable, in order
 
-- **S9b · Wire the illustrator.** The one real client nobody calls. Smallest change that turns
-  `dryRun` into a half-real path and proves the convention end to end.
-- **S9c · A story client.** `yip-story` is deployed and has no caller. Its model is demo-grade and
-  says so in `story_serve.yaml`, which is a reason to wire it and see, not a reason to wait.
+- **S9c · A story client.** First, because it is the only one that can be. `yip-story` is deployed
+  and has no caller; a story needs only text, and `dry_run_book` already takes an injected writer.
+  Its model is demo-grade and says so in `story_serve.yaml`, which is a reason to wire it and see,
+  rather than a reason to wait. **Built in #147.**
+- **S9b · Wire the illustrator.** *Not buildable yet, and this section said otherwise when it was
+  written on 2026-12-07.* `RemoteIllustrator` refuses anything but a durable `gs://` handle — it is
+  an asynchronous worker and in-memory bytes must not cross the boundary — while the gateway has no
+  bucket code at all and `gs://yip-user-content` does not exist. So the illustrator waits on a
+  person creating a bucket and on `/v1/drawings` uploading to it, which is a slice of its own
+  rather than a step in this one. The correction is kept rather than tidied away: the map's whole
+  purpose is to stop work starting on something that cannot finish, and it nearly failed at that
+  on its first use.
 - **S9d · Safety and readability.** Not a client slice: there is nothing to call. These are
   `mvp-cloud-deploy` S3 and S4, still "not started", and they are the two that decide whether a
   story reaches a child. In-process is likely right for both — they are small models beside a
