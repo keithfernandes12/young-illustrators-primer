@@ -6,7 +6,7 @@
 What gets registered is the frozen *configuration* -- ``recognizer.json``: checkpoint, revision and
 decoding settings -- not a copy of the weights, which are packaged from Hugging Face at the pinned
 revision. A registry version therefore means "this exact recogniser". Each version is tagged with
-``model_config_sha256``, the hash of that file, which the worker reports from ``/readyz`` so a deploy can
+``model_config_sha256``, the hash of that file, which the worker reports from ``/ready`` so a deploy can
 prove what it serves.
 
 A run may be registered when ``train.py`` selected it and it meets the WER target. While no model
