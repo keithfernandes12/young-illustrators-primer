@@ -2,10 +2,11 @@
 
 The committed schemas are inferred from the shared bucket's full datasets (about 1.8M stories, every
 source). A first run on a local data root holds a few hundred rows from some of the sources, so the
-row floor, and null limits that hold only when every source has filled its columns, can't be met
-there. Those are warnings on a local data root; every check that each row must pass is still an
-error. Each source here runs its real ingest, validate and preprocess, with its real license and
-attribution from ``configs/sources.yaml``; only the downloads are fakes.
+row floor, and null limits that hold only when every source of a dataset has filled its columns,
+can't be met there. Those are warnings on a local data root; a one-source dataset's null limits, and
+every check that each row must pass, are still errors. Each source here runs its real ingest,
+validate and preprocess, with its real license and attribution from ``configs/sources.yaml``. The
+fakes are the downloads, and the sight words' ``.rda`` parse (``_sight_words``).
 """
 
 import dataclasses
@@ -14,7 +15,7 @@ import io
 import pandas as pd
 import pytest
 
-from primer.data import pipeline, profiling
+from primer.data import alerts, orchestration, pipeline, profiling
 from primer.data.config import load_sources
 from primer.data.sources import word_lists
 from primer.data.sources.clear_corpus import ClearCorpus
@@ -114,10 +115,31 @@ def test_a_quick_first_run_on_a_local_data_root_passes_the_data_check(tmp_path, 
 
     assert set(report["datasets"]) == set(datasets)
     assert report["errors"] == 0, profiling.format_anomalies(report)
+    assert report["shared"] is False
     # The shared dataset's row floor is still reported, as a warning, for every dataset.
     floors = {a["dataset"] for a in report["anomalies"] if a["check"] == ROW_FLOOR}
     assert floors == set(datasets)
     assert all(a["severity"] == "warning" for a in report["anomalies"] if a["check"] == ROW_FLOOR)
+    assert report["local_warnings"] >= len(datasets)
+    # The summary, which is also the alert email's body, says so first.
+    assert profiling.format_anomalies(report).splitlines()[0].startswith("Not the shared bucket")
+
+
+def test_the_shared_bucket_is_held_to_the_whole_contract_by_default(tmp_path, monkeypatch):
+    store = Store((tmp_path / "data").as_posix())
+    _run(store, monkeypatch, ("sight_words", "tinystories"))
+    # Tests can't open the bucket (conftest), so this root stands in for it.
+    monkeypatch.setattr(profiling, "DEFAULT_DATA_URI", store.uri)
+
+    report = profiling.check_datasets(store, run_id="quick", save=False,
+                                      datasets=("word_lists", "stories_text"))
+
+    assert report["shared"] is True and report["local_warnings"] == 0
+    errors = {(a["dataset"], a["check"], a["column"])
+              for a in report["anomalies"] if a["severity"] == "error"}
+    assert ("stories_text", ROW_FLOOR, None) in errors
+    assert ("stories_text", NOT_NULL, "title") in errors
+    assert profiling.format_anomalies(report).startswith("Data check quick on ")
 
 
 def test_the_same_run_checked_as_the_shared_dataset_still_fails(tmp_path, monkeypatch):
@@ -148,6 +170,40 @@ def test_a_broken_row_is_still_an_error_on_a_local_data_root(tmp_path, monkeypat
     errors = {(a["check"], a["column"]) for a in report["anomalies"] if a["severity"] == "error"}
     assert ("expect_column_values_to_be_in_set", "language") in errors
     assert (NOT_NULL, "text_hash") in errors
+
+
+def test_a_one_source_datasets_null_limit_is_still_an_error_on_a_local_data_root(tmp_path, monkeypatch):
+    # readability comes only from CLEAR, so a local CLEAR run is the whole dataset.
+    store = Store((tmp_path / "data").as_posix())
+    _run(store, monkeypatch, ("clear_corpus",))
+    path = store.glob("processed/readability/**/*.parquet")[0]
+    df = store.read_parquet(path)
+    df["pub_year"] = float("nan")                                   # the schema allows about 5% null
+    store.write_parquet(path, df)
+
+    report = profiling.check_datasets(store, run_id="quick", save=False, datasets=("readability",))
+
+    errors = {(a["check"], a["column"]) for a in report["anomalies"] if a["severity"] == "error"}
+    assert (NOT_NULL, "pub_year") in errors
+
+
+def test_only_datasets_several_sources_feed_have_a_source_mix():
+    assert profiling.sources_feeding("stories_text") == {"tinystories", "storyweaver", "african_storybook"}
+    assert profiling.sources_feeding("word_lists") == {"sight_words", "kuperman_aoa"}
+    assert profiling.sources_feeding("readability") == {"clear_corpus"}
+
+
+def test_a_local_quick_run_sends_no_drift_email(tmp_path, monkeypatch):
+    store = Store((tmp_path / "data").as_posix())
+    _run(store, monkeypatch, QUICK_RUNS["dags_readme"][0])
+    emails = []
+    monkeypatch.setattr(alerts, "send_alert", lambda subject, body: emails.append(subject))
+
+    report = orchestration.check_data("quick", store=store)
+
+    assert report["errors"] == 0 and report["warnings"] > 0
+    assert report["warnings"] == report["local_warnings"], report["summary"]   # nothing here is drift
+    assert emails == []
 
 
 def test_only_the_shared_bucket_is_checked_as_the_shared_dataset(tmp_path):

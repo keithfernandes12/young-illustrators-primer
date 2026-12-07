@@ -115,7 +115,9 @@ def check_data(run_id: str, store: Store | None = None) -> dict[str, Any]:
     """Statistics, schema validation and drift for every dataset; saves profiles and the anomaly report.
 
     Drift-only results (warnings, no errors) are emailed from here. Schema errors are left to the
-    caller to fail the task, so the failure alert carries them (``report["summary"]``).
+    caller to fail the task, so the failure alert carries them (``report["summary"]``). The
+    warnings a local data root makes of the bucket-sized checks are not drift, so they alone send
+    no email.
     """
     from primer.data import profiling  # Great Expectations loads only for this task
 
@@ -124,8 +126,9 @@ def check_data(run_id: str, store: Store | None = None) -> dict[str, Any]:
     report = profiling.check_datasets(store, run_id=run_id, save=True)
     report["summary"] = profiling.format_anomalies(report)
     log.info("%s", report["summary"])
-    if report["warnings"] and not report["errors"]:
-        alerts.send_alert(f"Data drift: {report['warnings']} warnings", report["summary"])
+    drift = report["warnings"] - report.get("local_warnings", 0)
+    if drift and not report["errors"]:
+        alerts.send_alert(f"Data drift: {drift} warnings", report["summary"])
     return report
 
 

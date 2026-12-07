@@ -22,12 +22,14 @@ errors and emails the anomalies (see ``alerts.py``).
 
 **The committed schemas describe the shared bucket's full datasets.** They were inferred from
 every source's data there (1.8M stories), so two of their checks hold only for that whole dataset:
-the row floor (``min_rows``), and the null limit of a column that only some sources fill (titles
-come from picture books, not TinyStories; ages of acquisition from Kuperman, not the sight-word
-lists). On any other data root, such as a first run into ``.local-data/``, those two are
-**warnings**, so a quick run of a few sources passes. Every check each row must pass (columns,
-types, required values, floors, lengths, allowed values) is an error on every root
-(``is_shared_root``, ``_as_local_root``).
+the row floor (``min_rows``), and, in a dataset several sources feed, the null limit of a column
+only some of them fill (titles come from picture books, not TinyStories; ages of acquisition from
+Kuperman, not the sight-word lists). On any other data root, such as a first run into
+``.local-data/``, those two are **warnings**, so a quick run of a few sources passes. A dataset one
+source feeds (``readability``) keeps its null limits as errors, since a local run of that source is
+the whole of it. Every check each row must pass (columns, types, required values, floors, lengths,
+allowed values) is an error on every root (``is_shared_root``, ``sources_feeding``,
+``_as_local_root``).
 
 **Long text stays out of memory** (``load_dataset``, KAN-91). A text column whose mean length is
 over ``LONG_TEXT`` (stories, Quick, Draw! strokes) is never held whole: it is read a chunk at a time
@@ -52,6 +54,7 @@ import pandas as pd
 
 from primer.data.catalog import DATASETS, dataset_files
 from primer.data.config import REPO_ROOT
+from primer.data.sources import SOURCES
 from primer.data.sources.amateur_drawings import N_KEYPOINTS
 from primer.data.storage import DEFAULT_DATA_URI, Store
 
@@ -358,6 +361,15 @@ def is_shared_root(uri: str) -> bool:
     return uri.rstrip("/") == DEFAULT_DATA_URI
 
 
+def sources_feeding(dataset: str) -> set[str]:
+    """The sources that write ``processed/<dataset>/``, as their own dataset or one they also write."""
+    return {key for key, cls in SOURCES.items() if dataset == cls.dataset or dataset in cls.also_writes}
+
+
+# Added to the detail of an error made a warning on a local data root (``_as_local_root``).
+LOCAL_ROOT_NOTE = "(a local data root: only the shared bucket's full dataset must meet this)"
+
+
 @dataclass
 class Anomaly:
     dataset: str
@@ -603,18 +615,21 @@ def previous_profile(store: Store, dataset: str, exclude: str | None = None) -> 
 def _as_local_root(schema: dict[str, Any], anomalies: list[Anomaly]) -> list[Anomaly]:
     """Make warnings of the errors that only the shared bucket's full dataset can avoid.
 
-    Those are the row floor, and the null limit of a column some source leaves empty (its
-    ``max_null_fraction`` is above 0): a sample of some sources has fewer rows, and other null
-    shares, than all of them together. A column every row must fill stays an error.
+    Those are the row floor, and, in a dataset more than one source feeds, the null limit of a
+    column some source leaves empty (its ``max_null_fraction`` is above 0): a run of some of those
+    sources has fewer rows, and other null shares, than all of them together. In a dataset one
+    source feeds, a local run of that source is the whole dataset, so its null limits stay errors.
+    A column every row must fill stays an error everywhere.
     """
     out = []
     for a in anomalies:
         spec = schema["columns"].get(a.column or "", {})
+        mixed = len(sources_feeding(a.dataset)) > 1
         whole_dataset = (a.check == "expect_table_row_count_to_be_between"
-                         or (a.check == "expect_column_values_to_not_be_null" and spec.get("max_null_fraction", 0) > 0))
+                         or (mixed and a.check == "expect_column_values_to_not_be_null"
+                             and spec.get("max_null_fraction", 0) > 0))
         if a.severity == "error" and whole_dataset:
-            a = Anomaly(a.dataset, "warning", a.check, a.column,
-                        f"{a.detail} (a local data root: only the shared bucket's full dataset must meet this)")
+            a = Anomaly(a.dataset, "warning", a.check, a.column, f"{a.detail} {LOCAL_ROOT_NOTE}")
         out.append(a)
     return out
 
@@ -694,6 +709,9 @@ def check_datasets(store: Store | None = None, run_id: str | None = None, save: 
                  report["datasets"][dataset]["errors"], report["datasets"][dataset]["warnings"])
     report["errors"] = sum(a["severity"] == "error" for a in report["anomalies"])
     report["warnings"] = sum(a["severity"] == "warning" for a in report["anomalies"])
+    # Of those, the ones a local data root made warnings: not drift, so they send no drift email.
+    report["local_warnings"] = sum(a["severity"] == "warning" and a["detail"].endswith(LOCAL_ROOT_NOTE)
+                                   for a in report["anomalies"])
     if save:
         store.write_json(f"{ANOMALIES_DIR}/{_safe(run_id)}.json", report)
         report["report_uri"] = store.url(f"{ANOMALIES_DIR}/{_safe(run_id)}.json")
@@ -737,7 +755,7 @@ def format_anomalies(report: dict[str, Any], limit: int = 50) -> str:
     lines = [(f"Data check {report['run_id']} on {report['data_uri']}: "
               f"{report['errors']} errors, {report['warnings']} warnings"), ""]
     if not report.get("shared", True):
-        lines[1:1] = ["(Not the shared bucket, so row floors and source-mix null limits are warnings.)"]
+        lines.insert(0, "Not the shared bucket, so row floors and source-mix null limits are warnings.")
     for dataset, d in report["datasets"].items():
         lines.append(f"  {dataset:<16} {d['rows']:>10,} rows  {d['errors']} errors  {d['warnings']} warnings")
     if report["anomalies"]:
