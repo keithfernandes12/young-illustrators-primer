@@ -75,7 +75,7 @@ something else entirely.
 
 *size: medium*
 
-SQLAlchemy models for `parents`, `staff`, `gates` and `gate_sessions`; the Alembic scaffold and the
+SQLAlchemy models for `parents`, `staff`, `gates` and `gate_sessions` (whose `sid` became the digest `sid_hash` in #141); the Alembic scaffold and the
 first migration; `infra/app/docker-compose.yml`; `sqlalchemy` and `alembic` as dependencies and
 `psycopg` as a `db` extra.
 
@@ -193,7 +193,8 @@ leaves a gap S1's schema does not yet fill.
 *size: medium*
 
 The PIN, Argon2id, the backoff and lockout, the gate session and its TTL, and the server-side check
-on every parent endpoint — not only on the screen.
+on every parent endpoint — not only on the screen. **Expiry is enforced here as well as stored**: a
+lookup never returns an expired row, with revocation and a sweep (KAN-225; the #141 review, F8).
 
 - **Why separate** — it is the one part of authentication no identity provider does for us, and the
   brief (§7) already works out why `auth_time` cannot carry it.
@@ -248,7 +249,9 @@ reads the grantee from `PRIMER_DML_ROLE`, and refuses when that is unset unless
 *size: medium*
 
 `tools/demo/` stops carrying its own DDL and uses these models and migrations, so there is one
-schema rather than two.
+schema rather than two. That includes the session tables: the demo store keeps a plaintext `sid`
+in `auth_sessions` and `gate_sessions` today, which contradicts decision 3, and moving it onto
+`primer.serving.sessions` and `sid_hash` is part of this slice (found in the #141 review, F9).
 
 - **Why last** — until S2 the models cannot hold a book, and the harness is what the product is
   demonstrated on in the meantime.
@@ -262,7 +265,7 @@ schema rather than two.
 | S2a | in review | #122 | Children, settings, consents |
 | S2b | in review | #138 | Drawings, the private sheet, books, pages, the word jar, the deletion ledger. Stacked on #122 |
 | S3a | merged | [#107](https://github.com/keithfernandes12/young-illustrators-primer/pull/107) | merged 2026-12-07 UTC as `c6d54e9`. The identity client, its Protocol and its fake |
-| S3b | not started | | Blocked on the Identity Platform tenant |
+| S3b | in review (storage half) | #141 | The session tables are in review; the endpoints are still blocked on the Identity Platform tenant |
 | S4 | not started | | |
 | S5 | not started | | Reworked 2026-12-06: the admin check reads `staff` per request |
 | S6 | not started | | Its blocker, #101 (the web app and demo harness), merged 2026-12-07 |
@@ -555,7 +558,7 @@ is where that is held to.
   written and read by nobody and a revocation revokes nothing. S5 was marked *needs rework*
   (since rewritten; see the later 2026-12-06 and 2026-12-07 entries) rather than quietly rewritten, because what replaces it (how fast a withdrawn role must stop
   working, and what pays for that) is a decision, not a detail.
-- **S3b needs a table S1 did not build.** A product-owned session is a row somewhere, and that
+- **S3b needed a table S1 did not build** (built in #141: `auth_sessions`, and `gate_sessions.sid` became `sid_hash`). A product-owned session is a row somewhere, and that
   makes Question 3 — plaintext or hash — govern two bearer-token tables rather than one. It has
   to be answered before S3b, not before S4 (answered: store a hash).
 

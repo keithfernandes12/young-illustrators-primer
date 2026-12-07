@@ -290,6 +290,42 @@ def test_a_table_created_later_is_reachable_without_a_new_grant(
 
 
 @postgres_only
+def test_the_session_tables_are_reachable_by_the_dml_role(cluster: Cluster, migrate) -> None:
+    """`auth_sessions` and `gate_sessions` are made by a migration that runs *after* the grants.
+
+    The per-table `GRANT` loop never saw `auth_sessions`; only the default privileges reach it, so
+    this is the real-table proof of them. If they did not apply, every sign-in would fail with
+    "permission denied" in production and SQLite CI could not say so.
+    """
+    migrate("upgrade", "head", role=cluster.dml)
+
+    engine = cluster.engine(cluster.dml)
+    with engine.begin() as connection:
+        connection.execute(sa.text(INSERT_PARENT), PARENT)
+        connection.execute(
+            sa.text(
+                "INSERT INTO auth_sessions (sid_hash, uid, created_at, expires_at) "
+                "VALUES (:h, 'p1', now(), now() + interval '1 hour')"
+            ),
+            {"h": "a" * 64},
+        )
+        connection.execute(
+            sa.text(
+                "INSERT INTO gate_sessions (sid_hash, uid, expires_at) "
+                "VALUES (:h, 'p1', now() + interval '1 hour')"
+            ),
+            {"h": "b" * 64},
+        )
+        for table in ("auth_sessions", "gate_sessions"):
+            assert connection.execute(sa.text(f"SELECT count(*) FROM {table}")).scalar_one() == 1
+            connection.execute(sa.text(f"UPDATE {table} SET uid = uid"))
+            connection.execute(sa.text(f"DELETE FROM {table}"))
+    with pytest.raises(sa.exc.ProgrammingError), engine.begin() as connection:
+        connection.execute(sa.text("TRUNCATE auth_sessions"))
+    engine.dispose()
+
+
+@postgres_only
 def test_a_sequence_that_already_exists_is_granted(cluster: Cluster, migrate) -> None:
     """The existing-object half of the sequence rule, which the defaults cannot reach."""
     migrate("upgrade", PREVIOUS_REVISION)
@@ -322,7 +358,7 @@ def test_a_missing_role_refuses_and_leaves_nothing_behind(cluster: Cluster, migr
 
 @postgres_only
 def test_the_opt_out_is_a_recorded_no_op(cluster: Cluster, migrate) -> None:
-    migrate("upgrade", "head", opt_out=True)
+    migrate("upgrade", GRANTS_REVISION, opt_out=True)
 
     migrator = cluster.engine(cluster.migrator)
     with migrator.connect() as connection:

@@ -67,6 +67,8 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import JSON
 
+from primer.serving.sessions import DIGEST_CHARS
+
 #: Alembic names a constraint after whatever the database called it, and Postgres and SQLite do not
 #: agree. Fixing the pattern here means a migration generated on one reads the same on the other,
 #: and that a later `DROP CONSTRAINT` has a name to aim at.
@@ -262,17 +264,49 @@ class Gate(Base):
     gate_session_ttl_s: Mapped[int] = mapped_column(Integer, nullable=False, default=900)
 
 
+class AuthSession(Base):
+    """A signed-in parent. One of this product's two bearer tokens; the gate session is the other.
+
+    It exists because the owner chose the server-side route: the browser never talks to the
+    identity provider, so there is no provider session in the page to be the source of truth
+    (`docs/plans/app-database.md`, 2026-12-06). This row is what "signed in" means here.
+
+    **The token is not in this table.** `sid_hash` is a SHA-256 of a 256-bit random token that was
+    handed to the browser once and never written down — see `primer.serving.sessions` for why that
+    digest is plain SHA-256 and not Argon2. A reader of this table cannot sign in as anybody.
+
+    `expires_at` is required. A bearer token with no end is a credential with no end, and the
+    column exists before anybody chooses the TTL so that choosing it is a decision rather than an
+    omission; what the value should be belongs to the slice that issues these.
+    """
+
+    __tablename__ = "auth_sessions"
+
+    #: Not `sid`. The name is the guard: a column called `sid` invites somebody to store the value
+    #: they were handed, and `test_no_table_stores_a_session_token` fails if one appears.
+    sid_hash: Mapped[str] = mapped_column(String(DIGEST_CHARS), primary_key=True)
+    uid: Mapped[str] = mapped_column(
+        UID, ForeignKey("parents.uid", ondelete="CASCADE"), nullable=False, index=True
+    )
+    created_at: Mapped[dt.datetime] = _timestamp()
+    expires_at: Mapped[dt.datetime] = _timestamp()
+
+
 class GateSession(Base):
     """A gate that is currently open.
 
     Server-side, and short-lived. A gate that only hides a page is not a gate, so this is what every
     parent endpoint checks; the row is deleted the moment a child surface is opened rather than
     being left to expire.
+
+    Stored as a digest for the same reason `AuthSession` is, and the owner's 2026-12-06 answer to
+    Question 3 covers both tables rather than one: anyone who can read this table could otherwise
+    walk into an open gate, which is the whole thing the gate exists to stop.
     """
 
     __tablename__ = "gate_sessions"
 
-    sid: Mapped[str] = mapped_column(String(64), primary_key=True)
+    sid_hash: Mapped[str] = mapped_column(String(DIGEST_CHARS), primary_key=True)
     uid: Mapped[str] = mapped_column(
         UID, ForeignKey("parents.uid", ondelete="CASCADE"), nullable=False, index=True
     )
