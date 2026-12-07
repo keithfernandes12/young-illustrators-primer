@@ -344,7 +344,7 @@ in it is the drift job's to catch.
 ## Drift and retraining
 
 `story-monitor.yml` (in the CI-only PR) runs daily at 07:23 UTC, and by hand (Actions → story-monitor
-→ Run workflow, optionally with `force_retrain`; a person starts it, agents cannot). Thresholds:
+→ Run workflow, optionally with `force_retrain`; a person starts it; agents must not, and the hooks refuse only the direct forms). Thresholds:
 `configs/story_monitor.yaml`.
 
 1. **Drift and decay** (`drift.py`). Reads the last `window_days` (7) of request lines. With fewer than
