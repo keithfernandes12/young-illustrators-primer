@@ -129,6 +129,8 @@ SCHEMA: dict[str, set[str]] = {
         # Synthesised narration, kept under the `store_narration` scope. The child's own recorded
         # voice is a different sound with a different rule and has no column anywhere.
         "narration_object",
+        "duration_s",
+        "word_timings",
         "alt_text",
         "conditioned_on_sketch",
     },
@@ -177,6 +179,7 @@ MODEL_CHECKS = {
     "ck_drawings_status",
     "ck_books_status",
     "ck_books_review_state",
+    "ck_books_review_needs_ready",
     "ck_books_revision",
     "ck_books_page_count",
     "ck_books_rating",
@@ -837,6 +840,47 @@ def test_a_book_may_have_no_rating(with_drawing: sa.Engine) -> None:
     """The other side of the bound: most books are never rated, and NULL is how that is said."""
     with with_drawing.begin() as connection:
         _write(connection, "books", BOOK_ROW | {"book_id": "b-unrated", "rating": None})
+
+
+@pytest.mark.parametrize("status", ["failed", "refused"])
+@pytest.mark.parametrize(
+    "review_state", ["awaiting_review", "changes_requested", "approved", "archived"]
+)
+def test_a_failed_or_refused_book_cannot_enter_review(
+    with_drawing: sa.Engine, status: str, review_state: str
+) -> None:
+    """Brief §8, and the shelf query reads `review_state = 'approved'` without looking at status."""
+    with pytest.raises(sa.exc.IntegrityError), with_drawing.begin() as connection:
+        _write(connection, "books", BOOK_ROW | {"status": status, "review_state": review_state})
+
+
+@pytest.mark.parametrize("status", ["failed", "refused"])
+def test_a_failed_or_refused_book_may_stay_a_draft(with_drawing: sa.Engine, status: str) -> None:
+    with with_drawing.begin() as connection:
+        _write(connection, "books", BOOK_ROW | {"status": status, "review_state": "draft"})
+
+
+@pytest.mark.parametrize("column", ["revision", "page_count"])
+def test_the_migration_refuses_a_negative_book_counter(with_drawing: sa.Engine, column: str) -> None:
+    """Deleting `revision >= 0` or `page_count >= 0` from the migration alone must fail a test."""
+    with pytest.raises(sa.exc.IntegrityError), with_drawing.begin() as connection:
+        _write(connection, "books", BOOK_ROW | {column: -1})
+
+
+@pytest.mark.parametrize("column", ["times_seen", "times_tapped"])
+def test_the_migration_refuses_a_negative_word_count(seeded: sa.Engine, column: str) -> None:
+    row = {
+        "child_id": "c1",
+        "word": "cat",
+        "list_name": "dolch",
+        "first_seen_at": "2026-12-07 00:00:00",
+        "times_seen": 0,
+        "times_tapped": 0,
+    }
+    with seeded.begin() as connection:
+        _write(connection, "words", row)
+    with pytest.raises(sa.exc.IntegrityError), seeded.begin() as connection:
+        _write(connection, "words", row | {"word": "dog", column: -1})
 
 
 def test_the_migration_refuses_a_negative_page_index(with_drawing: sa.Engine) -> None:

@@ -65,7 +65,7 @@ def upgrade() -> None:
         sa.Column("analysis", sa.JSON(), nullable=False),
         sa.Column("status", sa.String(length=16), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.CheckConstraint("status IN ('active', 'removed')", name="status"),
+        sa.CheckConstraint("status IN ('active', 'orphaned')", name="status"),
         sa.ForeignKeyConstraint(
             ["child_id"],
             ["children.child_id"],
@@ -74,6 +74,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("drawing_id", name="pk_drawings"),
     )
+    op.create_index("ix_drawings_content_hash", "drawings", ["content_hash"], unique=False)
     op.create_index(
         "ix_drawings_child_id_created_at", "drawings", ["child_id", "created_at"], unique=False
     )
@@ -125,6 +126,10 @@ def upgrade() -> None:
             "'archived')",
             name="review_state",
         ),
+        sa.CheckConstraint(
+            "status NOT IN ('failed', 'refused') OR review_state = 'draft'",
+            name="review_needs_ready",
+        ),
         sa.CheckConstraint("revision >= 0", name="revision"),
         sa.CheckConstraint("page_count >= 0", name="page_count"),
         sa.CheckConstraint("rating IS NULL OR (rating >= 1 AND rating <= 5)", name="rating"),
@@ -156,6 +161,8 @@ def upgrade() -> None:
         sa.Column("text", sa.Text(), nullable=False),
         sa.Column("illustration_object", sa.String(length=255), nullable=True),
         sa.Column("narration_object", sa.String(length=255), nullable=True),
+        sa.Column("duration_s", sa.Float(), nullable=True),
+        sa.Column("word_timings", sa.JSON(none_as_null=True), nullable=True),
         sa.Column("alt_text", sa.Text(), nullable=False),
         sa.Column("conditioned_on_sketch", sa.Boolean(), nullable=False),
         sa.CheckConstraint("idx >= 0", name="idx"),
@@ -233,5 +240,6 @@ def downgrade() -> None:
     op.drop_index("ix_books_child_id_review_state_approved_at", table_name="books")
     op.drop_table("books")
     op.drop_table("drawing_sheets")
+    op.drop_index("ix_drawings_content_hash", table_name="drawings")
     op.drop_index("ix_drawings_child_id_created_at", table_name="drawings")
     op.drop_table("drawings")
