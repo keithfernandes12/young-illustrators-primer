@@ -150,7 +150,11 @@ lost, so an agent could write to Jira or submit a PR review without checking. Sa
   only on this repo.** *Enforced.* The person who owns the work merges it once an independent agent
   review round, run in a separate session, has come back with every finding dispositioned
   (`review-pr`, then `fix-feedback`). A teammate's approval is welcome but not required
-  (`docs/adrs/owner-merges-on-agent-review.md`). The `protect-main` ruleset as written would block
+  (`docs/adrs/owner-merges-on-agent-review.md`). **A review round runs on Sonnet 5.5 with the
+  Opus-backed `advisor`, never on the model that wrote the code** (2026-12-06): as a subagent that
+  is the `pr-reviewer` agent, invoked by name with no `model` argument, since a per-invocation
+  model silently overrides the definition's; as a session, it is started with `model: "sonnet"`.
+  The point is that the reviewer is not the model already talked into the change. The `protect-main` ruleset as written would block
   this (`docs/engineering/ci.md` -> Branch protection says where it stands).
 - Agents may commit and push their own branch, open draft PRs, and comment on PRs and Jira issues.
   They ask first before creating or moving a Jira issue, submitting a PR review, or pushing a tag.
@@ -239,6 +243,8 @@ review, apply `docs/engineering/review-checklist.md`.
 | `verify` | run every CI check plus the privacy and infra gates; ends `VERIFY_RESULT: PASS/FAIL` |
 | `golden-gate` | compare golden-set metrics with the §7 targets; ends `GATE_RESULT: PASS/FAIL` |
 | `privacy-guard` | lint for child PII in logs, URLs, object names and stored audio |
+| `kids-ux` | the interaction rules for any screen a child aged 3–8 touches, and what binds the markup |
+| `web-design-guidelines` | review `app/` against the Web Interface Guidelines; reports `file:line` findings |
 | `loop-worker` | run one unattended engineering-loop iteration on a plan (for `/goal`, `/loop`, Ralph) |
 | `train-vertex` | launch and track a Vertex AI training job |
 | `deploy-cloud-run` | canary and smoke-test a Cloud Run service; a person promotes and rolls back |
@@ -246,7 +252,9 @@ review, apply `docs/engineering/review-checklist.md`.
 Loop prompts for `/goal`, `/loop` and Ralph live in `.claude/loops/`; a bare `/loop` reads
 `.claude/loop.md`. Unattended work follows `docs/plans/autonomous-loops.md`. Google Cloud is one
 **shared** team project holding everything durable (`$YIP_SHARED_PROJECT`) plus one **compute**
-project per member for their own jobs (`$YIP_COMPUTE_PROJECT`); `.claude/hooks/guard_cloud.py`
+project per member for their own jobs (`$YIP_COMPUTE_PROJECT`; the drawing CI eval and the
+drawing registered run are the owner's two exceptions, in the shared project);
+`.claude/hooks/guard_cloud.py`
 accepts both and refuses any third. It guards the live serving path rather than a project name:
 agents may read cloud state and deploy canaries with `--no-traffic`, while traffic changes,
 deletes, IAM writes and training launches are left to a person.

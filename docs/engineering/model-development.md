@@ -2,7 +2,7 @@
 title: How six people build six models at once
 type: engineering
 created: 2026-11-12
-updated: 2026-11-14
+updated: 2026-12-05
 status: active
 author: rishiparekh
 jira: [KAN-93]
@@ -382,6 +382,9 @@ everyday commands, because the project id is also the repository name.
 
 - Vertex AI custom training jobs, or Cloud Run GPU jobs, burning that member's own credits.
 - Nothing else. No second copy of the data, no second registry, no second tracking server.
+- Two exceptions, decided by the project owner on 2026-12-04, run in the shared project instead: the
+  drawing CI eval job (`yip-eval`) and the drawing model's registered Vertex run. See
+  `docs/runbooks/drawing-candidate-ci-setup.md`, step 1.
 
 **Every grant above is person-only.** Agents cannot make them: `gcloud projects
 add-iam-policy-binding` and service-account key creation are denied in `.claude/settings.json`,
@@ -424,7 +427,8 @@ rather than the run. Cloud Run with `min-instances=0`. Cloud Build's free daily 
 a member may train on their own machine; any run that is *registered* must be reproducible from the
 area's container on Vertex AI, with the same frozen data version and the run logged to the shared
 MLflow. So the thing credits pay for is the registration, not the laptop experiment that motivated it —
-and each member spends their own credits in their own `YIP_COMPUTE_PROJECT`. Local GPU work runs from
+and each member spends their own credits in their own `YIP_COMPUTE_PROJECT`, except the drawing
+model's registered run, which the owner put in the shared project (section 6). Local GPU work runs from
 Git Bash as well as WSL; `model-containers-on-windows.md` has the recipe.
 
 A rough split per member: about $40 held back for the shared deploy and demo window, leaving about $60
