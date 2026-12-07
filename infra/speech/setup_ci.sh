@@ -8,14 +8,31 @@
 # Unlike the shared yip-ci it gets run.developer on the yip-asr service only, and bucket rights only on
 # the speech prefixes.
 #
-#   REVIEWERS=github-login[,github-login] bash infra/speech/setup_ci.sh
+#   PART=cloud bash infra/speech/setup_ci.sh                     # Google Cloud: a project admin
+#   PART=github REVIEWERS=login[,login] bash infra/speech/setup_ci.sh  # GitHub: a repository admin
+#   REVIEWERS=login[,login] bash infra/speech/setup_ci.sh        # both, if one person is both
+#
+# The halves are separate because the people differ: the speech owner administers the project but not
+# the repository. The GitHub half needs only `gh`, signed in as a repository admin.
 set -euo pipefail
-: "${REVIEWERS:?set REVIEWERS to the GitHub logins who may approve a promotion, e.g. REVIEWERS=keithfernandes12,rishiparekh}"
+PART="${PART:-all}"
+[[ "$PART" == all || "$PART" == cloud || "$PART" == github ]] || { echo "PART must be cloud, github or all" >&2; exit 2; }
 PROJECT="${YIP_SHARED_PROJECT:-young-illustrators-primer}"
 REGION="${YIP_REGION:-us-central1}"
 REPO=keithfernandes12/young-illustrators-primer
 SA="yip-asr-deployer@$PROJECT.iam.gserviceaccount.com"
 RUNTIME="yip-asr@$PROJECT.iam.gserviceaccount.com"
+if [[ "$PART" != cloud ]]; then
+  : "${REVIEWERS:?set REVIEWERS to the GitHub logins who may approve a promotion, e.g. REVIEWERS=keithfernandes12,rishiparekh}"
+  # Checked before anything is written, so `all` never stops half way for want of repository rights.
+  if [[ "$(gh api "repos/$REPO" --jq .permissions.admin)" != "true" ]]; then
+    echo "refusing: the GitHub half needs a repository admin of $REPO. Run PART=cloud yourself and ask" >&2
+    echo "an admin to run: PART=github REVIEWERS=$REVIEWERS bash infra/speech/setup_ci.sh" >&2
+    exit 1
+  fi
+fi
+
+if [[ "$PART" != github ]]; then
 NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
 POOL="projects/$NUMBER/locations/global/workloadIdentityPools/github"
 
@@ -46,9 +63,22 @@ for role in roles/cloudbuild.builds.editor roles/logging.logWriter roles/logging
   # Cloud Build, the deploy log, reading request logs, and the MLflow tunnel (mlflow-server.md).
   gcloud projects add-iam-policy-binding "$PROJECT" --member "serviceAccount:$SA" --role "$role" --condition=None
 done
+# `gcloud builds submit` stages the source in gs://<project>_cloudbuild and runs the build as the
+# project's default build account, which the caller must be allowed to act as. A person's admin
+# rights hid both on the first deploys; this account has neither by default.
+gcloud storage buckets add-iam-policy-binding "gs://${PROJECT}_cloudbuild" --member "serviceAccount:$SA" \
+  --role roles/storage.admin   # this bucket only: it holds build sources, nothing else
+BUILD_SA="$(gcloud builds get-default-service-account --project "$PROJECT" --format='value(serviceAccountEmail)')"
+BUILD_SA="${BUILD_SA##*/}"   # the answer is projects/<project>/serviceAccounts/<email>
+gcloud iam service-accounts add-iam-policy-binding "$BUILD_SA" --project "$PROJECT" \
+  --member "serviceAccount:$SA" --role roles/iam.serviceAccountUser
 gcloud storage buckets add-iam-policy-binding gs://yip-models --member "serviceAccount:$SA" \
   --role roles/storage.objectAdmin \
   --condition 'expression=resource.name.startsWith("projects/_/buckets/yip-models/objects/models/speech/") || resource.name.startsWith("projects/_/buckets/yip-models/objects/monitoring/speech/"),title=speech-packages-and-monitoring'
+
+echo "SETUP_CI: $SA ready in Google Cloud"
+fi
+[[ "$PART" != cloud ]] || exit 0
 
 # 4. The repository variable the workflows read.
 gh variable set GCP_ASR_DEPLOYER_SA --repo "$REPO" --body "$SA"

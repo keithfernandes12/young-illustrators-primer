@@ -18,7 +18,8 @@ on:
       - "infra/speech/**"
       # What the speech code imports from outside its folder, and the dependency pins.
       - "src/primer/_git.py"
-      - "src/primer/data/bias.py"
+      # All of primer.data: the scoring path imports the package, so any file in it can break the image.
+      - "src/primer/data/**"
       - "src/primer/evaluation/contract.py"
       - "pyproject.toml"
       - ".github/workflows/speech-deploy.yml"
