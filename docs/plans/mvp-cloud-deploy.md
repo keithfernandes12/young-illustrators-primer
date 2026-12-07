@@ -1524,6 +1524,10 @@ real consistency callback is used.
 `src/primer/speech/`: Piper or Kokoro on CPU with word timestamps for read-along highlighting.
 
 - **Acceptance** — a page of text returns audio plus word timings; runs on a CPU Cloud Run instance.
+- **Owner's decision, 2026-12-06** — this slice is built, and it is what narrates a book. The
+  browser's `speechSynthesis` in `app/` is a stand-in that does not survive the first real book.
+  Narration is stored under the `store_narration` consent scope; the child's own recorded voice is
+  not stored at all, and the two must not be run together in the schema or in `speech/`.
 - **Depends on** — nothing. **Jira** — to create.
 
 ### S9 · Serving API
@@ -1641,9 +1645,11 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   instance instead of a Firestore database, and its **region** inherits the one-way-door
   status the Firestore location had; S9 reads and writes tables. The schema and the first
   migration are S-db13 in `app-database-and-bookshelf`, which comes before S-db3. The
-  connection path from Cloud Run (the Python Connector, an Auth Proxy sidecar, or a capped
-  `max_instances`) is **not yet decided** and belongs to S-db13 — a shared-core instance has
-  a low connection cap and scale-out is the ordinary way to exhaust it.
+  connection path from Cloud Run was decided by the owner on 2026-12-06: the **built-in
+  Cloud SQL connection** (the socket Cloud Run mounts), with a capped `max_instances` and a small
+  pool, because a shared-core instance has a low connection cap and scale-out is the ordinary way
+  to exhaust it. The region is **`us-central1`**. Both are recorded in full in `app-database`'s
+  Decisions, which owns them.
 
 - **2026-11-14** — S6a takes **`google/siglip2-base-patch16-224`**, pinned at revision
   `75de2d55…`, as the recogniser's tower. The brief rates SigLIP 2 highest of the Apache-2.0

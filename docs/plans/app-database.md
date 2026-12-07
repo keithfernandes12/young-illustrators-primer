@@ -157,16 +157,18 @@ on every parent endpoint — not only on the screen.
 
 *size: medium*
 
-Writing `staff`, mirroring the role into a custom claim, revoking refresh tokens when a role is
-withdrawn, the admin check in front of the model-health and app-tracking surfaces, the roles page,
-and the person-run script that creates an environment's first admin.
+Writing `staff`, the admin check in front of the model-health and app-tracking surfaces, the roles
+page, and the person-run script that creates an environment's first admin. The check **reads the
+`staff` table on every admin request**; no role is cached, mirrored into a claim, or carried in a
+token (owner, 2026-12-06, replacing the web-SDK text this slice was written with).
 
 - **Acceptance** — a staff role grants no read on any child, drawing or book, with a test that
-  fails if it does; a withdrawn role stops working without waiting for a token to expire.
-- **Needs rework before it is started** — the first line of this slice assumes the web SDK
-  route. See the 2026-12-06 decision below: with the session being this product's own cookie,
-  a custom claim and a refresh-token revocation are read by nobody. What replaces them is an
-  open question, not a detail.
+  fails if it does; withdrawing a role stops the next request, with no token to wait out.
+- **The cost, accepted** — one `staff` read per admin request. It buys instant revocation and
+  leaves no second copy of privilege anywhere, which is the property a cached claim cannot have.
+- **Until this slice exists** — `dev.html` and `dashboard.html` must not be reachable on the
+  public origin. They ship in `app/Dockerfile` today, so this is a deployment check, not a
+  code change.
 - **Depends on** — S1 and S3b. **Jira** — KAN-51.
 
 ### S6 · The demo harness moves onto the models
@@ -189,10 +191,43 @@ schema rather than two.
 | S3a | in review | #107 | The identity client, its Protocol and its fake |
 | S3b | not started | | Blocked on the Identity Platform tenant, and on Question 3 |
 | S4 | not started | | |
-| S5 | needs rework | | Written for the web SDK route; see the 2026-12-06 decision |
+| S5 | not started | | Reworked 2026-12-06: the admin check reads `staff` per request |
 | S6 | not started | | Blocked on #101 |
 
 ## Decisions
+
+**2026-12-06 (owner)** — The five decisions that were blocking the deployment path, answered
+together. Each is recorded with what it costs, because none of them is free.
+
+1. **The Cloud SQL instance is in `us-central1`.** The region the rest of the project already
+   names. It is fixed at creation, so it is a one-way door; it is recorded here rather than left
+   to whoever runs `terraform apply`.
+2. **Cloud Run reaches Cloud SQL through the built-in connection** — the Unix socket Cloud Run
+   mounts, which SQLAlchemy points at. No Python Connector, no Auth Proxy sidecar. The protection
+   is not the connection method but the two settings beside it, so they are part of the decision
+   rather than a tuning detail: **cap `max_instances`**, and keep the pool small (`pool_size` 2–3,
+   `max_overflow` 0). The smallest shared-core tier defaults to roughly 25 connections, and memory
+   is the real limit rather than the flag — so `SHOW max_connections` is read **from the instance
+   once it exists**, and the cap is derived from that number rather than from this paragraph.
+3. **A session row stores a hash, never the value.** A 256-bit random token is issued, its
+   SHA-256 is stored, and lookup is by hash. Plain SHA-256 is correct *because* the token is
+   high-entropy random: Argon2 exists to make guessing a low-entropy secret expensive, and
+   spending that cost on every authenticated request would buy nothing. This answers Question 3
+   and governs **both** bearer-token tables — the sign-in session and the gate session — so it is
+   settled before S3b rather than before S4.
+4. **The admin check reads `staff` on every admin request.** No cached role, no custom claim, no
+   refresh-token revocation. Revocation is then immediate. The admin boundary is built rather than
+   deferred; S5 above is rewritten to say so.
+5. **Narration is built as S8**: Piper or Kokoro on a CPU Cloud Run service, with word timestamps
+   for read-along highlighting. The browser's `speechSynthesis` was the stand-in, not the answer.
+
+**2026-12-06 (correction)** — **Narration may be stored; read-aloud audio may not.** The two are
+different sounds with different rules, and this plan's earlier shorthand ran them together.
+Narration is synthesised output and belongs to the `store_narration` consent scope; read-aloud
+audio is the child's own recorded voice and is never stored
+(`docs/briefs/app-database-and-bookshelf.md` §10, the third numbered finding). The brief also
+records that `src/primer/speech/interface.py:17–21` applies the read-aloud rule to narration while
+citing an ADR that does not exist, so the conflation is in the code as well as in the shorthand.
 
 **2026-12-06** — `staff` carries no email column, for the same reason `parents` carries none: the
 provider holds the address. The cost is that the roles page resolves a UID to an address through
@@ -359,13 +394,11 @@ against the provider's email-link and email-action-link documentation.
    id and web API key in the git-ignored `.env` with the names mirrored in `.env.example`. An agent
    cannot do these, and `guard_cloud.py` would stop it trying. *Decides:* whoever holds the GCP
    project.
-3. **Is `gate_sessions.sid` the bearer value or a hash of it?** It is stored in plaintext today,
-   copying the demo. The brief's own reasoning in §7 — a secret at rest is a credential at rest —
-   applies to a session id as readily as to a one-time code, and anyone who can read the table can
-   impersonate an open gate. *Recommended:* store a hash and compare on lookup, decided before S4
-   writes the first real session rather than after. *Decides:* the product owner. **Now due before
-   S3b**, not S4: a product-owned auth session is a second table of bearer values, and answering
-   this once covers both.
+3. **Decided 2026-12-06 by the product owner: a hash.** Kept here because the reasoning is the
+   record. *Was:* is `gate_sessions.sid` the bearer value or a hash of it? It was stored in
+   plaintext, copying the demo, and the brief's own reasoning in §7 — a secret at rest is a
+   credential at rest — applies to a session id as readily as to a one-time code. See the
+   Decisions section for what was chosen and why plain SHA-256 is the right hash here.
 4. **Where does the unverified-account sweep get its clock?** Brief §1 had `email_verified_at`
    and §7 deletes an account unverified after seven days; the provider carries a boolean, not a
    timestamp, so the sweep as written has nothing to measure. *Recommended:* S3 records when the
