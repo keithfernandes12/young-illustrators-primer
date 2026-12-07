@@ -18,10 +18,15 @@ from sqlalchemy.orm import Session
 
 from primer.serving.models import (
     AGE_MODES,
+    BOOK_REVIEW_STATES,
+    BOOK_STATUSES,
     CONSENT_RECORD_STATES,
     CONSENT_SCOPES,
     CONSENT_STATES,
+    DELETION_REASONS,
+    DRAWING_STATUSES,
     PARENT_STATUSES,
+    RETAINED_TABLES,
     STAFF_ROLES,
     Base,
     Child,
@@ -76,6 +81,69 @@ SCHEMA: dict[str, set[str]] = {
         "store_narration",
         "voice",
     },
+    "drawings": {
+        "drawing_id",
+        "child_id",
+        # A name in the bucket. The bytes are not in this row, which is what lets a deletion
+        # remove the picture without rewriting it.
+        "image_object",
+        "content_hash",
+        # The *projection*: description and characters without the embedding. The embedding lives
+        # in `drawing_sheets` and `test_a_drawing_row_cannot_hold_the_private_sheet` says so.
+        "analysis",
+        "status",
+        "created_at",
+    },
+    "drawing_sheets": {"drawing_id", "characters", "created_at"},
+    "books": {
+        "book_id",
+        "child_id",
+        "drawing_id",
+        "created_at",
+        "status",
+        "review_state",
+        "approved_at",
+        "archived_at",
+        "revision",
+        # The parent's words about a child's story. Child data: never logged, never exported.
+        "feedback",
+        "rating",
+        "rated_at",
+        "model_versions",
+        "title",
+        "cover_object",
+        "thumb_object",
+        "subject",
+        "description",
+        "reading_level",
+        "consistency",
+        "safety",
+        "page_count",
+        "request_snapshot",
+    },
+    "pages": {
+        "book_id",
+        "idx",
+        "text",
+        "illustration_object",
+        # Synthesised narration, kept under the `store_narration` scope. The child's own recorded
+        # voice is a different sound with a different rule and has no column anywhere.
+        "narration_object",
+        "duration_s",
+        "word_timings",
+        "alt_text",
+        "conditioned_on_sketch",
+    },
+    "words": {
+        "child_id",
+        "word",
+        "list_name",
+        "first_seen_at",
+        "times_seen",
+        "times_tapped",
+        "mastered_at",
+    },
+    "deletions": {"entry_id", "record_id", "content_hash", "deleted_at", "reason"},
     "consents": {
         "consent_id",
         "uid",
@@ -108,6 +176,17 @@ MODEL_CHECKS = {
     "ck_settings_pages",
     "ck_consents_scope",
     "ck_consents_state",
+    "ck_drawings_status",
+    "ck_books_status",
+    "ck_books_review_state",
+    "ck_books_review_needs_ready",
+    "ck_books_revision",
+    "ck_books_page_count",
+    "ck_books_rating",
+    "ck_pages_idx",
+    "ck_words_times_seen",
+    "ck_words_times_tapped",
+    "ck_deletions_reason",
 }
 
 
@@ -129,16 +208,40 @@ def test_the_models_declare_every_closed_set_the_migrations_do() -> None:
     assert declared == MODEL_CHECKS
 
 
+#: Columns ending in `_hash` that are **digests of content**, not hashes of a secret. The
+#: distinction is the whole point of the test below, so each one is listed with what it digests.
+CONTENT_DIGESTS = {
+    #: sha256 of the drawing's bytes, so that excluding a deleted contribution still works when
+    #: the same image was admitted twice under different ids.
+    "drawings.content_hash",
+    #: The same digest, kept in the ledger after the drawing itself is gone -- which is the only
+    #: way a later freeze can honour the deletion.
+    "deletions.content_hash",
+}
+
+
 def test_the_only_hashed_secret_is_the_parent_gates_pin() -> None:
     """`pin_hash` is not a counter-example to "no credential here": no provider offers a second,
-    lighter check fifteen minutes into a session, so the parent gate is this product's own."""
-    hashed = [
+    lighter check fifteen minutes into a session, so the parent gate is this product's own.
+
+    S2b added two more `_hash` columns and this test caught them, which is what it is for. They
+    are a different kind of thing: a digest of an image is a fingerprint of content the product
+    already holds, where a hash of a PIN is a verifier for a secret the product must never hold.
+    Listing them in `CONTENT_DIGESTS` is the deliberate widening -- a new `_hash` column still
+    fails here until somebody says which kind it is.
+
+    What this test does **not** say: that a content digest is harmless. `drawings.content_hash`
+    is derived from a child's own drawing, so it identifies that drawing wherever it appears;
+    `deletions.content_hash` outliving the row is a considered trade in brief section 1, not an
+    oversight.
+    """
+    hashed = {
         f"{name}.{column}"
         for name, columns in SCHEMA.items()
         for column in sorted(columns)
         if column.endswith("_hash")
-    ]
-    assert hashed == ["gates.pin_hash"]
+    }
+    assert hashed - CONTENT_DIGESTS == {"gates.pin_hash"}
 
 
 def test_a_parent_row_carries_no_privilege() -> None:
@@ -634,3 +737,252 @@ def test_a_json_column_refuses_a_null_and_never_reads_back_none(seeded: sa.Engin
         assert stored is not None
         assert stored.target_words == []
         assert stored.avoid == []
+
+
+# --- S2b: the drawing, its sheet, the book, its pages, the jar and the ledger -------------
+
+DRAWING_ROW = {
+    "drawing_id": "d1",
+    "child_id": "c1",
+    "image_object": "drawings/0f7a",
+    "content_hash": "a" * 64,
+    "analysis": "{}",
+    "status": "active",
+    "created_at": "2026-12-07 00:00:00",
+}
+BOOK_ROW = {
+    "book_id": "b1",
+    "child_id": "c1",
+    "drawing_id": "d1",
+    "created_at": "2026-12-07 00:00:00",
+    "status": "building",
+    "review_state": "draft",
+    "revision": 0,
+    "model_versions": "{}",
+    "title": "",
+    "subject": "{}",
+    "description": "",
+    "safety": '{"flagged": false, "reasons": []}',
+    "page_count": 0,
+    "request_snapshot": "{}",
+}
+DELETION_ROW = {
+    "entry_id": "x1",
+    "record_id": "d1",
+    "content_hash": "a" * 64,
+    "deleted_at": "2026-12-07 00:00:00",
+    "reason": "parent_delete",
+}
+
+
+@pytest.fixture
+def with_drawing(seeded: sa.Engine) -> sa.Engine:
+    """The seeded database, plus one drawing: what a book and a sheet both hang from."""
+    with seeded.begin() as connection:
+        _write(connection, "drawings", DRAWING_ROW)
+    return seeded
+
+
+@pytest.mark.parametrize("value", DRAWING_STATUSES)
+def test_every_drawing_status_the_models_name_is_accepted_by_the_migration(
+    seeded: sa.Engine, value: str
+) -> None:
+    with seeded.begin() as connection:
+        _write(connection, "drawings", DRAWING_ROW | {"drawing_id": f"d-{value}", "status": value})
+
+
+@pytest.mark.parametrize("value", BOOK_STATUSES)
+def test_every_book_status_the_models_name_is_accepted_by_the_migration(
+    with_drawing: sa.Engine, value: str
+) -> None:
+    with with_drawing.begin() as connection:
+        _write(connection, "books", BOOK_ROW | {"book_id": f"b-{value}", "status": value})
+
+
+@pytest.mark.parametrize("value", BOOK_REVIEW_STATES)
+def test_every_review_state_the_models_name_is_accepted_by_the_migration(
+    with_drawing: sa.Engine, value: str
+) -> None:
+    with with_drawing.begin() as connection:
+        _write(connection, "books", BOOK_ROW | {"book_id": f"b-{value}", "review_state": value})
+
+
+@pytest.mark.parametrize("value", DELETION_REASONS)
+def test_every_deletion_reason_the_models_name_is_accepted_by_the_migration(
+    seeded: sa.Engine, value: str
+) -> None:
+    with seeded.begin() as connection:
+        _write(connection, "deletions", DELETION_ROW | {"entry_id": f"x-{value}", "reason": value})
+
+
+@pytest.mark.parametrize("value", ["gone", "ACTIVE", ""])
+def test_the_migration_refuses_a_drawing_status_outside_the_set(
+    seeded: sa.Engine, value: str
+) -> None:
+    with pytest.raises(sa.exc.IntegrityError), seeded.begin() as connection:
+        _write(connection, "drawings", DRAWING_ROW | {"drawing_id": "d9", "status": value})
+
+
+@pytest.mark.parametrize("rating", [1, 5])
+def test_the_rating_scale_accepts_its_ends(with_drawing: sa.Engine, rating: int) -> None:
+    with with_drawing.begin() as connection:
+        _write(connection, "books", BOOK_ROW | {"book_id": f"b{rating}", "rating": rating})
+
+
+@pytest.mark.parametrize("rating", [0, 6, -1])
+def test_the_rating_scale_refuses_what_is_outside_it(with_drawing: sa.Engine, rating: int) -> None:
+    """0 is the interesting one: a star rating has no zero, so an untouched form must write NULL."""
+    with pytest.raises(sa.exc.IntegrityError), with_drawing.begin() as connection:
+        _write(connection, "books", BOOK_ROW | {"book_id": "b9", "rating": rating})
+
+
+def test_a_book_may_have_no_rating(with_drawing: sa.Engine) -> None:
+    """The other side of the bound: most books are never rated, and NULL is how that is said."""
+    with with_drawing.begin() as connection:
+        _write(connection, "books", BOOK_ROW | {"book_id": "b-unrated", "rating": None})
+
+
+@pytest.mark.parametrize("status", ["failed", "refused"])
+@pytest.mark.parametrize(
+    "review_state", ["awaiting_review", "changes_requested", "approved", "archived"]
+)
+def test_a_failed_or_refused_book_cannot_enter_review(
+    with_drawing: sa.Engine, status: str, review_state: str
+) -> None:
+    """Brief §8, and the shelf query reads `review_state = 'approved'` without looking at status."""
+    with pytest.raises(sa.exc.IntegrityError), with_drawing.begin() as connection:
+        _write(connection, "books", BOOK_ROW | {"status": status, "review_state": review_state})
+
+
+@pytest.mark.parametrize("status", ["failed", "refused"])
+def test_a_failed_or_refused_book_may_stay_a_draft(with_drawing: sa.Engine, status: str) -> None:
+    with with_drawing.begin() as connection:
+        _write(connection, "books", BOOK_ROW | {"status": status, "review_state": "draft"})
+
+
+@pytest.mark.parametrize("column", ["revision", "page_count"])
+def test_the_migration_refuses_a_negative_book_counter(with_drawing: sa.Engine, column: str) -> None:
+    """Deleting `revision >= 0` or `page_count >= 0` from the migration alone must fail a test."""
+    with pytest.raises(sa.exc.IntegrityError), with_drawing.begin() as connection:
+        _write(connection, "books", BOOK_ROW | {column: -1})
+
+
+@pytest.mark.parametrize("column", ["times_seen", "times_tapped"])
+def test_the_migration_refuses_a_negative_word_count(seeded: sa.Engine, column: str) -> None:
+    row = {
+        "child_id": "c1",
+        "word": "cat",
+        "list_name": "dolch",
+        "first_seen_at": "2026-12-07 00:00:00",
+        "times_seen": 0,
+        "times_tapped": 0,
+    }
+    with seeded.begin() as connection:
+        _write(connection, "words", row)
+    with pytest.raises(sa.exc.IntegrityError), seeded.begin() as connection:
+        _write(connection, "words", row | {"word": "dog", column: -1})
+
+
+def test_the_migration_refuses_a_negative_page_index(with_drawing: sa.Engine) -> None:
+    with with_drawing.begin() as connection:
+        _write(connection, "books", BOOK_ROW)
+    with pytest.raises(sa.exc.IntegrityError), with_drawing.begin() as connection:
+        _write(connection, "pages", {"book_id": "b1", "idx": -1, "text": "x", "alt_text": "",
+                                     "conditioned_on_sketch": 0})
+
+
+def test_deleting_a_drawing_leaves_the_book_standing_with_a_null_reference(
+    with_drawing: sa.Engine,
+) -> None:
+    """Brief section 5, option C, and the reason `books.drawing_id` is SET NULL and not CASCADE.
+
+    A parent who deletes a picture has not asked to delete the storybook made from it. If this
+    ever becomes a cascade the child loses the book, and nothing else in the suite would notice.
+    """
+    with with_drawing.begin() as connection:
+        _write(connection, "books", BOOK_ROW)
+        connection.execute(sa.text("PRAGMA foreign_keys = ON"))
+    with with_drawing.begin() as connection:
+        connection.execute(sa.text("PRAGMA foreign_keys = ON"))
+        connection.execute(sa.text("DELETE FROM drawings WHERE drawing_id = 'd1'"))
+        row = connection.execute(
+            sa.text("SELECT book_id, drawing_id FROM books WHERE book_id = 'b1'")
+        ).one()
+    assert row.book_id == "b1"
+    assert row.drawing_id is None
+
+
+def test_deleting_a_drawing_takes_its_private_sheet(with_drawing: sa.Engine) -> None:
+    """The sheet holds the embedding, so it must not outlive the drawing it describes."""
+    with with_drawing.begin() as connection:
+        _write(
+            connection,
+            "drawing_sheets",
+            {"drawing_id": "d1", "characters": "[]", "created_at": "2026-12-07 00:00:00"},
+        )
+    with with_drawing.begin() as connection:
+        connection.execute(sa.text("PRAGMA foreign_keys = ON"))
+        connection.execute(sa.text("DELETE FROM drawings WHERE drawing_id = 'd1'"))
+        left = connection.execute(sa.text("SELECT count(*) FROM drawing_sheets")).scalar_one()
+    assert left == 0
+
+
+def test_a_drawing_row_cannot_hold_the_private_sheet() -> None:
+    """The least-privilege split, as a test rather than as a paragraph.
+
+    `drawings.analysis` is the projection the API returns. If an embedding, a keypoint set or a
+    crop reference ever gains a column on `drawings`, a handler that reads a drawing can leak it
+    by serialising its own row -- which is exactly what the separate table prevents.
+    """
+    columns = set(Base.metadata.tables["drawings"].columns.keys())
+    forbidden = {"embedding", "embeddings", "keypoints", "crop_object", "mask_object",
+                 "reference_object", "characters"}
+    assert columns & forbidden == set()
+
+
+def test_the_ledger_has_no_foreign_key_and_nothing_about_a_person() -> None:
+    """The second table in this schema whose absent foreign keys are the design.
+
+    It outlives everything it refers to. That is only acceptable because nothing in it leads back
+    to a person: no `uid`, no `child_id`, and a `record_id` whose row is already gone.
+    """
+    deletions = Base.metadata.tables["deletions"]
+    assert deletions.foreign_keys == set()
+    assert {"uid", "child_id", "nickname"} & set(deletions.columns.keys()) == set()
+
+
+def test_the_ledger_is_retained_through_a_downgrade() -> None:
+    """S2b's half of the owner's 2026-12-06 decision: `deletions` joins `consents` in the list."""
+    assert set(RETAINED_TABLES) == {"consents", "deletions"}
+
+
+def test_deleting_a_child_takes_the_drawings_books_and_words(with_drawing: sa.Engine) -> None:
+    """One cascade test for the three tables that are a child's own, so a dropped ON DELETE is
+    caught here rather than by a deletion walk that silently leaves rows behind."""
+    with with_drawing.begin() as connection:
+        _write(connection, "books", BOOK_ROW)
+        _write(
+            connection,
+            "words",
+            {"child_id": "c1", "word": "the", "list_name": "dolch",
+             "first_seen_at": "2026-12-07 00:00:00", "times_seen": 1, "times_tapped": 0},
+        )
+    with with_drawing.begin() as connection:
+        connection.execute(sa.text("PRAGMA foreign_keys = ON"))
+        connection.execute(sa.text("DELETE FROM children WHERE child_id = 'c1'"))
+        counts = {
+            table: connection.execute(sa.text(f"SELECT count(*) FROM {table}")).scalar_one()
+            for table in ("drawings", "books", "words")
+        }
+    assert counts == {"drawings": 0, "books": 0, "words": 0}
+
+
+def test_a_ledger_entry_outlives_the_child_it_refers_to(with_drawing: sa.Engine) -> None:
+    """The point of the ledger: the record that something was removed must survive the removal."""
+    with with_drawing.begin() as connection:
+        _write(connection, "deletions", DELETION_ROW)
+    with with_drawing.begin() as connection:
+        connection.execute(sa.text("PRAGMA foreign_keys = ON"))
+        connection.execute(sa.text("DELETE FROM children WHERE child_id = 'c1'"))
+        left = connection.execute(sa.text("SELECT count(*) FROM deletions")).scalar_one()
+    assert left == 1

@@ -118,10 +118,18 @@ CHECK constraints where a constraint can hold it.
 - **Why separate** — `books` alone has twenty-five columns and two state machines (§8), and
   `pages` carries the word timings. This is also where the brief's §10 "deliberately not stored"
   list has to be checked field by field.
-- **Acceptance** — the two book axes are separate columns with separate CHECKs, so a state like
-  "failed and approved" cannot be written; `deletions` holds no `child_id` and no `uid`; and, the
-  line the S2a/S2b split dropped and the review put back, **the demo's SQLite schema and these
-  migrations describe the same tables**. S6 is what makes that matter: `tools/demo/store.py`
+- **Acceptance** — the two book axes are separate columns with separate CHECKs, so neither can
+  be asked to carry the other's states, and **`failed` or `refused` with any review state but
+  `draft` is refused by the database** (`ck_books_review_needs_ready`): the library reads
+  `review_state = 'approved'` without a status filter, so that pairing would put a failed book on
+  a child's shelf. The CHECK is deliberately narrow and says nothing about `building`, so the
+  rest of brief §8's transition table ("archived is only reachable from approved", and what a
+  revision may do) stays with the write path (S4/S5) (#138 review, F4). `deletions` holds no `child_id` and no `uid`.
+- **Not done here, and moved to S6** (#138 review, F6): **the demo's SQLite schema and these
+  migrations do not yet describe the same tables**, and no test compares them. `tools/demo/store.py`
+  has no `words` or `drawing_sheets` table, no `pages.narration_object`, `duration_s` or
+  `word_timings`, no status CHECK on `drawings`, and a different `books.safety` default. S6 is
+  what makes that matter: `tools/demo/store.py`
   writes `INSERT INTO settings (child_id)` and leans on its own DDL defaults, which these
   migrations deliberately do not have, so the port must name every column or go through the ORM.
 - **Depends on** — S2a. **Jira** — KAN-51.
@@ -250,7 +258,7 @@ schema rather than two.
 |---|---|---|---|
 | S1 | merged | [#106](https://github.com/keithfernandes12/young-illustrators-primer/pull/106) | merged 2026-12-07 UTC as `3a123f4`. Identity tables, Alembic, compose |
 | S2a | in review | #122 | Children, settings, consents |
-| S2b | not started | | Drawings, books, pages, words, deletions |
+| S2b | in review | #138 | Drawings, the private sheet, books, pages, the word jar, the deletion ledger. Stacked on #122 |
 | S3a | merged | [#107](https://github.com/keithfernandes12/young-illustrators-primer/pull/107) | merged 2026-12-07 UTC as `c6d54e9`. The identity client, its Protocol and its fake |
 | S3b | not started | | Blocked on the Identity Platform tenant |
 | S4 | not started | | |

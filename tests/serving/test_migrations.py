@@ -29,9 +29,13 @@ from alembic.script import ScriptDirectory
 
 from primer.serving.models import (
     AGE_MODES,
+    BOOK_REVIEW_STATES,
+    BOOK_STATUSES,
     CONSENT_RECORD_STATES,
     CONSENT_SCOPES,
     CONSENT_STATES,
+    DELETION_REASONS,
+    DRAWING_STATUSES,
     PARENT_STATUSES,
     RETAINED_TABLES,
     STAFF_ROLES,
@@ -143,6 +147,68 @@ def test_an_unrecognised_consents_table_stops_the_upgrade(
     assert not {"children", "settings"} & left, f"the refusal left tables behind: {left}"
 
 
+def test_a_ledger_entry_survives_a_downgrade_and_the_upgrade_after_it(
+    sqlite_url: str, alembic_config: Callable[[str], Config]
+) -> None:
+    """`deletions` is the second retained table, and it needs its own proof rather than S2a's.
+
+    The ledger is the only record that something was removed. A freeze that honours deletions
+    reads `content_hash` from here, so losing this table silently re-admits a contribution a
+    parent asked us to forget -- which is the failure a downgrade must not be able to cause.
+    """
+    cfg = alembic_config(sqlite_url)
+    command.upgrade(cfg, "head")
+    engine = sa.create_engine(sqlite_url)
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "INSERT INTO deletions (entry_id, record_id, content_hash, deleted_at, reason) "
+                "VALUES ('x1','d1','" + "a" * 64 + "','2026-12-07 00:00:00','parent_delete')"
+            )
+        )
+
+    command.downgrade(cfg, "base")
+    with engine.connect() as connection:
+        assert connection.execute(sa.text("SELECT count(*) FROM deletions")).scalar() == 1
+
+    command.upgrade(cfg, "head")
+    with engine.connect() as connection:
+        assert connection.execute(sa.text("SELECT count(*) FROM deletions")).scalar() == 1
+        # Not dropped on the way down, so nothing has to rebuild it on the way up.
+        assert "ix_deletions_content_hash" in {
+            index["name"] for index in sa.inspect(engine).get_indexes("deletions")
+        }
+    engine.dispose()
+
+
+def test_an_unrecognised_deletions_table_stops_the_upgrade(
+    sqlite_url: str, alembic_config: Callable[[str], Config]
+) -> None:
+    """The same refusal as S2a's, asked again because S2b has its own guard and its own order.
+
+    The ordering is the part worth testing twice: the check runs before any DDL, so a refusal
+    cannot leave `drawings` or `books` behind for the retry to die on.
+    """
+    engine = sa.create_engine(sqlite_url)
+    engine.dispose()
+    cfg = alembic_config(sqlite_url)
+    command.upgrade(cfg, "cbf48deb29ff")
+    engine = sa.create_engine(sqlite_url)
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text("CREATE TABLE deletions (entry_id TEXT PRIMARY KEY, something_else TEXT)")
+        )
+    engine.dispose()
+    with pytest.raises(RuntimeError, match="RETAINED_TABLES"):
+        command.upgrade(alembic_config(sqlite_url), "head")
+    engine = sa.create_engine(sqlite_url)
+    left = set(sa.inspect(engine).get_table_names())
+    engine.dispose()
+    assert not {"drawings", "books", "pages", "words"} & left, (
+        f"the refusal left tables behind: {left}"
+    )
+
+
 def test_the_foreign_keys_cascade(migrated: str) -> None:
     """A migration that forgot ON DELETE CASCADE would orphan a gate when a family leaves."""
     engine = sa.create_engine(migrated)
@@ -185,6 +251,10 @@ def test_the_closed_sets_are_the_databases_rule(migrated: str, table: str, colum
         ("children", "consent_state", CONSENT_STATES),
         ("consents", "scope", CONSENT_SCOPES),
         ("consents", "state", CONSENT_RECORD_STATES),
+        ("drawings", "status", DRAWING_STATUSES),
+        ("books", "status", BOOK_STATUSES),
+        ("books", "review_state", BOOK_REVIEW_STATES),
+        ("deletions", "reason", DELETION_REASONS),
     ],
 )
 def test_each_closed_set_in_the_migration_is_exactly_the_models(
