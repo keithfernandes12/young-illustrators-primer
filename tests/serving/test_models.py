@@ -1016,6 +1016,10 @@ def test_a_ledger_entry_outlives_the_child_it_refers_to(with_drawing: sa.Engine)
 def test_no_table_stores_a_session_token() -> None:
     """A bearer token is never a column. Only its digest is, and the name says which.
 
+    **This is a convention check, not a guarantee**: it matches names (`sid`, `session_id`,
+    `bearer`, anything ending in `token`), so a column called `session_key` or `cookie` would pass.
+    What keeps it honest is review reading the schema pin above, not this list.
+
     The owner answered Question 3 on 2026-12-06: store a SHA-256 of a 256-bit random token, for
     **both** session tables. A column called `sid` would invite somebody to store the value they
     were handed, and no type distinguishes a token from its digest — so the name carries the rule

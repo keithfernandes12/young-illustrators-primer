@@ -193,7 +193,8 @@ leaves a gap S1's schema does not yet fill.
 *size: medium*
 
 The PIN, Argon2id, the backoff and lockout, the gate session and its TTL, and the server-side check
-on every parent endpoint — not only on the screen.
+on every parent endpoint — not only on the screen. **Expiry is enforced here as well as stored**: a
+lookup never returns an expired row, with revocation and a sweep (KAN-225; the #141 review, F8).
 
 - **Why separate** — it is the one part of authentication no identity provider does for us, and the
   brief (§7) already works out why `auth_time` cannot carry it.
@@ -248,7 +249,9 @@ reads the grantee from `PRIMER_DML_ROLE`, and refuses when that is unset unless
 *size: medium*
 
 `tools/demo/` stops carrying its own DDL and uses these models and migrations, so there is one
-schema rather than two.
+schema rather than two. That includes the session tables: the demo store keeps a plaintext `sid`
+in `auth_sessions` and `gate_sessions` today, which contradicts decision 3, and moving it onto
+`primer.serving.sessions` and `sid_hash` is part of this slice (found in the #141 review, F9).
 
 - **Why last** — until S2 the models cannot hold a book, and the harness is what the product is
   demonstrated on in the meantime.

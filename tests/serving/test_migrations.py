@@ -262,9 +262,29 @@ def test_the_session_migration_downgrades_one_step(
     """
     config = alembic_config(sqlite_url)
     command.upgrade(config, "head")
+    engine = sa.create_engine(sqlite_url)
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "INSERT INTO parents (uid, status, policy_version, created_at) "
+                "VALUES ('p1', 'active', 'v1', '2026-12-07 00:00:00')"
+            )
+        )
+        connection.execute(
+            sa.text(
+                "INSERT INTO gate_sessions (sid_hash, uid, expires_at) "
+                f"VALUES ('{'a' * 64}', 'p1', '2026-12-08 00:00:00')"
+            )
+        )
+    engine.dispose()
 
     command.downgrade(config, "c73b1e4f8a90")
 
+    # A digest is not a token: left in a `sid` column the old code could never match it.
+    engine = sa.create_engine(sqlite_url)
+    with engine.connect() as connection:
+        assert connection.execute(sa.text("SELECT count(*) FROM gate_sessions")).scalar_one() == 0
+    engine.dispose()
     assert _columns(sqlite_url, "gate_sessions") == {"sid", "uid", "expires_at"}
     engine = sa.create_engine(sqlite_url)
     assert "auth_sessions" not in sa.inspect(engine).get_table_names()
