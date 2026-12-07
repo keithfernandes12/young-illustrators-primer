@@ -36,7 +36,9 @@ GH_VALUE_FLAGS = {
     "-R", "--repo", "-t", "--title", "-b", "--body", "-F", "--body-file", "-B", "--base",
     "-H", "--head", "-l", "--label", "-r", "--reviewer", "-a", "--assignee", "-m", "--milestone",
     "-p", "--project", "-T", "--template", "-X", "--method", "-f", "--field", "--raw-field",
-    "-q", "--jq", "--input", "--hostname", "--header", "--cache", "--preview", "-S", "--search", "-L", "--limit", "-A", "--author",
+    "-q", "--jq", "--input", "--hostname",
+    "--header", "--cache", "--preview",   # gh api; a missing one let its value read as the path
+    "-S", "--search", "-L", "--limit", "-A", "--author",
     "-s", "--state", "--json", "--recover", "-e", "--editor",
 }
 GIT_GLOBAL_VALUE_FLAGS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}

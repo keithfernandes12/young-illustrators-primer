@@ -203,11 +203,12 @@ jobs:
 
       # A crash or a timeout leaves no verdict, so nothing downstream would email. Production is unchanged.
       # Reaching timeout-minutes cancels the job, and failure() is false then, so cancelled() is needed
-      # for the timeout to be emailed (Keith's review of 080dd69).
+      # for the timeout to be emailed (Keith's review of 080dd69). No --verdict: a job stopped mid-write
+      # can leave a truncated verdict.json, and parsing it would crash the one email this step sends.
       - name: Email — retrain failed
         if: failure() || cancelled()
         run: |
-          python -m primer.story.notify rejected --verdict work/retrain/verdict.json --run-url "$RUN_URL" \
+          python -m primer.story.notify rejected --run-url "$RUN_URL" \
             --why "the retrain job failed or timed out before deciding; production kept. See the run log."
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

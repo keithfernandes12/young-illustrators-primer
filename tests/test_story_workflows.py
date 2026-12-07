@@ -174,3 +174,4 @@ def test_a_retrain_that_times_out_is_emailed():
     retrain = yaml.safe_load(WORKFLOW.with_name("story-monitor.yml").read_text())["jobs"]["retrain"]
     [step] = [s for s in retrain["steps"] if s.get("name") == "Email — retrain failed"]
     assert step["if"] == "failure() || cancelled()"
+    assert "--verdict" not in step["run"], "a timeout can leave a truncated verdict.json"
