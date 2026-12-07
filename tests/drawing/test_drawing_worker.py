@@ -340,7 +340,10 @@ def seeded_bucket(tmp_path, pretrained, weights=b"weights", sha=None):
     store.write_json(register.ALIASES, data)
     record = {"model": model, "pretrained": pretrained}
     if not pretrained:
-        record["candidate"] = {"weights": "vision.safetensors", "weights_sha256": sha or hashlib.sha256(weights).hexdigest()}
+        record["candidate"] = {
+            "weights": "vision.safetensors",
+            "weights_sha256": sha or hashlib.sha256(weights).hexdigest(),
+        }
         store.write_bytes(f"{register.MODELS}/{model}/vision.safetensors", weights)
         store.write_bytes(f"{register.MODELS}/{model}/manifest.json", b"{}")
     store.write_json(f"{register.MODELS}/{model}/record.json", record)
@@ -419,9 +422,9 @@ def raw_post(base, headers, body=b""):
         return sock.recv(4096).split(b"\r\n", 1)[0].decode()
 
 
-def test_an_unauthenticated_huge_body_is_refused_without_being_read():
-    """Content-Length claims 15 MB and none is sent: a reader would wait for it, the check does not."""
-    with serving(ready_worker()) as base:
+def test_an_unauthenticated_huge_body_is_refused_without_being_held():
+    """Content-Length claims 15 MB and none is sent: the 401 still comes, after the socket timeout."""
+    with serving(ready_worker(), socket_timeout=1) as base:
         status = raw_post(base, {"Content-Length": str(worker_module.MAX_BODY_BYTES)})
         assert " 401 " in status
 
@@ -578,3 +581,38 @@ def test_the_default_caller_is_pinned_to_yip_api_and_nobody_else_passes(monkeypa
         claims.update(other)
         with pytest.raises(Unauthorized):
             verify_default("Bearer t")
+
+
+def test_an_unauthenticated_two_megabyte_body_still_gets_its_401():
+    """The body is sent in full: the caller must see the 401, not a connection reset."""
+    import socket
+
+    with serving(ready_worker()) as base:
+        host, port = base.removeprefix("http://").split(":")
+        size = 2 * 1024 * 1024
+        with socket.create_connection((host, int(port)), timeout=10) as sock:
+            sock.sendall(
+                f"POST {ROUTE_ANALYSE} HTTP/1.1\r\nHost: x\r\nContent-Length: {size}\r\n\r\n".encode()
+            )
+            try:
+                sock.sendall(b"x" * size)
+            except OSError:
+                pass  # the server stopped reading after its bounded drain; the answer is what matters
+            assert b" 401 " in sock.recv(4096).split(b"\r\n", 1)[0] + b" "
+
+
+def test_a_verifier_that_crashes_is_a_503_not_a_dropped_connection():
+    def crash(header):
+        raise KeyError("boom")
+
+    worker = Worker(lambda: (FakeDrawingRecognizer(), INFO), crash, log=lambda record: None)
+    worker.load()
+    assert post(worker).status == 503
+
+
+def test_an_unknown_path_is_logged_as_unknown_not_verbatim():
+    logs = []
+    worker = ready_worker(logs=logs)
+    logs.clear()
+    worker.handle("GET", "/wp-admin/" + "a" * 500)
+    assert logs[-1]["route"] == "unknown" and "wp-admin" not in json.dumps(logs)
