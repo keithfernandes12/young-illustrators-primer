@@ -411,12 +411,14 @@ jobs:
         include:
           # `torch` is what comes from the CPU index before the extra. Only `sheet` declares
           # torchvision, so only its row gets it: an undeclared torchvision import elsewhere fails.
+          # `constraints`, where set, is the file the area's image installs with `-c`, so the tests run on
+          # the versions that ship (story: PR #124 review F1). Its torch matches the image's pin.
           - {extra: drawing, package: primer.drawing, tests: tests/drawing, torch: torch}
           - {extra: sheet, package: primer.drawing.sheet, tests: tests/drawing/test_sheet.py, torch: torch torchvision}
           # The consistency tests live in tests/models, not tests/illustration.
           - {extra: consistency, package: primer.illustration.consistency, tests: tests/models/test_consistency.py, torch: torch}
           - {extra: illustration, package: primer.illustration, tests: tests/illustration, torch: torch}
-          - {extra: story, package: primer.story, tests: tests/story, torch: torch}
+          - {extra: story, package: primer.story, tests: tests/story, torch: torch==2.15.0, constraints: src/primer/story/constraints.txt}
           - {extra: speech, package: primer.speech, tests: tests/speech, torch: torch}
     env:
       HF_HUB_OFFLINE: "1"
@@ -437,7 +439,11 @@ jobs:
       - name: Install .[dev,${{ matrix.extra }}]
         env:
           EXTRA: ${{ matrix.extra }}
-        run: pip install -e ".[dev,${EXTRA}]" && pip check
+          CONSTRAINTS: ${{ matrix.constraints }}
+        run: |
+          args=()
+          [[ -n "$CONSTRAINTS" ]] && args+=(-c "$CONSTRAINTS")
+          pip install "${args[@]}" -e ".[dev,${EXTRA}]" && pip check
       - name: Import every module of ${{ matrix.package }}
         env:
           PACKAGE: ${{ matrix.package }}
