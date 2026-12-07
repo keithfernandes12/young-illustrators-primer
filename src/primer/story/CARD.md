@@ -107,7 +107,7 @@ disparity is claimed from them.
 | Constrained decoding (KAN-39) | **Deferred** | M1 samples freely and retries on invalid JSON. Grammar-constrained decoding (`outlines` / `xgrammar`, plan S4) comes once the grid shows how often small models break the JSON |
 | `story_quality_mean` (gated) | **Deferred** | Needs an LLM-as-judge (plan open question 3). Listed in `metrics.json` under `not_measured`, never faked |
 | Push to Artifact / Model Registry | **Deferred** | Registration requires a golden-gate PASS and a run reproducible on Vertex (ADR `bounded-local-training-for-agents`); weights are pinned by Hugging Face revision meanwhile |
-| Docker | **Deferred** | `Dockerfile` installs the `story` extra (KAN-146), but its entrypoint, `primer.story.train`, is still a stub; a container cannot use the Mac's MPS, so this submission runs natively |
+| Docker | **Deferred** | `Dockerfile` is the area stub; a container cannot use the Mac's MPS, so this submission runs natively |
 | CI/CD that triggers training and validation | **Partial** | CI runs every unit test here with a stub model. The real-model grid is manual on the Mac; a workflow change goes in its own `.github/` PR |
 | Automated bias detection that can block | **Not applicable yet** | No gated bias key exists in `contract.py`; adding one is a team change, not this stage's |
 | Notifications, rollback | **Deferred** | Both hang off registration and deployment (registry alias, Cloud Run revision), which come later |
