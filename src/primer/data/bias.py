@@ -577,13 +577,15 @@ def render_markdown(report: dict[str, Any]) -> str:
                 _origin_finding(p["by_source"]), ""]
 
     out += ["## What this does not cover yet", "",
-            ("- The mitigations are computed and checked here, but not yet applied to the training data: "
-             "the weights column, the augmented stories and the split assignment come with the training "
-             "loaders (KAN-80)."),
+            ("- Of the mitigations computed here, only the country cap is applied so far: drawing training "
+             "samples through `capped_weights`, at a 25% cap (the drawing owner's call, "
+             "`src/primer/drawing/CARD.md`). The augmented stories and the split assignment are not used by a "
+             "training loader yet (KAN-80)."),
             ("- This report reads the current processed data; tying it to a frozen dataset version is "
              "KAN-81."),
-            ("- Our own models are not trained yet. Once they are, the same slices are reused to measure them "
-            "(recognizer per country, readability scorer per genre/era, story LLM output per lead gender)."),
+            ("- The same slices measure our own models: the drawing recognizer per country is measured "
+             "(`src/primer/drawing/bias_report.py`); the readability scorer per genre/era and the story LLM's "
+             "output per lead gender follow once those models are trained."),
             ("- Country is the only demographic-like field; there is no age, gender or location of the people "
             "who drew. Children's drawings in the pilot are never sliced by child."), ""]
     return "\n".join(out)

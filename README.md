@@ -108,8 +108,8 @@ flowchart LR
 | Stage | Model | Where it stands |
 |---|---|---|
 | Drawing recognition | SigLIP 2 base, **fine-tuned by us** | top-5 **0.944** on Quick, Draw! (target 0.85); 0.571 on real children's drawings |
-| Story writer | Qwen2.5-0.5B / 1.5B-Instruct | pipeline built; target-word inclusion 0.20 against a 0.95 gate, so fine-tuning is next |
-| Illustration | Stable Diffusion 1.5 + ControlNet-Scribble | on Cloud Run with a GPU (staging): **7.4 s** per page |
+| Story writer | Qwen2.5-0.5B / 1.5B-Instruct | pipeline built; target-word inclusion 0.20 against a 0.95 gate, so fine-tuning is next. The best configuration is served as a demo that does not pass the gate: `yip-story`, private Cloud Run CPU |
+| Illustration | Stable Diffusion 1.5 + ControlNet-Scribble | private Cloud Run staging: a one-page GPU canary smoke ran in **7.4 s**; normal routing is back on a CPU demo revision, so no GPU route is live |
 | Character consistency | CLIP ViT-B/32, **calibrated by us** | ROC-AUC **0.843**; registered in MLflow |
 | Read-aloud speech | Whisper small.en with guards | WER 0.260 against a 0.25 target; registered as a labelled demo |
 | Readability · Safety · Narration | — | stand-ins today (formula, avoid-list, the browser's own voice) |
@@ -202,7 +202,7 @@ Everything lives in the GCS bucket `gs://young-illustrators-primer-data` for the
 
 ## 2. Reproduce it on your machine
 
-You need **Docker Desktop** (or Docker Engine with Compose v2.24+, about 4 GB of memory for Docker; running against the full bucket needs about 6 GB for Docker, which is not every machine's default; see [dags/README.md](dags/README.md#run-it)) and **git**. No Google Cloud account is needed: by default everything is written to `.local-data/` inside the clone.
+You need **Docker Desktop** (or Docker Engine with Compose v2.24+, about 4 GB of memory for Docker; running against the full bucket needs about 6 GB for Docker, which is not every machine's default; see [dags/README.md](dags/README.md#run-it)) and **git**. No Google Cloud account is needed to run the pipeline: by default everything is written to `.local-data/` inside the clone. Pulling the team's frozen versions (`dvc pull`, `read_dataset(version=...)`, section 6) is different: it reads the project bucket, so it needs read access to `young-illustrators-primer`.
 
 ```bash
 git clone https://github.com/keithfernandes12/young-illustrators-primer.git
@@ -231,11 +231,11 @@ primer-data --data-uri .local-data sources              # list sources
 primer-data --data-uri .local-data run clear_corpus     # ingest + validate + preprocess one source
 ```
 
-Dependencies are declared in [`pyproject.toml`](pyproject.toml) (extras: `dev`, `dvc` and `dashboard`, plus one per model area: `drawing`, `sheet`, `consistency`, `illustration`, `story` and `speech`). The main `ci.yml` test job installs only `dev`; `checks-by-type.yml` installs each of the six model extras on CPU torch when its area changes and every Monday, see [`docs/engineering/ci.md`](docs/engineering/ci.md#checks-by-type). [`requirements.txt`](requirements.txt) pins every package (those dependencies plus the `dev` and `dvc` extras) to exact versions for Python 3.11+ on Linux, macOS and Windows, so another machine gets the same environment. A test fails if it falls out of step with `pyproject.toml`, and its header gives the command to regenerate it. The Airflow image pins `apache-airflow==3.3.2` in [`infra/airflow/Dockerfile`](infra/airflow/Dockerfile).
+Dependencies are declared in [`pyproject.toml`](pyproject.toml) (extras: `dev`, `demo`, `dvc`, `dashboard`, `db` and `serving`, plus one per model area: `drawing`, `sheet`, `consistency`, `illustration`, `story` and `speech`, and the story service's `story-serve` and `story-drift`). The main `ci.yml` test job installs `dev` and `demo` only; `checks-by-type.yml` installs each of the six model extras on CPU torch when its area changes and every Monday, see [`docs/engineering/ci.md`](docs/engineering/ci.md#checks-by-type). [`requirements.txt`](requirements.txt) pins every package (those dependencies plus the `dev` and `dvc` extras) to exact versions for Python 3.11+ on Linux, macOS and Windows, so another machine gets the same environment. A test fails if it falls out of step with `pyproject.toml`, and its header gives the command to regenerate it. The Airflow image pins `apache-airflow==3.3.2` in [`infra/airflow/Dockerfile`](infra/airflow/Dockerfile).
 
 ## 3. Data sources
 
-Only open datasets, downloaded by code. Seven sources need no manual steps; Amateur Drawings' 48 GB archive is downloaded by a person first and then ingested from the CLI ([runbook](docs/runbooks/full-ingest.md)). Each processed record keeps its `license` and `attribution`.
+Only open datasets, downloaded by code. Seven sources need no manual steps. Amateur Drawings runs from the CLI only, not in the DAG: it streams Meta's ~48 GB archive, or reads a local copy from `PRIMER_AMATEUR_DRAWINGS_DIR` if you downloaded one first ([runbook](docs/runbooks/full-ingest.md)). Each processed record keeps its `license` and `attribution`.
 
 | Source | What it gives us | How it's fetched | Kind |
 |---|---|---|---|
@@ -245,7 +245,7 @@ Only open datasets, downloaded by code. Seven sources need no manual steps; Amat
 | **Dolch / Fry** sight words | 220 + 1,000 words by grade / frequency | `lexicon` R package data files | snapshot |
 | **Kuperman AoA** norms | age of acquisition for ~31k words | Brysbaert's OSF file | snapshot |
 | **StoryWeaver** (Pratham Books) | 391 illustrated books, page text + images + captions | Global Storybooks GitHub mirror | snapshot |
-| **African Storybook** | 363 illustrated books, page text + images | Global Storybooks GitHub mirror | snapshot |
+| **African Storybook** | 367 illustrated books, page text + images | Global Storybooks GitHub mirror | snapshot |
 | **Amateur Drawings** (Meta FAIR) | 178k+ drawings of human figures with box, joints and mask | Meta's download server, ~48 GB archive streamed into the bucket (CLI only, not in the Airflow DAG) | snapshot |
 
 - **Incremental** sources continue where the last run stopped (position saved in `metadata/state/<source>.json`).
@@ -343,12 +343,12 @@ Details: [`src/primer/data/README.md`](src/primer/data/README.md) → Versions.
 
 | Slice | Finding | Mitigation |
 |---|---|---|
-| Drawings by **country** | the US is 44.9% of drawings; the game's own recognizer ranges from 89.5% (Thailand) to 95.5% (Brazil) | capped sample weights: no country above 20% of training weight, no data dropped |
+| Drawings by **country** | the US is 44.9% of drawings; the game's own recognizer ranges from 89.5% (Thailand) to 95.5% (Brazil) | capped sample weights, no data dropped: the report computes a 20% cap; drawing training applies it at 25% (the drawing owner's call, [`CARD.md`](src/primer/drawing/CARD.md)) |
 | Stories by **lead-character gender** | picture books skew male (African Storybook +19 points, StoryWeaver +14); TinyStories is balanced | gender-swap augmentation, balanced per source |
 | Readability by **genre and era** | the Flesch-Kincaid baseline rates 1900–1949 texts too easy and modern texts too hard | splits stratified by genre × era, evaluated per slice |
 | Picture books by **origin** | illustrations 55% African / 45% Indian | none needed; re-checked each time the report is regenerated |
 
-Every verdict in the report is derived from the numbers, so it stays true when regenerated; the report explains each finding, the mitigation and its trade-offs. It is run by hand for now (`primer-data bias-report`, reads only); tying it to a frozen dataset version is KAN-81, and applying the mitigations in the training loaders is KAN-80.
+Every verdict in the report is derived from the numbers, so it stays true when regenerated; the report explains each finding, the mitigation and its trade-offs. It is run by hand for now (`primer-data bias-report`, reads only); tying it to a frozen dataset version is KAN-81. Of the mitigations, only the country cap is applied so far, in drawing training; using the gender-swapped stories and the genre × era split keys in the training loaders is KAN-80.
 
 ## 9. Tests and CI
 
@@ -359,7 +359,7 @@ ruff check . && mypy src       # lint and type-check
 ```
 
 - **Pipeline tests** (`tests/data/`) run every source against fake fetchers and a temporary local store: edge cases, missing values, malformed records, failed validation, deduplication, versioning, and regression tests for every bug found in real data. A guard makes any test that tries to reach GCS fail.
-- **DAG tests** (`tests/dags/`) load the DAGs with Airflow's `DagBag` and check the wiring, retries and parameters. Airflow doesn't run on Windows, so they run inside the containers: see [`dags/README.md`](dags/README.md) → Tests.
+- **DAG tests** (`tests/dags/`) load the DAGs with Airflow's `DagBag` and check the wiring, retries and parameters. CI runs them in `checks-by-type.yml`'s `dags` job (warn-only except on the weekly schedule). Airflow doesn't run on Windows, so locally they run inside the containers: see [`dags/README.md`](dags/README.md) → Tests.
 - **CI** (GitHub Actions): `ruff`, `mypy` and `pytest` on every pull request and push to `main`, plus a check that PR titles and commits follow `type(scope): summary (KAN-<n>)`. See [`docs/engineering/ci.md`](docs/engineering/ci.md).
 
 ## 10. Code structure
@@ -415,9 +415,9 @@ young-illustrators-primer/
 Being explicit about what isn't done yet:
 
 - **Alerts beyond email**: a Slack channel, and alerts for the model and serving side once those exist.
-- **Feature engineering**: rendering Quick, Draw! strokes to images, a safety filter for text, and mapping readability levels onto one scale are next.
-- **Splits**: the shared by-book split helper exists (`primer.data.splits`, KAN-120); building each model area's splits with it, and the golden evaluation set, are next.
-- Follow-ups from code review (tracked on the merged PRs): bind the Airflow UI to localhost only, unique run-manifest ids, and running the DAG tests in CI.
+- **Feature engineering**: a safety filter for text, and mapping readability levels onto one scale, are next. (Rendering Quick, Draw! strokes to images is done: `src/primer/drawing/render.py`.)
+- **Splits**: the shared by-book split helper exists (`primer.data.splits`, KAN-120); building each model area's splits with it is next. The golden evaluation set and its gate exist (`src/primer/evaluation/golden.py`), and score fakes only until real models are wired in.
+- Follow-ups from code review (tracked on the merged PRs): bind the Airflow UI to localhost only, and unique run-manifest ids. (The DAG tests now run in CI, in `checks-by-type.yml`'s `dags` job.)
 
 ## 13. More docs, contributing, team
 

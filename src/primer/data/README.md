@@ -74,7 +74,7 @@ primer-data test-alert              # send a test alert email
 primer-data bias-report             # slice the datasets for bias -> reports/bias/ (reads data only)
 ```
 
-The same stages run on a schedule in **Airflow**, one parallel task group per source: see
+The same stages run in **Airflow**, one parallel task group per source, triggered by hand for now (`schedule=None`): see
 [`dags/README.md`](../../../dags/README.md). The DAG tasks call `orchestration.py`.
 
 Sources with a pipeline: `tinystories`, `quickdraw`, `clear_corpus`, `sight_words`, `kuperman_aoa`, `storyweaver`, `african_storybook`, `amateur_drawings`. All but `amateur_drawings` also run in Airflow; its first ingest is a ~48 GB download, so it runs once by hand from the CLI (see Source notes).
@@ -96,8 +96,9 @@ Sources with a pipeline: `tinystories`, `quickdraw`, `clear_corpus`, `sight_word
 reads data, so it is safe to run against the bucket. The slices, findings and mitigations
 (capped country weights, per-source gender-swap augmentation, genre × era split keys with small
 strata pooled) are in `bias.py`, and every verdict in the report is derived from the numbers.
-Regenerate the report by hand when new data lands. Applying the mitigations to the training data
-is KAN-80; tying the report to a frozen dataset version is KAN-81.
+Regenerate the report by hand when new data lands. Of the mitigations, only the country cap is
+applied so far, in drawing training (at 25%; see `src/primer/drawing/CARD.md`). Using the rest in
+the training loaders is KAN-80; tying the report to a frozen dataset version is KAN-81.
 
 ## Versions
 
