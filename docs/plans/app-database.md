@@ -91,17 +91,40 @@ first migration; `infra/app/docker-compose.yml`; `sqlalchemy` and `alembic` as d
   `ON DELETE CASCADE` → the gate outlives its parent), one head, up and down.
 - **Depends on** — nothing. **Jira** — KAN-51.
 
-### S2 · The rest of the schema
+### S2a · The child profile, its settings, and the consent record
 
 *size: medium*
 
-`children`, `settings`, `consents`, `drawings`, `books`, `pages`, `deletions`, `objects`, as
-migrations, with the brief's state machines as constraints where a constraint can hold them.
+`children`, `settings` and `consents` as models and one migration, with the brief's §6 machine as
+CHECK constraints where a constraint can hold it.
 
-- **Why separate** — S1 is new design the ADR changed; this is largely transcription from a schema
-  that already runs, and mixing the two would hide which is which.
-- **Acceptance** — the demo's SQLite schema and these migrations describe the same tables.
+- **Why separate from S2b** — S2's table list was written from `tools/demo/store.py` and turned
+  out to be wrong in two ways (see the dated correction below), and the three tables here are the
+  ones that decide *whether* anything may be processed. The content tables are what gets made
+  afterwards. Reviewing a consent design in the same diff as twenty-five book columns would bury
+  it.
+- **Touches** — `src/primer/serving/models.py`, `alembic/versions/`, `tests/serving/`.
+- **Acceptance** — deleting a parent takes the children and their settings and **leaves the
+  consent records standing**; a value outside `consent_state`, `scope` or `state` is refused by
+  the database rather than only by the caller; no table but `children` can hold a nickname.
 - **Depends on** — S1. **Jira** — KAN-51.
+
+### S2b · Drawings, books, pages, the word jar and the deletion ledger
+
+*size: large*
+
+`drawings`, the drawing's private character sheet, `books`, `pages`, `words` and `deletions`.
+
+- **Why separate** — `books` alone has twenty-five columns and two state machines (§8), and
+  `pages` carries the word timings. This is also where the brief's §10 "deliberately not stored"
+  list has to be checked field by field.
+- **Acceptance** — the two book axes are separate columns with separate CHECKs, so a state like
+  "failed and approved" cannot be written; `deletions` holds no `child_id` and no `uid`; and, the
+  line the S2a/S2b split dropped and the review put back, **the demo's SQLite schema and these
+  migrations describe the same tables**. S6 is what makes that matter: `tools/demo/store.py`
+  writes `INSERT INTO settings (child_id)` and leans on its own DDL defaults, which these
+  migrations deliberately do not have, so the port must name every column or go through the ORM.
+- **Depends on** — S2a. **Jira** — KAN-51.
 
 ### S3a · The identity client, its Protocol and its fake
 
@@ -219,14 +242,15 @@ schema rather than two.
 
 - **Why last** — until S2 the models cannot hold a book, and the harness is what the product is
   demonstrated on in the meantime.
-- **Depends on** — S2, and PR #101 merging. **Jira** — KAN-164.
+- **Depends on** — S2b, and PR #101 merging. **Jira** — KAN-164.
 
 ## Status
 
 | Slice | State | PR | Notes |
 |---|---|---|---|
 | S1 | merged | [#106](https://github.com/keithfernandes12/young-illustrators-primer/pull/106) | merged 2026-12-07 UTC as `3a123f4`. Identity tables, Alembic, compose |
-| S2 | not started | | |
+| S2a | in review | #122 | Children, settings, consents |
+| S2b | not started | | Drawings, books, pages, words, deletions |
 | S3a | merged | [#107](https://github.com/keithfernandes12/young-illustrators-primer/pull/107) | merged 2026-12-07 UTC as `c6d54e9`. The identity client, its Protocol and its fake |
 | S3b | not started | | Blocked on the Identity Platform tenant |
 | S4 | not started | | |
@@ -235,6 +259,68 @@ schema rather than two.
 | S7 | not started | | The grants migration and its two-role compose test. Needs the 2026-12-07 identity decision, which is in #131 |
 
 ## Decisions
+
+
+**2026-12-06 (review, Adit-Vakil)** — when a grant and a withdrawal share an `occurred_at`, **the
+withdrawal wins**, so the tie fails closed: if the grant cannot be shown to be newer, the scope reads
+as withdrawn. `models.latest_consent(child_id, scope)` is the one query that applies it (order by
+`occurred_at` desc, withdrawn first, `consent_id`), narrowed by the existing index to the rows at
+the newest time. No slice calls it yet: the first caller is the consent-write path, KAN-216. The cost is that a
+parent who withdraws and re-grants inside one tick must grant again; the opposite error processes
+a child's data without consent. A rule a person may want to overrule, so it is recorded here, not
+only in the docstring. Tested on the migrated database in both write orders.
+
+**2026-12-06 (owner)** — `downgrade()` does not drop `consents`. `models.RETAINED_TABLES` is the
+list, and S2b's `deletions` ledger joins it for the same reason: these are the places where
+*keeping* data is the privacy measure rather than a risk, and losing one is not an outage that
+migrating forward again can fix.
+
+Two things it cost, both handled rather than discovered later. **S1's
+`test_downgrade_removes_everything_it_made` was asserting the defect** — that nothing at all
+survives — so it now asserts that nothing survives *but* `RETAINED_TABLES`, and it is renamed to
+say so. And **a table that survives a downgrade is still there on the way back up**, so `upgrade()`
+has to tolerate finding it; if it did not, the exemption would have turned every re-upgrade into a
+crash instead of a lost record. It does not skip silently: it compares the columns it finds against
+the columns it would have created and refuses to continue if they differ, because an upgrade
+running against a schema it did not make is worse than one that stops. The honest limit is that it
+compares names and not types.
+
+**2026-12-06 (correction)** — S2's table list was wrong in two ways, because it was read off
+`tools/demo/store.py` rather than off the brief. **`objects` is not a table in this product.** The
+demo has one as a stand-in for the bucket, and its own comment says so; brief §2 puts every byte in
+`gs://yip-user-content` and has a document hold an object *name*. Creating an `objects` table would
+have built the demo's scaffolding into the real schema. **And two entities were missing:** the word
+jar (`children/{child_id}/words/{word}`, brief §1) and the drawing's private character sheet, which
+is split out precisely so a handler that reads a drawing cannot leak an embedding. Both are S2b.
+
+**2026-12-06** — Which closed sets are the database's rule, and which are not. `consent_state`,
+`scope`, `state` and `age_mode` are CHECK constraints: the first three decide whether a child's
+drawing may be processed at all and the fourth picks the pipeline preset, so a bad value is a
+behaviour bug rather than a cosmetic one. `avatar` and `theme` are **not** constrained — brief §9
+makes a theme a set of static assets, and pinning them would mean a migration to ship a colour.
+That is a cost argument, not a safety one: an unknown theme is not harmless (`tools/demo/store.py`
+records one that was `javascript:alert(1)`, and brief §1 says a theme is never a colour or a URL),
+so the app's validation is load-bearing and the guard lives in one place that is not the schema.
+A portable shape check on the column is an open question. `consents.method` is not constrained
+either, because the brief's list ends in an ellipsis and its Question 2 is open; inventing a closed
+set here would be the schema answering a question the brief left to a person.
+
+**2026-12-06** — `consents` has no foreign key to `parents` or to `children`, so no cascade reaches
+it. This is the one place where *keeping* data is the privacy measure: brief §6 requires the proof
+that consent was given to outlive the family it refers to. The price is stated rather than designed
+away — a surviving record keeps `uid` and `child_id` linked after everything else about that child
+is gone — and it is survivable only because the nickname is not in it.
+
+**2026-12-06** — `children.age_mode` allows the brief's two values, while
+`primer.story.presets.MODES` builds one and `tools/demo/store.py` pins its own tuple to that one.
+The schema records the design; `mode_for` already refuses an unbuilt mode by name, so a parent's
+stored preference for one is a product state and not a corrupt row.
+
+**2026-12-06** — Defaults for `settings` are Python-side, not DDL. A server default has to be
+written per dialect — a SQLite boolean is an integer and a Postgres one is not — and a default that
+differs between the two is exactly the drift the migration test exists to catch. `consent_state`
+has no default at all, in either place: a row that arrives without it is refused rather than
+quietly taking the value that decides whether a drawing may be processed.
 
 **2026-12-06 (owner)** — The five decisions that were blocking the deployment path, answered
 together. Each is recorded with what it costs, because none of them is free.
@@ -500,6 +586,57 @@ for the difference.
 
 ## Verified facts
 
+
+**2026-12-06** — **Mutating the models and mutating the migration find different bugs, and S2a's
+first 18 probes only did the first.** A test that builds the schema with `Base.metadata.create_all`
+cannot see a migration that disagrees with the models, and the migration is what reaches Postgres.
+Measured by an independent review: adding `server_default="active"` to `consent_state` **in the
+migration alone** left the whole suite green — on Postgres, every insert that omitted the column
+would then have started a child *consented*. So did renaming `'read_aloud_audio'` to
+`'read_aloud'` in the migration alone, which on Postgres makes every read-aloud grant fail and roll
+back the §6 grant transaction. The cause was that no test ever wrote a **legal** value into the
+migrated schema: the constraint tests all wrote junk and expected a refusal, which proves a CHECK
+exists but nothing about which values it allows. Every value of `CONSENT_STATES`, `AGE_MODES`,
+`CONSENT_SCOPES` and `CONSENT_RECORD_STATES` is now inserted into the migrated database, both sides
+of the `age` and `pages` bounds are written, and a second probe round mutates the migration: 8 of 8
+caught, including those two.
+
+**2026-12-06** — `nullable=False` on a plain `JSON` column does not mean what it looks like, and a
+Python-side `default` does not rescue it. Measured, one variable at a time:
+
+| | `default=list` off | on |
+|---|---|---|
+| plain `JSON` | accepted, stored `'null'`, read back `None` | accepted, stored `'null'`, read back `None` |
+| `JSON(none_as_null=True)` | refused by NOT NULL | accepted, stored `'[]'`, read back `[]` |
+
+A Python `None` encodes as the JSON document `null`, which is a perfectly good non-NULL value, so
+the column held it and read it back as `None` where the annotation promises `list[str]` — and the
+first caller to iterate it raises `TypeError`. `settings.target_words` and `settings.avoid` use
+`none_as_null=True`.
+
+**2026-12-06** — **A foreign key is not the only way to delete a consent record, and the other
+way leaves no trace in the schema.** SQLAlchemy's ORM cascades independently of the database: a
+`relationship("Consent", primaryjoin=..., cascade="all, delete-orphan")` declared on `Parent` —
+the kind of line somebody adds to get "a parent's consent records" — makes `session.delete(parent)`
+issue DELETEs for those rows at flush time, with **no foreign key anywhere** and the migration
+looking exactly as it does now. Measured: with that one line added, the consent record was gone
+(`consents left: 0`) and the whole S2a suite stayed green, because the survival test deleted with
+raw SQL and the no-cascade test reads `__table__.foreign_keys`, which is the database's view.
+
+Two changes, so that two independent tests now catch it: the survival test deletes through the ORM
+(`session.delete(parent)`), which is the path an application takes, and
+`test_no_orm_relationship_can_delete_a_consent_record` walks `Base.registry.mappers` and asserts no
+relationship touches `Consent` in either direction. Re-measured with the same line added: both
+fail. Found by a review agent that ran out of budget before it could report; its last line was the
+question, and the question was right.
+
+**2026-12-06** — `alembic revision --autogenerate` writes CHECK names in full, wrapped in
+`op.f()`, which marks a name final so the convention is not applied to it twice. That is correct
+and is *not* the bug the first migration hit; the bug is a full name written **without** `op.f()`.
+The generated migration was converted to bare names so the repository has one convention rather
+than two, and `test_check_constraints_in_migrations_are_named_bare` is what keeps it that way.
+Worth knowing before the next person runs `--autogenerate` and wonders why its output fails a test.
+
 **2026-12-07** — What exists in the GCP console, made by hand because S1's Terraform does not
 exist yet (owner, choice A): Cloud SQL instance **`yip-db`** in `us-central1` with
 `cloudsql.iam_authentication=on`; service account `yip-api` holding `roles/cloudsql.instanceUser`
@@ -650,10 +787,26 @@ against the provider's email-link and email-action-link documentation.
    S3b suite driven by the fake would have no coverage of the refusal paths that matter most —
    lockout and outage. *Recommended:* an injection hook on the fake, added by S3b before its
    first endpoint test. *Decides:* the S3b owner.
-7. **What enforces "`primer.serving` may not import from `tools/`"?** Nothing does, and S6 is
+7. **Decided 2026-12-06 by the product owner: no — `consents` is exempt from downgrade.** Kept
+   here because the reasoning is the record. *Was:* should `downgrade()` be able to drop
+   `consents` at all? It did, which meant one production downgrade destroyed the consent evidence
+   the whole no-foreign-key design exists to keep — the one thing COPPA asks us to be able to
+   show, removed by a command whose whole promise is that it is reversible. See the Decisions
+   section for what the exemption cost.
+8. **Carried into S2b by the S2a review, none of them blocking** (retention, append-only and the
+   `uid` lookup: KAN-217; the evidence object name and the first `latest_consent` caller: KAN-216): `consents` has no index on `uid`,
+   while a GDPR subject-access request is per parent; a grant and a withdrawal with the same
+   `occurred_at` were once unordered; now decided, see the 2026-12-06 tie-break entry under Decisions;
+   "append-only" is a docstring claim with no `REVOKE` or trigger behind it; `children.consent_state`
+   is a cache with no database invariant tying it to the records it caches; an over-long nickname is
+   an `IntegrityError` on SQLite and a `DataError` on Postgres, so the API must truncate as the demo
+   does; and `theme`/`avatar` have no portable shape check, which matters because `tools/demo/store.py`
+   records that before anything validated them a theme could be `javascript:alert(1)`. Brief
+   Questions 3 and 3b — how long a consent record is kept, and by whom — are in no slice at all.
+9. **What enforces "`primer.serving` may not import from `tools/`"?** Nothing does, and S6 is
    the slice that will be tempted. *Recommended:* a line in `tests/test_conventions.py`, added
    by whoever builds S6. *Decides:* the S6 owner.
-8. **Does `staff` need a dedicated Jira issue?** S5 is filed under KAN-51 because it is part of the
+10. **Does `staff` need a dedicated Jira issue?** S5 is filed under KAN-51 because it is part of the
    app database, but nothing in KAN-51's description mentions staff or roles. *Recommended:* a new
    issue, created by a person. *Decides:* the product owner.
 9. **Which database identity runs the migrations?** Not `postgres`: `where-secrets-live` puts that
