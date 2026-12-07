@@ -155,6 +155,11 @@ Decided by the product owner on 2026-12-06, and `status: accepted` because of it
    endpoint there is — has no write access to the table that grants privilege. Postgres is the
    source of truth, and **every authorization decision reads it**; the provider's custom claim
    is a hint for the UI and nothing else.
+   *Note, 2026-12-07 (decision unchanged):* `docs/plans/app-database.md` now mints no claim at
+   all, because the session is this product's own cookie and the admin check reads `staff`
+   on each request. Where the connection question (S-db13) is left open above, the plan has
+   since decided it: the Cloud SQL Python Connector with IAM database authentication, a capped
+   `max_instances` and a small pool.
 
    **Withdrawing a role cannot be left to the provider**, which is why the claim is only a
    hint. Firebase's own pages, read 2026-12-06: setting a claim revokes nothing — *"The new
