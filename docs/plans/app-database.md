@@ -221,30 +221,35 @@ together. Each is recorded with what it costs, because none of them is free.
    and the cap is derived from that number rather than from this paragraph.
 
    **Derived 2026-12-07, from the measured 25** (see Verified facts): `pool_size` **2**,
-   `max_overflow` **0**, `max_instances` **8**. Worst case is 8 × 2 = 16 connections held by the
-   service, inside an application budget of about 20 once Postgres's reserved superuser
-   connections and Cloud SQL's own agents are subtracted. The remainder is not slack: it is what
-   the migration job, a developer's `psql`, and anything else that connects have to fit into — so
-   a slice that adds a second connecting service revisits this arithmetic rather than assuming
-   room. One of the four is now spent: the migration job connects as `yip-migrate` (see the
-   2026-12-07 decision), short-lived and single-connection, leaving three.
+   `max_overflow` **0**, `max_instances` **4**. The budget is about **20**, not 25, once
+   Postgres's reserved superuser connections and Cloud SQL's own agents are subtracted.
 
-   **Corrected 2026-12-07, after the #131 review (F17): `max_instances` is 4, not 8.** Cloud Run
-   applies `max-instances` **per revision**, and a rollout runs two revisions at once while
-   traffic shifts. At 8 the worst case during a deploy is 2 × 8 × 2 = 32 connections against a
-   budget of about 20 — so the sizing held only as long as nobody deployed, which is the worst
-   kind of correct. At 4 the steady state is 8 and a rollout peaks at 16, leaving room for
-   `yip-migrate` and a developer's `psql`. The cost is a lower ceiling on concurrent instances;
-   for a demonstration whose slowest stage is a GPU queue, that ceiling is not what will bind.
+   The worst case is a deploy, not steady state. Cloud Run applies `max-instances` **per
+   revision** and a rollout runs two revisions while traffic shifts, so the ceiling is two
+   revisions' worth: 2 × 4 × 2 = **16**, plus the migration job's 1 and a developer's `psql` at 1,
+   is **18 of about 20**. **The margin is 2.** It was 8 until the #131 review (F17) pointed out
+   the per-revision multiplier, which would have made it 2 × 8 × 2 = 32 against 20 — a sizing that
+   held exactly as long as nobody deployed. Order helps and is worth stating: the migration job
+   runs to completion *before* traffic shifts (`mvp-cloud-deploy` S10), so in practice its
+   connection and the rollout peak do not overlap; 18 is the pessimistic reading, which is the one
+   to size on.
+
+   Three things this rests on, named rather than assumed. **"Per revision" is not cited here** —
+   it is the documented behaviour as understood today, and S10's first canary is where it gets
+   confirmed against the real service and written into Verified facts. If it proves to be
+   *service*-level instead, the service-level `max-instances` setting is the lever and the
+   arithmetic gets simpler, not harder. **One worker per container**: nothing in this repository
+   sets uvicorn workers, and two would double every figure above. **A `db-f1-micro` under real
+   page load** remains unmeasured; it is a shared-core machine, which Google does not recommend
+   for production, and S10 is where that gets revisited if the demonstration becomes a product.
 
    `max_overflow` is 0 on purpose: an overflow connection is the pool quietly exceeding the
    cap this decision exists to enforce, and a request that waits is better than an instance that
    cannot connect at all. Also set `pool_recycle` under an hour: an IAM credential is an OAuth
    token valid for one hour, and while the connector refreshes it for *new* connections, a pool
    that holds one open indefinitely is the shape in which that expiry is discovered in production.
-   **Not measured:** how a `db-f1-micro` behaves under the real page load. It is a shared-core
-   machine, which Google does not recommend for production workloads; it is right for a course
-   demonstration, and S10 is where that gets revisited if the demo ever becomes a product.
+   The cost of 4 is a lower ceiling on concurrent instances. For a demonstration whose slowest
+   stage is a GPU queue, that ceiling is not what will bind first.
 
 **2026-12-07 (owner)** — **The migrations run as their own identity, `yip-migrate`.** It holds
 DDL; `yip-api` is reduced to DML. Answers Question 9, raised by the #131 review.
@@ -254,21 +259,41 @@ be able to drop a table. `yip-api` was granted `ALL PRIVILEGES` by hand while th
 being set up, which made the service that answers a child's page request also the service that
 could delete the book it is reading.
 
-Four obligations come with it. The first three fail loudly; the fourth only shows under load.
+Five obligations come with it. The first four fail loudly; the last only shows under load.
 
-- **The default privileges are set inside migration 0001, running as `yip-migrate`** — one
-  mechanism, not two. An earlier draft of this entry said a person sets them once by hand, while
-  Question 9 said the migration does it; the #131 review (F12) caught the plan describing both.
-  The migration wins for two reasons. `ALTER DEFAULT PRIVILEGES` **with no `FOR ROLE`** applies to
-  the role executing it, so running it as `yip-migrate` needs no role membership at all; doing it
-  by hand as `postgres` needs `FOR ROLE "yip-migrate@…"`, and that form requires the executor to
-  be a *member* of that role, which on Cloud SQL (where `postgres` is `cloudsqlsuperuser`, not a
-  true superuser) means an extra `GRANT "yip-migrate@…" TO postgres` first. **Marked to verify on
-  the instance**, not asserted. And a step inside a migration is testable — two roles in the
-  compose database, a migration, then an insert as the DML role — where a step in a runbook is
-  only ever remembered.
-  Skip it however it is done and the *migration* succeeds while the first request after it fails
-  on a table that plainly exists, which points at the wrong component.
+- **The grants live in a migration of their own, and it is a no-op where the roles do not
+  exist.** One mechanism, not two: an earlier draft said a person sets them by hand while
+  Question 9 said the migration does, and the #131 review (F12) caught the plan describing both.
+  Three constraints decide the shape, and the last two were found by the same review (F20, F21).
+
+  1. `ALTER DEFAULT PRIVILEGES` **with no `FOR ROLE`** applies to the executing role, so running
+     it as `yip-migrate` needs no role membership. By hand as `postgres` it needs `FOR ROLE`,
+     which requires the executor to be a *member* of that role — on Cloud SQL, where `postgres`
+     is `cloudsqlsuperuser` rather than a true superuser, that means granting the role to
+     `postgres` first. Avoided rather than solved, and **not verified**: we no longer take that
+     path.
+  2. **It is not migration 0001.** `alembic/versions/20261206_0f3a21c7b9d4_identity_tables.py`
+     is merged (#106) and has already run — on every developer's compose database and in CI.
+     Editing a migration that has run is the drift this plan warns about elsewhere, and "it has
+     not run against the *cloud* instance yet" is not the same statement. The grants go in a new
+     migration.
+  3. **Default privileges only reach objects created after them**, so a later migration cannot
+     rely on them for the tables that already exist. The grants migration therefore does both:
+     `GRANT` on all existing tables and sequences `IN SCHEMA public`, and `ALTER DEFAULT
+     PRIVILEGES … IN SCHEMA public` for everything created afterwards. Doing both also makes the
+     ordering question disappear.
+
+  **And it must not break the places where those roles do not exist.** `infra/app/docker-compose.yml`
+  has one role, `primer`, and CI has no IAM at all, so a migration that hard-codes
+  `"yip-api@…iam"` fails every local run and every CI run. The grantee is read from the
+  environment (`PRIMER_DML_ROLE`), and with it unset the migration does nothing and says so. The
+  cost is that the path which matters most in production is the path that is skipped by default,
+  which is why the test is named rather than assumed: **S9's acceptance owns a compose test with
+  two roles** — a DDL role, a DML role, `PRIMER_DML_ROLE` set, migrate, then an insert as the DML
+  role that must succeed and a `DROP TABLE` as the same role that must fail.
+
+  Skip the grants however they are run and the *migration* succeeds while the first request after
+  it fails on a table that plainly exists, which points at the wrong component.
 - **`yip-migrate` must own every object**, because default privileges follow the creating role.
   Anything created by `postgres` or by `yip-api` is outside them, and no amount of
   `ALTER DEFAULT PRIVILEGES FOR ROLE "yip-migrate@…"` reaches it. The database is empty today, so
@@ -281,10 +306,11 @@ Four obligations come with it. The first three fail loudly; the fourth only show
   today, which is exactly why this is worth writing down before S2 adds one. And `yip-api` keeps
   `USAGE` on the schema — a `REVOKE ALL ON SCHEMA public` takes away the privilege it needs to
   see any table at all, so the revoke and the re-grant are one step, not two.
-- **One more connection**, out of the four left after `max_instances` 8 × `pool_size` 2 inside a
-  budget of about 20. The migration job is short-lived and single-connection, so the figure is 1
-  rather than a pool; the remaining three stay as headroom for a developer's `psql` and for
-  whatever connects next.
+- **One more connection.** The migration job is short-lived and single-connection, so it is 1
+  rather than a pool, and it runs before traffic shifts rather than beside it. It is counted in
+  decision 2's arithmetic above, where the margin is 2 — this is the obligation that does not
+  fail loudly: it shows up as a connection refused under load, long after anyone changed
+  anything.
 - **A second identity**, with its two Cloud SQL roles *and* its own database user inside the
   instance (`cloud_iam_service_account`; `google_sql_user` in Terraform). The IAM bindings alone
   do not make a Postgres role, and an identity that can reach the instance but has no role in it
@@ -445,8 +471,9 @@ machine reads it (`where-secrets-live`).
 database user for `yip-api`, holding `ALL PRIVILEGES` on `primer` and on `public`, granted by hand
 during setup. What does not exist yet: the `yip-migrate` service account, its two Cloud SQL role
 bindings, its database user, the revoke-and-regrant that reduces `yip-api` to DML, and the default
-privileges. Until a person runs those, the live database is the *old* arrangement and the plan
-describes the intended one. Nothing uses the database yet, so the gap costs nothing today; it is
+privileges. **`docs/runbooks/app-database-identities.md` is what a person runs**, and its last
+step is to replace this entry with a dated note saying the split is applied. Until then the live
+database is the *old* arrangement and the plan describes the intended one. Nothing uses the database yet, so the gap costs nothing today; it is
 written here because a plan that reads as if it were applied is how a missing grant is discovered
 in production. Raised by the #131 review (F11).
 
@@ -592,7 +619,7 @@ against the provider's email-link and email-action-link documentation.
    request-serving identity can drop a table, and privilege separation is a thing this plan
    insists on everywhere else. *Recommended:* a second service account, `yip-migrate`, holding
    DDL, with `yip-api` reduced to DML. The costs, stated rather than discovered: a second identity
-   to create and for S1 to import; default privileges so each new table is usable by `yip-api`
+   for S1 to create (not import — it does not exist yet); grants so each new table is usable by `yip-api`
    without a manual grant — forget them and the first request *after* a successful migration
    fails, which is a confusing place to find out; and one more connection. **Where those default
    privileges are set, and the rest of the mechanics, are in the 2026-12-07 Decisions entry,

@@ -72,8 +72,11 @@ on personal billing until their credits are spent.
 
 - **Acceptance** — `terraform -chdir=infra validate` and `plan` are clean, and `plan` shows no
   destroy or replace for any resource imported from what people created by hand (the bucket
-  `yip-models`, Artifact Registry `yip`, the service accounts, the Workload Identity pool); a
-  person runs `apply`.
+  `yip-models`, Artifact Registry `yip`, the service accounts that already exist — `yip-migrate`
+  does not — and the Workload Identity pool); a
+  person runs `apply`; and `yip-api`'s service account holds neither
+  `roles/iam.serviceAccountUser` nor `roles/iam.serviceAccountTokenCreator` on `yip-migrate`,
+  because an identity that can impersonate the DDL role is the DDL role.
 - **What this slice must import, not create** (made by hand on 2026-12-07, before this slice
   existed): Cloud SQL instance `yip-db`; service account `yip-api` with bindings for
   `roles/cloudsql.instanceUser` and `roles/cloudsql.client`, and its database user inside the
@@ -87,16 +90,17 @@ on personal billing until their credits are spent.
   not hold `roles/iam.serviceAccountUser` or `roles/iam.serviceAccountTokenCreator` on
   `yip-migrate`**, or it can impersonate its way back to DDL; this slice is where that becomes
   visible in a `plan` rather than a promise.
-- **Also this slice's, because no other slice claims them** (#131 review, F16): the two database
-  users as Terraform resources, and whatever carries the one-time revoke-and-regrant that reduces
-  `yip-api` to DML. S10 owns the migration job itself — the Cloud Run Job that runs
-  `alembic upgrade head` as `yip-migrate` before traffic shifts — and its acceptance should say
-  so rather than leaving it to the first person who needs it.
-  Recreating any of them is a destroy-and-replace of a live resource, which this slice's own
-  acceptance forbids. The instance is **`yip-db`** (`db-f1-micro`, ZONAL, 10 GB, with
-  `cloudsql.iam_authentication=on`); an earlier, far larger instance was created by the console's
-  default edition and deleted the same day, so Terraform must not import or recreate `yip-app`.
-  See `app-database`'s Verified facts for the rest, and for why the name differs.
+  Recreating any of the imported resources is a destroy-and-replace of a live resource, which
+  this slice's own acceptance forbids. The instance is **`yip-db`** (`db-f1-micro`, ZONAL, 10 GB,
+  with `cloudsql.iam_authentication=on`); an earlier, far larger instance was created by the
+  console's default edition and deleted the same day, so Terraform must not import or recreate
+  `yip-app`. See `app-database`'s Verified facts for the rest, and for why the name differs.
+- **Also this slice's, because no other slice claims them** (#131 review, F16): both database
+  users as Terraform resources. The one-time revoke-and-regrant that reduces `yip-api` to DML is
+  **`docs/runbooks/app-database-identities.md`**, a person-only step — it runs as `postgres`,
+  whose password `where-secrets-live` keeps out of every machine's reach. S10 owns the migration
+  job itself: the Cloud Run Job that runs `alembic upgrade head` as `yip-migrate` to completion
+  before traffic shifts.
 - **Depends on** — nothing. **Jira** — KAN-165. Keith owns it (decided 2026-12-04, recorded in
   `docs/runbooks/drawing-candidate-ci-setup.md` step 1), and it imports those resources rather
   than recreating them.
