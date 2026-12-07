@@ -237,7 +237,7 @@ not written into `thresholds.json`, because that gate needs the team's approval 
 blueprint's ≥ 0.80, test recall on page pairs is 0.31. These are page-pair rates; book-level rates
 wait on the golden set (S3).
 
-**2026-12-06** (KAN-48): `thresholds.json` holds 0.6883 as a placeholder rather than `null` (#129). A
+**2026-12-07** (KAN-48): `thresholds.json` holds 0.6883 as a placeholder rather than `null` (#129). A
 `null` key compares nothing, so `--only illustration` was INCONCLUSIVE and the group could not pass.
 Merging #129 was the team's approval; a test pins the gate to the registered `scorer.json` threshold.
 The gate compares a book's mean over its pages with a page-pair threshold, so a book where a third of

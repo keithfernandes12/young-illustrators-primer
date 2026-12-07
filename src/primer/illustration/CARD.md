@@ -26,8 +26,8 @@ and reports the `ModelVersion` (the config's SHA-256 and the pinned revisions) w
 ## Metrics
 
 Gated keys this stage owns are listed in `evaluate.py` as `OWNED_METRICS`, taken from
-`primer.evaluation.contract`. `clip_consistency` has no threshold yet, and `evaluate.py` is still a
-stub, so no gated number exists. Measured locally, not gated:
+`primer.evaluation.contract`. `clip_consistency` is gated at ≥ 0.6883 (KAN-48, a page-pair placeholder
+from `consistency/CARD.md`), but `evaluate.py` is still a stub, so no gated number exists. Measured locally, not gated:
 
 | Measure | Value | How |
 |---|---|---|
