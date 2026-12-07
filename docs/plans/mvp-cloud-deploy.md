@@ -2,11 +2,11 @@
 title: MVP on Google Cloud — models v0, serving, deploy, gates and monitoring
 type: plan
 created: 2026-11-07
-updated: 2026-12-05
+updated: 2026-12-06
 status: active
 author: rishiparekh
 tags: [mvp, gcp, serving, models, deploy, loops]
-related: [ai-coding-framework, ci-hardening, autonomous-loops, story-generation-llm]
+related: [app-store-postgres-and-identity-platform, ai-coding-framework, ci-hardening, autonomous-loops, story-generation-llm]
 ---
 
 # MVP on Google Cloud — models v0, serving, deploy, gates and monitoring
@@ -57,10 +57,13 @@ deliberately small v0: the bar is "end-to-end and measured", not "best model".
 
 `infra/` Terraform for the topology this project actually uses: **one shared team project**
 (`$YIP_SHARED_PROJECT`) holding every durable thing -- APIs, Artifact Registry `yip`, models
-bucket (separate from `gs://young-illustrators-primer-data`), Firestore, Pub/Sub topics, Secret
+bucket (separate from `gs://young-illustrators-primer-data`), **one Cloud SQL for PostgreSQL
+instance** (2026-12-06: was Firestore -- see the ADR in `related`; its region is fixed at
+creation, so it is a one-way door like the bucket's location), Pub/Sub topics, Secret
 Manager, service accounts per service, Workload Identity Federation for GitHub Actions, MLflow,
 and a budget with 50/90/100% email alerts -- plus **one compute project per member**
-(`$YIP_COMPUTE_PROJECT`) that runs Vertex AI jobs and nothing else.
+(`$YIP_COMPUTE_PROJECT`) that runs Vertex AI jobs and nothing else (bar the two owner exceptions
+in the shared project; see the 2026-12-04 decision under "Decisions").
 
 There is no staging/prod pair: `docs/engineering/model-development.md` section 6 and
 `.claude/hooks/guard_cloud.py` both assume shared-plus-compute, and the live/not-live boundary
@@ -1143,10 +1146,12 @@ Vertex job (training ADR, clauses 1–2); CI only evaluates and promotes.
   - **The estimate is about $0.35 at 4 vCPU / 16 GiB, or $0.47 at 8 vCPU / 32 GiB, and $0.22 if
     the CPU and memory fall inside the free tier.** A 30-minute run at 8 vCPU is about $0.70.
 - **Idle costs, which are not the job.**
-  - The container image in Artifact Registry is about $0.10 per GB-month after the first 0.5 GB. A
-    torch + CUDA image of about 6 GB is **about $0.55 a month**.
+  - The container image in Artifact Registry is about $0.10 per GB-month after the first 0.5 GB. The
+    torch + CUDA image was estimated at 6 GB (**about $0.55 a month**) and measured at 10.7 GB
+    uncompressed (S6l), which would be about $1 a month. The compressed size in the registry is
+    not measured; it is smaller.
   - The candidate weights in Cloud Storage are 0.37 GB each, a cent or less a month.
-  - **Total idle: under $1 a month.**
+  - **Total idle: about $1 a month at worst.**
 - **Quota.** A project's first L4 deployment in a region is granted 3 GPUs automatically, subject
   to availability, and us-central1 "might require a quota increase request". Check it before S6j.
 
@@ -1354,6 +1359,46 @@ sweep, and this answer replaces that for sweeps generally.
 - **Not doing.** Promoting or registering anything; that stays a person's.
 - **Blocked by.** S6k-1. The MLflow tunnel open for the run.
 
+### S6l · The drawing image, and a Vertex run of the tuned candidate
+
+*Added 2026-12-04 at the KAN-38 owner's request.* The training ADR's clause 4 admits to the
+registry only a run reproducible on Vertex AI from the area's container, and every drawing run so
+far is a laptop run. This slice makes the container real and prepares the one Vertex run of S6k's
+winner, for a person to launch. It also meets the course guidelines' §8.1 (Docker format).
+
+- **What.**
+  - **`src/primer/drawing/Dockerfile`**, from a stub to a real build: `python:3.13-slim` plus torch
+    2.14.1+cu130 (the member machines' build; its wheels carry the CUDA runtime, so no NVIDIA base
+    image), installed first as its own layer so an area on the same first lines can share it in
+    Artifact Registry (the other areas are `python:3.11-slim` today, so none does yet; this image
+    runs 3.13, which CI does not test), then the package with the `drawing` extra, its Python packages
+    held by `constraints.txt` to the versions of image `16a1be2`, whose 300-step container check matched the
+    laptop run (the S6k winner's own 0.9440 was measured on a laptop, not in this image). `GIT_SHA` sets `PRIMER_GIT_SHA`.
+  - **`primer.drawing.cloud_train`.** `run` trains with a local `--out`, writes `where` and
+    `image_uri` into `train.json`, and uploads the folder to `gs://yip-models/runs/drawing/<name>`;
+    it exits 3, after uploading, if training stopped by anything but `max_steps`. `log` logs that
+    record to MLflow later, from a machine with the tunnel and `MLFLOW_TRACKING_URI`: a Vertex job
+    cannot reach the IAP-only server (the CI runbook's option B), which is a different answer from
+    the one the MLflow server's owner chose for the CI job (a dedicated subnet), and wants a
+    decision on whether this job takes that subnet later.
+  - **`tracking.run_tags`** prefers the file's `where` to the logger's environment.
+  - **`configs/drawing_train_tuned.yaml`** (S6k's winner at 2,000 steps) and
+    **`infra/vertex/drawing-train-tuned.yaml`** (one L4, `YIP_WHERE=vertex`).
+  - **`docs/runbooks/drawing-vertex-training.md`**, the person's steps: build, push, launch, log,
+    compare.
+- **Decisions (the KAN-38 owner, 2026-12-04).** Go ahead with a Vertex run of the S6k winner. The
+  base-image and torch downloads were approved. One image per area stays (`model-development.md`);
+  sharing the first layers is proposed to the other areas, not imposed.
+- **Not doing.** Launching anything in the cloud (clause 1); the MLflow Model Registry push
+  (`register.py --run-id` is still a stub); other areas' Dockerfiles; pricing the run and timing
+  its first steps on an L4 (KAN-206 prices the run, KAN-207 times it on an L4; the KAN-38 owner's decision of 2026-12-06).
+- **Where it runs.** The shared project, `young-illustrators-primer`, as `yip-trainer` (the
+  owner's decision of 2026-12-04). `drawing-candidate-ci-setup.md` step 4, "The training service
+  account", records the Vertex AI API, the account and its grants, and step 7 the L4 quota
+  (granted, 1 in us-central1).
+- **Blocked by, for the launch only.** Push to Artifact Registry `yip`, and the launcher's
+  `roles/aiplatform.user` (the project owner); then a person's launch.
+
 ### S7a · Illustration model, pretrained baseline
 
 *size: small*
@@ -1486,7 +1531,8 @@ real consistency callback is used.
 *size: large (split if review needs it)*
 
 `src/primer/serving/`: FastAPI `yip-api` (parent settings, book request, status, `/healthz`,
-`/v1/books:dryRun`), Pub/Sub fan-out to the workers, Firestore for books and settings. Adds
+`/v1/books:dryRun`), Pub/Sub fan-out to the workers, **Postgres for books and settings**
+(2026-12-06: was Firestore), reached through the schema and migrations S-db13 owns. Adds
 `src/primer/serving/AGENTS.md` (what must never be logged), the later slice listed in
 `ai-coding-framework`.
 
@@ -1573,6 +1619,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6j | not started | | CI workflow running S6i as a Cloud Run L4 job (about $0.35–0.47 a run, idle under $1 a month); promotes on a strictly higher top-5 and a passing bias bar, after owner approval. Blocked by S6h, S6i, CI credentials, GPU quota, the drawing container. KAN-38 |
 | S6k-1 | merged | [#88](https://github.com/keithfernandes12/young-illustrators-primer/pull/88) | merged 2026-12-06 UTC as `e2e761d`. `primer.drawing.sweep`: learning rate × weight decay grid (9 trials at 1,000 steps), 2 seed replicates, selection on 5,000 `val` drawings, main effects, `sweep` tracking kind. KAN-38 |
 | S6k-2 | in review | [#89](https://github.com/keithfernandes12/young-illustrators-primer/pull/89) | builds on [#88](https://github.com/keithfernandes12/young-illustrators-primer/pull/88) (merged). sweep run (`06948932`): at 1,000 steps learning rate is the setting (8.9 `val` points against a 0.96-point seed range), no clear weight-decay effect detected in this grid (0.09); winner lr 3e-5 / wd 0.1, at the grid's edge. Retrained at 2,000 steps: **`drawing_top5_acc` 0.9440** on `test` (S6d-2b 0.9249: +1.9 points, one seed each, most plausibly the learning rate with step count; no clear weight-decay effect was detected at these budgets), bias bar passes (only SA named), PROMOTE **against the zero-shot baseline**; S6i was not run against S6d-2b, so the bias bar against it is not checked; kiddraw 0.5713 (S6d-2b 0.5679); `yoga` concentration 36% (S6d-2b 31%), reported. KAN-38 |
+| S6l | in progress | branch `feat/KAN-38-drawing-image` | the real drawing image (torch 2.14.1+cu130), `cloud_train` (train, stamp `where`, upload; log later), the tuned config, a one-L4 Vertex job spec and its runbook. Image `16a1be2` (10.7 GB) trains in a container on the local GPU: 300 steps, val top-5 0.5527 to 0.8320, as S6d-1 on the laptop. The launch is a person's, blocked on the launcher's `roles/aiplatform.user` and on the shared-project setup landing. KAN-38 |
 | S7a | merged | [#13](https://github.com/keithfernandes12/young-illustrators-primer/pull/13) | merged 2026-11-14 as `741d798`. pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b-1 | merged | [#95](https://github.com/keithfernandes12/young-illustrators-primer/pull/95) | merged as `77347e7`; worker, routes and CUDA image; synthetic RTX smoke recorded below |
 | S7b-2 | merged; release acceptance open | [#96](https://github.com/keithfernandes12/young-illustrators-primer/pull/96) | merged as `7ff601c`; immutable package mirrored and checked; quality-approved registry publication awaits real evaluation |
@@ -1587,6 +1634,16 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S14 | not started | | |
 
 ## Decisions
+
+- **2026-12-06** — the app's operational store is **Postgres**, with Alembic migrations and
+  Google Identity Platform holding the parent credential (`app-store-postgres-and-identity-platform`). This plan said Firestore
+  in S1 and S9 and both are corrected above. What changes here: S1 provisions one Cloud SQL
+  instance instead of a Firestore database, and its **region** inherits the one-way-door
+  status the Firestore location had; S9 reads and writes tables. The schema and the first
+  migration are S-db13 in `app-database-and-bookshelf`, which comes before S-db3. The
+  connection path from Cloud Run (the Python Connector, an Auth Proxy sidecar, or a capped
+  `max_instances`) is **not yet decided** and belongs to S-db13 — a shared-core instance has
+  a low connection cap and scale-out is the ordinary way to exhaust it.
 
 - **2026-11-14** — S6a takes **`google/siglip2-base-patch16-224`**, pinned at revision
   `75de2d55…`, as the recogniser's tower. The brief rates SigLIP 2 highest of the Apache-2.0
@@ -1767,6 +1824,21 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   rows written by S6c's scoring pass, never a second loop, so it cannot drift from the gated
   number.
 
+- **2026-12-04 — The drawing model's registered run goes on Vertex AI in the shared project, not
+  in a member's compute project.** Decided by the project owner, at the request of the member who
+  launches it. Clause 4 of `bounded-local-training-for-agents` needs a Vertex run before a drawing
+  model is registered. That run is one hand-launched job of about 30 minutes on one L4, and its
+  image repository (`yip`) and output bucket (`gs://yip-models`) already live in the shared project.
+  This is the second exception to `train-vertex`'s compute-project rule; S6j's `yip-eval` was the
+  first. Everything else stays in `$YIP_COMPUTE_PROJECT`.
+  - It runs as `yip-trainer`.
+  - The setup and the grants (write on `gs://yip-models` only under `runs/drawing/`) are in
+    `drawing-candidate-ci-setup.md` step 4, "The training service account".
+  - The launch and the MLflow logging are in `drawing-vertex-training.md`.
+  - **The run bills the team's account, not the launching member's credits.** It is one job of
+    about 30 minutes on one `g2-standard-8` with one L4; price that machine before launching, as
+    `drawing-vertex-training.md` says. S1's Terraform defines a team budget with alerts, but S1 is not
+    applied, so nothing warns until it is; the job is hand-launched and can be cancelled.
 - **2026-12-05 — KAN-117 is split, and S6b4 moves to KAN-166.** KAN-117 closed because S6b3 merged
   in #29. S6b4 has not started, so it would otherwise have read as done with it (the Open
   question on splitting KAN-117). KAN-166 carries S6b4's rules from KAN-117 unchanged, with one
@@ -3420,6 +3492,13 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   answer covers the drawing stage only. S7b and S5b still need quota, which stays a person-only
   step (S7a's Why-separate); `story-generation-llm`'s open question 5, "Where the GPU runs come
   from", is the story side of it and is not answered here.
+  **Answered 2026-12-04 for the drawing stage's registered run: `us-central1`, in the shared
+  project.** The Vertex AI quota "Custom model training Nvidia L4 GPUs per region" in
+  `us-central1` was requested from 0 to 1 on 2026-12-04 and granted: the Cloud Quotas API showed
+  1 granted on 2026-12-06 (last updated 2026-12-05 01:59 UTC). One L4, because `train.py`'s
+  30-minute clock rules out a T4. Cloud Run's L4 quota is separate and was not granted (S7b).
+  See the 2026-12-04 decision on where that run happens.
+  S7b and S5b are still not answered here.
 - Does the course's GCP credit cover Claude models on Vertex AI? Recommended: check the billing account's
   credit scope before routing Claude Code through Vertex. Rishi checks. **Answered 2026-11-24: no.**
   The course credit does not cover Claude on Vertex AI, and each member uses a university-provided
