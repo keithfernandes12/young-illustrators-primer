@@ -63,6 +63,13 @@ REFUSED = [
     "gh api repos/{owner}/{repo}/environments/yip-story/deployment-branch-policies -f name=main",
     "gh api -X PATCH repos/{owner}/{repo}/ENVIRONMENTS/yip-story/variables/X -f value=1",
     "gh api -X DELETE 'repos/{owner}/{repo}/environments/yip-story?x=1'",
+    # ...with a long value-taking flag before the path (Keith's review of 080dd69): its value was
+    # read as the path, so the refusals above matched the wrong word
+    'gh api --header "Accept: application/vnd.github+json" -X POST repos/{owner}/{repo}/actions/workflows/1/dispatches -f ref=main',
+    "gh api --cache 1h -X PUT repos/{owner}/{repo}/environments/yip-story -F wait_timer=0",
+    "gh api --preview nebula -X POST repos/{owner}/{repo}/actions/runs/42/pending_deployments -f state=approved",
+    "gh api --hostname github.com -X POST repos/{owner}/{repo}/actions/runs/42/rerun",
+    "gh api --cache 1h repos/someone/else/pulls",
     "gh api REPOS/someone-else/fork/pulls",
     # PR creation rules
     # A label written inside the title is not a label
@@ -136,6 +143,7 @@ ALLOWED = [
     # Reading an environment, and its protection rules, is fine
     "gh api repos/{owner}/{repo}/environments",
     "gh api repos/{owner}/{repo}/environments/yip-story",
+    "gh api --header 'Accept: application/vnd.github+json' --cache 1h repos/{owner}/{repo}/environments/yip-story",
     "gh api -X GET repos/{owner}/{repo}/environments/yip-story/deployment-branch-policies",
     "gh workflow list",
     "gh workflow view story-deploy.yml",

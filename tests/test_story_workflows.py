@@ -154,3 +154,23 @@ def test_the_retrain_grid_installs_the_story_images_pins():
     assert 'pip install -c src/primer/story/constraints.txt -e ".[story]"' in install
     serve = (WORKFLOW.parents[2] / "src" / "primer" / "story" / "serve.Dockerfile").read_text()
     assert re.search(r'"torch==([^"]+)"', install).group(1) == re.search(r'"torch==([^"]+)"', serve).group(1)
+
+
+def test_the_deploy_tests_run_what_the_image_ships_and_fail_on_a_skip():
+    """Keith's review of 080dd69: `.[dev,story-serve]` without `story` skipped the transformers and mlflow
+    tests and ran the rest on unpinned versions."""
+    import re
+
+    test = yaml.safe_load(WORKFLOW.read_text())["jobs"]["test"]
+    runs = "\n".join(s.get("run", "") for s in test["steps"])
+    assert 'pip install -c src/primer/story/constraints.txt -e ".[dev,story,story-serve]"' in runs
+    serve = (WORKFLOW.parents[2] / "src" / "primer" / "story" / "serve.Dockerfile").read_text()
+    assert re.search(r'"torch==([^"]+)"', runs).group(1) == re.search(r'"torch==([^"]+)"', serve).group(1)
+    assert "pytest tests/story -q -rs" in runs and "skipped' \"$RUNNER_TEMP/pytest.log\"" in runs
+
+
+def test_a_retrain_that_times_out_is_emailed():
+    """Keith's review of 080dd69: a job that reaches timeout-minutes is cancelled, and `failure()` is false."""
+    retrain = yaml.safe_load(WORKFLOW.with_name("story-monitor.yml").read_text())["jobs"]["retrain"]
+    [step] = [s for s in retrain["steps"] if s.get("name") == "Email — retrain failed"]
+    assert step["if"] == "failure() || cancelled()"

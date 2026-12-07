@@ -202,8 +202,10 @@ jobs:
         run: python -m primer.story.notify proposed --verdict work/retrain/verdict.json --run-url "$RUN_URL"
 
       # A crash or a timeout leaves no verdict, so nothing downstream would email. Production is unchanged.
+      # Reaching timeout-minutes cancels the job, and failure() is false then, so cancelled() is needed
+      # for the timeout to be emailed (Keith's review of 080dd69).
       - name: Email — retrain failed
-        if: failure()
+        if: failure() || cancelled()
         run: |
           python -m primer.story.notify rejected --verdict work/retrain/verdict.json --run-url "$RUN_URL" \
             --why "the retrain job failed or timed out before deciding; production kept. See the run log."

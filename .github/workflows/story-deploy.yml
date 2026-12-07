@@ -77,8 +77,22 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
-      - run: pip install -e ".[dev,story-serve]"
-      - run: pytest tests/story -q
+      # The image's install: CPU torch at the image's version, then the story extras under the pins
+      # the grid measured. Without `story`, the transformers and mlflow tests skip and the job stays
+      # green (Keith's review of 080dd69).
+      - run: pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.15.0"
+      - run: pip install -c src/primer/story/constraints.txt -e ".[dev,story,story-serve]"
+      - name: Run the story tests, failing on any skip
+        run: |
+          set +e
+          pytest tests/story -q -rs | tee "$RUNNER_TEMP/pytest.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          if grep -qE '[0-9]+ skipped' "$RUNNER_TEMP/pytest.log"; then
+            echo "::error::story tests skipped; see the SKIPPED lines above"
+            exit 1
+          fi
+          exit "$status"
 
   deploy:
     # Build, 0% canary, smoke test. No traffic moves here, so it needs no approval.
