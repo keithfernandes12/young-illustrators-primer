@@ -98,3 +98,15 @@ def test_a_no_better_configuration_is_rarely_proposed_even_when_words_cluster_by
     assert new <= retrain["noise"]["alpha"] + slack, (old, new)
     assert old > retrain["noise"]["alpha"] + slack, (old, new)
     assert retrain["min_improvement"] * retrain["min_target_words"] >= 5  # several words, not one
+
+
+def test_the_server_errors_alert_also_counts_cloud_runs_own_5xx():
+    """PR #104 review T27: a 504 timeout or a crashed instance writes no story_request line, so the
+    alert also watches Cloud Run's request count for 5xx on yip-story."""
+    policy = json.loads((MONITORING / "alerts" / "server_errors.json").read_text())
+    filters = [c["conditionThreshold"]["filter"] for c in policy["conditions"]]
+    assert policy["combiner"] == "OR"
+    assert any('metric.type="run.googleapis.com/request_count"' in f
+               and 'metric.label.response_code_class="5xx"' in f
+               and 'resource.labels.service_name="yip-story"' in f for f in filters), filters
+    assert any('metric.label.status="error"' in f for f in filters), "the app's own 500s still alert"

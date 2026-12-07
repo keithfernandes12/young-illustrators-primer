@@ -135,7 +135,7 @@ container, and the grid stops at start on such a mismatch (PR #124 review F3):
 
 ```bash
 docker run --rm -v "$PWD/.local-data:/work/.local-data" -v "$HOME/.cache/huggingface:/hf" \
-  story:<sha> --owner <github-user> --experiment yip-story-image
+  story:<sha> --owner <github-user> --experiment yip-story-image   # --experiment comes with #124
 ```
 
 ## One-time cloud setup
@@ -194,8 +194,10 @@ What it does:
     These read and write the source, but cannot change the bucket's IAM.
   - `roles/storage.objectViewer` on the data bucket.
   - `roles/storage.objectUser` on `gs://yip-models/models/story/` only.
-- **4b. `yip-story-monitor`, for the unattended monitor jobs** (drift, retrain, record; PR #121 review
-  F7). Bound to `main` the same way. `roles/logging.viewer` on the project, `roles/run.viewer` on
+- **4b. `yip-story-monitor` (`setup_ci.sh` step 6/6), for the unattended monitor jobs** (drift,
+  retrain, record; PR #121 review F7; the workflows sign in as it from #121 on). Bound to `main` the
+  same way. `roles/logging.viewer` (which reads every service's logs in the project, as the
+  deployer's does) and `roles/serviceusage.serviceUsageConsumer` on the project, `roles/run.viewer` on
   `yip-story` only (to check what serves), `roles/storage.objectViewer` on the data bucket and
   `roles/storage.objectUser` on `gs://yip-models/models/story/` only. It holds no role that deploys,
   builds, acts as another account or moves traffic, so a bad release of a package the 3-hour retrain

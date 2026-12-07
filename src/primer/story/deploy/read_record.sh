@@ -19,7 +19,8 @@ record="${1:?record URI}" project="${2:?project}" out="${3:?out file}"
 
 rm -f "$out"   # never leave an earlier run's copy to be read as this run's answer
 if ! err="$(gcloud storage objects describe "$record" --project "$project" --format=none 2>&1)"; then
-  if [[ "$err" == *"not found: 404"* ]]; then
+  # The same match as record.py's generation read, so the two agree on what "missing" means.
+  if [[ "$err" == *404* || "$(tr '[:upper:]' '[:lower:]' <<<"$err")" == *"not found"* ]]; then
     echo "RECORD_SOURCE: none"
     exit 0
   fi
