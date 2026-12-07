@@ -438,7 +438,7 @@ def make_server(
               just over it reliably sees its 413; a body larger still may see a reset.
 
             The cost is that a stranger can make a handler thread read up to 15 MiB; capping threads
-            or connections is a tracked follow-up.
+            or connections is KAN-220.
             """
             self._discard(min(max(length, 0), limit))
             self.close_connection = True

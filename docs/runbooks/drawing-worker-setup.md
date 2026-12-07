@@ -46,10 +46,10 @@ GPU.
     (no account for a quick tunnel);
   - [`ngrok`](https://ngrok.com/download) (a free account gives one fixed address).
 - **Which model it serves.** The worker serves the model the **`baseline`** alias names in
-  `gs://yip-models/models/drawing/aliases.json`. On 2026-12-07 that was still the **pretrained**
-  model (top-5 0.5436). The tuned one (0.9440) was only the `challenger`. To serve the tuned one,
-  either promote it first (`python -m primer.drawing.register comparison promote …`, a person's
-  step), or pass `--weights-folder .local-data/s6k-winner`.
+  `gs://yip-models/models/drawing/aliases.json`. Since 2026-12-07 that is the **tuned** model
+  `0254249274d310d4` (test top-5 0.9440), promoted by the owner; `previous-baseline` keeps the
+  pretrained one. A later promotion changes what a restarted worker serves; to pin one model
+  regardless, pass `--weights-folder <folder>`.
 
 ## Steps
 
@@ -98,7 +98,6 @@ export URL=https://<the address from step 1>
   or rollback changes which model recognises children's drawings at the worker's next start, so
   only the owner moves the alias. To pin a model regardless of the alias, serve a fixed folder with
   `--weights-folder`.
-- **To serve the tuned model** without promoting it, add `--weights-folder .local-data/s6k-winner`.
 
 ### 3. Check it from outside
 

@@ -365,8 +365,26 @@ def test_weights_that_differ_from_the_record_are_refused(tmp_path):
     assert not (tmp_path / "cache" / "f2660d22b006c292" / "vision.safetensors").exists(), "not left cached"
 
 
-def test_bytes_that_are_not_an_image_are_the_callers_422_not_a_500():
-    """`sheet.decode`, the real decoder, raises PIL's UnidentifiedImageError (an OSError) on them."""
+def _png(size=64):
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    # Noise, so the compressed data is long enough that half of it is a real truncation.
+    Image.frombytes("RGB", (size, size), bytes(range(256)) * (size * size * 3 // 256)).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(b"this is not an image at all", id="not-an-image"),
+        pytest.param(_png()[: len(_png()) // 2], id="png-cut-in-half"),
+        pytest.param(_png()[:33], id="png-header-only"),
+    ],
+)
+def test_bytes_that_are_not_a_readable_image_are_the_callers_422_not_a_500(body):
+    """Through `sheet.decode`, the real decoder: PIL raises OSError subclasses for all three
+    (UnidentifiedImageError, "image file is truncated"), and decode turns them into ValueError."""
     from primer.drawing.sheet import decode
 
     class Decodes:
@@ -374,8 +392,14 @@ def test_bytes_that_are_not_an_image_are_the_callers_422_not_a_500():
             decode(image, 255)
             raise AssertionError("not reached")
 
-    response = post(ready_worker(Decodes()), body=b"this is not an image at all")
+    response = post(ready_worker(Decodes()), body=body)
     assert response.status == 422 and response.body == {"error": "the drawing could not be analysed"}
+
+
+def test_decode_reads_a_whole_png():
+    from primer.drawing.sheet import decode
+
+    assert decode(_png(), 255).shape == (64, 64, 3)
 
 
 def test_a_real_io_failure_stays_a_500():

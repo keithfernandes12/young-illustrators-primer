@@ -12,33 +12,17 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import urlparse
 from urllib.request import Request
 
 from primer.drawing.interface import DrawingAnalysis
 from primer.drawing.wire import from_wire
 from primer.drawing.worker import ROUTE_ANALYSE
+
+# `_origin` is private to illustration's client, but it is the one HTTPS-origin check the two clients
+# share; this module already imports that client's token and transport. Imported rather than copied,
+# so the two cannot drift (review of #134, F6). Making it public is the illustration owner's change.
+from primer.illustration.client import _origin as https_origin
 from primer.illustration.client import authenticated_transport, identity_token
-
-
-def https_origin(value: str, label: str) -> str:
-    """The same check as ``primer.illustration.client._origin``.
-
-    It is a private name in another area, and making it public is that area's owner's change, so
-    this module keeps its own copy rather than import it.
-    """
-    parsed = urlparse(value)
-    if (
-        parsed.scheme != "https"
-        or not parsed.hostname
-        or parsed.path not in ("", "/")
-        or parsed.query
-        or parsed.fragment
-        or parsed.username
-        or parsed.password
-    ):
-        raise ValueError(f"{label} must be an HTTPS origin")
-    return value.rstrip("/")
 
 
 class RemoteRecognizer:
