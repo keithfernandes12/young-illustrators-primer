@@ -247,8 +247,11 @@ def test_the_render_refuses_anything_mutable_or_mismatched(prepare, index, value
 def test_cloud_build_builds_the_serving_image_and_imports_the_worker_before_pushing():
     build = yaml.safe_load((INFRA / "cloudbuild.yaml").read_text())
     assert "src/primer/speech/serve.Dockerfile" in build["steps"][0]["args"]
-    assert "primer.speech.worker" in " ".join(build["steps"][1]["args"])
+    check = " ".join(build["steps"][1]["args"])
+    assert "primer.speech.worker" in check
+    assert "primer.speech.data" in check, "the scoring path, imported only on the first clip (6 Dec)"
     assert build["images"] == ["${_IMAGE}"]
+    assert build["options"]["logging"] == "CLOUD_LOGGING_ONLY", "CI can stream only Cloud Logging"
 
 
 def test_the_metrics_and_alert_watch_yip_asr():

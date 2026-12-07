@@ -7,8 +7,9 @@ steps:
   - name: gcr.io/cloud-builders/docker
     args: [build, --file, src/primer/speech/serve.Dockerfile, --build-arg,
            'GIT_SHA=${_GIT_SHA}', --tag, '${_IMAGE}', .]
-  # The image must import the worker and its model stack before it is pushed: a broken install
-  # fails here, not on Cloud Run's startup probe.
+  # The image must import the worker, its model stack and the scoring path before it is pushed: a
+  # broken install fails here, not on Cloud Run. The scoring path is imported only on the first
+  # clip, so an image without src/primer/data passed its probes and then crashed (6 Dec 2026).
   - name: gcr.io/cloud-builders/docker
     args:
       - run
@@ -19,6 +20,7 @@ steps:
       - -c
       - >-
         import torch, transformers, soundfile; import primer.speech.worker;
+        import primer.speech.data, primer.speech.model;
         assert not torch.cuda.is_available(); print(torch.__version__, transformers.__version__)
 images: ['${_IMAGE}']
 substitutions:
@@ -27,3 +29,7 @@ substitutions:
 timeout: 1800s
 options:
   machineType: E2_HIGHCPU_8
+  # Build logs go to Cloud Logging, not the default logs bucket, whose logs gcloud can stream only to
+  # a project Viewer or Owner: the CI account (yip-asr-deployer) is neither, and `builds submit`
+  # would fail after a good build.
+  logging: CLOUD_LOGGING_ONLY
