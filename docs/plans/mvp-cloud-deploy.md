@@ -1399,6 +1399,49 @@ winner, for a person to launch. It also meets the course guidelines' §8.1 (Dock
 - **Blocked by, for the launch only.** Push to Artifact Registry `yip`, and the launcher's
   `roles/aiplatform.user` (the project owner); then a person's launch.
 
+### S6m · The drawing recogniser as a private GPU service
+
+*Added 2026-12-07 at the KAN-38 owner's request,* after the app-deployment write-up found that every
+stage but this one had a serving story. `build_book` calls `recognizer.analyse(drawing)` in-process
+(`src/primer/serving/book.py`), the deployed `yip-api` is a 1 vCPU / 512 MiB placeholder with no
+model, and nothing turned the recogniser into something a Cloud Run service can call.
+
+**Decisions (the KAN-38 owner, 2026-12-07).**
+- **Its own private GPU service, `yip-drawing`,** not in-process in `yip-api` and not inside
+  `yip-illustrate`. The API stays small and scales on traffic; the recogniser scales on GPU.
+- **The label path and the character sheet both,** so the service returns the whole `Analysis`:
+  the label, the description the writer uses, and the character embeddings the illustrator uses.
+- **Scales to zero** (`--min-instances=0`). The book is built in the background (`POST /v1/books`
+  returns 202), so a cold start does not hold a child's screen. One warm L4 is roughly $16 a day
+  for the GPU alone.
+
+**What.**
+- **`src/primer/drawing/worker.py`:** `POST /v1/drawings:analyse` and `/healthz`, on
+  `illustration/worker.py`'s pattern. The input is a `gs://` reference to the uploaded drawing, and
+  the output is the `Analysis`. It returns to the caller only.
+- **`src/primer/drawing/client.py`:** a `RemoteRecognizer` implementing `DrawingRecognizer` on
+  `illustration/client.py`'s pattern, so `build_book` is unchanged. It uses an identity token for the
+  service's audience, and refuses redirects so a token never reaches another origin.
+- **Weights:** at startup the service resolves `baseline` through
+  `gs://yip-models/models/drawing/aliases.json` (S6h), loads those weights checked against their
+  sha256, and reports which model answered. A rollback is an alias move and a restart.
+- **Image:** S6l's CUDA drawing image, plus the sheet's `torchvision`, with a serving entrypoint and
+  the SigLIP 2 and sheet weights copied in at build time, so a cold start downloads nothing from
+  Hugging Face.
+- **Privacy, required:** the drawing, the predicted label and the child's nickname reach no log, no
+  URL and no object name. A `gs://` reference never reaches the browser.
+
+**Not doing.** Making `yip-api` call it (S9 / KAN-136 wires the client in), the uploads bucket
+(`gs://yip-user-content`, owned by the app-database work), real children's drawings before KAN-94,
+and any deploy (a person's, `docs/runbooks/drawing-worker-setup.md`).
+
+**Blocked by.** S6l (the image). For the deploy only: the runbook's admin steps (a runtime account
+`yip-drawing` reading `yip-models`, `yip-api` as the only invoker, Cloud Run L4 quota for services).
+
+**Proof.** Hermetic tests for the contract, the client and the alias resolution, on illustration's
+pattern; a local GPU run of the service in the container; a privacy check that a request's
+drawing reference, label and nickname appear in no log line.
+
 ### S7a · Illustration model, pretrained baseline
 
 *size: small*
@@ -1620,6 +1663,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6k-1 | merged | [#88](https://github.com/keithfernandes12/young-illustrators-primer/pull/88) | merged 2026-12-06 UTC as `e2e761d`. `primer.drawing.sweep`: learning rate × weight decay grid (9 trials at 1,000 steps), 2 seed replicates, selection on 5,000 `val` drawings, main effects, `sweep` tracking kind. KAN-38 |
 | S6k-2 | merged | [#89](https://github.com/keithfernandes12/young-illustrators-primer/pull/89) | merged 2026-12-06 UTC as `4ff5d9c`. builds on [#88](https://github.com/keithfernandes12/young-illustrators-primer/pull/88) (merged). sweep run (`06948932`): at 1,000 steps learning rate is the setting (8.9 `val` points against a 0.96-point seed range), no clear weight-decay effect detected in this grid (0.09); winner lr 3e-5 / wd 0.1, at the grid's edge. Retrained at 2,000 steps: **`drawing_top5_acc` 0.9440** on `test` (S6d-2b 0.9249: +1.9 points, one seed each, most plausibly the learning rate with step count; no clear weight-decay effect was detected at these budgets), bias bar passes (only SA named), PROMOTE **against the zero-shot baseline**; S6i was not run against S6d-2b, so the bias bar against it is not checked; kiddraw 0.5713 (S6d-2b 0.5679); `yoga` concentration 36% (S6d-2b 31%), reported. KAN-38 |
 | S6l | in progress | branch `feat/KAN-38-drawing-image` | the real drawing image (torch 2.14.1+cu130), `cloud_train` (train, stamp `where`, upload; log later), the tuned config, a one-L4 Vertex job spec and its runbook. Image `16a1be2` (10.7 GB) trains in a container on the local GPU: 300 steps, val top-5 0.5527 to 0.8320, as S6d-1 on the laptop. The launch is a person's, blocked on the launcher's `roles/aiplatform.user` and on the shared-project setup landing. KAN-38 |
+| S6m | not started | | `yip-drawing`, a private Cloud Run L4 service: the label path and the character sheet, weights through the `baseline` alias, scales to zero (owner, 2026-12-07); worker and client on illustration's pattern. Admin setup: `docs/runbooks/drawing-worker-setup.md`. Blocked by S6l. KAN-38 |
 | S7a | merged | [#13](https://github.com/keithfernandes12/young-illustrators-primer/pull/13) | merged 2026-11-14 as `741d798`. pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b-1 | merged | [#95](https://github.com/keithfernandes12/young-illustrators-primer/pull/95) | merged as `77347e7`; worker, routes and CUDA image; synthetic RTX smoke recorded below |
 | S7b-2 | merged; release acceptance open | [#96](https://github.com/keithfernandes12/young-illustrators-primer/pull/96) | merged as `7ff601c`; immutable package mirrored and checked; quality-approved registry publication awaits real evaluation |
