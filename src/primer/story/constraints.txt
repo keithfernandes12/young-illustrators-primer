@@ -1,13 +1,14 @@
 # The story image's Python packages, held so a rebuild installs the same versions (PR #124 review F1).
 # Taken on 2026-12-07 from what CI's docker-build of src/primer/story/Dockerfile installed at 9148755
-# (Python 3.11, torch 2.15.0+cpu). Every package outside torch's own layer is here: the `story` extra
-# (transformers, mlflow, matplotlib), `dev`, and what they pull in (tokenizers, huggingface-hub,
-# safetensors, numpy, pandas and the rest), so a new tokenizer or generation default cannot slip in.
+# (Python 3.11, torch 2.15.0+cpu): the `story` extra (transformers, mlflow, matplotlib), `dev`, and what
+# they pull in (tokenizers, huggingface-hub, safetensors, numpy, pandas and the rest), so a new tokenizer
+# or generation default cannot slip in, and what torch's own layer installs first (filelock, sympy,
+# jinja2 and so on), which pip holds to these versions too.
 #
 # transformers 5.23.0 is the version the image was built with, drawing's pin, and the members' local
 # environment. The `model-extras (story)` CI row installs with `-c` this file too (a CI-only PR), so the
-# story tests run on exactly these versions. Left out on purpose: torch (the Dockerfile's own layer, from
-# PyTorch's CPU index) and pip, setuptools and wheel. pyproject.toml keeps the ranges.
+# story tests run on exactly these versions. Left out on purpose: torch itself (the Dockerfile's own
+# layer, from PyTorch's CPU index) and pip, setuptools and wheel. pyproject.toml keeps the ranges.
 #
 # To change a pin: edit it, rebuild, and let CI's docker-build and model-extras (story) jobs pass. To
 # regenerate from a built image:

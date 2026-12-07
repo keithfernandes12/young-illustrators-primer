@@ -1,12 +1,14 @@
 # The story area. One image runs locally and on Vertex AI, which is what makes a registered
 # run reproducible (docs/adrs/where-model-training-happens.md).
 #
-# Build from the repository root, from a clean checkout, naming the commit and the data pointers (an
-# installed package has no .git, so `primer._git` reads PRIMER_GIT_SHA and the grid reads
-# PRIMER_DVC_TAGS instead; without them a run records `unknown` and `unavailable`, PR #124 review F2):
+# Build from the repository root, naming the commit, whether src/ had uncommitted changes, and the
+# data pointers (an installed package has no .git, so `primer._git` reads PRIMER_GIT_SHA and the grid
+# reads PRIMER_GIT_DIRTY and PRIMER_DVC_TAGS instead; without them a run records `unknown` and
+# `unavailable`, PR #124 review F2):
 #
 #   docker build -f src/primer/story/Dockerfile \
 #     --build-arg GIT_SHA=$(git rev-parse --short HEAD) \
+#     --build-arg GIT_DIRTY=$(test -z "$(git status --porcelain -- src)" && echo false || echo true) \
 #     --build-arg DVC_TAGS="$(python -m primer.story.grid --print-dvc-tags)" \
 #     -t story:$(git rev-parse --short HEAD) .
 #
@@ -18,6 +20,9 @@
 #
 #   docker run --rm -v "$PWD/.local-data:/work/.local-data" -v "$HOME/.cache/huggingface:/hf" \
 #     story:<sha> --owner <github-user>
+#
+# On a Linux host add `--user "$(id -u):$(id -g)"`, or the files written to .local-data belong to root
+# (Docker Desktop on a Mac maps the owner itself).
 #
 # CPU only for now: the move to a CUDA base is slice S7 of docs/plans/story-generation-llm.md. The
 # layout below is the part that has to be right whatever the base.
@@ -43,12 +48,15 @@ RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu 
  && pip install --no-cache-dir -c src/primer/story/constraints.txt -e ".[dev,story]"
 
 ARG GIT_SHA=unknown
+ARG GIT_DIRTY=
 ARG DVC_TAGS=
 ENV PRIMER_GIT_SHA=${GIT_SHA} \
+    PRIMER_GIT_DIRTY=${GIT_DIRTY} \
     PRIMER_DVC_TAGS=${DVC_TAGS} \
     # Keep the model cache on a mount: these downloads are gigabytes, and on Windows hosts a long
     # default path hits the 260-character limit (docs/engineering/model-containers-on-windows.md).
     HF_HOME=/hf \
+    # Print the grid's progress as it happens in `docker logs`, not when a buffer fills.
     PYTHONUNBUFFERED=1
 
 # The container runs the zero-shot grid: train.py is a stub until QLoRA (slice S7). Pass grid.py's

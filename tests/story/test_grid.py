@@ -296,7 +296,7 @@ def run_main_in_image(tmp_path: Path, monkeypatch, env: dict[str, str]) -> list[
     logger = RecordingLogger()
     monkeypatch.setattr(grid, "MlflowLogger", lambda *args, **kwargs: logger)
     monkeypatch.setattr(grid, "HFChatBackend", backend_for)
-    for key in ("PRIMER_GIT_SHA", "PRIMER_DVC_TAGS"):
+    for key in ("PRIMER_GIT_SHA", "PRIMER_GIT_DIRTY", "PRIMER_DVC_TAGS"):
         monkeypatch.delenv(key, raising=False)
     for key, value in env.items():
         monkeypatch.setenv(key, value)
@@ -311,13 +311,13 @@ BAKED = {"data_version": "v1.1", "dvc/stories_text": "a51af736c65e", "dvc/storyb
 
 def test_a_run_from_the_image_records_the_commit_and_data_the_build_baked_in(tmp_path, monkeypatch):
     """PR #124 review F2: in the image git is missing, so every run was tagged git_sha=unknown and
-    dvc/*=unavailable. With the build's PRIMER_GIT_SHA and PRIMER_DVC_TAGS, every run (the summary
-    included) names the commit and the data pointers; git_dirty says it cannot tell."""
-    runs = run_main_in_image(tmp_path, monkeypatch, {"PRIMER_GIT_SHA": "abc1234",
+    dvc/*=unavailable. With the build's PRIMER_GIT_SHA, PRIMER_GIT_DIRTY and PRIMER_DVC_TAGS, every run
+    (the summary included) names the commit, whether it was clean, and the data pointers."""
+    runs = run_main_in_image(tmp_path, monkeypatch, {"PRIMER_GIT_SHA": "abc1234", "PRIMER_GIT_DIRTY": "false",
                                                      "PRIMER_DVC_TAGS": json.dumps(BAKED)})
     assert runs and runs[-1]["name"] == "grid-summary"
     for run in runs:
-        assert run["tags"]["git_sha"] == "abc1234" and run["tags"]["git_dirty"] == "unknown"
+        assert run["tags"]["git_sha"] == "abc1234" and run["tags"]["git_dirty"] == "false"
         for key in ("dvc/stories_text", "dvc/storybook_pages", "dvc/word_lists"):
             assert run["tags"][key] == BAKED[key], (run["name"], key)
 
@@ -341,14 +341,25 @@ def test_baked_dvc_tags_are_used_only_for_their_own_data_version(tmp_path, monke
     assert set(dvc_tags("v1.1").values()) == {"unavailable"}
 
 
-def test_git_wins_over_a_baked_value_where_git_can_answer(monkeypatch):
-    """Outside the image the clone is the source: a stale PRIMER_DVC_TAGS must not override it."""
-    monkeypatch.setenv("PRIMER_DVC_TAGS", json.dumps({**BAKED, "dvc/word_lists": "000000000000"}))
-    exists = subprocess.run(["git", "cat-file", "-e", "data-v1.1:data/word_lists.dvc"], cwd=REPO_ROOT,
-                            capture_output=True, check=False).returncode == 0
-    if not exists:
-        pytest.skip("this clone has no data-v1.1 tag")
-    assert dvc_tags("v1.1")["dvc/word_lists"] != "000000000000"
+def test_git_wins_over_a_baked_value_where_git_can_answer(tmp_path, monkeypatch):
+    """Outside the image the clone is the source: a stale PRIMER_DVC_TAGS must not override it. A
+    throwaway repository with its own data tag, so the test runs in any clone, tagged or not."""
+    from primer.story import grid
+
+    repo = tmp_path / "repo"
+    (repo / "data").mkdir(parents=True)
+    pointer = b"outs:\n- md5: 0123\n  path: word_lists\n"
+    (repo / "data" / "word_lists.dvc").write_bytes(pointer)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+    for args in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "data"], ["tag", "data-v9.9"]):
+        subprocess.run([*git, *args], cwd=repo, check=True, capture_output=True)
+    monkeypatch.setattr(grid, "ROOT", repo)
+    monkeypatch.setenv("PRIMER_DVC_TAGS", json.dumps({"data_version": "v9.9", "dvc/word_lists": "000000000000",
+                                                      "dvc/stories_text": "111111111111"}))
+    tags = dvc_tags("v9.9")
+    assert tags["dvc/word_lists"] == hashlib.sha1(pointer).hexdigest()[:12]   # git answered: git's value
+    assert tags["dvc/stories_text"] == "111111111111"   # git could not (no pointer at the tag): the baked one
+    assert tags["dvc/storybook_pages"] == "unavailable"  # neither
 
 
 def test_print_dvc_tags_gives_the_value_the_image_reads_back(tmp_path, monkeypatch, capsys):
@@ -373,11 +384,28 @@ def test_running_the_grid_still_needs_an_owner():
         grid.main([])
 
 
-def test_git_tags_report_dirty_as_a_string():
-    from primer.story.grid import git_tags
+@pytest.mark.parametrize(("state", "baked", "expected"), [
+    (("abc1234", True), "", "true"),
+    (("abc1234", False), "true", "false"),     # git can tell: the build's value is not consulted
+    (("abc1234", None), "", "unknown"),        # the image, built without GIT_DIRTY
+    (("abc1234", None), "true", "true"),       # the image, built from an uncommitted tree
+    (("abc1234", None), "False", "false"),
+    (("abc1234", None), "maybe", "unknown"),
+])
+def test_git_dirty_comes_from_git_then_the_build_then_unknown(monkeypatch, state, baked, expected):
+    from primer.story import grid
 
-    tags = git_tags()
-    assert tags["git_dirty"] in {"true", "false", "unknown"} and tags["git_sha"]
+    monkeypatch.setattr(grid, "git_state", lambda package: state)
+    monkeypatch.setenv("PRIMER_GIT_DIRTY", baked)
+    assert grid.git_tags() == {"git_sha": "abc1234", "git_dirty": expected}
+
+
+@pytest.mark.parametrize("value", ["", "abc", "ABCDEF012345", "0123456789abcdef"])
+def test_a_baked_dvc_value_that_is_not_a_short_sha1_is_not_recorded(tmp_path, monkeypatch, value):
+    no_git(tmp_path, monkeypatch)
+    monkeypatch.setenv("PRIMER_DVC_TAGS", json.dumps({**BAKED, "dvc/word_lists": value}))
+    tags = dvc_tags("v1.1")
+    assert tags["dvc/word_lists"] == "unavailable" and tags["dvc/stories_text"] == BAKED["dvc/stories_text"]
 
 
 def test_every_run_logs_the_whole_config_and_the_extra_tags():

@@ -27,6 +27,7 @@ import hashlib
 import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -50,6 +51,10 @@ PACKAGE = Path(__file__).resolve().parent
 #: Set in the story image at build time (`--print-dvc-tags`): JSON with `data_version` and the
 #: `dvc/<dataset>` tags, since an installed package has no `.git` to read them from.
 DVC_ENV = "PRIMER_DVC_TAGS"
+#: Set in the story image at build time: "true" if the tree it was built from had uncommitted changes
+#: under src/, "false" if not. Read only when git itself cannot tell.
+DIRTY_ENV = "PRIMER_GIT_DIRTY"
+SHORT_SHA1 = re.compile(r"[0-9a-f]{12}")
 DATASETS = ("stories_text", "storybook_pages", "word_lists")
 
 
@@ -125,9 +130,14 @@ def git_sha() -> str:
 
 
 def git_tags() -> dict[str, str]:
-    """`git_sha` and `git_dirty` ("true", "false", or "unknown" where git cannot tell, as in the image)."""
+    """`git_sha` and `git_dirty`: "true" or "false". Where git cannot tell, as in the image, the build's
+    `$PRIMER_GIT_DIRTY` if it is "true" or "false", else "unknown", so a build from an uncommitted tree
+    does not pass for its commit."""
     sha, dirty = git_state(PACKAGE)
-    return {"git_sha": sha, "git_dirty": "unknown" if dirty is None else str(dirty).lower()}
+    if dirty is not None:
+        return {"git_sha": sha, "git_dirty": str(dirty).lower()}
+    baked = os.environ.get(DIRTY_ENV, "").strip().lower()
+    return {"git_sha": sha, "git_dirty": baked if baked in {"true", "false"} else "unknown"}
 
 
 def _flat_metrics(summary: dict[str, float | None], slices: list[dict[str, Any]]) -> dict[str, float]:
@@ -225,8 +235,8 @@ def _baked_dvc_tags(data_version: str) -> dict[str, str]:
         return {}
     if not isinstance(baked, dict) or baked.get("data_version") != data_version:
         return {}
-    return {f"dvc/{d}": str(baked[f"dvc/{d}"]) for d in DATASETS
-            if isinstance(baked.get(f"dvc/{d}"), str) and baked[f"dvc/{d}"] != "unavailable"}
+    return {f"dvc/{d}": baked[f"dvc/{d}"] for d in DATASETS
+            if isinstance(baked.get(f"dvc/{d}"), str) and SHORT_SHA1.fullmatch(baked[f"dvc/{d}"])}
 
 
 def dvc_tags_for_build(data_version: str) -> str:
