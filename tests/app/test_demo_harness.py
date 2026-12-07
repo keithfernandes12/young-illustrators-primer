@@ -13,7 +13,6 @@ foreign key, so a row cascade leaves the pictures behind and the UI cannot tell.
 from __future__ import annotations
 
 import base64
-import re
 import sqlite3
 import sys
 import time
@@ -757,54 +756,114 @@ def test_the_parents_target_word_reaches_every_story(demo):
 
 # --- S6: one schema, not two -------------------------------------------------------------
 
+#: What the demo keeps outside the product's database: a bucket, a mailbox, the one-time code,
+#: the provider's credential and the sign-in session (until #141 lands the product's own).
+DEMO_ONLY_TABLES = {"demo_credentials", "verifications", "auth_sessions", "objects", "outbox"}
 
-def test_the_demo_defines_no_table_the_product_owns():
+
+def _tables(store) -> set[str]:
+    return {
+        row["name"]
+        for row in store.all(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        )
+    }
+
+
+def _columns(store, table: str) -> set[str]:
+    return {row["name"] for row in store.all(f"PRAGMA table_info({table})")}
+
+
+def test_the_demo_defines_no_table_the_product_owns(demo):
     """The point of S6, as a test rather than a promise.
 
-    `tools/demo/store.py` used to carry a `CREATE TABLE` for every table in the brief, beside the
-    migrations that create the same tables for Postgres. Two schemas drift: a column added to one
-    is a column missing from the other, and the demo is where the product is shown.
-
-    What the demo may still define is what the product does not keep in its database at all --
-    objects in a bucket, mail that would have been sent, the one-time code, and the credential the
-    identity provider holds. Anything else must come from the migrations.
-    """
-    from tools.demo import store
-
-    from primer.serving.models import Base
-
-    defined = set(re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", store.SCHEMA))
-    product = set(Base.metadata.tables)
-    assert defined & product == set(), (
-        f"the demo redefines tables the product owns: {sorted(defined & product)}"
-    )
-    assert defined == {"demo_credentials", "verifications", "auth_sessions", "objects", "outbox"}
-
-
-def test_the_demo_cannot_store_a_parents_address_or_password():
-    """The ban the product's schema enforces, now enforced for the demo's `parents` too.
-
-    The stand-in moved to `demo_credentials`, whose name says what it is. `parents` comes from
-    `primer.serving.models`, where `tests/serving/test_models.py` fails if an address or a
-    credential appears -- so the demo physically cannot grow one back on that table.
+    Read from the opened database, not from the text of `SCHEMA`: a table made by any other
+    statement, spelled any other way, is still a table. What the demo may define is what the
+    product does not keep in its database at all; every other table must be one the migrations
+    made, and every table the models declare must exist.
     """
     from primer.serving.models import Base
 
-    parents = set(Base.metadata.tables["parents"].columns.keys())
-    assert parents & {"email", "password_hash", "email_verified_at"} == set()
+    tables = _tables(demo.store)
+    assert tables == set(Base.metadata.tables) | {"alembic_version"} | DEMO_ONLY_TABLES
+
+
+def test_the_demo_cannot_store_a_parents_address_or_password(demo):
+    """The ban the product's schema enforces, checked on the demo's own database.
+
+    The stand-in lives in `demo_credentials`, whose name says what it is. Asking the opened
+    database, not the models, is what catches a later `ALTER TABLE parents ADD COLUMN email`.
+    """
+    forbidden = {"email", "password_hash", "email_verified_at"}
+    assert _columns(demo.store, "parents") & forbidden == set()
+    assert _columns(demo.store, "gates") & forbidden == set()
 
 
 def test_the_demo_schema_is_applied_by_the_real_migrations(demo):
-    """The tables exist, and they exist because the migrations ran -- `alembic_version` proves it.
+    """The tables exist because the migrations ran, and ran to the head.
 
     A demo built with `create_all` would pass every test above while a migration that disagreed
     with the models shipped broken. This is the cheap second check that the migrations produce a
     schema the product can actually use.
     """
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    config = Config()
+    config.set_main_option("script_location", str(REPO_ROOT / "alembic"))
+    head = ScriptDirectory.from_config(config).get_current_head()
     version = demo.store.one("SELECT version_num FROM alembic_version")
     assert version is not None
-    tables = {
-        row["name"]
-        for row in demo.store.all("SELECT name FROM sqlite_master WHERE type = 'table'")
-    }
-    assert {"parents", "children", "books", "pages", "drawings", "consents"} <= tables
+    assert version["version_num"] == head
+    assert {"parents", "children", "books", "pages", "drawings", "consents"} <= _tables(
+        demo.store
+    )
+
+
+def test_deleting_a_parent_erases_the_credential_and_the_code(demo):
+    """The email and password hash live in `demo_credentials`; nothing else removes them.
+
+    `delete_parent` deletes one `parents` row and relies on the cascade, so this is the test that
+    the cascade is there.
+    """
+    store = demo.store
+    uid = store.create_parent("gone@example.com", "pw-1234", "v1")
+    store.put_code(uid, "123456", 600)
+    store.delete_parent(uid)
+    assert store.one("SELECT 1 FROM demo_credentials WHERE uid = ?", (uid,)) is None
+    assert store.one("SELECT 1 FROM verifications WHERE uid = ?", (uid,)) is None
+    assert store.parent_by_email("gone@example.com") is None
+
+
+def test_a_page_count_outside_the_products_bounds_is_a_400_not_a_500(demo, client):
+    child_id = a_child(client)
+    for pages in (0, 25, 40, -1):
+        response = client.put(f"/v1/children/{child_id}/settings", json={"pages": pages})
+        assert response.status_code == 400, pages
+        assert response.json()["error"] == "bad_value"
+    for pages in (1, 24):
+        assert client.put(f"/v1/children/{child_id}/settings", json={"pages": pages}).status_code == 200
+
+
+def test_an_age_outside_the_products_bounds_is_a_400_not_a_500(demo, client):
+    unlock(client)
+    for age in (-1, 19, 40):
+        response = client.post("/v1/children", json={"nickname": "Tester", "age": age})
+        assert response.status_code == 400, age
+        assert response.json()["error"] == "bad_value"
+    assert client.post("/v1/children", json={"nickname": "T", "age": 18}).status_code == 201
+
+
+def test_opening_a_database_from_before_the_migrations_says_how_to_recover(demo, tmp_path):
+    """A file made by main's `Store` has the tables but no `alembic_version`.
+
+    The first migration would die with "table parents already exists"; the demo says what to do
+    instead.
+    """
+    from tools.demo import store as module
+
+    old = tmp_path / "old.db"
+    with sqlite3.connect(old) as conn:
+        conn.execute("CREATE TABLE parents (uid TEXT PRIMARY KEY)")
+    with pytest.raises(RuntimeError, match="--reset"):
+        module.migrate(old)

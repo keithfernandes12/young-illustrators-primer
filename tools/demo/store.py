@@ -51,12 +51,12 @@ import sqlite3
 import threading
 import uuid
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from primer.serving.models import DEFAULT_PAGES, DEFAULT_VOICE
+from primer.serving.models import DEFAULT_GATE_TTL_S, DEFAULT_PAGES, DEFAULT_VOICE
 
 #: Where the demo keeps its database. `.local-data/` is git-ignored (.gitignore:87).
 DB_PATH = Path(".local-data/demo/primer-demo.db")
@@ -68,10 +68,14 @@ STATUSES = ("building", "ready", "refused", "failed")
 #: invent states like "failed and approved" and force every query to understand both.
 REVIEW_STATES = ("draft", "awaiting_review", "changes_requested", "approved", "archived")
 
-#: Brief section 7: how long a passed gate stays open. A `gates` column rather than a constant in
-#: the real schema -- this is the value a new row starts with, now that no DDL default supplies
-#: one.
-GATE_TTL_S = 900
+#: The product's own value for how long a passed gate stays open (brief section 7), imported so
+#: the demo cannot start a gate with a different one.
+GATE_TTL_S = DEFAULT_GATE_TTL_S
+
+#: The bounds the product's CHECK constraints enforce (`ck_settings_pages`, `ck_children_age`).
+#: Checked here as well so a request outside them is a 400, not an `IntegrityError` and a 500.
+PAGES_RANGE = (1, 24)
+AGE_RANGE = (0, 18)
 
 #: Brief section 6. "Erased" is not a value here -- the row is gone.
 CONSENT_STATES = ("pending_consent", "active", "withdrawn")
@@ -250,8 +254,19 @@ def migrate(path: Path) -> None:
     from alembic import command
     from alembic.config import Config
 
+    if path.exists() and path.stat().st_size > 0:
+        with closing(sqlite3.connect(path)) as probe:
+            tables = {r[0] for r in probe.execute("SELECT name FROM sqlite_master")}
+        if "parents" in tables and "alembic_version" not in tables:
+            raise RuntimeError(
+                f"{path} was made by an older demo whose tables the migrations did not create. "
+                "Delete it, or run the seed with --reset, and start again."
+            )
+
     root = Path(__file__).resolve().parents[2]
-    config = Config(str(root / "alembic.ini"))
+    # No ini file: `env.py` would run `fileConfig` on it and print migration logging for every
+    # open of the demo's database.
+    config = Config()
     config.set_main_option("script_location", str(root / "alembic"))
     # A Windows path can contain a drive letter and backslashes; a `%` in it would be read as
     # configparser interpolation.
@@ -465,6 +480,8 @@ class Store:
     def create_child(
         self, uid: str, nickname: str, avatar: str, theme: str, age: int, age_mode: str
     ) -> str:
+        if not AGE_RANGE[0] <= age <= AGE_RANGE[1]:
+            raise NotAllowed(f"age must be between {AGE_RANGE[0]} and {AGE_RANGE[1]}")
         child_id = new_id()
         self.run(
             "INSERT INTO children (child_id, uid, nickname, avatar, theme, age, age_mode,"
@@ -664,17 +681,19 @@ class Store:
     def settings(self, child_id: str) -> dict[str, Any]:
         row = self.one("SELECT * FROM settings WHERE child_id = ?", (child_id,)) or {}
         return {
-            "pages": row.get("pages", 6),
+            "pages": row.get("pages", DEFAULT_PAGES),
             "target_words": json.loads(row.get("target_words", "[]")),
             "avoid": json.loads(row.get("avoid", "[]")),
             "read_aloud": bool(row.get("read_aloud", 0)),
             "store_narration": bool(row.get("store_narration", 0)),
-            "voice": row.get("voice", "warm"),
+            "voice": row.get("voice", DEFAULT_VOICE),
         }
 
     def save_settings(self, child_id: str, values: dict[str, Any]) -> None:
         current = self.settings(child_id)
         merged = {**current, **{k: v for k, v in values.items() if k in current}}
+        if not PAGES_RANGE[0] <= int(merged["pages"]) <= PAGES_RANGE[1]:
+            raise NotAllowed(f"pages must be between {PAGES_RANGE[0]} and {PAGES_RANGE[1]}")
         self.run(
             "UPDATE settings SET pages = ?, target_words = ?, avoid = ?, read_aloud = ?,"
             " store_narration = ?, voice = ? WHERE child_id = ?",
