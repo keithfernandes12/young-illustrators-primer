@@ -1,41 +1,51 @@
-# Drift, decay and retraining thresholds for the deployed read-aloud worker (KAN-196). monitor.py reads
-# this; retrain.py acts on a breach. Every number is a starting point to revisit once real traffic exists.
+# Drift, decay and retraining-request thresholds for the deployed read-aloud worker (KAN-196).
+# monitor.py reads this and validates every number (`load_rule`). On a model breach it emails the
+# owner a retraining request; nothing retrains or deploys by itself. Every number is a starting
+# point to revisit once real traffic exists.
 
-# The window `check` judges, and the fewest scored requests either side before anything is judged.
-# Below 30 a two-sample test has too little power and a rate moves by more than 3 points per request.
-window_days: 7
+# The fewest scored requests either side before drift or decay is judged. Below 30 a two-sample
+# test has too little power.
 min_requests: 30
+# The fewest requests of any status before the operational checks (5xx, latency) are judged. Kept
+# apart from min_requests, so a window where every request failed is still an outage (Adit's review).
+min_requests_ops: 20
+# A rate limit needs at least this many events, so one runaway or one 5xx in 30 requests is never a
+# breach on its own (review of #115, F4).
+min_events: 3
 
 drift:
-  # Inputs children send, compared with the first week after the deploy (`monitor.py baseline`).
-  features: [audio_s, page_words, heard_to_page_ratio]
-  # Kolmogorov-Smirnov per feature. 0.01 rather than 0.05 because three features are tested each run.
+  # Inputs children send, compared with the baseline window (`monitor.py baseline`). The heard-to-page
+  # ratio is the model's own output, so it is a decay check below, not drift (review of #115, F12).
+  features: [audio_s, page_words]
+  # Kolmogorov-Smirnov per feature.
   p_value: 0.01
-  # Breach when at least half the features drifted: one feature alone is often a new kind of book.
-  drifted_share: 0.5
+  # Breach when every feature drifted: one alone is often a new kind of book.
+  drifted_share: 1.0
 
 decay:
-  # The chosen model ran away on 0 of 500 test clips and the baseline on 1 (0.2%). Ten times that is a
-  # model or a microphone problem, not noise.
-  max_runaway_rate: 0.02
-  # Absolute rise in the mean share of page words flagged misread, against the baseline week. 0.15 is
-  # about one extra word per seven-word page.
+  # The runaway rate may rise this much over the baseline's own rate (review of #115, F5): an
+  # absolute limit taken from test clips would breach every day on a baseline that already had some.
+  max_runaway_rise: 0.02
+  # Absolute rise in the mean share of page words flagged misread. 0.15 is about one extra word per
+  # seven-word page.
   max_misread_rate_rise: 0.15
-  # Matches infra/speech/error-alert.json.
+  # Absolute drop in the mean of words heard over page words: the model dropping words.
+  max_heard_ratio_drop: 0.2
+
+operations:
+  # An outage, not a model problem: reported, never a retraining request. Matches
+  # infra/speech/error-alert.json.
   max_error_rate: 0.02
   # A 30 s clip on 2 vCPU; above this a child waits too long for the next page.
   max_p95_latency_ms: 15000
 
 holdout:
-  # Labelled clips re-scored on a schedule. 100 clips hold about 550 words: WER's standard error is
-  # about 0.02, so a rise over 0.03 is about 1.5 standard errors, enough to look at, not a certainty.
-  max_clips: 100
-  max_wer_rise: 0.03
+  # A reproducibility check, not a decay check: the served weights and code re-score the clips the
+  # model was registered on (the evaluation config's own clip set), and must give the registered WER.
+  # Revision and data are pinned, so any rise means the image, the weights or a library changed
+  # (review of #115, F8). Children's speech changing does not show here.
+  max_wer_rise: 0.01
 
-retrain:
-  # What retrain.py re-runs: the deployed model and the alternatives worth trying again. The baseline
-  # (whisper-small-en) always runs first, as train.py requires.
-  candidates: [distil-small-en-guarded, whisper-small-en-guarded, whisper-base-en-guarded]
-  max_clips: 200
-  # No model meets WER 0.25 yet, so a better model is registered as a labelled demo.
-  allow_below_target: true
+request:
+  # A retraining request is emailed at most once per this many days while the breach lasts.
+  cooldown_days: 7

@@ -105,7 +105,9 @@ story-serve = ["fastapi==0.165.2", "uvicorn==0.55.0", "httpx==0.28.1"]
 # pandas 3, which requirements.txt pins. pyproject allows pandas>=2.2, so the drift job runs on 2.x.
 story-drift = ["evidently==0.7.23", "pandas>=2.2,<3"]
 # Read-aloud ASR (src/primer/speech). Not needed for tests, which never load weights.
-speech = ["torch>=2.4", "transformers>=5.0,<6", "soundfile>=0.12", "mlflow>=2.14", "matplotlib>=3.8"]
+speech = ["torch>=2.4", "transformers>=5.0,<6", "soundfile>=0.12", "mlflow>=2.14", "matplotlib>=3.8", "scipy>=1.11"]
+# The daily drift and decay check (src/primer/speech/monitor.py): the KS test only, no model.
+speech-monitor = ["scipy>=1.11"]
 # What the yip-asr serving image (speech/serve.Dockerfile) imports: `speech` without MLflow and plotting.
 speech-serve = ["torch>=2.4", "transformers>=5.0,<6", "soundfile>=0.12"]
 
