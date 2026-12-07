@@ -74,6 +74,13 @@ on personal billing until their credits are spent.
   destroy or replace for any resource imported from what people created by hand (the bucket
   `yip-models`, Artifact Registry `yip`, the service accounts, the Workload Identity pool); a
   person runs `apply`.
+- **What this slice must import, not create** (made by hand on 2026-12-07, before this slice
+  existed): Cloud SQL instance `yip-app`; service account `yip-api`; its bindings for
+  `roles/cloudsql.instanceUser` and `roles/cloudsql.client`; secret `primer-identity-api-key`.
+  Recreating any of them is a destroy-and-replace of a live resource, which this slice's own
+  acceptance forbids. See `app-database`'s Verified facts for what each one is, and for the
+  measured tier — this slice is also the place where a wrongly sized instance gets corrected,
+  while it is still empty.
 - **Depends on** — nothing. **Jira** — KAN-165. Keith owns it (decided 2026-12-04, recorded in
   `docs/runbooks/drawing-candidate-ci-setup.md` step 1), and it imports those resources rather
   than recreating them.

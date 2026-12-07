@@ -7,7 +7,7 @@ status: active
 author: rishiparekh
 jira: [KAN-51, KAN-68]
 tags: [serving, persistence, postgres, alembic, auth, privacy, coppa]
-related: [mvp-cloud-deploy, app-store-postgres-and-identity-platform, app-database-and-bookshelf]
+related: [mvp-cloud-deploy, app-store-postgres-and-identity-platform, app-database-and-bookshelf, where-secrets-live]
 ---
 
 # The app database on Postgres, with Identity Platform holding the credential
@@ -137,6 +137,12 @@ leaves a gap S1's schema does not yet fill.
   not a mitigation and this is the cost the owner accepted rather than a cost that was avoided.
   S3a has nothing to carry this: `primer.serving.identity` imports no logger at all, which is why
   it lands here with the first route that takes a password from a request.
+- **And a second origin this slice must close** (found 2026-12-07) — Identity Platform created
+  `young-illustrators-primer.firebaseapp.com`, and the verification email's default action handler
+  lives at `https://young-illustrators-primer.firebaseapp.com/__/auth/action`. That is exactly the
+  second origin on a parent's screen that the server-side-REST decision existed to avoid. It is
+  load-bearing until this slice replaces it — deleting the domain breaks verification email — so
+  S3b moves the action URL onto our own domain rather than removing anything first.
 - **Depends on** — S3a, the person-run steps under *Open questions*, and an answer to Question 3.
   Option B is what sharpens that question: it leaves **two** kinds of session at rest, the
   sign-in session and the gate session, so a plaintext `sid` is two bearer tokens rather than one.
@@ -327,6 +333,25 @@ Telling them apart is how an address list gets confirmed, and no caller in this 
 for the difference.
 
 ## Verified facts
+
+**2026-12-07** — What exists in the GCP console, made by hand because S1's Terraform does not
+exist yet (owner, choice A): Cloud SQL instance `yip-app` in `us-central1` with
+`cloudsql.iam_authentication=on`; service account `yip-api` holding `roles/cloudsql.instanceUser`
+and `roles/cloudsql.client`; Identity Platform on, with the email/password provider on and
+email-link sign-in off; secret `primer-identity-api-key`. The `postgres` password is in the
+owner's password manager and no machine reads it (`where-secrets-live`).
+
+**2026-12-07** — `yip-app` is **`db-perf-optimized-N-4`, REGIONAL, 100 GB**, and
+`SHOW max_connections` reports **600**. Both measured, not assumed — and together they say the
+instance is not the shared-core machine this plan assumed. The console's current creation flow
+offers the Enterprise Plus editions first; a shared-core tier appears only under the Enterprise
+edition, which is why the plan's `db-f1-micro` was not on offer. **The cost is the finding**: a
+4-vCPU Enterprise Plus instance with regional (high-availability) replication is in a different
+price class from the one this project sized for, and it bills whether or not anything connects.
+The sizing question this plan asked — derive `max_instances` from `max_connections` — is answered
+in the sense that 600 leaves `max_instances` 10 × `pool_size` 3 = 30 with room to spare, and is
+*not* answered in the sense that it should be, because the right fix is a smaller instance rather
+than a larger pool. Replacing it is cheap while it is empty and expensive once it holds data.
 
 **2026-12-06** — SQLAlchemy 2.1.10 and Alembic 1.20.1 install on this project's Python with one new
 transitive dependency, Mako 1.4.3; MarkupSafe was already pinned. Checked by installing into the
