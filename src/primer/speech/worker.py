@@ -58,6 +58,7 @@ from urllib.parse import urlparse
 
 import numpy as np
 
+from primer._serving import send_json, start_daemon, stdout_log
 from primer.speech.alignment import align, normalize
 from primer.speech.evaluate import WordErrors, is_runaway
 from primer.speech.interface import SAMPLE_RATE, SpeechRecognizer
@@ -211,10 +212,6 @@ class Response:
     quality: dict[str, Any] | None = None
 
 
-def _stdout_log(record: dict[str, Any]) -> None:
-    print(json.dumps(record), flush=True)
-
-
 def reading_quality(
     audio_s: float, page_words: int, heard_words: int, misread: int, inserted: int
 ) -> dict[str, Any]:
@@ -252,7 +249,7 @@ class Worker:
         name: str,
         *,
         decode: Callable[[bytes], np.ndarray] = decode_clip,
-        log: Callable[[dict[str, Any]], None] = _stdout_log,
+        log: Callable[[dict[str, Any]], None] = stdout_log,
         clock: Callable[[], float] = time.perf_counter,
     ) -> None:
         self.config_sha256 = config_sha256
@@ -302,9 +299,7 @@ class Worker:
         self._log(record)
 
     def start(self) -> threading.Thread:
-        thread = threading.Thread(target=self.load, name="load-weights", daemon=True)
-        thread.start()
-        return thread
+        return start_daemon(self.load, "load-weights")
 
     @property
     def device(self) -> str | None:
@@ -429,12 +424,7 @@ def make_server(
         timeout = socket_timeout
 
         def _send(self, response: Response) -> None:
-            payload = json.dumps(response.body).encode("utf-8")
-            self.send_response(response.status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+            send_json(self, response.status, response.body)
 
         def _discard(self, remaining: int) -> None:
             while remaining > 0:
@@ -505,7 +495,7 @@ def build_worker(
         if expect_config_sha256 is not None and sha != expect_config_sha256.lower():
             raise ConfigMismatch("recognizer.json does not have the expected SHA-256")
         if manifest is not None:
-            package.verify(manifest.parent, sha)
+            package.verify(manifest.parent, sha, manifest.name)
         return build(config, weights)
 
     return Worker(load, sha, config.name)
