@@ -22,7 +22,7 @@ invoker; `infra/serving/service.yaml`), and only synthetic or consented drawings
 
 **Never logged** (`AGENTS.md` here): request or response bodies, the drawing, labels, descriptions,
 the prompt, the story, ``child_id`` or any query string. The one log line per request is method,
-route template, status and latency, as JSON on stdout. uvicorn's access log, which prints the query
+route template, status, latency and, on failure, the exception's type, as JSON on stdout. uvicorn's access log, which prints the query
 string, is off.
 """
 
@@ -45,6 +45,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from primer.drawing.interface import Character, DrawingAnalysis, DrawingRecognizer, FakeDrawingRecognizer
+
+# `_stdout_log` is the worker's one-line JSON logger, reused so a third copy does not appear.
+from primer.drawing.worker import MAX_BODY_BYTES as WORKER_MAX_BODY_BYTES
+from primer.drawing.worker import _stdout_log
 from primer.illustration.interface import FakeIllustrator
 from primer.readability.interface import FakeReadabilityScorer
 from primer.safety.interface import FakeSafetyClassifier
@@ -53,17 +57,14 @@ from primer.speech.interface import FakeSpeechSynthesizer
 from primer.story.interface import FakeStoryWriter, StoryRequest, StoryWriter
 from primer.story.writer import StoryGenerationError
 
-#: The drawing worker caps raw bytes at 15 MiB (`primer.drawing.worker`); base64 in a data URL adds
-#: a third, so the request body is capped a little above that.
-MAX_DRAWING_BYTES = 15 * 1024 * 1024
+#: The drawing worker's own cap on raw bytes, imported so the rule lives in one place (the worker
+#: module is standard-library only). Base64 in a data URL adds a third, so the request body is
+#: capped a little above that.
+MAX_DRAWING_BYTES = WORKER_MAX_BODY_BYTES
 MAX_BODY_BYTES = 21 * 1024 * 1024
 DRY_RUN_DRAWING_REF = "fixture://dry-run"
 
 Log = Callable[[dict[str, Any]], None]
-
-
-def _stdout_log(record: dict[str, Any]) -> None:
-    print(json.dumps(record), flush=True)
 
 
 def fail(status: int, error: str, message: str) -> JSONResponse:
@@ -199,31 +200,43 @@ def create_app(
     log: Log = _stdout_log,
     clock: Callable[[], float] = time.perf_counter,
 ) -> FastAPI:
-    """The app. ``recognizer`` builds the drawing recogniser (default: from ``DRAWING_WORKER_URL``)."""
-    make_recognizer = recognizer or (lambda: remote_recognizer_from(os.environ))
-    app = FastAPI(title="yip-api", docs_url=None, redoc_url=None, openapi_url=None)
-    built: dict[str, DrawingRecognizer | None] = {}
+    """The app. ``recognizer`` builds the drawing recogniser (default: from ``DRAWING_WORKER_URL``).
 
-    def drawing_recognizer() -> DrawingRecognizer | None:
-        if "recognizer" not in built:
-            built["recognizer"] = make_recognizer()
-        return built["recognizer"]
+    The recogniser is built here, once, not on the first request: a malformed ``DRAWING_WORKER_URL``
+    then fails the import, so the revision never passes its startup probe, instead of every drawing
+    answering 500 (review of #139, F1).
+    """
+    make_recognizer = recognizer or (lambda: remote_recognizer_from(os.environ))
+    drawing_recognizer = make_recognizer()
+    app = FastAPI(title="yip-api", docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
     async def request_log(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
         started = clock()
-        response = await call_next(request)
+        # A route may name why it failed (`request.state.error`): the exception's type, never its
+        # text, so a person can tell a TLS or DNS fault from a sleeping worker (F10).
+        try:
+            response = await call_next(request)
+        except Exception as error:  # noqa: BLE001 - the last line of defence; see below
+            # Anything a route did not handle (a google.auth credentials error, say) would otherwise
+            # reach uvicorn, which answers in plain text and logs the traceback with the exception's
+            # text, which can hold a child's data. Here it is the app's error shape and one log line
+            # that names only the type (F1).
+            request.state.error = type(error).__name__
+            response = fail(500, "server_error", "Something went wrong. Try again soon.")
         route = request.scope.get("route")
-        # The route template, never the path or query: either can carry an id.
-        log(
-            {
-                "message": "request",
-                "method": request.method,
-                "route": getattr(route, "path", "unmatched"),
-                "status": response.status_code,
-                "latency_ms": round((clock() - started) * 1000),
-            }
-        )
+        record: dict[str, Any] = {
+            "message": "request",
+            "method": request.method,
+            # The route template, never the path or query: either can carry an id.
+            "route": getattr(route, "path", "unmatched"),
+            "status": response.status_code,
+            "latency_ms": round((clock() - started) * 1000),
+        }
+        error_type = getattr(request.state, "error", None)
+        if error_type:
+            record["error"] = error_type
+        log(record)
         return response
 
     @app.get("/healthz")
@@ -238,14 +251,15 @@ def create_app(
             return fail(400, "bad_request", "That request is not a dry-run book request.")
         try:
             book = dry_run_book(body, dry_run_writer())
-        except StoryGenerationError:
+        except StoryGenerationError as error:
+            request.state.error = type(error).__name__
             # KAN-121: no attempt passed the writer's checks. Generic outward; the report stays inside.
             return fail(502, "story_failed", "No story could be written for that request.")
         return JSONResponse({"request_id": body.request_id, "dry_run": True, "book": book_view(book)})
 
     @app.post("/v1/drawings")
     async def drawings(request: Request, child_id: str = "") -> JSONResponse:
-        recognizer = drawing_recognizer()
+        recognizer = drawing_recognizer
         if recognizer is None:
             return fail(503, "recogniser_unavailable", "Drawing recognition is not switched on.")
         if not child_id:
@@ -264,12 +278,16 @@ def create_app(
             image = decode_data_url(str(body.get("image", ""))) if isinstance(body, dict) else None
         except ValueError:
             image = None
-        if image is None or len(image) > MAX_DRAWING_BYTES:
+        if image is None:
             return fail(400, "bad_image", "That drawing did not arrive properly.")
+        if len(image) > MAX_DRAWING_BYTES:
+            # Over the worker's own cap: the same answer the worker's 413 gets below.
+            return fail(413, "too_large", "That drawing is too large.")
         try:
             # The call blocks on the network; in the thread pool, a slow worker stalls only this request.
             analysis = await run_in_threadpool(recognizer.analyse, image)
         except urllib.error.HTTPError as error:
+            request.state.error = f"HTTPError {error.code}"
             # The worker answered but refused. What that means for the caller depends on why:
             # - 422: the bytes are not an image it can read (or too large to decode safely). That is
             #   the upload's fault, the same as a bad data URL here, so the app can ask for it again.
@@ -284,10 +302,17 @@ def create_app(
             if error.code == 503:
                 return fail(503, "recogniser_unavailable", "Drawing recognition is resting. Try again soon.")
             return fail(502, "recogniser_error", "The drawing could not be recognised.")
-        except (urllib.error.URLError, TimeoutError, OSError):
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
             # The worker is down, asleep or unreachable (it runs on a member's laptop). Retry later.
+            # URLError also covers DNS and TLS faults that retrying will not fix; the logged type
+            # (and the wrapped reason's type) lets a person tell those from a sleeping laptop.
+            reason = getattr(error, "reason", None)
+            request.state.error = type(error).__name__ + (
+                f"({type(reason).__name__})" if isinstance(reason, BaseException) else ""
+            )
             return fail(503, "recogniser_unavailable", "Drawing recognition is resting. Try again soon.")
-        except ValueError:
+        except ValueError as error:
+            request.state.error = type(error).__name__
             return fail(502, "recogniser_error", "The drawing could not be recognised.")
         return JSONResponse({"drawing_id": drawing_id_for(image), **analysis_view(analysis)})
 

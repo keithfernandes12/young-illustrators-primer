@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import urllib.error
 from pathlib import Path
 
@@ -22,6 +23,8 @@ FIXTURE = json.loads((ROOT / "tests" / "fixtures" / "smoke_book_request.json").r
 PNG = b"\x89PNG\r\n\x1a\n" + b"the-childs-drawing-bytes"
 DATA_URL = "data:image/png;base64," + base64.b64encode(PNG).decode()
 CHILD = "00000000-0000-4000-8000-000000000001"
+#: Stands for a child's data inside an exception's text; it must reach neither response nor log.
+SECRET = "SECRET-child-text"
 
 
 def client(recognizer=None, logs=None, writer=None):
@@ -77,19 +80,25 @@ def test_a_malformed_dry_run_is_400_with_the_apps_error_shape(body):
     assert set(response.json()) == {"error", "message"}
 
 
-def test_a_story_that_cannot_be_written_is_502_without_the_report(monkeypatch):
+def test_a_story_that_cannot_be_written_is_502_without_the_report():
     """KAN-121: the writer gave up. The caller gets a fixed message, never the attempts' text."""
 
     class GivesUp:
         def write(self, request):
-            raise StoryGenerationError.__new__(StoryGenerationError)
+            error = StoryGenerationError.__new__(StoryGenerationError)
+            RuntimeError.__init__(error, SECRET)
+            error.report = SECRET
+            raise error
 
-    response = client(writer=GivesUp()).post("/v1/books:dryRun", json=FIXTURE)
+    logs = []
+    response = client(writer=GivesUp(), logs=logs).post("/v1/books:dryRun", json=FIXTURE)
     assert response.status_code == 502
     assert response.json() == {
         "error": "story_failed",
         "message": "No story could be written for that request.",
     }
+    assert SECRET not in response.text and SECRET not in json.dumps(logs)
+    assert logs[-1]["error"] == "StoryGenerationError"
 
 
 # -------------------------------------------------------------------------------- drawings
@@ -104,10 +113,21 @@ def test_a_drawing_returns_the_public_analysis_and_a_content_hash_id():
     response = post_drawing(client(FakeDrawingRecognizer(label="dragon", also=("tree",))))
     assert response.status_code == 200
     body = response.json()
-    assert body["drawing_id"] == app_module.drawing_id_for(PNG)
+    assert re.fullmatch(r"[0-9a-f]{32}", body["drawing_id"]), "a 128-bit hex content hash"
+    assert CHILD not in body["drawing_id"]
     assert [c["label"] for c in body["characters"]] == ["dragon", "tree"]
     for character in body["characters"]:
         assert set(character) == {"label", "confidence", "body_type", "candidates"}, "no private sheet"
+
+
+def test_the_drawing_id_names_the_image_not_the_request():
+    """Same bytes, same id (whichever child); other bytes, another id."""
+    c = client(FakeDrawingRecognizer())
+    first = post_drawing(c).json()["drawing_id"]
+    again = post_drawing(c, child_id="someone-else").json()["drawing_id"]
+    other_url = "data:image/png;base64," + base64.b64encode(PNG + b"!").decode()
+    other = post_drawing(c, {"image": other_url}).json()["drawing_id"]
+    assert first == again and first != other
 
 
 def test_the_recogniser_receives_the_decoded_bytes():
@@ -152,6 +172,36 @@ def test_an_oversized_drawing_is_refused_by_its_declared_length():
     assert response.status_code == 413
 
 
+class Refuses(FakeDrawingRecognizer):
+    def analyse(self, image):
+        raise AssertionError("an oversized drawing must not reach the worker")
+
+
+def test_an_oversized_body_without_a_declared_length_is_refused_after_reading():
+    """A chunked upload declares no length; the cap on what was read still holds."""
+    over = b"x" * (app_module.MAX_BODY_BYTES + 1)
+    response = client(Refuses()).post(
+        f"/v1/drawings?child_id={CHILD}",
+        content=iter([over]),
+        headers={"content-type": "application/json"},
+    )
+    assert (response.status_code, response.json()["error"]) == (413, "too_large")
+
+
+def test_a_decoded_image_over_the_workers_cap_is_refused_here():
+    """Under the body cap, but over the worker's: refused before the call, as the worker would."""
+    image = b"x" * (app_module.MAX_DRAWING_BYTES + 1)
+    data_url = "data:image/png;base64," + base64.b64encode(image).decode()
+    response = post_drawing(client(Refuses()), {"image": data_url})
+    assert (response.status_code, response.json()["error"]) == (413, "too_large")
+
+
+def test_the_drawing_cap_is_the_workers():
+    from primer.drawing import worker
+
+    assert app_module.MAX_DRAWING_BYTES == worker.MAX_BODY_BYTES
+
+
 @pytest.mark.parametrize(
     ("error", "status", "code"),
     [
@@ -175,6 +225,52 @@ def test_a_failing_worker_is_a_fixed_message_never_its_text(error, status, code)
     assert response.status_code == status
     assert response.json()["error"] == code
     assert "different model" not in response.text and "refused" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("error", "logged"),
+    [
+        (urllib.error.URLError(ConnectionRefusedError(SECRET)), "URLError(ConnectionRefusedError)"),
+        (urllib.error.HTTPError("https://w", 401, SECRET, None, None), "HTTPError 401"),
+        (TimeoutError(SECRET), "TimeoutError"),
+        (ValueError(SECRET), "ValueError"),
+    ],
+)
+def test_a_failing_worker_logs_its_type_never_its_text(error, logged):
+    """So a person can tell a refused connection or a TLS fault from a sleeping laptop (F10)."""
+
+    class Down:
+        def analyse(self, image):
+            raise error
+
+    logs = []
+    post_drawing(client(Down(), logs))
+    assert logs[-1]["error"] == logged and SECRET not in json.dumps(logs)
+
+
+def test_an_unhandled_error_is_a_500_in_the_apps_shape_logged_by_type_only():
+    """Review of #139, F1: e.g. google.auth failing to mint a token. Not uvicorn's plain-text 500,
+    and never the exception's text in the response or the log."""
+
+    class Breaks:
+        def analyse(self, image):
+            raise KeyError(SECRET)
+
+    logs = []
+    response = post_drawing(client(Breaks(), logs))
+    assert response.status_code == 500
+    assert set(response.json()) == {"error", "message"}
+    assert SECRET not in response.text and SECRET not in json.dumps(logs)
+    assert [(line["route"], line["status"], line["error"]) for line in logs] == [
+        ("/v1/drawings", 500, "KeyError")
+    ]
+
+
+def test_a_malformed_worker_url_fails_at_startup_not_per_request(monkeypatch):
+    """The recogniser is built with the app, so a bad URL stops the revision passing its probe."""
+    monkeypatch.setenv("DRAWING_WORKER_URL", "http://not-https.example.com/path")
+    with pytest.raises(ValueError, match="HTTPS origin"):
+        app_module.create_app()
 
 
 # --------------------------------------------------------------------------------- privacy

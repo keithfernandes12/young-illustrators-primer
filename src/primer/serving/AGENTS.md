@@ -18,8 +18,13 @@ about a child from them, and they are kept for weeks. So the rule is strict, and
 ## What is logged
 
 One JSON line per request, on stdout, which Cloud Logging parses: `method`, the route template,
-`status`, `latency_ms`. Nothing else. uvicorn's access log is off (`--no-access-log` in
-`infra/serving/Dockerfile`), because it prints the full path with its query string.
+`status`, `latency_ms`, and, when the request failed, `error`: the exception's **type** (for a
+refusal from the drawing worker, `HTTPError <code>`). Nothing else. An exception no route handles
+is caught in the request-log middleware, answered as a 500 in the `{error, message}` shape, and
+logged the same way, so its text never reaches uvicorn's traceback. uvicorn's access log is off
+(`--no-access-log` in `infra/serving/Dockerfile`), because it prints the full path with its query
+string. Cloud Run's own request log may still record the URL; see the Jira follow-up from #139's
+review (F9) before `child_id` carries a real child.
 
 ## Errors
 
