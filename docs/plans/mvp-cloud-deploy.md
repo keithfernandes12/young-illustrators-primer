@@ -106,7 +106,7 @@ Three names exist for the same role — `drawing/worker.py`, `illustration/worke
   story reaches a child. In-process is likely right for both — they are small models beside a
   diffusion worker — which makes them cheaper than they look.
 - **S9e · Narration.** S8, decided and unstarted. Blocked in practice: `src/primer/speech/` has
-  eleven distinct files in flight across #113–#115, none on `main`.
+  eleven distinct files in flight across #113–#115 (nine new, two modified).
 
 ## Slices
 
