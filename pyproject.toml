@@ -28,6 +28,11 @@ dependencies = [
     # keeps every column type portable), so CI installs no database and still checks the schema.
     "sqlalchemy>=2.0",
     "alembic>=1.13",
+    # The parent gate hashes a four-digit PIN, so the work factor is the whole defence: four
+    # digits are 10,000 guesses, and only a deliberately slow hash plus the backoff in `gates`
+    # makes that a control rather than a formality. Argon2id by name, from a maintained library,
+    # never a scheme invented here.
+    "argon2-cffi>=23.1",
 ]
 
 [project.optional-dependencies]
