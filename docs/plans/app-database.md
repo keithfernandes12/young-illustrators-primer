@@ -231,10 +231,12 @@ reads the grantee from `PRIMER_DML_ROLE`, and refuses when that is unset unless
   the one that cannot be written until the identity decision exists (2026-12-07), and the #131
   review found that no slice claimed it (F28). It is not part of S2b, which would hide a privilege
   change inside a schema change.
-- **Touches** — `alembic/versions/` (one new revision after `0f3a21c7b9d4`), `tests/serving/`,
-  `infra/app/docker-compose.yml` (a second role, so the real path is testable).
-- **Acceptance** — **the two-role compose test**: a DDL role and a DML role in the compose
-  database, `PRIMER_DML_ROLE` set, `alembic upgrade head`, then an `INSERT` as the DML role that
+- **Touches** — `alembic/versions/` (one new revision, after `a41d7c9e52b8`), `tests/serving/`,
+  `infra/app/docker-compose.yml` (header only: the opt-out).
+- **Acceptance** — **the two-role test**, which makes its own roles and its own database on a
+  Postgres named by `PRIMER_TEST_POSTGRES_URL` (compose brings one up) instead of adding a second
+  role to the compose file, so it leaves the developer's database alone: a DDL role that owns the
+  database and is *not* a superuser, and a DML role, `PRIMER_DML_ROLE` set, `alembic upgrade head`, then an `INSERT` as the DML role that
   succeeds and a `DROP TABLE` as the same role that fails. Plus: with neither variable set the
   migration *fails* rather than passing; with `PRIMER_NO_DML_ROLE=1` it is a recorded no-op; and
   a table created by a later migration is reachable by the DML role without a new grant, which is

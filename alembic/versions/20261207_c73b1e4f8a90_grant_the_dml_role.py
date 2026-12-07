@@ -31,6 +31,17 @@ tomorrow's.
 would include it, and the DML role has no business writing the migration history. The grant is
 made table by table for that one reason.
 
+**Every table must be created by `yip-migrate`.** `GRANT` by a role that does not own the table,
+and has no grant option, raises only a *warning* in Postgres: the migration would be recorded as
+applied having granted nothing on that table. Alembic creates every table here, so the migrator
+owns them all, and the runbook's database has none yet; a table made by hand as `postgres` or as
+`yip-api` is outside this migration and is the way to break it (review N2, not demonstrated).
+
+**It grants every table the same rights, on purpose.** That includes `deletions` and `consents`,
+which are append-only by design: the schema does not enforce that, so the serving role can
+`UPDATE` or `DELETE` them. Tightening it (`SELECT, INSERT` only on those two) is owned by KAN-217
+and KAN-221, not decided here (review N1).
+
 **No `FOR ROLE`.** `ALTER DEFAULT PRIVILEGES` with no `FOR ROLE` applies to the role executing it,
 which is `yip-migrate` -- exactly the role whose future `CREATE TABLE`s need covering. The `FOR
 ROLE` form would need the executor to be a member of that role, which on Cloud SQL means granting
@@ -57,7 +68,8 @@ depends_on: str | Sequence[str] | None = None
 #: Names the role that serves requests. Set by the deployed migration job; unset everywhere else.
 ROLE_ENV = "PRIMER_DML_ROLE"
 
-#: Says that the absence of `PRIMER_DML_ROLE` is deliberate. The compose database and CI set it.
+#: Says that the absence of `PRIMER_DML_ROLE` is deliberate. A developer migrating a compose
+#: database sets it by hand; CI migrates SQLite, where there is nothing to grant, so it needs none.
 OPT_OUT_ENV = "PRIMER_NO_DML_ROLE"
 
 #: What the request-serving role may do to a row. Not `ALL`: that also carries `TRUNCATE`,
@@ -86,9 +98,16 @@ def grantee(dialect: str, environ: Mapping[str, str]) -> str | None:
     """
     if dialect != "postgresql":
         return None
-    role = environ.get(ROLE_ENV, "").strip()
+    raw = environ.get(ROLE_ENV, "")
+    role = raw.strip()
     if role:
         return role
+    if raw and environ.get(OPT_OUT_ENV, "").strip() == "1":
+        # Set, but to spaces: somebody meant to name a role and did not. The opt-out must not
+        # quietly absorb that, because it is the opposite of "this database has no such role".
+        raise RuntimeError(
+            f"{ROLE_ENV} is set but blank. Name the role, or unset it and set {OPT_OUT_ENV}=1."
+        )
     if environ.get(OPT_OUT_ENV, "").strip() == "1":
         return None
     raise RuntimeError(
@@ -103,8 +122,28 @@ def grantee(dialect: str, environ: Mapping[str, str]) -> str | None:
 
 
 def _role() -> str | None:
-    """`grantee`, asked about the database this migration is running against."""
-    return grantee(op.get_bind().dialect.name, os.environ)
+    """`grantee`, asked about the database this migration is running against.
+
+    The dialect comes from the migration context and not from the connection, because offline
+    mode (`alembic upgrade head --sql`) has no connection to ask.
+    """
+    return grantee(op.get_context().dialect.name, os.environ)
+
+
+def _refuse_offline() -> None:
+    """`--sql` cannot enumerate the tables that exist, so it cannot make the grants.
+
+    Emitting `GRANT ... ON ALL TABLES` instead would hand the DML role `alembic_version`, which is
+    the one thing this migration is written not to do. So offline mode is refused where there is a
+    role to grant to, with a message that says why, rather than failing inside the inspector with
+    a `NoInspectionAvailable` that points at the wrong thing.
+    """
+    if op.get_context().as_sql:
+        raise RuntimeError(
+            "The grants migration cannot be rendered with --sql: it reads the tables that exist "
+            "in order to grant on each one and leave out alembic_version. Run it online, or set "
+            f"{OPT_OUT_ENV}=1 to render a database that has no request-serving role."
+        )
 
 
 def _quoted(role: str) -> str:
@@ -126,6 +165,7 @@ def upgrade() -> None:
     role = _role()
     if role is None:
         return
+    _refuse_offline()
     grantee = _quoted(role)
     for table in _tables():
         op.execute(f'GRANT {TABLE_PRIVILEGES} ON TABLE "{table}" TO {grantee}')
@@ -146,6 +186,7 @@ def downgrade() -> None:
     role = _role()
     if role is None:
         return
+    _refuse_offline()
     grantee = _quoted(role)
     # The defaults first: a later `CREATE TABLE` must not keep granting after this is reversed.
     op.execute(
