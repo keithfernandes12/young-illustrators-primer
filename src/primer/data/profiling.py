@@ -20,6 +20,15 @@ For every processed dataset, after each pipeline run:
 ``check_datasets`` runs all four and returns the anomalies. The Airflow DAG fails the run on
 errors and emails the anomalies (see ``alerts.py``).
 
+**The committed schemas describe the shared bucket's full datasets.** They were inferred from
+every source's data there (1.8M stories), so two of their checks hold only for that whole dataset:
+the row floor (``min_rows``), and the null limit of a column that only some sources fill (titles
+come from picture books, not TinyStories; ages of acquisition from Kuperman, not the sight-word
+lists). On any other data root, such as a first run into ``.local-data/``, those two are
+**warnings**, so a quick run of a few sources passes. Every check each row must pass (columns,
+types, required values, floors, lengths, allowed values) is an error on every root
+(``is_shared_root``, ``_as_local_root``).
+
 **Long text stays out of memory** (``load_dataset``, KAN-91). A text column whose mean length is
 over ``LONG_TEXT`` (stories, Quick, Draw! strokes) is never held whole: it is read a chunk at a time
 for exact statistics (nulls, lengths), and its contract (not null, not empty) is checked from those.
@@ -44,7 +53,7 @@ import pandas as pd
 from primer.data.catalog import DATASETS, dataset_files
 from primer.data.config import REPO_ROOT
 from primer.data.sources.amateur_drawings import N_KEYPOINTS
-from primer.data.storage import Store
+from primer.data.storage import DEFAULT_DATA_URI, Store
 
 log = logging.getLogger(__name__)
 
@@ -344,6 +353,11 @@ def load_schema(dataset: str, schemas_dir: Path = SCHEMAS_DIR) -> dict[str, Any]
 
 # ------------------------------------------------------------------ anomalies
 
+def is_shared_root(uri: str) -> bool:
+    """Whether ``uri`` is the shared bucket, whose full datasets the committed schemas describe."""
+    return uri.rstrip("/") == DEFAULT_DATA_URI
+
+
 @dataclass
 class Anomaly:
     dataset: str
@@ -586,8 +600,28 @@ def previous_profile(store: Store, dataset: str, exclude: str | None = None) -> 
     return max(profiles, key=lambda p: p.get("created_at", "")) if profiles else None
 
 
+def _as_local_root(schema: dict[str, Any], anomalies: list[Anomaly]) -> list[Anomaly]:
+    """Make warnings of the errors that only the shared bucket's full dataset can avoid.
+
+    Those are the row floor, and the null limit of a column some source leaves empty (its
+    ``max_null_fraction`` is above 0): a sample of some sources has fewer rows, and other null
+    shares, than all of them together. A column every row must fill stays an error.
+    """
+    out = []
+    for a in anomalies:
+        spec = schema["columns"].get(a.column or "", {})
+        whole_dataset = (a.check == "expect_table_row_count_to_be_between"
+                         or (a.check == "expect_column_values_to_not_be_null" and spec.get("max_null_fraction", 0) > 0))
+        if a.severity == "error" and whole_dataset:
+            a = Anomaly(a.dataset, "warning", a.check, a.column,
+                        f"{a.detail} (a local data root: only the shared bucket's full dataset must meet this)")
+        out.append(a)
+    return out
+
+
 def _check_dataset(store: Store, dataset: str, run_id: str, created_at: str, save: bool,
-                   schemas_dir: Path, context) -> tuple[dict[str, Any] | None, list[Anomaly], Any]:
+                   schemas_dir: Path, context, shared: bool = True,
+                   ) -> tuple[dict[str, Any] | None, list[Anomaly], Any]:
     """Profile, validate and drift-check one dataset.
 
     Returns its profile (None if it has no rows and was never profiled, e.g. a source not yet run
@@ -615,7 +649,8 @@ def _check_dataset(store: Store, dataset: str, run_id: str, created_at: str, sav
                                  "run `primer-data profile --write-schemas` and commit it"))
     else:
         context = context or gx_context()
-        anomalies += validate(data.frame, schema, context, data.text) + range_warnings(schema, profile, prev)
+        found = validate(data.frame, schema, context, data.text)
+        anomalies += (found if shared else _as_local_root(schema, found)) + range_warnings(schema, profile, prev)
     if prev:
         anomalies += drift(dataset, prev, profile)
     if save:
@@ -624,19 +659,27 @@ def _check_dataset(store: Store, dataset: str, run_id: str, created_at: str, sav
 
 
 def check_datasets(store: Store | None = None, run_id: str | None = None, save: bool = True,
-                   schemas_dir: Path = SCHEMAS_DIR, datasets: tuple[str, ...] = DATASETS) -> dict[str, Any]:
+                   schemas_dir: Path = SCHEMAS_DIR, datasets: tuple[str, ...] = DATASETS,
+                   shared: bool | None = None) -> dict[str, Any]:
     """Profile, validate and drift-check every dataset. With ``save``, write profiles and the anomaly
-    report to the data root; without it, only read."""
+    report to the data root; without it, only read.
+
+    ``shared`` says whether to hold the data to the whole committed contract, as the shared bucket's
+    full datasets (see the module docstring). By default, only the shared bucket is.
+    """
     store = store or Store()
+    shared = is_shared_root(store.uri) if shared is None else shared
     run_id = run_id or datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     report: dict[str, Any] = {"run_id": run_id, "created_at": datetime.now(UTC).isoformat(),
-                              "data_uri": store.uri, "datasets": {}, "anomalies": []}
+                              "data_uri": store.uri, "shared": shared, "datasets": {}, "anomalies": []}
+    if not shared:
+        log.info("%s is not the shared bucket: its row floors and source-mix null limits are warnings", store.uri)
     context = None
     for dataset in datasets:
         profile: dict[str, Any] | None
         try:
             profile, anomalies, context = _check_dataset(store, dataset, run_id, report["created_at"], save,
-                                                         schemas_dir, context)
+                                                         schemas_dir, context, shared)
         except Exception as e:  # e.g. a corrupt parquet file: report it, check the rest, write the report
             log.exception("Checking %s failed", dataset)
             profile = {"rows": 0, "compared_with": None}
@@ -693,6 +736,8 @@ def format_anomalies(report: dict[str, Any], limit: int = 50) -> str:
     """Plain-text summary for logs and alert emails."""
     lines = [(f"Data check {report['run_id']} on {report['data_uri']}: "
               f"{report['errors']} errors, {report['warnings']} warnings"), ""]
+    if not report.get("shared", True):
+        lines[1:1] = ["(Not the shared bucket, so row floors and source-mix null limits are warnings.)"]
     for dataset, d in report["datasets"].items():
         lines.append(f"  {dataset:<16} {d['rows']:>10,} rows  {d['errors']} errors  {d['warnings']} warnings")
     if report["anomalies"]:

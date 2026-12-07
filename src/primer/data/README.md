@@ -149,6 +149,10 @@ Every processed record keeps its `license` and `attribution`.
    dataset that had rows and now has none, a dataset with no schema, or a dataset that could not be
    read. The one exception is the top of a numeric range: growing sources (more Quick, Draw!
    categories, a longer book upstream) legitimately exceed what was seen, so that is a warning.
+   The schemas are inferred from the shared bucket's full datasets, so on any other data root the
+   two checks only that whole dataset can meet are warnings as well: the minimum row count, and the
+   null limit of a column only some sources fill (titles, ages of acquisition). A first local run
+   of a few sources passes; a column every row must fill is still an error everywhere.
 3. **Drift.** The new profile is compared with the previous one. Rows falling by over 5%, nulls up
    by over 5 points, a numeric mean moving by over half a standard deviation (or at all, for a
    column that was constant), mean text length changing by over 30%, category shares moving by
