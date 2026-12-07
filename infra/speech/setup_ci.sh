@@ -59,8 +59,10 @@ gcloud iam service-accounts add-iam-policy-binding "$RUNTIME" --project "$PROJEC
 gcloud artifacts repositories add-iam-policy-binding yip --location "$REGION" --project "$PROJECT" \
   --member "serviceAccount:$SA" --role roles/artifactregistry.writer
 for role in roles/cloudbuild.builds.editor roles/logging.logWriter roles/logging.viewer \
-            roles/iap.tunnelResourceAccessor roles/compute.viewer; do
-  # Cloud Build, the deploy log, reading request logs, and the MLflow tunnel (mlflow-server.md).
+            roles/iap.tunnelResourceAccessor roles/compute.viewer roles/serviceusage.serviceUsageConsumer; do
+  # Cloud Build, the deploy log, reading request logs, the MLflow tunnel (mlflow-server.md), and
+  # serviceusage.services.use, which a federated identity needs to call the project's APIs at all
+  # (the story CI accounts hold it for the same reason).
   gcloud projects add-iam-policy-binding "$PROJECT" --member "serviceAccount:$SA" --role "$role" --condition=None
 done
 # `gcloud builds submit` stages the source in gs://<project>_cloudbuild and runs the build as the

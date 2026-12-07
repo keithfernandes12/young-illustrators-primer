@@ -103,6 +103,7 @@ def test_the_ci_account_can_submit_a_build_without_project_wide_storage_or_viewe
     text = (ROOT / "infra" / "speech" / "setup_ci.sh").read_text(encoding="utf-8")
     assert '"gs://${PROJECT}_cloudbuild"' in text
     assert "builds get-default-service-account" in text and "roles/iam.serviceAccountUser" in text
+    assert "roles/serviceusage.serviceUsageConsumer" in text, "a federated identity needs it to call APIs"
 
 
 FAKE_CLI = """#!/usr/bin/env bash
