@@ -508,19 +508,33 @@ Identity Platform on, with the email/password provider on and email-link sign-in
 `primer-identity-api-key`. The `postgres` password is in the owner's password manager and no
 machine reads it (`where-secrets-live`).
 
-**2026-12-07 — the plan is ahead of the database, deliberately, and this is the gap.** The
-`yip-migrate` decision below is recorded but **not applied**. What exists on the instance: the
-database user for `yip-api`, holding `ALL PRIVILEGES` on `primer` and on `public`, granted by hand
-during setup. What does not exist yet: the `yip-migrate` service account, its two Cloud SQL role
-bindings, its database user, the revoke-and-regrant that reduces `yip-api` to DML, and the default
-privileges. **`docs/runbooks/app-database-identities.md` is what a person runs**, and its last
-step replaces this entry with a dated note of exactly what that run applied — the identities and
-the one-time split — and of what is still pending, because the default privileges arrive with S7's
-migration and not with the runbook. "The split is applied" would overclaim while no table has been
-granted to anybody (#131 review, F33). Until then the live database is the *old* arrangement and
-the plan describes the intended one. Nothing uses the database yet, so the gap costs nothing today; it is
-written here because a plan that reads as if it were applied is how a missing grant is discovered
-in production. Raised by the #131 review (F11).
+**2026-12-07 — the identities and the one-time split are applied; the grants are not.**
+`docs/runbooks/app-database-identities.md` was run against the shared project. This entry
+replaces the earlier "the plan is ahead of the database" one, which is now false (#131 review,
+F11 and F33).
+
+**Applied, and checked read-only against GCP rather than taken from a report:** the `yip-migrate`
+service account exists, holding exactly `roles/cloudsql.client` and `roles/cloudsql.instanceUser`
+at project level; its database user exists on `yip-db` as `CLOUD_IAM_SERVICE_ACCOUNT`, beside
+`yip-api@…iam` and `postgres`; `get-iam-policy` on `yip-migrate` returns an **empty** policy and
+`yip-api`'s project bindings are those same two Cloud SQL roles only, so neither
+`serviceAccountUser` nor `serviceAccountTokenCreator` exists in either direction (F31 passes from
+both sides); and the instance is confirmed `yip-db`, `POSTGRES_16`, `db-f1-micro`, `ZONAL`,
+`us-central1`.
+
+**Applied, reported by the owner from a `psql` session and not independently checkable:** the
+privilege split. The ownership pre-check returned `cloudsqlsuperuser` for the database and
+`pg_database_owner` for the schema — neither resolving to `yip-api`, which is the condition that
+matters — and the four `has_*_privilege` columns returned `f, t, f, t`: `yip-api` cannot create a
+schema, keeps `USAGE` on `public`, cannot create in it; `yip-migrate` can. The PG14-only
+`REVOKE CREATE ON SCHEMA public FROM PUBLIC` was correctly skipped on a 16 instance. Role
+membership for `yip-api` came back as expected, with no inherited superuser path.
+
+**Still pending, and the reason "the split is applied" on its own would overclaim:** there are no
+table grants and no default privileges, because there are no tables. `yip-api` holds `CONNECT` and
+`USAGE` and nothing else until **S7's migration** runs. A reader who stopped at the first sentence
+of this entry would believe the arrangement is finished; it is half-finished by design, and the
+half that is missing is the half a running product needs.
 
 **No service account can read that secret yet, and that is correct.** Nothing is deployed to read
 it, and `where-secrets-live` grants `roles/secretmanager.secretAccessor` per secret to the one
