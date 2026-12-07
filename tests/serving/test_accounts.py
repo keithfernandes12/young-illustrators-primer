@@ -8,6 +8,7 @@ provider's refusals are mapped from its documented codes, not from a round trip.
 from __future__ import annotations
 
 import ast
+import asyncio
 import datetime as dt
 import json
 from collections.abc import Iterator
@@ -507,6 +508,65 @@ def test_a_failed_verification_mail_still_answers_201_and_says_so(engine: sa.Eng
     assert answer.json() == {"verification_sent": False}
     with engine.begin() as connection:
         assert connection.execute(sa.text("SELECT count(*) FROM parents")).scalar_one() == 1
+
+
+# --- the event loop and the operator ----------------------------------------------------
+
+
+class _Watching(FakeIdentity):
+    """Records whether each provider call ran on the event loop's own thread."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.on_the_loop: list[bool] = []
+
+    def _note(self) -> None:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            self.on_the_loop.append(False)
+        else:
+            self.on_the_loop.append(True)
+
+    def sign_up(self, email: str, password: str):  # type: ignore[no-untyped-def]
+        self._note()
+        return super().sign_up(email, password)
+
+    def sign_in(self, email: str, password: str):  # type: ignore[no-untyped-def]
+        self._note()
+        return super().sign_in(email, password)
+
+
+def test_the_provider_is_never_called_on_the_event_loop(engine: sa.Engine) -> None:
+    """A slow provider on the loop would stall `/healthz` and the Cloud Run probe with it."""
+    watching = _Watching()
+    app = FastAPI()
+    accounts.register(app, provider=lambda: watching, engine=lambda: engine, secure_cookie=False)
+    with TestClient(app) as client:
+        client.post("/v1/accounts", json={"email": EMAIL, "password": PASSWORD})
+        _verify(watching)
+        client.post("/v1/sessions", json={"email": EMAIL, "password": PASSWORD})
+    assert watching.on_the_loop == [False, False]
+
+
+def test_a_provider_failure_is_logged_by_type_and_never_by_text(engine: sa.Engine) -> None:
+    """An operator must be able to tell a misconfigured key from a weak password."""
+    from primer.serving.app import create_app
+
+    records: list[dict[str, object]] = []
+    app = create_app(
+        recognizer=lambda: None,
+        log=records.append,
+        accounts=lambda made: accounts.register(
+            made,
+            provider=lambda: _Refusing(IdentityNotConfigured(SENTINEL)),
+            engine=lambda: engine,
+        ),
+    )
+    with TestClient(app) as client:
+        client.post("/v1/accounts", json={"email": EMAIL, "password": PASSWORD})
+    assert records[-1]["error"] == "IdentityNotConfigured"
+    assert SENTINEL not in json.dumps(records, default=str)
 
 
 # --- nothing reaches a log ----------------------------------------------------------------
