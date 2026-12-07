@@ -270,8 +270,17 @@ def create_app(
             # The call blocks on the network; in the thread pool, a slow worker stalls only this request.
             analysis = await run_in_threadpool(recognizer.analyse, image)
         except urllib.error.HTTPError as error:
-            # The worker answered but refused: a 401 is this service's identity or audience being
-            # wrong, which retrying will not fix. A 503 from it is the worker still loading.
+            # The worker answered but refused. What that means for the caller depends on why:
+            # - 422: the bytes are not an image it can read (or too large to decode safely). That is
+            #   the upload's fault, the same as a bad data URL here, so the app can ask for it again.
+            # - 413: over the worker's size cap, which this route's own cap matches; the upload's too.
+            # - 503: the worker is still loading its models; try again later.
+            # - anything else, a 401 above all: this service's identity or audience is wrong, which
+            #   retrying will not fix.
+            if error.code == 422:
+                return fail(400, "bad_image", "That drawing did not arrive properly.")
+            if error.code == 413:
+                return fail(413, "too_large", "That drawing is too large.")
             if error.code == 503:
                 return fail(503, "recogniser_unavailable", "Drawing recognition is resting. Try again soon.")
             return fail(502, "recogniser_error", "The drawing could not be recognised.")

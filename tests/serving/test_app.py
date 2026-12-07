@@ -159,6 +159,10 @@ def test_an_oversized_drawing_is_refused_by_its_declared_length():
         (TimeoutError(), 503, "recogniser_unavailable"),
         (urllib.error.HTTPError("https://w", 503, "loading", None, None), 503, "recogniser_unavailable"),
         (urllib.error.HTTPError("https://w", 401, "unauthorized", None, None), 502, "recogniser_error"),
+        (urllib.error.HTTPError("https://w", 500, "server error", None, None), 502, "recogniser_error"),
+        # The worker's 422: the bytes are not a readable image, the upload's fault, not recognition's.
+        (urllib.error.HTTPError("https://w", 422, "unprocessable", None, None), 400, "bad_image"),
+        (urllib.error.HTTPError("https://w", 413, "too large", None, None), 413, "too_large"),
         (ValueError("the worker answered with a different model"), 502, "recogniser_error"),
     ],
 )
