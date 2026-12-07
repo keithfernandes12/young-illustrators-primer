@@ -69,7 +69,7 @@ load_choice() {
   # the deploy: deploying the original choice instead would undo a promoted retrain (PR #104 review F26).
   RECORD_JSON=""
   if [[ -n "${STORY_MODEL:-}" ]]; then
-    CHOICE_SOURCE=env
+    CHOICE_SOURCE="env"
     return 0
   fi
   local out="$STATE_DIR/$SERVICE.production.json" found
@@ -79,10 +79,10 @@ load_choice() {
     exit 1
   }
   if [[ "$found" == "RECORD_SOURCE: record" ]]; then
-    CHOICE_SOURCE=record
+    CHOICE_SOURCE="record"
     RECORD_JSON="$(cat "$out")"
   else
-    CHOICE_SOURCE=config
+    CHOICE_SOURCE="config"
   fi
 }
 
