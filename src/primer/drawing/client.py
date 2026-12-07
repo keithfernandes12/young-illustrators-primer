@@ -22,6 +22,11 @@ from primer.illustration.client import authenticated_transport, identity_token
 
 
 def https_origin(value: str, label: str) -> str:
+    """The same check as ``primer.illustration.client._origin``.
+
+    It is a private name in another area, and making it public is that area's owner's change, so
+    this module keeps its own copy rather than import it.
+    """
     parsed = urlparse(value)
     if (
         parsed.scheme != "https"
@@ -74,8 +79,15 @@ class RemoteRecognizer:
         )
         with self.transport(request, timeout=self.timeout) as response:
             result = json.load(response)
-        model = result.get("model") or {}
-        if self.expected_model is not None and model.get("model") != self.expected_model:
+        # A malformed answer is a ValueError, like every other refusal here, so a caller catches one
+        # type: not a KeyError for a missing field, nor an AttributeError for a non-object body.
+        try:
+            analysis = result["analysis"]
+            model = result.get("model") or {}
+            named = model.get("model")
+        except (KeyError, TypeError, AttributeError) as error:
+            raise ValueError("the drawing worker's answer is not an analysis") from error
+        if self.expected_model is not None and named != self.expected_model:
             raise ValueError("the drawing worker answered with a different model")
         self.last_model = model
-        return from_wire(result["analysis"])
+        return from_wire(analysis)

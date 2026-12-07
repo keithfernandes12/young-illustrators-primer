@@ -93,9 +93,11 @@ export URL=https://<the address from step 1>
   bytes pass through its infrastructure in the clear. That makes the provider (Cloudflare or ngrok) a
   processor of child data; the consent and privacy documents have to name it before real children's
   drawings are sent (KAN-94 allows synthetic or consented ones only until then).
-- **Serving from `baseline` is not owner-approved.** The owner approved the `baseline` alias
-  (2026-12-04), not serving traffic from it. A promotion changes which model recognises children's
-  drawings, so promote only after the owner agrees, or serve a fixed folder with `--weights-folder`.
+- **The worker serves whatever `baseline` names.** The KAN-38 owner promoted the tuned model
+  (`0254249274d310d4`) to `baseline` on 2026-12-07, so that is what it serves. Every later promotion
+  or rollback changes which model recognises children's drawings at the worker's next start, so
+  only the owner moves the alias. To pin a model regardless of the alias, serve a fixed folder with
+  `--weights-folder`.
 - **To serve the tuned model** without promoting it, add `--weights-folder .local-data/s6k-winner`.
 
 ### 3. Check it from outside
