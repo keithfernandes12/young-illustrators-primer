@@ -1,0 +1,462 @@
+"""The drawing recogniser behind HTTP, served from a member's GPU (mvp-cloud-deploy S6m).
+
+    python -m primer.drawing.worker --audience https://<the tunnel's address> \\
+        --artifact-uri gs://yip-models/drawing-staging/artifacts
+
+**Where it runs.** The KAN-38 owner decided on 2026-12-07 to serve it from the member's laptop GPU,
+after the project's one RTX PRO 6000 went to `yip-illustrate` and L4 quota was denied. A tunnel
+(Cloudflare Tunnel or ngrok, `docs/runbooks/drawing-worker-setup.md`) gives the laptop a public
+HTTPS address with no open port. The same module runs on Cloud Run unchanged if GPU quota is granted.
+
+**Who may call it.** A laptop has no Cloud Run invoker check in front of it, so the worker checks
+every request itself: a Google-signed identity token, for ``--audience``, whose email is one of
+``--allowed-caller`` (default ``yip-api``'s service account). Anyone else gets 401, whatever the URL.
+``/healthz`` is the only unauthenticated route, and says only ``ok``.
+
+Three routes, as the illustration worker's:
+
+- ``GET /healthz`` -- liveness: 200, or 503 once the weights failed to load.
+- ``GET /readyz`` -- 503 while the weights load; then 200 with which model answers (the ``baseline``
+  alias's model id and weights hash). Authenticated.
+- ``POST /v1/drawings:analyse`` -- the drawing's bytes as the body (``DrawingRecognizer.analyse``
+  takes bytes); the ``DrawingAnalysis`` as JSON (`wire.py`). Authenticated.
+
+**The model** is the character sheet (`sheet.py`: SigLIP 2 for the label, Florence-2, SAM 2.1,
+ViTPose), measured on an RTX 4060 at 2.00 GiB of VRAM and 0.82 s a drawing. The SigLIP weights are
+the ones the ``baseline`` alias names in ``gs://yip-models/models/drawing/aliases.json`` (S6h),
+downloaded once and checked against their sha256, or ``--weights-folder`` for a local folder.
+
+**Privacy.** One JSON line per request, to stdout: route, status, latency, the model id and how
+many characters were found -- never the drawing, a label, a description or a reference. Crops and
+masks go to ``--artifact-uri`` under content-hash names, which say nothing about the child.
+
+Standard library HTTP, like the illustration worker: one drawing at a time on one GPU.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import threading
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from primer.drawing.interface import DrawingRecognizer
+from primer.drawing.wire import to_wire
+
+ROUTE_ANALYSE = "/v1/drawings:analyse"
+#: A phone photo of a drawing is a few MB; anything this large is not one.
+MAX_BODY_BYTES = 15 * 1024 * 1024
+MAX_DRAIN_BYTES = 1024 * 1024
+SOCKET_TIMEOUT_S = 30.0
+DEFAULT_CALLER = "yip-api@young-illustrators-primer.iam.gserviceaccount.com"
+DEFAULT_MODELS_URI = "gs://yip-models"
+
+
+class Unauthorized(Exception):
+    """The request carries no acceptable identity. The message is for the log, never the caller."""
+
+
+Verifier = Callable[[str], None]
+
+
+def google_token_verifier(audience: str, allowed: tuple[str, ...]) -> Verifier:
+    """Accept only a Google-signed identity token for ``audience`` from one of ``allowed``.
+
+    The signature, issuer, expiry and audience are checked by ``google.oauth2.id_token``; the email
+    must be verified and listed. A Cloud Run service gets this from IAM; a laptop must do it itself.
+    """
+
+    def verify(header: str) -> None:
+        from google.auth.transport.requests import Request
+        from google.oauth2 import id_token
+
+        if not header.startswith("Bearer "):
+            raise Unauthorized("no bearer token")
+        try:
+            claims = id_token.verify_oauth2_token(
+                header.removeprefix("Bearer "), Request(), audience=audience
+            )
+        except ValueError as error:  # bad signature, wrong audience, expired, malformed
+            raise Unauthorized(type(error).__name__) from error
+        if not claims.get("email_verified") or claims.get("email") not in allowed:
+            raise Unauthorized("caller not allowed")
+
+    return verify
+
+
+@dataclass(frozen=True)
+class ModelInfo:
+    """Which model answers, for ``/readyz`` and every response: never a guess."""
+
+    model: str
+    pretrained: bool
+    weights_sha256: str | None
+    encoder_revision: str
+
+
+class StoreArtifactStore:
+    """Crops and masks under ``<uri>/<kind>/<sha256>.png``: content hashes, no names (`sheet.py`)."""
+
+    def __init__(self, uri: str) -> None:
+        from primer.data.storage import Store
+
+        self.store = Store(uri)
+
+    def put(self, data: bytes, kind: str) -> str:
+        if not re.fullmatch(r"[a-z]+", kind):
+            raise ValueError(f"kind is a plain word like 'crop', not {kind!r}")
+        rel = f"{kind}/{hashlib.sha256(data).hexdigest()}.png"
+        if not self.store.exists(rel):
+            self.store.write_bytes(rel, data)
+        return self.store.url(rel)
+
+
+def resolve_baseline(
+    models_uri: str, cache_dir: Path, encoder_revision: str
+) -> tuple[Path | None, ModelInfo]:
+    """The ``baseline`` alias's weights, downloaded into ``cache_dir`` once; None for the pretrained one.
+
+    Reads only: the alias file and the model's folder. The weights are checked against their sha256
+    when they load (`model.read_candidate` / `load_candidate_weights`), so a corrupt download fails
+    the instance instead of serving other weights.
+    """
+    from primer.data.storage import Store
+    from primer.drawing.register import MODELS, read_aliases, read_record
+    from primer.drawing.train import MANIFEST
+
+    store = Store(models_uri)
+    baseline = read_aliases(store)["aliases"]["baseline"]
+    if not baseline:
+        raise ValueError(f"{store.url('models/drawing/aliases.json')} has no baseline alias")
+    record = read_record(store, baseline)
+    if record is None:
+        raise ValueError(f"the baseline alias names {baseline}, which has no record")
+    if record.get("pretrained"):
+        return None, ModelInfo(baseline, True, None, encoder_revision)
+    identity = record["candidate"]
+    folder = cache_dir / baseline
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in (identity["weights"], MANIFEST):
+        target = folder / name
+        if not target.is_file():
+            partial = target.with_suffix(target.suffix + ".partial")
+            store.fs.get_file(store.path(f"{MODELS}/{baseline}/{name}"), str(partial))
+            partial.replace(target)
+    return folder, ModelInfo(baseline, False, identity["weights_sha256"], encoder_revision)
+
+
+@dataclass
+class Response:
+    status: int
+    body: dict[str, Any]
+    #: The exception type behind a 500, for the log only; the caller sees a generic message.
+    error_type: str | None = None
+
+
+def _stdout_log(record: dict[str, Any]) -> None:
+    print(json.dumps(record), flush=True)
+
+
+class Worker:
+    """The routes, without the HTTP server, so tests drive them directly."""
+
+    def __init__(
+        self,
+        load: Callable[[], tuple[DrawingRecognizer, ModelInfo]],
+        verify: Verifier,
+        *,
+        log: Callable[[dict[str, Any]], None] = _stdout_log,
+        clock: Callable[[], float] = time.perf_counter,
+    ) -> None:
+        self._load = load
+        self._verify = verify
+        self._log = log
+        self._clock = clock
+        self._gpu = threading.Lock()
+        self.state = "loading"
+        self.recognizer: DrawingRecognizer | None = None
+        self.info: ModelInfo | None = None
+
+    def load(self) -> None:
+        started = self._clock()
+        try:
+            self.recognizer, self.info = self._load()
+        except Exception as error:  # noqa: BLE001 -- on a background thread; anything uncaught is lost
+            self.state = "failed"
+            self._log(
+                {"severity": "ERROR", "message": "weights failed to load", "error": type(error).__name__}
+            )
+            return
+        self.state = "ready"
+        self._log(
+            {
+                "severity": "INFO",
+                "message": "weights loaded",
+                "load_ms": round((self._clock() - started) * 1000),
+                "model": self.info.model,
+            }
+        )
+
+    def start(self) -> threading.Thread:
+        thread = threading.Thread(target=self.load, name="load-weights", daemon=True)
+        thread.start()
+        return thread
+
+    def handle(
+        self,
+        method: str,
+        path: str,
+        body: bytes = b"",
+        *,
+        headers: Mapping[str, str] | None = None,
+        length: int | None = None,
+    ) -> Response:
+        started = self._clock()
+        route = urlparse(path).path
+        response, found = self._route(
+            method, route, body, headers or {}, len(body) if length is None else length
+        )
+        record: dict[str, Any] = {
+            "severity": "ERROR" if response.status >= 500 else "INFO",
+            "message": "request",
+            "route": route,
+            "status": response.status,
+            "latency_ms": round((self._clock() - started) * 1000),
+            "model": self.info.model if self.info else None,
+        }
+        if found is not None:
+            record["characters"] = found
+        if response.error_type:
+            record["error"] = response.error_type
+        if route == ROUTE_ANALYSE or response.status >= 500:
+            self._log(record)
+        return response
+
+    def _route(
+        self, method: str, path: str, body: bytes, headers: Mapping[str, str], length: int
+    ) -> tuple[Response, int | None]:
+        routes = {"/healthz": "GET", "/readyz": "GET", ROUTE_ANALYSE: "POST"}
+        if path not in routes:
+            return Response(404, {"error": "not found"}), None
+        if method != routes[path]:
+            return Response(405, {"error": f"use {routes[path]}"}), None
+        if path == "/healthz":
+            return (
+                Response(503, {"status": "failed"})
+                if self.state == "failed"
+                else Response(200, {"status": "ok"})
+            ), None
+        try:
+            self._verify(headers.get("authorization", ""))
+        except Unauthorized as error:
+            return Response(401, {"error": "unauthorized"}, f"Unauthorized: {error}"), None
+        if path == "/readyz":
+            if self.state != "ready" or self.info is None:
+                return Response(503, {"status": self.state}), None
+            return Response(200, {"status": "ready", "model": asdict(self.info)}), None
+        return self._analyse(body, length)
+
+    def _analyse(self, body: bytes, length: int) -> tuple[Response, int | None]:
+        if self.state != "ready" or self.recognizer is None or self.info is None:
+            return Response(503, {"error": f"the model is {self.state}"}), None
+        if length > MAX_BODY_BYTES:
+            return Response(413, {"error": f"the body is larger than {MAX_BODY_BYTES} bytes"}), None
+        if not body:
+            return Response(400, {"error": "the body must be the drawing's bytes"}), None
+        started = self._clock()
+        try:
+            with self._gpu:
+                analysis = self.recognizer.analyse(body)
+        except ValueError as error:
+            # Bytes that are not an image, or a drawing the sheet cannot use. The message is generic:
+            # the error's own text could describe the drawing.
+            return Response(422, {"error": "the drawing could not be analysed"}, type(error).__name__), None
+        except Exception as error:  # noqa: BLE001 -- uncaught, it drops the connection and logs nothing
+            return Response(500, {"error": "the drawing could not be analysed"}, type(error).__name__), None
+        return (
+            Response(
+                200,
+                {
+                    "analysis": to_wire(analysis),
+                    "model": asdict(self.info),
+                    "analyse_ms": round((self._clock() - started) * 1000),
+                },
+            ),
+            len(analysis.characters),
+        )
+
+
+def make_server(
+    worker: Worker, host: str, port: int, *, socket_timeout: float = SOCKET_TIMEOUT_S
+) -> ThreadingHTTPServer:
+    class Handler(BaseHTTPRequestHandler):
+        timeout = socket_timeout
+
+        def _headers(self) -> dict[str, str]:
+            return {"authorization": self.headers.get("Authorization", "")}
+
+        def _send(self, response: Response) -> None:
+            payload = json.dumps(response.body).encode("utf-8")
+            self.send_response(response.status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def _discard(self, remaining: int) -> None:
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 64 * 1024))
+                if not chunk:
+                    return
+                remaining -= len(chunk)
+
+        def do_GET(self) -> None:
+            self._send(worker.handle("GET", self.path, headers=self._headers()))
+
+        def do_POST(self) -> None:
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if length < 0:
+                self._send(Response(400, {"error": "Content-Length must be a byte count"}))
+            elif length > MAX_BODY_BYTES:
+                # Refused by its declared length, so an oversized body is never held in memory.
+                self._discard(min(length, MAX_DRAIN_BYTES))
+                self._send(worker.handle("POST", self.path, headers=self._headers(), length=length))
+                self.close_connection = True
+            else:
+                self._send(worker.handle("POST", self.path, self.rfile.read(length), headers=self._headers()))
+
+        def log_message(self, format: str, *args: Any) -> None:
+            # The default writes request lines to stderr; Worker.handle logs, without content.
+            pass
+
+    return ThreadingHTTPServer((host, port), Handler)
+
+
+def load_sheet(
+    *,
+    models_uri: str,
+    weights_folder: str | None,
+    cache_dir: Path,
+    artifact_uri: str | None,
+    device: str | None,
+) -> Callable[[], tuple[DrawingRecognizer, ModelInfo]]:
+    """The real model: the character sheet over the ``baseline`` (or ``weights_folder``) SigLIP weights."""
+
+    def load() -> tuple[DrawingRecognizer, ModelInfo]:
+        from primer.drawing.model import DrawingConfig, DrawingRecognizerModel, SiglipEncoder, read_candidate
+        from primer.drawing.sheet import (
+            CharacterSheetRecognizer,
+            HuggingFaceSheetModels,
+            MemoryArtifactStore,
+            default_sheet_config,
+        )
+
+        config = DrawingConfig.from_yaml()
+        if weights_folder == "pretrained":
+            folder, info = None, ModelInfo("pretrained", True, None, config.encoder_revision)
+        elif weights_folder:
+            folder = Path(weights_folder)
+            identity = read_candidate(folder, config)
+            info = ModelInfo(folder.name, False, identity["weights_sha256"], config.encoder_revision)
+        else:
+            folder, info = resolve_baseline(models_uri, cache_dir, config.encoder_revision)
+        encoder = SiglipEncoder(config, device=device, candidate=folder)
+        sheet_config = default_sheet_config()
+        recognizer = CharacterSheetRecognizer(
+            recognizer=DrawingRecognizerModel(config, encoder=encoder),
+            models=HuggingFaceSheetModels(sheet_config, device=device),
+            store=StoreArtifactStore(artifact_uri) if artifact_uri else MemoryArtifactStore(),
+            config=sheet_config,
+        )
+        # Warm every model now, so the first child's drawing does not pay for loading them. A blank
+        # page may find no character, which the sheet may refuse; the models are loaded either way.
+        try:
+            recognizer.analyse(_blank_png())
+        except ValueError:
+            pass
+        return recognizer, info
+
+    return load
+
+
+def _blank_png(size: int = 64) -> bytes:
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (size, size), "white").save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--audience", required=True, help="the URL callers use (the tunnel's https address)")
+    parser.add_argument(
+        "--allowed-caller",
+        action="append",
+        default=None,
+        help=f"an identity allowed to call (default {DEFAULT_CALLER})",
+    )
+    # Loopback by default: the tunnel connects from this machine, and nothing else should.
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8080")))
+    parser.add_argument(
+        "--models-uri", default=DEFAULT_MODELS_URI, help="where models/drawing/aliases.json lives"
+    )
+    parser.add_argument(
+        "--weights-folder", help="a local S6d candidate folder, or 'pretrained', instead of the alias"
+    )
+    parser.add_argument("--cache-dir", type=Path, default=Path(".local-data/drawing-worker-cache"))
+    parser.add_argument(
+        "--artifact-uri", help="where crops and masks go (gs:// or a folder); default in memory"
+    )
+    parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
+    args = parser.parse_args(argv)
+    audience = urlparse(args.audience)
+    if audience.scheme != "https" or not audience.hostname:
+        parser.error("--audience must be the https address callers use")
+    allowed = tuple(args.allowed_caller or (DEFAULT_CALLER,))
+
+    worker = Worker(
+        load_sheet(
+            models_uri=args.models_uri,
+            weights_folder=args.weights_folder,
+            cache_dir=args.cache_dir,
+            artifact_uri=args.artifact_uri,
+            device=args.device,
+        ),
+        google_token_verifier(args.audience.rstrip("/"), allowed),
+    )
+    server = make_server(worker, args.host, args.port)
+    worker.start()
+    print(
+        json.dumps({"severity": "INFO", "message": "listening", "host": args.host, "port": args.port}),
+        flush=True,
+    )
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
