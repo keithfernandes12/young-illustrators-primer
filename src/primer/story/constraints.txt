@@ -9,6 +9,9 @@
 # environment. The `model-extras (story)` CI row installs with `-c` this file too (a CI-only PR), so the
 # story tests run on exactly these versions. Left out on purpose: torch itself (the Dockerfile's own
 # layer, from PyTorch's CPU index) and pip, setuptools and wheel. pyproject.toml keeps the ranges.
+# The repo lock (requirements.txt) is not used here and differs on purpose where the image resolved
+# newer: huggingface-hub 2.6.0 here against the lock's 2.4.0, pandas 3.1.2 against 3.1.1. A member's
+# requirements.txt environment and this image therefore run those two at different versions.
 #
 # To change a pin: edit it, rebuild, and let CI's docker-build and model-extras (story) jobs pass. To
 # regenerate from a built image:

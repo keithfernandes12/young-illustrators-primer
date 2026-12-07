@@ -189,7 +189,8 @@ def test_the_story_image_bakes_the_commit_and_names_the_mount_its_paths_need():
     assert "ARG GIT_DIRTY" in code and f"{DIRTY_ENV}=${{GIT_DIRTY}}" in code
     assert "--build-arg GIT_DIRTY=" in text
     assert "--build-arg GIT_SHA=" in text and "--print-dvc-tags" in text
-    assert "WORKDIR /work" in code and '-v "$PWD/.local-data:/work/.local-data"' in text
+    assert "WORKDIR /work" in code and '-v "$PWD/.local-data:$PWD/.local-data" -w "$PWD"' in text
+    assert "git status --porcelain -- src pyproject.toml" in text, "the image copies pyproject.toml too (#124-T3)"
     ignored = (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8").split()
     assert ".local-data" in ignored, "if .local-data were in the image, the mount note would be wrong"
     config = yaml.safe_load((SRC / "story" / "configs" / "story_grid.yaml").read_text(encoding="utf-8"))

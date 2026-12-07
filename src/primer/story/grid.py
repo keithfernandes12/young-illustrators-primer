@@ -99,9 +99,19 @@ class MlflowLogger:
         import mlflow
 
         mlflow.set_tracking_uri(tracking_uri)
-        if mlflow.get_experiment_by_name(experiment) is None:
-            location = Path(artifact_location).resolve().as_uri() if artifact_location else None
+        location = Path(artifact_location).resolve().as_uri() if artifact_location else None
+        existing = mlflow.get_experiment_by_name(experiment)
+        if existing is None:
             mlflow.create_experiment(experiment, artifact_location=location)
+        elif location is not None and existing.artifact_location != location:
+            # The store keeps the absolute root it was created with. A run from another directory or
+            # host (the image at /work, a member's checkout) would write its artifacts there, outside
+            # the mount, and lose them silently after an hour of grid (PR #124 review F3).
+            raise ValueError(
+                f"MLflow experiment {experiment!r} in {tracking_uri} stores its artifacts at "
+                f"{existing.artifact_location}, but this run would put them at {location}. Run from the "
+                "directory that created it (in the image: mount .local-data at the same absolute path "
+                "and pass -w, as the Dockerfile shows), or use a fresh tracking store.")
         mlflow.set_experiment(experiment)
         self._mlflow = mlflow
 
