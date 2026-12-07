@@ -120,3 +120,26 @@ def test_the_canary_status_line_names_where_the_choice_came_from():
     text = (DEPLOY / "deploy.sh").read_text(encoding="utf-8")
     assert 'status "canary start image=$IMAGE choice_from=$CHOICE_SOURCE' in text
     assert text.index("load_choice\n") < text.index('[[ -z "$IMAGE" ]] && build'), "read before the build"
+
+
+@pytest.mark.parametrize("argv", [["--image", "IMAGE"], []])
+def test_a_deploy_stops_before_building_or_deploying_when_the_record_cannot_be_read(tmp_path, argv):
+    """F26 in the modes CI uses: plain `deploy.sh` (story-deploy.yml) and `--image`."""
+    env, log = fake_env(tmp_path, "403")
+    result = subprocess.run([BASH, str(DEPLOY / "deploy.sh"), *argv], cwd=ROOT, capture_output=True,
+                            text=True, env=env, timeout=60, check=False)
+    calls = log.read_text()
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "could not be read" in result.stdout
+    assert "storage objects describe" in calls
+    assert "builds submit" not in calls and "run deploy" not in calls and "run services update" not in calls
+
+
+def test_a_choice_given_in_the_environment_does_not_read_the_record(tmp_path):
+    env, log = fake_env(tmp_path, "403")
+    env["STORY_MODEL"] = "Qwen/Qwen2.5-1.5B-Instruct"
+    result = subprocess.run([BASH, str(DEPLOY / "deploy.sh"), "--print-bootstrap", "IMAGE"], cwd=ROOT,
+                            capture_output=True, text=True, env=env, timeout=60, check=False)
+    assert result.returncode == 0, result.stderr
+    assert "STORY_MODEL=Qwen/Qwen2.5-1.5B-Instruct" in result.stdout
+    assert "storage objects describe" not in log.read_text()

@@ -121,7 +121,8 @@ def test_the_monitor_account_gets_no_role_that_deploys_or_moves_traffic(tmp_path
     monitor = [c for c in calls if "add-iam-policy-binding" in c and "yip-story-monitor@" in c]
     roles = sorted(c.split("--role=")[1].split()[0] for c in monitor)
     assert roles == ["roles/iam.workloadIdentityUser", "roles/logging.viewer", "roles/run.viewer",
-                     "roles/storage.objectUser", "roles/storage.objectViewer"]
+                     "roles/serviceusage.serviceUsageConsumer", "roles/storage.objectUser",
+                     "roles/storage.objectViewer"]
     assert all("refs/heads/main" in c for c in monitor if "workloadIdentityUser" in c)
     assert all("models/story/" in c for c in monitor if "objectUser" in c)
     assert "GCP_STORY_MONITOR_SA = yip-story-monitor@" in result.stdout

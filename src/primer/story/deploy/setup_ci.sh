@@ -166,9 +166,11 @@ fi
 gcloud iam service-accounts add-iam-policy-binding "$MONITOR" --project="$PROJECT" \
   --role=roles/iam.workloadIdentityUser --member="$MAIN_ONLY" --format=none
 grant "roles/iam.workloadIdentityUser on $MONITOR for refs/heads/main"
-gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$MONITOR" --role=roles/logging.viewer \
-  --condition=None --format=none
-grant "roles/logging.viewer on project $PROJECT (the request log lines)"
+for role in roles/logging.viewer roles/serviceusage.serviceUsageConsumer; do
+  gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$MONITOR" --role="$role" \
+    --condition=None --format=none
+  grant "$role on project $PROJECT (the request log lines; the quota project a federated client names)"
+done
 gcloud run services add-iam-policy-binding yip-story --region="$REGION" --project="$PROJECT" \
   --member="serviceAccount:$MONITOR" --role=roles/run.viewer --format=none
 grant "roles/run.viewer on service yip-story only (record.py checks what serves)"
