@@ -54,6 +54,7 @@ from primer.drawing.worker import _stdout_log
 from primer.illustration.interface import FakeIllustrator
 from primer.readability.interface import FakeReadabilityScorer
 from primer.safety.interface import FakeSafetyClassifier
+from primer.serving.accounts import register as register_accounts
 from primer.serving.book import Book, build_book
 from primer.speech.interface import FakeSpeechSynthesizer
 from primer.story.interface import FakeStoryWriter, StoryRequest, StoryWriter
@@ -201,6 +202,7 @@ def create_app(
     dry_run_writer: Callable[[], StoryWriter | None] = lambda: None,
     log: Log = _stdout_log,
     clock: Callable[[], float] = time.perf_counter,
+    accounts: Callable[[FastAPI], None] | None = register_accounts,
 ) -> FastAPI:
     """The app. ``recognizer`` builds the drawing recogniser (default: from ``DRAWING_WORKER_URL``).
 
@@ -329,6 +331,13 @@ def create_app(
             request.state.error = type(error).__name__
             return fail(502, "recogniser_error", "The drawing could not be recognised.")
         return JSONResponse({"drawing_id": drawing_id_for(image), **analysis_view(analysis)})
+
+    # The account routes live in their own module: they are the only ones that handle a password,
+    # and keeping that file small enough to read in one sitting is worth an import. `accounts`
+    # builds its provider and engine lazily, so a missing environment variable fails the first
+    # request that needs one rather than the startup probe for every route.
+    if accounts is not None:
+        accounts(app)
 
     return app
 
