@@ -274,6 +274,26 @@ in `auth_sessions` and `gate_sessions` today, which contradicts decision 3, and 
 
 ## Decisions
 
+**2026-12-07 (owner)** — **Changing a PIN needs no old PIN.** Setting one and replacing one are the
+same route, and a valid recent sign-in is enough for both.
+
+The #145 review raised the hole and it is real: on a family tablet with an autofilled password, a
+child can sign in, set a PIN of their own and open the gate — and that is the same one-tap button
+whose existence is the reason the gate is a PIN rather than password re-entry. So the gate is
+defensible and the path that sets the gate's secret is not.
+
+Accepted anyway, scoped and dated: this is a one-day course demonstration, nobody will reach a
+flow where a parent replaces an established PIN, and the alternatives both cost more than the
+demonstration is worth — an old-PIN challenge needs a screen and a recovery path, and an emailed
+link needs the provider's action handler to live on our own domain, which is still outstanding
+(see S3b's second-origin note).
+
+**What makes this safe to accept is that it is written down.** The condition on it: *before this
+product is used by a family who is not in the room with us*, changing an established PIN must
+require the old PIN, and forgetting it must go out of band through the provider's email — never
+through "sign in again", because a sign-in is the thing autofill already does. A later slice that
+makes the gate real inherits that sentence, not this paragraph's convenience.
+
 
 **2026-12-06 (review, Adit-Vakil)** — when a grant and a withdrawal share an `occurred_at`, **the
 withdrawal wins**, so the tie fails closed: if the grant cannot be shown to be newer, the scope reads
