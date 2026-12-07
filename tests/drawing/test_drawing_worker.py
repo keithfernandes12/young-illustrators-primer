@@ -3,6 +3,7 @@ token verifier, a local folder for the bucket; no torch, no GPU, no network."""
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import threading
@@ -83,7 +84,12 @@ def test_a_failed_load_fails_healthz_so_the_instance_is_replaced():
 
     worker = Worker(broken, verify, log=logs.append)
     worker.load()
-    assert logs[0] == {"severity": "ERROR", "message": "weights failed to load", "error": "OSError"}
+    assert logs[0] == {
+        "severity": "ERROR",
+        "message": "weights failed to load",
+        "error": "OSError",
+        "detail": "no weights",
+    }
     assert worker.handle("GET", "/healthz").status == 503
 
 
@@ -106,9 +112,12 @@ def test_a_failed_analysis_says_nothing_about_the_drawing(error, status):
         def analyse(self, image):
             raise error
 
-    response = post(ready_worker(Broken()))
+    logs = []
+    response = post(ready_worker(Broken(), logs=logs))
     assert response.status == status
     assert response.body == {"error": "the drawing could not be analysed"}
+    assert logs and "dragon" not in json.dumps(logs) and "cuda" not in json.dumps(logs)
+    assert logs[-1]["error"] == type(error).__name__
 
 
 def test_unknown_routes_and_methods():
@@ -224,8 +233,8 @@ def test_the_client_reuses_the_no_redirect_transport():
 
 
 @contextmanager
-def serving(worker):
-    server = worker_module.make_server(worker, "127.0.0.1", 0)
+def serving(worker, socket_timeout=worker_module.SOCKET_TIMEOUT_S):
+    server = worker_module.make_server(worker, "127.0.0.1", 0, socket_timeout=socket_timeout)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -323,7 +332,7 @@ def test_a_token_google_rejects_is_unauthorised(monkeypatch):
 # --------------------------------------------------------------------------- weights and artifacts
 
 
-def seeded_bucket(tmp_path, pretrained):
+def seeded_bucket(tmp_path, pretrained, weights=b"weights", sha=None):
     store = register.artifact_store((tmp_path / "bucket").as_posix(), {})
     model = "pretrained-75de2d55ec2d" if pretrained else "f2660d22b006c292"
     data = register.empty_aliases()
@@ -331,8 +340,11 @@ def seeded_bucket(tmp_path, pretrained):
     store.write_json(register.ALIASES, data)
     record = {"model": model, "pretrained": pretrained}
     if not pretrained:
-        record["candidate"] = {"weights": "vision.safetensors", "weights_sha256": "cd" * 32}
-        store.write_bytes(f"{register.MODELS}/{model}/vision.safetensors", b"weights")
+        record["candidate"] = {
+            "weights": "vision.safetensors",
+            "weights_sha256": sha or hashlib.sha256(weights).hexdigest(),
+        }
+        store.write_bytes(f"{register.MODELS}/{model}/vision.safetensors", weights)
         store.write_bytes(f"{register.MODELS}/{model}/manifest.json", b"{}")
     store.write_json(f"{register.MODELS}/{model}/record.json", record)
     return store
@@ -342,8 +354,31 @@ def test_the_baseline_alias_resolves_to_downloaded_weights(tmp_path):
     store = seeded_bucket(tmp_path, pretrained=False)
     folder, info = worker_module.resolve_baseline(store.uri, tmp_path / "cache", "r")
     assert (folder / "vision.safetensors").read_bytes() == b"weights" and (folder / "manifest.json").is_file()
-    assert info == ModelInfo("f2660d22b006c292", False, "cd" * 32, "r")
+    assert info == ModelInfo("f2660d22b006c292", False, hashlib.sha256(b"weights").hexdigest(), "r")
     assert not list(folder.glob("*.partial"))
+
+
+def test_weights_that_differ_from_the_record_are_refused(tmp_path):
+    store = seeded_bucket(tmp_path, pretrained=False, sha="cd" * 32)
+    with pytest.raises(ValueError, match="do not match the sha256"):
+        worker_module.resolve_baseline(store.uri, tmp_path / "cache", "r")
+
+
+def test_a_stale_cached_file_is_replaced_by_the_registered_one(tmp_path):
+    store = seeded_bucket(tmp_path, pretrained=False)
+    stale = tmp_path / "cache" / "f2660d22b006c292"
+    stale.mkdir(parents=True)
+    (stale / "vision.safetensors").write_bytes(b"old weights")
+    folder, _ = worker_module.resolve_baseline(store.uri, tmp_path / "cache", "r")
+    assert (folder / "vision.safetensors").read_bytes() == b"weights"
+
+
+def test_a_cached_file_that_matches_is_not_downloaded_again(tmp_path):
+    store = seeded_bucket(tmp_path, pretrained=False)
+    worker_module.resolve_baseline(store.uri, tmp_path / "cache", "r")
+    store.write_bytes(f"{register.MODELS}/f2660d22b006c292/vision.safetensors", b"changed in bucket")
+    folder, _ = worker_module.resolve_baseline(store.uri, tmp_path / "cache", "r")
+    assert (folder / "vision.safetensors").read_bytes() == b"weights"
 
 
 def test_a_pretrained_baseline_needs_no_download(tmp_path):
@@ -371,3 +406,213 @@ def test_crops_and_masks_are_stored_under_content_hashes(tmp_path):
 def test_the_cli_refuses_an_audience_that_is_not_https():
     with pytest.raises(SystemExit):
         worker_module.main(["--audience", "http://draw.example.com"])
+
+
+# ------------------------------------------------- the check before the body, and the defaults
+
+
+def raw_post(base, headers, body=b""):
+    """A POST over a bare socket, so the declared Content-Length can differ from what is sent."""
+    import socket
+
+    host, port = base.removeprefix("http://").split(":")
+    head = "".join(f"{k}: {v}\r\n" for k, v in headers.items())
+    with socket.create_connection((host, int(port)), timeout=5) as sock:
+        sock.sendall(f"POST {ROUTE_ANALYSE} HTTP/1.1\r\nHost: x\r\n{head}\r\n".encode() + body)
+        return sock.recv(4096).split(b"\r\n", 1)[0].decode()
+
+
+def test_an_unauthenticated_huge_body_is_refused_without_being_held():
+    """Content-Length claims 15 MB and none is sent: the 401 still comes, after the socket timeout."""
+    with serving(ready_worker(), socket_timeout=1) as base:
+        status = raw_post(base, {"Content-Length": str(worker_module.MAX_BODY_BYTES)})
+        assert " 401 " in status
+
+
+def test_an_authorised_oversized_body_gets_413_over_http():
+    with serving(ready_worker(), socket_timeout=1) as base:
+        status = raw_post(
+            base, {"Authorization": GOOD, "Content-Length": str(worker_module.MAX_BODY_BYTES + 1)}
+        )
+        assert " 413 " in status
+
+
+def test_a_bad_content_length_gets_400_over_http():
+    with serving(ready_worker()) as base:
+        assert " 400 " in raw_post(base, {"Authorization": GOOD, "Content-Length": "lots"})
+
+
+def test_a_refusal_before_the_body_is_logged():
+    logs = []
+    with serving(ready_worker(logs=logs)) as base:
+        raw_post(base, {"Content-Length": "5"}, b"12345")
+    assert logs[-1]["status"] == 401 and logs[-1]["route"] == ROUTE_ANALYSE
+
+
+def test_a_check_that_cannot_run_is_a_503_and_logged_not_a_dropped_connection(monkeypatch):
+    from google.auth.exceptions import TransportError
+    from google.oauth2 import id_token
+
+    def no_keys(token, request, audience):
+        raise TransportError("certs unreachable")
+
+    monkeypatch.setattr(id_token, "verify_oauth2_token", no_keys)
+    logs = []
+    worker = Worker(
+        lambda: (FakeDrawingRecognizer(), INFO),
+        worker_module.google_token_verifier("https://draw.example.com", ("x",)),
+        log=logs.append,
+    )
+    worker.load()
+    assert post(worker, auth="Bearer t").status == 503
+    assert logs[-1]["status"] == 503 and logs[-1]["error"].startswith("Unavailable")
+    with serving(worker) as base:
+        req = urllib.request.Request(base + ROUTE_ANALYSE, data=b"png", headers={"Authorization": "Bearer t"})
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(req, timeout=10)
+        assert refused.value.code == 503
+
+
+def test_another_google_auth_error_is_unauthorised(monkeypatch):
+    from google.auth.exceptions import GoogleAuthError
+    from google.oauth2 import id_token
+
+    def wrong_issuer(token, request, audience):
+        raise GoogleAuthError("wrong issuer")
+
+    monkeypatch.setattr(id_token, "verify_oauth2_token", wrong_issuer)
+    with pytest.raises(Unauthorized, match="GoogleAuthError"):
+        worker_module.google_token_verifier("https://a.example.com", ("x",))("Bearer t")
+
+
+def test_a_string_false_does_not_verify_an_email(monkeypatch):
+    from google.oauth2 import id_token
+
+    claims = {"email": worker_module.DEFAULT_CALLER, "email_verified": "false"}
+    monkeypatch.setattr(id_token, "verify_oauth2_token", lambda token, request, audience: claims)
+    with pytest.raises(Unauthorized):
+        worker_module.google_token_verifier("https://a.example.com", (worker_module.DEFAULT_CALLER,))(
+            "Bearer t"
+        )
+
+
+def run_cli(monkeypatch, *argv):
+    built = {}
+    real = worker_module.google_token_verifier
+
+    def capture(audience, allowed, allowed_ids=()):
+        built.update(allowed=allowed, allowed_ids=allowed_ids)
+        return real(audience, allowed, allowed_ids)
+
+    def stop(worker, host, port, **kwargs):
+        built.update(host=host)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(worker_module, "google_token_verifier", capture)
+    monkeypatch.setattr(worker_module, "make_server", stop)
+    with pytest.raises(KeyboardInterrupt):
+        worker_module.main(["--audience", "https://draw.example.com", *argv])
+    return built
+
+
+def test_the_server_listens_on_loopback_unless_told_otherwise(monkeypatch):
+    assert run_cli(monkeypatch)["host"] == "127.0.0.1"
+    assert run_cli(monkeypatch, "--host", "0.0.0.0")["host"] == "0.0.0.0"
+
+
+def test_naming_a_caller_replaces_both_defaults(monkeypatch):
+    built = run_cli(monkeypatch, "--allowed-caller", "other@example.com")
+    assert built["allowed"] == ("other@example.com",) and built["allowed_ids"] == ()
+    built = run_cli(monkeypatch, "--allowed-caller-id", "42")
+    assert built["allowed"] == () and built["allowed_ids"] == ("42",)
+
+
+def test_every_route_but_the_liveness_probe_is_logged():
+    logs = []
+    worker = ready_worker(logs=logs)
+    logs.clear()  # the load line
+    worker.handle("GET", "/healthz")
+    worker.handle("GET", "/readyz", headers={"authorization": "Bearer nope"})
+    assert [r["route"] for r in logs] == ["/readyz"] and logs[0]["status"] == 401
+
+
+def test_the_gpu_serves_one_drawing_at_a_time():
+    active, peak = [0], [0]
+    lock = threading.Lock()
+
+    class Slow:
+        def analyse(self, image):
+            with lock:
+                active[0] += 1
+                peak[0] = max(peak[0], active[0])
+            import time
+
+            time.sleep(0.05)
+            with lock:
+                active[0] -= 1
+            return FakeDrawingRecognizer().analyse(image)
+
+    worker = ready_worker(Slow())
+    threads = [threading.Thread(target=post, args=(worker,)) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert peak[0] == 1
+
+
+def test_the_default_caller_is_pinned_to_yip_api_and_nobody_else_passes(monkeypatch):
+    """One careless edit to the defaults must fail here, not admit another caller."""
+    from google.oauth2 import id_token
+
+    assert worker_module.DEFAULT_CALLER == "yip-api@young-illustrators-primer.iam.gserviceaccount.com"
+    assert worker_module.DEFAULT_CALLER_ID == "100198409963848080841"
+    claims = {}
+    monkeypatch.setattr(id_token, "verify_oauth2_token", lambda token, request, audience: claims)
+    verify_default = worker_module.google_token_verifier(
+        "https://draw.example.com", (worker_module.DEFAULT_CALLER,), (worker_module.DEFAULT_CALLER_ID,)
+    )
+    for other in (
+        {"sub": "1", "email": "attacker@example.com", "email_verified": True},
+        {"email": "yip-illustrate@young-illustrators-primer.iam.gserviceaccount.com", "email_verified": True},
+        {},
+    ):
+        claims.clear()
+        claims.update(other)
+        with pytest.raises(Unauthorized):
+            verify_default("Bearer t")
+
+
+def test_an_unauthenticated_two_megabyte_body_still_gets_its_401():
+    """The body is sent in full: the caller must see the 401, not a connection reset."""
+    import socket
+
+    with serving(ready_worker()) as base:
+        host, port = base.removeprefix("http://").split(":")
+        size = 2 * 1024 * 1024
+        with socket.create_connection((host, int(port)), timeout=10) as sock:
+            sock.sendall(
+                f"POST {ROUTE_ANALYSE} HTTP/1.1\r\nHost: x\r\nContent-Length: {size}\r\n\r\n".encode()
+            )
+            try:
+                sock.sendall(b"x" * size)
+            except OSError:
+                pass  # the server stopped reading after its bounded drain; the answer is what matters
+            assert b" 401 " in sock.recv(4096).split(b"\r\n", 1)[0] + b" "
+
+
+def test_a_verifier_that_crashes_is_a_503_not_a_dropped_connection():
+    def crash(header):
+        raise KeyError("boom")
+
+    worker = Worker(lambda: (FakeDrawingRecognizer(), INFO), crash, log=lambda record: None)
+    worker.load()
+    assert post(worker).status == 503
+
+
+def test_an_unknown_path_is_logged_as_unknown_not_verbatim():
+    logs = []
+    worker = ready_worker(logs=logs)
+    logs.clear()
+    worker.handle("GET", "/wp-admin/" + "a" * 500)
+    assert logs[-1]["route"] == "unknown" and "wp-admin" not in json.dumps(logs)

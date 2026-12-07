@@ -1443,7 +1443,8 @@ model, and nothing turned the recogniser into something `yip-api` could call.
   scales to zero. Two quota facts ruled it out: the project's RTX PRO 6000 quota is one GPU
   (1000 milli-GPU), which `yip-illustrate` uses, and L4 quota for Cloud Run was denied. A tunnel
   (Cloudflare Tunnel or ngrok) gives the laptop a public HTTPS address with no open port. The same
-  worker runs unchanged on Cloud Run if quota is granted.
+  worker runs on Cloud Run if quota is granted (with `--host 0.0.0.0` and its `--audience`; the
+  runbook has the flags).
   - **It serves only while the laptop is on.**
   - **Drawings reach a personal machine,** so use synthetic or consented ones only (KAN-94).
 
@@ -1461,8 +1462,9 @@ model, and nothing turned the recogniser into something `yip-api` could call.
   unchanged. It reuses the illustration client's identity token and no-redirect transport.
 - **`src/primer/drawing/wire.py`:** the `Analysis` to and from JSON, one module for both sides.
 - **Weights:** at load the worker resolves `baseline` through
-  `gs://yip-models/models/drawing/aliases.json` (S6h). It downloads the weights once, checks them by
-  sha256, and reports which model answers. `--weights-folder` takes a local folder instead.
+  `gs://yip-models/models/drawing/aliases.json` (S6h). It downloads the weights once, compares their
+  sha256 with the model's record (a cached file too; a mismatch is refetched once, then refused), and
+  reports which model answers. `--weights-folder` takes a local folder instead.
   **On 2026-12-07 `baseline` was still the pretrained model;** the tuned S6k candidate was only the
   `challenger`, so promoting it is what makes the worker serve it.
 - **`docs/runbooks/drawing-worker-setup.md`:** tunnel, worker, outside check, hand-off to `yip-api`,
@@ -1476,7 +1478,7 @@ image for Cloud Run (a follow-up once quota exists).
 `yip-api`'s owner the address.
 
 **Proof.**
-- **34 hermetic tests:**
+- **Hermetic tests** (`tests/drawing/test_drawing_worker.py`, run `pytest` for the count):
   - the routes and their auth (401 without the gateway's token, on `/readyz` and the analyse route);
   - no drawing, label or reference in any log line;
   - the wire round trip;
