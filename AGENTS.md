@@ -22,12 +22,18 @@ deployment, §8 failure analysis).
   ages 3–5 pipeline on small pretrained models (`docs/plans/story-generation-llm.md`, slice M1).
 - `configs/sources.yaml` — dataset registry. `data/` — DVC pointer files only, never data.
 - `dags/` — Airflow DAGs (`dags/README.md`); `docker-compose.yaml` and `infra/airflow/` run them.
-- `dashboards/tracker/` — Streamlit pipeline tracker. `app/`, `notebooks/` — empty.
+- `dashboards/tracker/` — Streamlit pipeline tracker. `notebooks/` — empty.
+- `app/` — the web app: three child/parent/developer surfaces, no build step, no dependencies.
+- `tools/demo/` — the demo harness: FastAPI over a seeded SQLite file with stand-ins for the
+  models, so `app/` can be walked through before any stage ships. **Not the serving API** —
+  that is S9 / KAN-136 in `src/primer/serving/` — and never deployed. `tools/demo/README.md`.
 - `docs/` — decisions, plans, procedures. See **Documents** below.
 - `scripts/` — repo checks (`check_docs.py`, `check_pr.py`), `audit_open_questions.py` (plan open
   questions that no slice or Jira issue owns) and `scan_duplicates.py` (advisory duplicate scan).
 - `.claude/` — agent settings, guard hooks and skills. `.githooks/` — the commit-message check.
 - New code goes under `src/primer/<area>/`. The old `src/<area>/` layout is closed.
+  `tools/` is for throwaway harnesses that are not part of the product and are not shipped;
+  anything a stage actually depends on belongs in `src/primer/`, not here.
 
 ## Commands
 

@@ -394,8 +394,8 @@ jobs:
           nbstripout --verify "${files[@]}"
 
   # --- Model areas with their real extras ------------------------------------------------------
-  # ci.yml installs only `.[dev]`, so every area's real model code (torch, transformers, diffusers)
-  # is never imported in CI (KAN-106). This job installs one extra at a time on CPU torch, imports
+  # ci.yml's test job installs `.[dev,demo]` and none of the model extras, so every area's real
+  # model code (torch, transformers, diffusers) is never imported there (KAN-106). This job installs one extra at a time on CPU torch, imports
   # every module of the area, and runs the area's tests with the real dependencies present.
   # HF_HUB_OFFLINE stops a test from downloading weights: a test that needs them fails here and
   # should be marked, not silently download gigabytes.
