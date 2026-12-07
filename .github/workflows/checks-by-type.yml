@@ -310,6 +310,10 @@ jobs:
               docker run --rm -e AREA="$area" --entrypoint python primer-ci:latest -c "$AREA_CHECK" ;;
             # nginx's own entrypoint renders the template, then `nginx -t` checks the result.
             app/*)           docker run --rm -e PORT=8080 primer-ci:latest nginx -t ;;
+            # yip-api: `import primer` proves nothing about the serving extra, so import the app.
+            # DRAWING_WORKER_URL is set, as in production, so the drawing client is built and the
+            # token libraries it imports lazily are checked too.
+            infra/serving/*) docker run --rm -e DRAWING_WORKER_URL=https://example.invalid --entrypoint python primer-ci:latest -c "import primer.serving.app, google.auth.transport.requests, google.oauth2.id_token; print('ok')" ;;
             *) docker run --rm --entrypoint python primer-ci:latest -c "import primer; print('ok')" ;;
           esac
           # Reached only when the smoke test passed: a listed image that passes is a stale entry.
