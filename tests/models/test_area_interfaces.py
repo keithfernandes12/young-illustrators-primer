@@ -180,12 +180,14 @@ def test_the_story_image_bakes_the_commit_and_names_the_mount_its_paths_need():
     import yaml
 
     from primer._git import SHA_ENV
-    from primer.story.grid import DVC_ENV
+    from primer.story.grid import DIRTY_ENV, DVC_ENV
 
     text = (SRC / "story" / "Dockerfile").read_text(encoding="utf-8")
     code = "\n".join(line for line in text.splitlines() if not line.strip().startswith("#"))
     assert "ARG GIT_SHA" in code and f"{SHA_ENV}=${{GIT_SHA}}" in code
     assert "ARG DVC_TAGS" in code and f"{DVC_ENV}=${{DVC_TAGS}}" in code
+    assert "ARG GIT_DIRTY" in code and f"{DIRTY_ENV}=${{GIT_DIRTY}}" in code
+    assert "--build-arg GIT_DIRTY=" in text
     assert "--build-arg GIT_SHA=" in text and "--print-dvc-tags" in text
     assert "WORKDIR /work" in code and '-v "$PWD/.local-data:/work/.local-data"' in text
     ignored = (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8").split()
