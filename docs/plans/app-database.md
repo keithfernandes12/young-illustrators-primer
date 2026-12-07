@@ -7,7 +7,7 @@ status: active
 author: rishiparekh
 jira: [KAN-51, KAN-68]
 tags: [serving, persistence, postgres, alembic, auth, privacy, coppa]
-related: [mvp-cloud-deploy, app-store-postgres-and-identity-platform, app-database-and-bookshelf]
+related: [mvp-cloud-deploy, app-store-postgres-and-identity-platform, app-database-and-bookshelf, where-secrets-live]
 ---
 
 # The app database on Postgres, with Identity Platform holding the credential
@@ -59,6 +59,15 @@ deployed environment is the single one S1 provisions, and that nobody wants a se
 - **Test plan** — the schema's rules are tests, not comments: no credential column, no address
   column, no privilege on a parent row, and a migration that is proved to match the models rather
   than assumed to. Fakes replace the identity provider until S3.
+
+## A note on slice names
+
+Two plans are in play and both number their slices. **Unqualified `S1`…`S7` on this page are this
+plan's.** Where a slice of `docs/plans/mvp-cloud-deploy.md` is meant it is written with the plan's
+slug in front — `mvp-cloud-deploy S1` (the Terraform foundation), `mvp-cloud-deploy S9` (the
+serving API), `mvp-cloud-deploy S10` (build and canary deploy). The #131 review (F28) found the
+two sets being used interchangeably, which sent an obligation to a slice whose acceptance says
+something else entirely.
 
 ## Slices
 
@@ -137,7 +146,13 @@ leaves a gap S1's schema does not yet fill.
   not a mitigation and this is the cost the owner accepted rather than a cost that was avoided.
   S3a has nothing to carry this: `primer.serving.identity` imports no logger at all, which is why
   it lands here with the first route that takes a password from a request.
-- **Depends on** — S3a, the person-run steps under *Open questions*, and an answer to Question 3.
+- **And a second origin this slice must close** (found 2026-12-07) — Identity Platform created
+  `young-illustrators-primer.firebaseapp.com`, and the verification email's default action handler
+  lives at `https://young-illustrators-primer.firebaseapp.com/__/auth/action`. That is exactly the
+  second origin on a parent's screen that the server-side-REST decision existed to avoid. It is
+  load-bearing until this slice replaces it — deleting the domain breaks verification email — so
+  S3b moves the action URL onto our own domain rather than removing anything first.
+- **Depends on** — S3a, and the person-run steps under *Open questions*. Question 3 is answered (a SHA-256 hash).
   Option B is what sharpens that question: it leaves **two** kinds of session at rest, the
   sign-in session and the gate session, so a plaintext `sid` is two bearer tokens rather than one.
   **Jira** — KAN-68.
@@ -157,17 +172,43 @@ on every parent endpoint — not only on the screen.
 
 *size: medium*
 
-Writing `staff`, mirroring the role into a custom claim, revoking refresh tokens when a role is
-withdrawn, the admin check in front of the model-health and app-tracking surfaces, the roles page,
-and the person-run script that creates an environment's first admin.
+Writing `staff`, the admin check in front of the model-health and app-tracking surfaces, the roles
+page, and the person-run script that creates an environment's first admin. The check **reads the
+`staff` table on every admin request**; no role is cached, mirrored into a claim, or carried in a
+token (owner, 2026-12-06, replacing the web-SDK text this slice was written with).
 
 - **Acceptance** — a staff role grants no read on any child, drawing or book, with a test that
-  fails if it does; a withdrawn role stops working without waiting for a token to expire.
-- **Needs rework before it is started** — the first line of this slice assumes the web SDK
-  route. See the 2026-12-06 decision below: with the session being this product's own cookie,
-  a custom claim and a refresh-token revocation are read by nobody. What replaces them is an
-  open question, not a detail.
+  fails if it does; withdrawing a role stops the next request, with no token to wait out.
+- **The cost, accepted** — one `staff` read per admin request. It buys instant revocation and
+  leaves no second copy of privilege anywhere, which is the property a cached claim cannot have.
+- **Until this slice exists** — `dev.html` and `dashboard.html` must not be reachable on the
+  public origin. They ship in `app/Dockerfile` today, so this is a deployment check, not a
+  code change.
 - **Depends on** — S1 and S3b. **Jira** — KAN-51.
+
+### S7 · The grants migration, and the test that proves it
+
+*size: small*
+
+The migration that gives `yip-api` its rights: `GRANT SELECT, INSERT, UPDATE, DELETE` on the
+tables that exist and `USAGE, SELECT` on their sequences, then `ALTER DEFAULT PRIVILEGES … IN
+SCHEMA public` so later tables are covered without a hand-written grant. It runs as `yip-migrate`,
+reads the grantee from `PRIMER_DML_ROLE`, and refuses when that is unset unless
+`PRIMER_NO_DML_ROLE=1`.
+
+- **Why separate** — it is the only migration whose subject is a *role* rather than a table, it is
+  the one that cannot be written until the identity decision exists (2026-12-07), and the #131
+  review found that no slice claimed it (F28). It is not part of S2b, which would hide a privilege
+  change inside a schema change.
+- **Touches** — `alembic/versions/` (one new revision after `0f3a21c7b9d4`), `tests/serving/`,
+  `infra/app/docker-compose.yml` (a second role, so the real path is testable).
+- **Acceptance** — **the two-role compose test**: a DDL role and a DML role in the compose
+  database, `PRIMER_DML_ROLE` set, `alembic upgrade head`, then an `INSERT` as the DML role that
+  succeeds and a `DROP TABLE` as the same role that fails. Plus: with neither variable set the
+  migration *fails* rather than passing; with `PRIMER_NO_DML_ROLE=1` it is a recorded no-op; and
+  a table created by a later migration is reachable by the DML role without a new grant, which is
+  what proves the default privileges rather than the explicit ones.
+- **Depends on** — S1 (there must be a table to grant on). Independent of S2b. **Jira** — KAN-51.
 
 ### S6 · The demo harness moves onto the models
 
@@ -187,12 +228,196 @@ schema rather than two.
 | S1 | merged | [#106](https://github.com/keithfernandes12/young-illustrators-primer/pull/106) | merged 2026-12-07 UTC as `3a123f4`. Identity tables, Alembic, compose |
 | S2 | not started | | |
 | S3a | merged | [#107](https://github.com/keithfernandes12/young-illustrators-primer/pull/107) | merged 2026-12-07 UTC as `c6d54e9`. The identity client, its Protocol and its fake |
-| S3b | not started | | Blocked on the Identity Platform tenant, and on Question 3 |
+| S3b | not started | | Blocked on the Identity Platform tenant |
 | S4 | not started | | |
-| S5 | needs rework | | Written for the web SDK route; see the 2026-12-06 decision |
+| S5 | not started | | Reworked 2026-12-06: the admin check reads `staff` per request |
 | S6 | not started | | Its blocker, #101 (the web app and demo harness), merged 2026-12-07 |
+| S7 | not started | | The grants migration and its two-role compose test. Needs the 2026-12-07 identity decision, which is in #131 |
 
 ## Decisions
+
+**2026-12-06 (owner)** — The five decisions that were blocking the deployment path, answered
+together. Each is recorded with what it costs, because none of them is free.
+
+1. **The Cloud SQL instance is in `us-central1`.** The region the rest of the project already
+   names. It is fixed at creation, so it is a one-way door; it is recorded here rather than left
+   to whoever runs `terraform apply`.
+2. **Cloud Run reaches Cloud SQL through the built-in connection.** *Revised the next day; see
+   the 2026-12-07 entry below, which is the one in force.* The text that follows is the revised
+   decision, kept here so the numbered list reads as a whole: **the Python Connector, with IAM
+   database authentication**.
+   The application holds no database password at all: the service account *is* the database user,
+   and `enable_iam_auth=True` makes the connector fetch and refresh the credential. Still no Auth
+   Proxy sidecar. The two settings beside it are part of the decision rather than a tuning detail:
+   **cap `max_instances`**, and keep the pool small (`pool_size` 2–3, `max_overflow` 0). The
+   smallest shared-core tier defaults to roughly 25 connections, and memory is the real limit
+   rather than the flag — so `SHOW max_connections` is read **from the instance once it exists**,
+   and the cap is derived from that number rather than from this paragraph.
+
+   **Derived 2026-12-07, from the measured 25** (see Verified facts): `pool_size` **2**,
+   `max_overflow` **0**, `max_instances` **4**. The budget is about **20**, not 25, once
+   Postgres's reserved superuser connections and Cloud SQL's own agents are subtracted.
+
+   The worst case is a deploy, not steady state. Cloud Run applies `max-instances` **per
+   revision** and a rollout runs two revisions while traffic shifts, so the ceiling is two
+   revisions' worth: 2 × 4 × 2 = **16**, plus the migration job's 1 and a developer's `psql` at 1,
+   is **18 of about 20**. **The margin is 2.** It was 8 until the #131 review (F17) pointed out
+   the per-revision multiplier, which would have made it 2 × 8 × 2 = 32 against 20 — a sizing that
+   held exactly as long as nobody deployed. Order helps and is worth stating: the migration job
+   runs to completion *before* traffic shifts (`mvp-cloud-deploy` S10), so in practice its
+   connection and the rollout peak do not overlap; 18 is the pessimistic reading, which is the one
+   to size on.
+
+   Three things this rests on, named rather than assumed. **"Per revision" is not cited here** —
+   it is the documented behaviour as understood today, and S10's first canary is where it gets
+   confirmed against the real service and written into Verified facts. If it proves to be
+   *service*-level instead, the service-level `max-instances` setting is the lever and the
+   arithmetic gets simpler, not harder. **One worker per container**: nothing in this repository
+   sets uvicorn workers, and two would double every figure above. **A `db-f1-micro` under real
+   page load** remains unmeasured; it is a shared-core machine, which Google does not recommend
+   for production, and S10 is where that gets revisited if the demonstration becomes a product.
+
+   `max_overflow` is 0 on purpose: an overflow connection is the pool quietly exceeding the
+   cap this decision exists to enforce, and a request that waits is better than an instance that
+   cannot connect at all. Also set `pool_recycle` under an hour: an IAM credential is an OAuth
+   token valid for one hour, and while the connector refreshes it for *new* connections, a pool
+   that holds one open indefinitely is the shape in which that expiry is discovered in production.
+   The cost of 4 is a lower ceiling on concurrent instances. For a demonstration whose slowest
+   stage is a GPU queue, that ceiling is not what will bind first.
+
+**2026-12-07 (owner)** — **The migrations run as their own identity, `yip-migrate`.** It holds
+DDL; `yip-api` is reduced to DML. Answers Question 9, raised by the #131 review.
+
+The reason is the one this plan applies everywhere else: the request-serving identity should not
+be able to drop a table. `yip-api` was granted `ALL PRIVILEGES` by hand while the instance was
+being set up, which made the service that answers a child's page request also the service that
+could delete the book it is reading.
+
+Five obligations come with it. All fail loudly except the connection one, fourth in the list,
+which only shows under load.
+
+- **The grants live in a migration of their own, and it is a no-op where the roles do not
+  exist.** One mechanism, not two: an earlier draft said a person sets them by hand while
+  Question 9 said the migration does, and the #131 review (F12) caught the plan describing both.
+  Three constraints decide the shape, and the last two were found by the same review (F20, F21).
+
+  1. `ALTER DEFAULT PRIVILEGES` **with no `FOR ROLE`** applies to the executing role, so running
+     it as `yip-migrate` needs no role membership. By hand as `postgres` it needs `FOR ROLE`,
+     which requires the executor to be a *member* of that role — on Cloud SQL, where `postgres`
+     is `cloudsqlsuperuser` rather than a true superuser, that means granting the role to
+     `postgres` first. Avoided rather than solved, and **not verified**: we no longer take that
+     path.
+  2. **It is not migration 0001.** `alembic/versions/20261206_0f3a21c7b9d4_identity_tables.py`
+     is merged (#106) and has already run — on every developer's compose database and in CI.
+     Editing a migration that has run is the drift this plan warns about elsewhere, and "it has
+     not run against the *cloud* instance yet" is not the same statement. The grants go in a new
+     migration.
+  3. **Default privileges only reach objects created after them**, so a later migration cannot
+     rely on them for the tables that already exist. The grants migration therefore does both:
+     `GRANT` on all existing tables and sequences `IN SCHEMA public`, and `ALTER DEFAULT
+     PRIVILEGES … IN SCHEMA public` for everything created afterwards. Doing both also makes the
+     ordering question disappear.
+
+  **And it must not break the places where those roles do not exist** — but it must not skip
+  silently either, which is where the first draft of this plan was wrong (#131 review, F27).
+  `infra/app/docker-compose.yml` has one role, `primer`, and CI has no IAM, so a migration that
+  hard-codes `"yip-api@…iam"` fails every local and CI run. The grantee is therefore read from
+  `PRIMER_DML_ROLE`. The trap is what "no-op when unset" would have meant: **Alembic records the
+  revision as applied whether or not `upgrade()` did anything**, so a deployment that forgot the
+  variable would never re-run it, every later table would stay ungranted, and nothing would say
+  so — a `/healthz` canary touches no table as `yip-api`.
+
+  So the migration **refuses** when `PRIMER_DML_ROLE` is unset, unless `PRIMER_NO_DML_ROLE=1`
+  says the absence is deliberate. Compose and CI set the opt-out; a deployment that forgets the
+  variable fails at migrate time, which is the moment someone is watching. The deployed job sets
+  `PRIMER_DML_ROLE` explicitly, and `mvp-cloud-deploy` S10's acceptance checks the result with
+  `has_table_privilege(<dml role>, <a real table>, 'INSERT')` rather than trusting that the
+  migration ran — the privilege is the thing that matters, not the revision number.
+
+  Skip the grants however they are run and the *migration* succeeds while the first request after
+  it fails on a table that plainly exists, which points at the wrong component.
+- **`yip-migrate` must own every object**, because default privileges follow the creating role.
+  Anything created by `postgres` or by `yip-api` is outside them, and no amount of
+  `ALTER DEFAULT PRIVILEGES FOR ROLE "yip-migrate@…"` reaches it. The database is empty today, so
+  there is nothing to hand over; after the first migration runs as `yip-migrate` the rule
+  maintains itself, and the only way to break it is to create a table from a `psql` prompt.
+- **The grants are enumerated, and sequences are separate.** `yip-api` gets
+  `SELECT, INSERT, UPDATE, DELETE` — not `ALL`, which also carries `TRUNCATE`, `TRIGGER` and
+  `REFERENCES`, two of which undo the point of the split. Default privileges `ON TABLES` do not
+  cover sequences, so a second `ON SEQUENCES` line is needed: nothing uses an identity column
+  today, which is exactly why this is worth writing down before S2 adds one. And `yip-api` keeps
+  `USAGE` on the schema — a `REVOKE ALL ON SCHEMA public` takes away the privilege it needs to
+  see any table at all, so the revoke and the re-grant are one step, not two.
+- **One more connection.** The migration job is short-lived and single-connection, so it is 1
+  rather than a pool, and it runs before traffic shifts rather than beside it. It is counted in
+  decision 2's arithmetic above, where the margin is 2 — this is the obligation that does not
+  fail loudly: it shows up as a connection refused under load, long after anyone changed
+  anything.
+- **A second identity**, with its two Cloud SQL roles *and* its own database user inside the
+  instance (`cloud_iam_service_account`; `google_sql_user` in Terraform). The IAM bindings alone
+  do not make a Postgres role, and an identity that can reach the instance but has no role in it
+  fails at connect time (#131 review, F15).
+
+What this does **not** buy, stated precisely because the first version of this sentence overclaimed
+and the #131 review (F14) was right to say so. **`yip-api` keeps `DELETE`.** It can empty `books`
+with one unqualified statement, so "it could delete the book it is reading" — the rationale this
+decision was first argued with — remains true after the split. What the split removes is `DROP`,
+`TRUNCATE` and `ALTER`: schema loss, not row loss. Row loss is the business of backups and of the
+code review that reads every statement without a `WHERE`.
+
+**And the separation is only real if `yip-api` cannot become `yip-migrate`.** If `yip-api`'s
+service account holds `roles/iam.serviceAccountUser` or `roles/iam.serviceAccountTokenCreator` on
+`yip-migrate`, it can impersonate its way to DDL and the whole arrangement is decoration. Neither
+role is granted today; S1's Terraform is where that becomes something a `plan` would show.
+
+**2026-12-07 (owner)** — Decision 2 above is revised: **the Python Connector with IAM database
+authentication**, where it first said the built-in socket with a password. The owner chose IAM
+authentication, and that choice decides the connector with it — an IAM login uses an OAuth access
+token as its password, valid for one hour, so something must fetch and refresh it, and Google's
+documentation states that automatic IAM database authentication requires a Cloud SQL connector.
+The application now holds **no database password at all**: the service account is the database
+user. **Not confirmed, and not relied on:** no official page describes supplying an IAM token as
+the password over Cloud Run's `/cloudsql/...` socket, so that combination stays untested here.
+What it costs: one dependency (`cloud-sql-python-connector`), and a connection path that is not a
+plain DSN — local development stays on `infra/app/docker-compose.yml` over TCP, and
+`primer.serving.db` is the only module that may know the difference. This entry is dated apart
+from the five above because a decision that changed deserves a date of its own; the five were
+taken on 2026-12-06.
+
+   **Why the revision.** The owner chose IAM database authentication over a password, and that
+   choice decides the connector too. IAM logins use an OAuth 2.0 access token as the password, and
+   it is valid for one hour; something has to fetch it and refresh it before it expires. Google's
+   documentation states that automatic IAM database authentication requires a Cloud SQL connector.
+   Writing that refresh by hand against the mounted socket was the alternative, and it buys
+   nothing: a maintained implementation already exists, and a mistake in ours would surface as
+   connections failing exactly one hour after a deploy. **Not confirmed, and not relied on:**
+   no official page describes supplying an IAM token as the password over Cloud Run's
+   `/cloudsql/...` socket. That combination is untested here, which is the second reason the
+   connector wins.
+
+   What the revision costs: a dependency (`cloud-sql-python-connector`) and a connection path that
+   is not a plain DSN, so local development and Cloud Run no longer connect the same way. Local
+   work stays on `infra/app/docker-compose.yml` over TCP; `primer.serving.db` is the only module
+   that may know the difference.
+3. **A session row stores a hash, never the value.** A 256-bit random token is issued, its
+   SHA-256 is stored, and lookup is by hash. Plain SHA-256 is correct *because* the token is
+   high-entropy random: Argon2 exists to make guessing a low-entropy secret expensive, and
+   spending that cost on every authenticated request would buy nothing. This answers Question 3
+   and governs **both** bearer-token tables — the sign-in session and the gate session — so it is
+   settled before S3b rather than before S4.
+4. **The admin check reads `staff` on every admin request.** No cached role, no custom claim, no
+   refresh-token revocation. Revocation is then immediate. The admin boundary is built rather than
+   deferred; S5 above is rewritten to say so.
+5. **Narration is built as S8**: Piper or Kokoro on a CPU Cloud Run service, with word timestamps
+   for read-along highlighting. The browser's `speechSynthesis` was the stand-in, not the answer.
+
+**2026-12-06 (correction)** — **Narration may be stored; read-aloud audio may not.** The two are
+different sounds with different rules, and this plan's earlier shorthand ran them together.
+Narration is synthesised output and belongs to the `store_narration` consent scope; read-aloud
+audio is the child's own recorded voice and is never stored
+(`docs/briefs/app-database-and-bookshelf.md` §0, the third numbered finding). The brief also
+records that `src/primer/speech/interface.py:17–21` applies the read-aloud rule to narration while
+citing an ADR that does not exist, so the conflation is in the code as well as in the shorthand.
 
 **2026-12-06** — `staff` carries no email column, for the same reason `parents` carries none: the
 provider holds the address. The cost is that the roles page resolves a UID to an address through
@@ -231,12 +456,12 @@ is where that is held to.
 - **S5 was written for the SDK route and no longer says anything.** Mirroring a role into a custom
   claim and revoking refresh tokens are how you reach an *SDK* session. If the session is this
   product's own cookie and the admin check reads the `staff` table on each request, then a claim is
-  written and read by nobody and a revocation revokes nothing. S5 is marked *needs rework*
-  rather than quietly rewritten, because what replaces it (how fast a withdrawn role must stop
+  written and read by nobody and a revocation revokes nothing. S5 was marked *needs rework*
+  (since rewritten; see the later 2026-12-06 and 2026-12-07 entries) rather than quietly rewritten, because what replaces it (how fast a withdrawn role must stop
   working, and what pays for that) is a decision, not a detail.
 - **S3b needs a table S1 did not build.** A product-owned session is a row somewhere, and that
   makes Question 3 — plaintext or hash — govern two bearer-token tables rather than one. It has
-  to be answered before S3b, not before S4.
+  to be answered before S3b, not before S4 (answered: store a hash).
 
 **2026-12-06 (review)** — `InvalidCredentials` carries a constant message and discards the provider's
 code. Merging `EMAIL_NOT_FOUND` and `INVALID_PASSWORD` into one *type* was not enough: an
@@ -274,6 +499,50 @@ Telling them apart is how an address list gets confirmed, and no caller in this 
 for the difference.
 
 ## Verified facts
+
+**2026-12-07** — What exists in the GCP console, made by hand because S1's Terraform does not
+exist yet (owner, choice A): Cloud SQL instance **`yip-db`** in `us-central1` with
+`cloudsql.iam_authentication=on`; service account `yip-api` holding `roles/cloudsql.instanceUser`
+and `roles/cloudsql.client`, and existing as a database user of type `cloud_iam_service_account`;
+Identity Platform on, with the email/password provider on and email-link sign-in off; secret
+`primer-identity-api-key`. The `postgres` password is in the owner's password manager and no
+machine reads it (`where-secrets-live`).
+
+**2026-12-07 — the plan is ahead of the database, deliberately, and this is the gap.** The
+`yip-migrate` decision below is recorded but **not applied**. What exists on the instance: the
+database user for `yip-api`, holding `ALL PRIVILEGES` on `primer` and on `public`, granted by hand
+during setup. What does not exist yet: the `yip-migrate` service account, its two Cloud SQL role
+bindings, its database user, the revoke-and-regrant that reduces `yip-api` to DML, and the default
+privileges. **`docs/runbooks/app-database-identities.md` is what a person runs**, and its last
+step replaces this entry with a dated note of exactly what that run applied — the identities and
+the one-time split — and of what is still pending, because the default privileges arrive with S7's
+migration and not with the runbook. "The split is applied" would overclaim while no table has been
+granted to anybody (#131 review, F33). Until then the live database is the *old* arrangement and
+the plan describes the intended one. Nothing uses the database yet, so the gap costs nothing today; it is
+written here because a plan that reads as if it were applied is how a missing grant is discovered
+in production. Raised by the #131 review (F11).
+
+**No service account can read that secret yet, and that is correct.** Nothing is deployed to read
+it, and `where-secrets-live` grants `roles/secretmanager.secretAccessor` per secret to the one
+service that needs it — so the binding is something **S10 creates** when `yip-api` is deployed,
+not something S1 imports. Written down because "granted to nobody" and "nobody checked" look
+identical in a document read six weeks later.
+
+**2026-12-07 (and the instance it replaced)** — The first instance, `yip-app`, was created as
+**`db-perf-optimized-N-4`, REGIONAL, 100 GB**, reporting `max_connections` **600**. Nobody chose
+that: the console's creation flow offers the Enterprise Plus editions first, and a shared-core
+tier appears only under the Enterprise edition, so the plan's `db-f1-micro` was never on offer.
+It was found by asking for the tier rather than trusting the connection count, and the count is
+what gave it away — 600 is not a shared-core number. It was replaced the same day, while empty,
+and deleted. Kept here because the trap is reusable: **a `max_connections` that looks generous is
+evidence about the machine, not about the workload.** Note also that Cloud SQL holds a deleted
+instance's name for about a week, which is why the replacement is `yip-db` and not `yip-app`.
+
+**2026-12-07** — `yip-db` is **`db-f1-micro`, ZONAL, 10 GB**, and `SHOW max_connections` reports
+**25**. Both measured by the owner on the live instance. This is the number decision 2 was waiting
+for, and it is small enough to be a real constraint rather than a formality: Postgres keeps
+`superuser_reserved_connections` (3 by default) for superusers, and Cloud SQL's own agents hold a
+few more, so the application's budget is roughly **20**, not 25.
 
 **2026-12-06** — SQLAlchemy 2.1.10 and Alembic 1.20.1 install on this project's Python with one new
 transitive dependency, Mako 1.4.3; MarkupSafe was already pinned. Checked by installing into the
@@ -359,13 +628,11 @@ against the provider's email-link and email-action-link documentation.
    id and web API key in the git-ignored `.env` with the names mirrored in `.env.example`. An agent
    cannot do these, and `guard_cloud.py` would stop it trying. *Decides:* whoever holds the GCP
    project.
-3. **Is `gate_sessions.sid` the bearer value or a hash of it?** It is stored in plaintext today,
-   copying the demo. The brief's own reasoning in §7 — a secret at rest is a credential at rest —
-   applies to a session id as readily as to a one-time code, and anyone who can read the table can
-   impersonate an open gate. *Recommended:* store a hash and compare on lookup, decided before S4
-   writes the first real session rather than after. *Decides:* the product owner. **Now due before
-   S3b**, not S4: a product-owned auth session is a second table of bearer values, and answering
-   this once covers both.
+3. **Decided 2026-12-06 by the product owner: a hash.** Kept here because the reasoning is the
+   record. *Was:* is `gate_sessions.sid` the bearer value or a hash of it? It was stored in
+   plaintext, copying the demo, and the brief's own reasoning in §7 — a secret at rest is a
+   credential at rest — applies to a session id as readily as to a one-time code. See the
+   Decisions section for what was chosen and why plain SHA-256 is the right hash here.
 4. **Where does the unverified-account sweep get its clock?** Brief §1 had `email_verified_at`
    and §7 deletes an account unverified after seven days; the provider carries a boolean, not a
    timestamp, so the sweep as written has nothing to measure. *Recommended:* S3 records when the
@@ -389,6 +656,22 @@ against the provider's email-link and email-action-link documentation.
 8. **Does `staff` need a dedicated Jira issue?** S5 is filed under KAN-51 because it is part of the
    app database, but nothing in KAN-51's description mentions staff or roles. *Recommended:* a new
    issue, created by a person. *Decides:* the product owner.
+9. **Which database identity runs the migrations?** Not `postgres`: `where-secrets-live` puts that
+   password in a person's password manager precisely so that no machine reads it, so a migration
+   job needing it would break the ADR in its first week. It runs as a service account over IAM
+   database authentication, like the app — the question is *which* service account. Today
+   `yip-api` was granted `ALL PRIVILEGES` on the database and schema by hand, which means the
+   request-serving identity can drop a table, and privilege separation is a thing this plan
+   insists on everywhere else. *Recommended:* a second service account, `yip-migrate`, holding
+   DDL, with `yip-api` reduced to DML. The costs, stated rather than discovered: a second identity
+   created by `docs/runbooks/app-database-identities.md` and imported afterwards by
+   `mvp-cloud-deploy` S1, like every other hand-made resource; grants so each new table is usable by `yip-api`
+   without a manual grant — forget them and the first request *after* a successful migration
+   fails, which is a confusing place to find out; and one more connection. **Where those default
+   privileges are set, and the rest of the mechanics, are in the 2026-12-07 Decisions entry,
+   which is the single description** — this paragraph deliberately no longer says how. **Decided 2026-12-07 by the product
+   owner: yes, a separate `yip-migrate`.** See the Decisions entry of that date for what it
+   obliges. Raised by the #131 review (F8).
 
 ## Out of scope
 
