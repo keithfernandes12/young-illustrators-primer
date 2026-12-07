@@ -1,6 +1,7 @@
 """Compare the small pretrained models over a temperature x max_new_tokens grid, and pick one.
 
     python -m primer.story.grid --config src/primer/story/configs/story_grid.yaml --owner <github-user>
+    python -m primer.story.grid --print-dvc-tags     # the value for the image's DVC_TAGS build argument
 
 For every model and every grid point it runs the validation requests, logs **one MLflow run** to the
 local git-ignored store (tags as `model-development` section 2 lists), then applies the selection rule
@@ -11,7 +12,11 @@ fixed in the config **before** any run, and writes to `out`:
 - `grid_results.json` -- every run's params and metrics, plus the sensitivity spreads;
 - `charts/*.png` -- the comparison bar chart and the temperature sweep (if matplotlib is installed).
 
-Run on the member's Mac (MPS), never in CI and never as a cloud job. The model loader and the logger
+Run on the member's Mac (MPS), or from the story image (`src/primer/story/Dockerfile`, which names the
+mount for the requests and the MLflow store); never in CI and never as a cloud job. Every run records
+the commit (`git_sha`, `git_dirty`, from `primer._git`) and the data pointers (`dvc/<dataset>`). In the
+image there is no `.git`, so both come from what the build baked in: `PRIMER_GIT_SHA` and
+`PRIMER_DVC_TAGS` (PR #124 review F2). The model loader and the logger
 are injectable, which is how `tests/story/test_grid.py` runs the whole grid with a stub model.
 """
 
@@ -21,6 +26,8 @@ import argparse
 import hashlib
 import itertools
 import json
+import os
+import re
 import subprocess
 import sys
 import time
@@ -31,6 +38,7 @@ from typing import Any, Protocol
 
 import yaml
 
+from primer._git import git_state
 from primer.story.data import ValidationRequest, read_requests
 from primer.story.evaluate import metrics_file, run_requests, summarise
 from primer.story.model import HFChatBackend, ModelSpec
@@ -39,6 +47,15 @@ from primer.story.slices import slice_metrics
 from primer.story.writer import ChatBackend, GenerationSettings, LLMStoryWriter
 
 ROOT = Path(__file__).resolve().parents[3]
+PACKAGE = Path(__file__).resolve().parent
+#: Set in the story image at build time (`--print-dvc-tags`): JSON with `data_version` and the
+#: `dvc/<dataset>` tags, since an installed package has no `.git` to read them from.
+DVC_ENV = "PRIMER_DVC_TAGS"
+#: Set in the story image at build time: "true" if the tree it was built from had uncommitted changes
+#: under src/, "false" if not. Read only when git itself cannot tell.
+DIRTY_ENV = "PRIMER_GIT_DIRTY"
+SHORT_SHA1 = re.compile(r"[0-9a-f]{12}")
+DATASETS = ("stories_text", "storybook_pages", "word_lists")
 
 
 @dataclass(frozen=True)
@@ -82,9 +99,20 @@ class MlflowLogger:
         import mlflow
 
         mlflow.set_tracking_uri(tracking_uri)
-        if mlflow.get_experiment_by_name(experiment) is None:
-            location = Path(artifact_location).resolve().as_uri() if artifact_location else None
+        location = Path(artifact_location).resolve().as_uri() if artifact_location else None
+        existing = mlflow.get_experiment_by_name(experiment)
+        if existing is None:
             mlflow.create_experiment(experiment, artifact_location=location)
+        elif location is not None and existing.artifact_location != location:
+            # The store keeps the absolute root it was created with. A run from another directory or
+            # host (the image at /work, a member's checkout) would write its artifacts there, outside
+            # the mount, and lose them silently after an hour of grid (PR #124 review F3).
+            raise ValueError(
+                f"MLflow experiment {experiment!r} in {tracking_uri} stores its artifacts at "
+                f"{existing.artifact_location}, but this run would put them at {location}. Run from the "
+                "directory that created it, or pass --experiment with a name of its own: the image's "
+                "documented run uses --experiment yip-story-image, and a moved checkout needs a new name "
+                "(or a fresh .local-data/mlflow.db).")
         mlflow.set_experiment(experiment)
         self._mlflow = mlflow
 
@@ -107,12 +135,20 @@ class MlflowLogger:
 
 
 def git_sha() -> str:
-    try:
-        out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True,
-                             text=True, check=False, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return "unknown"
-    return out.stdout.strip() or "unknown"
+    """The story code's commit, from the shared `primer._git` (which falls back to `$PRIMER_GIT_SHA`
+    where there is no git, as in the image). Kept as a name because `retrain.py` (PR #104) imports it."""
+    return git_state(PACKAGE)[0]
+
+
+def git_tags() -> dict[str, str]:
+    """`git_sha` and `git_dirty`: "true" or "false". Where git cannot tell, as in the image, the build's
+    `$PRIMER_GIT_DIRTY` if it is "true" or "false", else "unknown", so a build from an uncommitted tree
+    does not pass for its commit."""
+    sha, dirty = git_state(PACKAGE)
+    if dirty is not None:
+        return {"git_sha": sha, "git_dirty": str(dirty).lower()}
+    baked = os.environ.get(DIRTY_ENV, "").strip().lower()
+    return {"git_sha": sha, "git_dirty": baked if baked in {"true", "false"} else "unknown"}
 
 
 def _flat_metrics(summary: dict[str, float | None], slices: list[dict[str, Any]]) -> dict[str, float]:
@@ -179,18 +215,44 @@ def config_params(raw: dict[str, Any]) -> dict[str, str]:
 
 def dvc_tags(data_version: str) -> dict[str, str]:
     """`dvc/<dataset>` tags: a short SHA-1 of each data pointer file as committed at the `data-<version>`
-    git tag, which pins the exact object versions the data came from. "unavailable" if git cannot
-    show it (no such tag in this clone)."""
+    git tag, which pins the exact object versions the data came from.
+
+    Where git cannot show a pointer (no git, as in the image, or no such tag in this clone), the value
+    baked into `$PRIMER_DVC_TAGS` at build time is used, but only if it was taken for this same
+    `data_version`; otherwise "unavailable".
+    """
+    baked = _baked_dvc_tags(data_version)
     tags = {}
-    for dataset in ("stories_text", "storybook_pages", "word_lists"):
+    for dataset in DATASETS:
+        key = f"dvc/{dataset}"
         try:
             out = subprocess.run(["git", "show", f"data-{data_version}:data/{dataset}.dvc"], cwd=ROOT,
                                  capture_output=True, check=False, timeout=10)
         except (OSError, subprocess.SubprocessError):
-            tags[f"dvc/{dataset}"] = "unavailable"
-            continue
-        tags[f"dvc/{dataset}"] = hashlib.sha1(out.stdout).hexdigest()[:12] if out.returncode == 0 else "unavailable"
+            out = None
+        if out is not None and out.returncode == 0:
+            tags[key] = hashlib.sha1(out.stdout).hexdigest()[:12]
+        else:
+            tags[key] = baked.get(key, "unavailable")
     return tags
+
+
+def _baked_dvc_tags(data_version: str) -> dict[str, str]:
+    """`$PRIMER_DVC_TAGS` if it was taken for `data_version`, else nothing: a value baked for another
+    data version must not be recorded as this one's. Never raises on a malformed value."""
+    try:
+        baked = json.loads(os.environ.get(DVC_ENV) or "{}")
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(baked, dict) or baked.get("data_version") != data_version:
+        return {}
+    return {f"dvc/{d}": baked[f"dvc/{d}"] for d in DATASETS
+            if isinstance(baked.get(f"dvc/{d}"), str) and SHORT_SHA1.fullmatch(baked[f"dvc/{d}"])}
+
+
+def dvc_tags_for_build(data_version: str) -> str:
+    """The `DVC_TAGS` build argument: this clone's `dvc/<dataset>` tags for `data_version`, as JSON."""
+    return json.dumps({"data_version": data_version, **dvc_tags(data_version)}, sort_keys=True)
 
 
 def run_grid(
@@ -280,18 +342,33 @@ def write_outputs(report: dict[str, Any], out: Path) -> list[Path]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, default=Path(__file__).parent / "configs" / "story_grid.yaml")
-    parser.add_argument("--owner", required=True, help="GitHub username, for the MLflow `owner` tag")
+    parser.add_argument("--owner", help="GitHub username, for the MLflow `owner` tag (required to run)")
     parser.add_argument("--requests", type=Path, help="overrides the config's requests file")
+    parser.add_argument("--experiment", help="overrides the config's MLflow experiment; the image's documented "
+                        "run uses its own, since an experiment keeps the absolute artifact root it was made with")
+    parser.add_argument("--print-dvc-tags", action="store_true",
+                        help="print the image's DVC_TAGS build argument for the config's data version, and exit")
     args = parser.parse_args(argv)
 
     config = load_config(args.config)
+    if args.print_dvc_tags:
+        value = dvc_tags_for_build(str(config.raw["data_version"]))
+        if "unavailable" in value:
+            print(f"warning: a data pointer is unavailable for data-{config.raw['data_version']} in this "
+                  "clone (git fetch --tags?); the image will record it as unavailable", file=sys.stderr)
+        print(value)
+        return 0
+    if not args.owner:
+        parser.error("--owner is required to run the grid")
     requests_path = args.requests or Path(config.raw["requests"])
     requests = limit_requests(read_requests(requests_path), config.raw.get("max_requests"))
     print(f"{len(requests)} requests x {len(config.points())} configurations")
-    logger = MlflowLogger(str(config.raw["mlflow_tracking_uri"]), str(config.raw["experiment"]),
+    logger = MlflowLogger(str(config.raw["mlflow_tracking_uri"]), args.experiment or str(config.raw["experiment"]),
                           config.raw.get("mlflow_artifact_location"))
-    sha = git_sha()
-    tags = {**dvc_tags(str(config.raw["data_version"])), **requests_tags(requests_path, len(requests))}
+    git = git_tags()
+    sha = git["git_sha"]
+    tags = {"git_dirty": git["git_dirty"], **dvc_tags(str(config.raw["data_version"])),
+            **requests_tags(requests_path, len(requests))}
     report = run_grid(config, requests, HFChatBackend, logger, owner=args.owner, sha=sha, extra_tags=tags)
     return finish(report, logger, Path(config.raw["out"]), args.owner, sha, tags,
                   inputs=request_inputs(requests_path))

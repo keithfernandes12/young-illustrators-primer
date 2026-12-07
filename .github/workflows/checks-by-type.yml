@@ -55,6 +55,7 @@ jobs:
       workflows: ${{ steps.filter.outputs.workflows }}
       dags: ${{ steps.filter.outputs.dags }}
       notebooks: ${{ steps.filter.outputs.notebooks }}
+      grants: ${{ steps.filter.outputs.grants }}
       extras: ${{ steps.filter.outputs.extras }}
       terraform: ${{ steps.filter.outputs.terraform }}
       k8s: ${{ steps.filter.outputs.k8s }}
@@ -105,6 +106,14 @@ jobs:
               - 'pyproject.toml'
             notebooks:
               - '**/*.ipynb'
+            # The privilege boundary: the grants migration, anything it grants on, and the tests
+            # that prove it. `pyproject.toml` because the `db` extra is what makes psycopg present.
+            grants:
+              - 'alembic.ini'
+              - 'alembic/**'
+              - 'src/primer/serving/**'
+              - 'tests/serving/**'
+              - 'pyproject.toml'
             # The areas, the shared code they import (primer.data, primer.evaluation, primer.safety,
             # primer._git) and the shared test setup.
             extras:
@@ -382,6 +391,70 @@ jobs:
       - run: airflow db migrate
       - run: pytest tests/dags -v
 
+  # --- Grants ----------------------------------------------------------------------------------
+  # KAN-224. `tests/serving/test_grants.py` proves the privilege split: the request-serving role
+  # may write rows and may not drop a table, and a table created after the grants migration is
+  # reachable without a further grant. Those tests need a database with roles, so they skip
+  # everywhere else -- which meant nothing in CI stopped a regression of the boundary two slices
+  # were spent building. A skip here would recreate exactly that hole, so the job proves the
+  # database is reachable before pytest runs rather than trusting a green summary over
+  # skipped tests.
+  #
+  # Local equivalent (docs/engineering/ci.md): bring up infra/app/docker-compose.yml, then
+  # PRIMER_TEST_POSTGRES_URL=postgresql+psycopg://primer:primer@127.0.0.1:5433/primer pytest
+  # tests/serving/test_grants.py -rs
+  grants:
+    needs: changes
+    if: needs.changes.outputs.grants == 'true' || needs.changes.outputs.all == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
+    services:
+      postgres:
+        # The same tag as infra/app/docker-compose.yml, so CI and a developer run one Postgres.
+        # The bootstrap user of this image is a superuser, which these tests need: they create and
+        # drop a second role to stand in for the request-serving identity.
+        image: postgres:16
+        env:
+          POSTGRES_USER: primer
+          POSTGRES_PASSWORD: primer
+          POSTGRES_DB: primer
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U primer"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # 127.0.0.1 rather than localhost: localhost hung for the owner on Windows, and naming the
+      # address keeps the CI command identical to the documented local one.
+      PRIMER_TEST_POSTGRES_URL: postgresql+psycopg://primer:primer@127.0.0.1:5432/primer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -e ".[dev,db]"
+      # The guard that makes this job worth having. Without it an unset or unreachable database
+      # leaves skipped tests and a green job, which is the state KAN-224 exists to end.
+      - run: python -c "import os, sqlalchemy as sa; sa.create_engine(os.environ['PRIMER_TEST_POSTGRES_URL']).connect().close(); print('database reachable')"
+      # The guard above proves the database answers; this proves the tests ran. A skip that survives
+      # it (a renamed variable, a new skip path) still leaves a green summary, so fail on any skip,
+      # as `model-extras` does. -rs prints the reason.
+      - name: Run the grants tests, failing on any skip
+        run: |
+          set +e
+          pytest tests/serving/test_grants.py -q -rs | tee "$RUNNER_TEMP/pytest.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          if grep -qE '[0-9]+ skipped' "$RUNNER_TEMP/pytest.log"; then
+            echo "::error::grants tests skipped with the database reachable; see the SKIPPED lines above"
+            exit 1
+          fi
+          exit "$status"
+
   # --- Notebooks -------------------------------------------------------------------------------
   # ruff in ci.yml already lints .ipynb code. This job keeps outputs out of the repository: an
   # output cell can hold a child's drawing, a name or a bucket listing.
@@ -421,12 +494,14 @@ jobs:
         include:
           # `torch` is what comes from the CPU index before the extra. Only `sheet` declares
           # torchvision, so only its row gets it: an undeclared torchvision import elsewhere fails.
+          # `constraints`, where set, is the file the area's image installs with `-c`, so the tests run on
+          # the versions that ship (story: PR #124 review F1). Its torch matches the image's pin.
           - {extra: drawing, package: primer.drawing, tests: tests/drawing, torch: torch}
           - {extra: sheet, package: primer.drawing.sheet, tests: tests/drawing/test_sheet.py, torch: torch torchvision}
           # The consistency tests live in tests/models, not tests/illustration.
           - {extra: consistency, package: primer.illustration.consistency, tests: tests/models/test_consistency.py, torch: torch}
           - {extra: illustration, package: primer.illustration, tests: tests/illustration, torch: torch}
-          - {extra: story, package: primer.story, tests: tests/story, torch: torch}
+          - {extra: story, package: primer.story, tests: tests/story, torch: torch==2.15.0, constraints: src/primer/story/constraints.txt}
           - {extra: speech, package: primer.speech, tests: tests/speech, torch: torch}
     env:
       HF_HUB_OFFLINE: "1"
@@ -447,7 +522,11 @@ jobs:
       - name: Install .[dev,${{ matrix.extra }}]
         env:
           EXTRA: ${{ matrix.extra }}
-        run: pip install -e ".[dev,${EXTRA}]" && pip check
+          CONSTRAINTS: ${{ matrix.constraints }}
+        run: |
+          args=()
+          [[ -n "$CONSTRAINTS" ]] && args+=(-c "$CONSTRAINTS")
+          pip install "${args[@]}" -e ".[dev,${EXTRA}]" && pip check
       - name: Import every module of ${{ matrix.package }}
         env:
           PACKAGE: ${{ matrix.package }}
