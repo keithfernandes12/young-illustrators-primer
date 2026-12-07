@@ -20,7 +20,7 @@ annotated-types==0.8.0    # via pydantic
 antlr4-python3-runtime==4.9.3  # via hydra-core, omegaconf
 anyio==4.16.0 ; sys_platform != 'emscripten'  # via httpx2
 appdirs==1.4.4            # via iterative-telemetry
-argon2-cffi==25.1.0     # via young-illustrators-primer (pyproject.toml)
+argon2-cffi==25.1.0       # via young-illustrators-primer (pyproject.toml)
 argon2-cffi-bindings==26.2.0  # via argon2-cffi
 ast-serialize==0.13.1     # via mypy
 asyncssh==2.24.1          # via scmrepo
