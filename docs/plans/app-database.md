@@ -2,7 +2,7 @@
 title: The app database on Postgres, with Identity Platform holding the credential
 type: plan
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-07
 status: active
 author: rishiparekh
 jira: [KAN-51, KAN-68]
@@ -17,7 +17,7 @@ related: [mvp-cloud-deploy, app-store-postgres-and-identity-platform, app-databa
 
 ## Where things stand
 
-`src/primer/serving/` holds one module, `book.py`, and no store at all. The product runs today on
+`src/primer/serving/` holds `book.py` and, since S1 and S3a merged on 2026-12-07 (#106, #107), the identity tables (`models.py`, `db.py`, migrations under `alembic/`) and the identity client (`identity.py`). No Postgres instance or Identity Platform tenant exists yet (S1 in `mvp-cloud-deploy`), so nothing reads or writes them in production. The product runs today on
 `tools/demo/store.py` (KAN-164, PR #101): a SQLite file behind a FastAPI harness, written as a
 throwaway, which nonetheless implements the whole of `app-database-and-bookshelf` relationally and
 proves the design works. `app-store-postgres-and-identity-platform` turned that into the decision —
@@ -184,13 +184,13 @@ schema rather than two.
 
 | Slice | State | PR | Notes |
 |---|---|---|---|
-| S1 | in review | #106 | Identity tables, Alembic, compose |
+| S1 | merged | [#106](https://github.com/keithfernandes12/young-illustrators-primer/pull/106) | merged 2026-12-07 UTC as `3a123f4`. Identity tables, Alembic, compose |
 | S2 | not started | | |
-| S3a | in review | #107 | The identity client, its Protocol and its fake |
+| S3a | merged | [#107](https://github.com/keithfernandes12/young-illustrators-primer/pull/107) | merged 2026-12-07 UTC as `c6d54e9`. The identity client, its Protocol and its fake |
 | S3b | not started | | Blocked on the Identity Platform tenant, and on Question 3 |
 | S4 | not started | | |
 | S5 | needs rework | | Written for the web SDK route; see the 2026-12-06 decision |
-| S6 | not started | | Blocked on #101 |
+| S6 | not started | | Its blocker, #101 (the web app and demo harness), merged 2026-12-07 |
 
 ## Decisions
 
