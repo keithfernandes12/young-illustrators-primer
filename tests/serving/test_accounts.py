@@ -220,6 +220,26 @@ def test_an_unverified_account_cannot_sign_in(client: TestClient, engine: sa.Eng
         assert connection.execute(sa.text("SELECT count(*) FROM auth_sessions")).scalar_one() == 0
 
 
+def test_verified_is_true_only_because_an_unverified_account_gets_no_session(
+    client: TestClient, provider: FakeIdentity
+) -> None:
+    """`verified: true` is a constant in two answers. It is true *by construction*: sign-in
+    refuses an unverified account, so a session -- and so `/v1/me` -- exists only for a verified
+    one. If that refusal were ever relaxed the constant would become a lie, so this ties the two
+    together: before the link is clicked there is no session and `/v1/me` refuses; after, both
+    answer `verified`."""
+    _sign_up(client)
+    refused = client.post("/v1/sessions", json={"email": EMAIL, "password": PASSWORD})
+    assert refused.status_code == 403
+    assert "verified" not in refused.json()
+    assert accounts.AUTH_COOKIE not in refused.cookies
+    assert client.get("/v1/me").status_code == 401
+
+    _verify(provider)
+    assert client.post("/v1/sessions", json={"email": EMAIL, "password": PASSWORD}).json()["verified"] is True
+    assert client.get("/v1/me").json()["verified"] is True
+
+
 def test_signing_in_stores_the_digest_and_hands_out_the_token(
     client: TestClient, engine: sa.Engine, provider: FakeIdentity
 ) -> None:
