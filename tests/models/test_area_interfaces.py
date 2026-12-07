@@ -93,6 +93,27 @@ def test_the_image_installs_the_package(area):
     assert "|| true" not in "\n".join(code), "a failed install must stop the build"
 
 
+@pytest.mark.parametrize("area", AREAS)
+def test_the_image_installs_the_area_extra(area):
+    """An area with its own pyproject extra installs it in its image, or `train` cannot import its deps.
+
+    The story image installed `.[dev]` alone, so CI's docker smoke test found no torch, transformers,
+    mlflow or matplotlib in it (KAN-146). Areas without an extra of their own are skipped.
+    """
+    import tomllib
+
+    extras = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"][
+        "optional-dependencies"
+    ]
+    if area not in extras:
+        pytest.skip(f"pyproject has no [{area}] extra")
+    text = (SRC / area / "Dockerfile").read_text(encoding="utf-8")
+    code = [line for line in text.splitlines() if not line.strip().startswith("#")]
+    install = next(line for line in code if "pip install" in line and " -e " in line)
+    named = install.split('".[', 1)[1].split(']"', 1)[0].split(",")
+    assert area in named, f"src/primer/{area}/Dockerfile installs {named}, not the [{area}] extra"
+
+
 def test_the_drawing_image_holds_its_packages_to_the_constraints_file():
     """A rebuild must get the same Python packages: the install passes `-c`, and every dependency is pinned.
 
