@@ -15,7 +15,10 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - run: pip install -e ".[dev]"
+      # `demo` as well as `dev`: `tests/app/test_demo_harness.py` skips itself without FastAPI,
+      # and it holds the regression tests for the consent, gate and deletion rules. Skipping
+      # silently is how a suite reports a green run over tests nobody is running.
+      - run: pip install -e ".[dev,demo]"
       - run: ruff check .
       - run: mypy src
       # Includes the agent hook tests, the no-GCS guard and the docs frontmatter check.

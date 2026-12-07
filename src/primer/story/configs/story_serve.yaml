@@ -1,0 +1,31 @@
+# What `yip-story` on Cloud Run serves (src/primer/story/serve.py; deploy steps in ../DEPLOY.md).
+#
+# BEST AVAILABLE, DEMO ONLY, NOT GATE-PASSING. No configuration passed `selection@1` in the grid of
+# 2026-11-15 (commit f07d2a8, summary run 69d093b6915745ea82c2a9785faa7c97; CARD.md). This is the
+# best of the four by the primary metric, and it misses the release gate by a wide margin
+# (target_word_inclusion 0.20 against 0.95). Decided by Diya on 2026-12-05 for the course deployment.
+#
+# The model is named, not repeated: its repo and pinned revision come from `story_grid.yaml`, so the
+# served weights are exactly the ones the numbers below were measured on.
+name: story-serve
+label: "best available, demo only, not gate-passing"
+gate_passing: false
+models_from: story_grid.yaml
+model: qwen2.5-1.5b-instruct
+temperature: 0.7
+max_new_tokens: 512
+top_p: 0.9
+seed: 1234
+max_attempts: 3
+
+# What this configuration measured: the grid's 1.5B t0.7 row on the first 20 validation requests
+# (data v1.1, requests sha256 23c55df0c3d2268d…, run 7b5c2e52…). The retraining job compares a candidate
+# with the production configuration re-measured on the same latest requests, not with these numbers;
+# they are the record of what was deployed and the reference for the decay check.
+production_metrics:
+  data_version: v1.1
+  run_id: 7b5c2e52
+  target_word_inclusion: 0.20
+  success_rate: 0.20
+  first_attempt_valid_json_rate: 0.85
+  raw_safety_flag_rate: 0.0

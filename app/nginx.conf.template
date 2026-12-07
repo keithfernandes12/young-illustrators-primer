@@ -1,0 +1,46 @@
+server {
+    listen       ${PORT};
+    server_name  _;
+    root         /usr/share/nginx/html;
+    index        index.html;
+
+    # Do not advertise the version.
+    server_tokens off;
+
+    # The privacy rule enforced at runtime, not only by review: this app may talk to its own
+    # origin and nowhere else. A font CDN, an analytics beacon or an image hotlink added by
+    # accident fails here rather than silently sending a child's data somewhere.
+    #   img-src data: is needed because the child's drawing is a canvas data URL.
+    add_header Content-Security-Policy "default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; connect-src 'self'; font-src 'self'; media-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "no-referrer" always;
+    # Nothing here needs a camera, a microphone or a location. The microphone line is deliberate:
+    # read-aloud is not built, and until it is, the browser should refuse it outright.
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), interest-cohort=()" always;
+
+    # Cloud Run's health check.
+    location = /healthz {
+        access_log off;
+        add_header Content-Type text/plain;
+        return 200 'ok';
+    }
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+
+    # Caching is set at this level on purpose, with `expires` rather than a per-location
+    # `add_header`: in nginx, an add_header in a location discards every header inherited from
+    # the server block, which would have quietly dropped the CSP above from exactly the HTML
+    # responses that need it. `expires` sets Cache-Control without touching that inheritance.
+    #
+    # -1 means "no-cache": the browser may keep a copy but must revalidate before using it, so
+    # nginx's ETag answers 304 when nothing changed and sends new bytes when something did.
+    # Without a build step, asset names are not content-hashed -- `kid.js` is `kid.js` in every
+    # revision -- so any max-age would let a browser pair new HTML with an old module.
+    expires -1;
+
+    gzip              on;
+    gzip_types        text/css application/javascript application/json image/svg+xml;
+    gzip_min_length   512;
+}

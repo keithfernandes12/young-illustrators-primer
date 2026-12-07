@@ -8,9 +8,9 @@ does not install; ``checks-by-type.yml``'s ``model-extras`` job does.
 
 This is the pretrained baseline (KAN-42, plan slice S7a): Stable Diffusion 1.5 conditioned on the
 child's sketch through ControlNet-Scribble, one image per page, written to a local folder or a
-``gs://`` prefix. ``worker.py`` serves it over HTTP for Cloud Run (S7b). Not here yet: IP-Adapter on
-the characters, the style LoRA, reposing and the consistency score -- see
-`docs/plans/mvp-cloud-deploy.md`.
+``gs://`` prefix. ``worker.py`` serves it over HTTP for Cloud Run (S7b). ``consistency()`` scores a
+finished book with the stage 6 scorer (KAN-105). Not here yet: IP-Adapter on the characters, the
+style LoRA and reposing -- see `docs/plans/mvp-cloud-deploy.md`.
 
 Generated images are not safety-checked here. Diffusers' built-in checker is turned off because it
 replaces a flagged image with a black one and reports nothing upward; the check belongs in serving,
@@ -35,6 +35,7 @@ import yaml
 from PIL import Image
 
 from primer.drawing.interface import Character
+from primer.illustration.consistency.scorer import ConsistencyResult, ConsistencyScorer
 from primer.illustration.interface import Illustration
 from primer.illustration.sketch import load_drawing, prepare_sketch
 
@@ -258,10 +259,11 @@ class RenderedPage:
 class IllustratorModel:
     """The production illustration implementation. Satisfies ``interface.Illustrator``.
 
-    **Not ready for** ``build_book`` **yet.** ``build_book`` calls ``consistency()`` on every book,
-    and here it raises until the stage 6 ConsistencyScorer is wired in. Passing this model to
-    ``build_book`` would fail every book even though ``isinstance(model, Illustrator)`` holds. Until
-    then, use ``illustrate()`` directly, as ``smoke.py`` does.
+    ``consistency()`` is the stage 6 score (KAN-105): each page against the character's
+    parent-approved reference, through ``ConsistencyScorer``. The scorer is ``scorer`` when one is
+    passed, otherwise ``consistency.embedders.default_scorer()``: the registered ``scorer.json`` named
+    by ``$PRIMER_CONSISTENCY_SCORER``, or the pinned CLIP B/32 baseline with no threshold. Its weights
+    load on the first book, not here.
 
     Each page is conditioned on the child's sketch: the in-memory ``sketch`` when serving passes it,
     otherwise the drawing re-read from ``drawing_ref``. The image is written under ``output_dir``
@@ -278,7 +280,9 @@ class IllustratorModel:
         readers: dict[str, Callable[[str], bytes]] | None = None,
         gs_writer: Callable[[str, bytes], None] = _write_gs,
         new_id: Callable[[], str] = lambda: uuid.uuid4().hex,
+        scorer: ConsistencyScorer | None = None,
     ) -> None:
+        self._scorer = scorer
         # A plain path, a file:// URI or a gs:// prefix. Anything else is refused here, at
         # construction, rather than after the first page has spent its GPU time.
         self.output_prefix: str | None = None
@@ -377,7 +381,44 @@ class IllustratorModel:
         return path.as_uri()
 
     def consistency(self, illustrations: list[Illustration], characters: tuple[Character, ...] = ()) -> float:
-        # Raising, not returning a placeholder: a made-up score would pass the gate silently.
-        raise NotImplementedError(
-            "the stage 6 ConsistencyScorer is not wired in; do not pass this model to build_book"
+        """The book's stage 6 score, 0..1. See ``consistency_result`` for what it is made of.
+
+        Also writes the book's monitoring record (numbers only) as one JSON line to stdout, through
+        ``consistency.monitor.log_book``. This is the one place the full result exists:
+        ``build_book`` keeps only the float, which cannot tell an unjudged 0.0 from a judged one.
+        """
+        from primer.illustration.consistency.monitor import log_book
+
+        result = self.consistency_result(illustrations, characters)
+        log_book(result)
+        return result.score
+
+    def consistency_result(
+        self, illustrations: list[Illustration], characters: tuple[Character, ...] = ()
+    ) -> ConsistencyResult:
+        """Each page against the closest parent-approved reference: score, per page, weakest page, verdict.
+
+        Only references that ``has_approved_reference`` may be scored against, the same rule as
+        IP-Adapter conditioning. An unapproved render, the child's crop and ``Character.embedding``
+        (SigLIP 2, another space) are never used.
+
+        A book with no approved reference is **not judged**: score 0.0 and ``consistent`` None even
+        once a threshold exists, because there was nothing to hold the character to, which is not the
+        same as a character that drifted. ``Book.complete`` does not depend on the score, so the book is
+        still served. Pages are read in ``page_index`` order through the same vetted ``gs://`` /
+        ``file://`` readers as the drawing, and the book is embedded in one batch.
+        """
+        references = [c.reference_image_ref for c in characters if c.has_approved_reference]
+        pages = sorted(illustrations, key=lambda illustration: illustration.page_index)
+        if not references or not pages:
+            # No embedder is loaded for a book that cannot be judged.
+            return ConsistencyResult(score=0.0, identity=tuple(0.0 for _ in pages), cohesion=None, judged=False)
+        scorer = self._scorer
+        if scorer is None:
+            from primer.illustration.consistency.embedders import default_scorer
+
+            scorer = self._scorer = default_scorer()
+        return scorer.score(
+            [load_drawing(ref, self._readers) for ref in references],
+            [load_drawing(page.image_ref, self._readers) for page in pages],
         )

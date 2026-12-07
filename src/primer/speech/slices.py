@@ -11,6 +11,7 @@ speaker's first language is Mandarin); it needs MyST or Common Voice metadata.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from primer.data.bias import SMALL_SLICE
@@ -77,3 +78,36 @@ def bias_report(slices: Sequence[Mapping[str, Any]], metric: str = "asr_wer") ->
             f"- **{key}**: {metric} is worst for `{gap['worst']}` and best for `{gap['best']}`, a gap of {gap['gap']:.3f}."
         )
     return "\n".join(lines) + "\n"
+
+
+def plot_slices(slices: Sequence[Mapping[str, Any]], path: Path, metric: str = "asr_wer") -> bool:
+    """One bar per slice value, grouped by key; slices under the floor are hatched, not hidden.
+
+    Written next to ``bias_report.md`` and logged with the run, so the disparity is seen at a glance.
+    Skipped (returns False) when matplotlib is not installed or no slice has the metric.
+    """
+    rows = [s for s in slices if s["metrics"].get(metric) is not None]
+    if not rows:
+        return False
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        return False
+    labels = [f"{s['key']}={s['value']}\n(n={s['n']})" for s in rows]
+    values = [float(s["metrics"][metric]) for s in rows]
+    fig, ax = plt.subplots(figsize=(max(5.0, len(rows) * 1.2), 3.6))
+    bars = ax.bar(range(len(rows)), values, color="#4c72b0")
+    for bar, s in zip(bars, rows, strict=True):
+        if s["n"] < SMALL_SLICE:
+            bar.set_hatch("//")
+            bar.set_alpha(0.5)
+    ax.set_xticks(range(len(rows)), labels, fontsize=8)
+    ax.set_ylabel(metric)
+    ax.set_title(f"{metric} by slice (hatched: under {SMALL_SLICE} clips, not judged)", fontsize=9)
+    fig.tight_layout()
+    fig.savefig(path, dpi=120)
+    plt.close(fig)
+    return True

@@ -311,10 +311,35 @@ def test_the_image_pins_the_libraries_that_decide_the_output():
         assert re.search(rf"^{library}==\d", pins, re.MULTILINE), f"{library} is not pinned in the image"
 
 
-def test_build_book_cannot_use_the_model_until_consistency_is_wired(model):
-    """build_book calls consistency() on every book; until the scorer is wired in it must fail loudly."""
-    with pytest.raises(NotImplementedError, match="build_book"):
-        model.consistency([])
+def test_build_book_completes_a_book_with_the_model_now_consistency_is_wired(model, child_style_sketch, monkeypatch):
+    """build_book calls consistency() on every book (KAN-105). With no approved reference -- every book
+    until references are rendered -- the book is complete, scores 0.0, and no embedder is loaded."""
+    from primer.drawing.interface import FakeDrawingRecognizer
+    from primer.illustration.consistency import embedders
+    from primer.readability.interface import FakeReadabilityScorer
+    from primer.safety.interface import FakeSafetyClassifier
+    from primer.serving.book import build_book
+    from primer.speech.interface import FakeSpeechSynthesizer
+    from primer.story.interface import FakeStoryWriter, StoryRequest
+
+    def no_weights(**options):
+        raise AssertionError("a book with nothing to judge must not load the consistency embedder")
+
+    monkeypatch.setattr(embedders, "default_scorer", no_weights)
+    book = build_book(
+        request=StoryRequest(prompt="a house on a hill", age=5, target_words=("house",)),
+        drawing=child_style_sketch,
+        drawing_ref="gs://yip-drawings/test/house.png",
+        recognizer=FakeDrawingRecognizer(label="house"),
+        writer=FakeStoryWriter(),
+        scorer=FakeReadabilityScorer(grade_value=1.0),
+        classifier=FakeSafetyClassifier(),
+        illustrator=model,
+        synthesizer=FakeSpeechSynthesizer(),
+    )
+    assert book.complete
+    assert book.consistency == 0.0
+    assert model.consistency([]) == 0.0
 
 
 def test_style_and_subject_precede_long_page_text(model, pipeline, child_style_sketch):
