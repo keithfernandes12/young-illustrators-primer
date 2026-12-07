@@ -420,6 +420,28 @@ def helper_refusal(tokens: list[str]) -> str | None:
     return None
 
 
+#: Workflows that deploy to or move yip-asr's traffic from GitHub Actions (review of #116, F7). An agent
+#: dispatching one, or approving its deployment, would do through CI what the hook refuses directly.
+TRAFFIC_WORKFLOWS = {"speech-deploy", "speech-promote"}
+
+
+def github_refusal(tokens: list[str]) -> str | None:
+    """Refuse starting a traffic workflow or approving a pending deployment with the `gh` CLI."""
+    for index, token in enumerate(tokens):
+        if _basename(token).removesuffix(".exe") != "gh":
+            continue
+        rest = tokens[index + 1 :]
+        if rest[:2] == ["workflow", "run"] and any(
+            _basename(arg).removesuffix(".yml").removesuffix(".yaml") in TRAFFIC_WORKFLOWS for arg in rest[2:]
+        ):
+            return "this command starts a workflow that deploys yip-asr or moves its traffic."
+        if rest[:1] == ["api"] and any("pending_deployments" in arg for arg in rest):
+            method = next((rest[i + 1] for i, a in enumerate(rest[:-1]) if a in ("-X", "--method")), "")
+            if method.upper() != "GET":
+                return "this command approves or rejects a protected deployment, which is a person's call."
+    return None
+
+
 def operation_and_flags(tokens: list[str]) -> tuple[list[str], list[str]]:
     """Split a segment into its operation words and its flag names.
 
@@ -495,7 +517,7 @@ def _check_text(text: str, environ: dict[str, str], depth: int = 0) -> str | Non
                 return reason
 
     for tokens in token_sets:
-        reason = helper_refusal(tokens) or interpreter_refusal(tokens)
+        reason = helper_refusal(tokens) or github_refusal(tokens) or interpreter_refusal(tokens)
         if reason:
             return reason
 
