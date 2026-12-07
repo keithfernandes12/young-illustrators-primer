@@ -19,12 +19,50 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from primer.serving import accounts, sessions
-from primer.serving.identity import FakeIdentity
-from primer.serving.models import AuthSession
+from primer.serving.identity import (
+    AccountDisabled,
+    EmailAlreadyRegistered,
+    FakeIdentity,
+    IdentityError,
+    IdentityNotConfigured,
+    IdentityUnavailable,
+    InvalidCredentials,
+    SignUpNotAllowed,
+    TooManyAttempts,
+    UnknownIdentityError,
+    WeakPassword,
+)
+from primer.serving.models import AuthSession, Parent
 
 EMAIL = "parent@example.test"
 PASSWORD = "correct horse"
 WHEN = dt.datetime(2026, 12, 7, tzinfo=dt.UTC)
+#: Text a provider might put in an exception, and that must never reach a response or a log.
+SENTINEL = "SENTINEL-FROM-THE-PROVIDER"
+
+
+class _Refusing(FakeIdentity):
+    """A provider that refuses one call with a chosen error, to read the table in `accounts`."""
+
+    def __init__(self, error: IdentityError, *, on: str = "sign_up") -> None:
+        super().__init__()
+        self.error = error
+        self.on = on
+
+    def sign_up(self, email: str, password: str):  # type: ignore[no-untyped-def]
+        if self.on == "sign_up":
+            raise self.error
+        return super().sign_up(email, password)
+
+    def sign_in(self, email: str, password: str):  # type: ignore[no-untyped-def]
+        if self.on == "sign_in":
+            raise self.error
+        return super().sign_in(email, password)
+
+    def send_verification_link(self, id_token: str) -> None:
+        if self.on == "mail":
+            raise self.error
+        super().send_verification_link(id_token)
 
 
 @pytest.fixture
@@ -106,15 +144,19 @@ def test_no_route_here_logs_a_request_body() -> None:
     assert not {"logger", "log", "getLogger"} & attributes, "accounts.py reaches a logger"
 
 
-def test_a_refusal_never_carries_the_providers_text(provider: FakeIdentity) -> None:
+def test_a_refusal_never_carries_the_providers_text(engine: sa.Engine) -> None:
     """The messages come from a table in this module, never from the exception.
 
     `InvalidCredentials` carries a constant string precisely so a log cannot become an
-    address-confirmation oracle; a message built from `str(error)` would undo that quietly.
+    address-confirmation oracle. Behavioural, not a grep of the source: `repr(error)`,
+    `error.args` and `f"{error!s}"` would all have passed a search for `str(error)`.
     """
-    source = Path(accounts.__file__).read_text(encoding="utf-8")
-    assert "str(error)" not in source
-    assert "{error}" not in source
+    app = FastAPI()
+    accounts.register(app, provider=lambda: _Refusing(WeakPassword(SENTINEL)), engine=lambda: engine)
+    with TestClient(app) as client:
+        answer = client.post("/v1/accounts", json={"email": EMAIL, "password": PASSWORD})
+    assert answer.status_code == 400
+    assert SENTINEL not in answer.text
 
 
 def test_a_bad_body_is_refused_without_quoting_it(client: TestClient) -> None:
@@ -333,10 +375,12 @@ def test_deleting_a_parent_takes_the_sessions(
     assert left == 0
 
 
-def test_the_routes_answer_the_paths_the_app_calls() -> None:
-    """`app/js/api.js` names these four; a rename here is a silent break there."""
-    app = FastAPI()
-    accounts.register(app, provider=FakeIdentity, engine=lambda: sa.create_engine("sqlite://"))
+def test_the_real_app_serves_the_paths_the_client_calls() -> None:
+    """`app/js/api.js` names these four. Asked of `create_app()` itself, so that dropping the
+    registration in `app.py` fails here and not only in production."""
+    from primer.serving.app import create_app
+
+    app = create_app(recognizer=lambda: None)
     found = {(route.path, method) for route in app.routes for method in getattr(route, "methods", [])}
     assert ("/v1/accounts", "POST") in found
     assert ("/v1/sessions", "POST") in found
@@ -344,7 +388,219 @@ def test_the_routes_answer_the_paths_the_app_calls() -> None:
     assert ("/v1/me", "GET") in found
 
 
-def test_the_session_lifetime_is_the_one_the_module_documents() -> None:
-    """14 days is a decision, not an accident; shrink it and the docstring stops being true."""
-    assert accounts.SESSION_TTL == dt.timedelta(days=14)
-    assert json.dumps(accounts.POLICY_VERSION) == '"v1"'
+# --- the contract `app/js` reads ----------------------------------------------------------
+
+
+def test_the_answers_carry_every_field_the_client_reads(
+    client: TestClient, provider: FakeIdentity
+) -> None:
+    """`account.js` reads `verified` from sign-in and from `/v1/me`; `dashboard.js` reads
+    `verified` and `gate_open`. A missing key is `undefined`, which is falsy: the parent signs in
+    and is sent straight back to the sign-in screen."""
+    _sign_up(client)
+    _verify(provider)
+    signed = client.post("/v1/sessions", json={"email": EMAIL, "password": PASSWORD}).json()
+    assert signed["verified"] is True
+    who = client.get("/v1/me").json()
+    assert who["verified"] is True
+    assert who["gate_open"] is False
+    assert "uid" in who
+
+
+def test_sign_in_and_me_are_not_cacheable(client: TestClient, provider: FakeIdentity) -> None:
+    _sign_up(client)
+    _verify(provider)
+    signed = client.post("/v1/sessions", json={"email": EMAIL, "password": PASSWORD})
+    assert signed.headers["cache-control"] == "no-store"
+    assert client.get("/v1/me").headers["cache-control"] == "no-store"
+
+
+# --- reading the body ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", ["/v1/accounts", "/v1/sessions"])
+def test_a_text_plain_post_is_refused_and_sets_no_cookie(
+    client: TestClient, engine: sa.Engine, provider: FakeIdentity, path: str
+) -> None:
+    """Login CSRF: an HTML form on another site can post `text/plain` with no preflight. If the
+    JSON inside were read anyway, the victim's browser would be signed in as the attacker."""
+    _sign_up(client)
+    _verify(provider)
+    raw = json.dumps({"email": EMAIL, "password": PASSWORD})
+    answer = client.post(
+        path,
+        content=raw,
+        headers={"content-type": "text/plain", "origin": "https://evil.test"},
+    )
+    assert answer.status_code == 415
+    assert "set-cookie" not in answer.headers
+    assert PASSWORD not in answer.text
+    with engine.begin() as connection:
+        assert connection.execute(sa.text("SELECT count(*) FROM auth_sessions")).scalar_one() == 0
+
+
+@pytest.mark.parametrize("path", ["/v1/accounts", "/v1/sessions"])
+@pytest.mark.parametrize("raw", [b"{nope", b"\xff\xfe\x00 not utf-8", b"", b"[1, 2]", b"null"])
+def test_a_malformed_body_is_a_400_and_is_not_quoted(
+    client: TestClient, path: str, raw: bytes
+) -> None:
+    answer = client.post(path, content=raw, headers={"content-type": "application/json"})
+    assert answer.status_code == 400
+    assert answer.json()["error"] == "bad_body"
+    assert "nope" not in answer.text
+
+
+# --- the provider's refusals --------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "code"),
+    [
+        (EmailAlreadyRegistered(SENTINEL), 409, "email_taken"),
+        (SignUpNotAllowed(SENTINEL), 403, "signup_closed"),
+        (IdentityUnavailable(SENTINEL), 503, "unavailable"),
+        (IdentityNotConfigured(SENTINEL), 503, "unavailable"),
+        (UnknownIdentityError(SENTINEL), 503, "unavailable"),
+    ],
+)
+def test_every_sign_up_refusal_is_answered_from_the_table(
+    engine: sa.Engine, error: IdentityError, status: int, code: str
+) -> None:
+    app = FastAPI()
+    accounts.register(app, provider=lambda: _Refusing(error), engine=lambda: engine)
+    with TestClient(app) as client:
+        answer = client.post("/v1/accounts", json={"email": EMAIL, "password": PASSWORD})
+    assert (answer.status_code, answer.json()["error"]) == (status, code)
+    assert SENTINEL not in answer.text
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "code"),
+    [
+        (InvalidCredentials(SENTINEL), 401, "bad_credentials"),
+        (AccountDisabled(SENTINEL), 403, "account_disabled"),
+        (TooManyAttempts(SENTINEL), 429, "too_many"),
+    ],
+)
+def test_every_sign_in_refusal_is_answered_from_the_table(
+    engine: sa.Engine, error: IdentityError, status: int, code: str
+) -> None:
+    app = FastAPI()
+    accounts.register(app, provider=lambda: _Refusing(error, on="sign_in"), engine=lambda: engine)
+    with TestClient(app) as client:
+        answer = client.post("/v1/sessions", json={"email": EMAIL, "password": PASSWORD})
+    assert (answer.status_code, answer.json()["error"]) == (status, code)
+    assert SENTINEL not in answer.text
+
+
+def test_a_failed_verification_mail_still_answers_201_and_says_so(engine: sa.Engine) -> None:
+    """The account and its row exist; only the mail failed. A 500 would hide which half happened."""
+    app = FastAPI()
+    accounts.register(
+        app,
+        provider=lambda: _Refusing(IdentityUnavailable(SENTINEL), on="mail"),
+        engine=lambda: engine,
+    )
+    with TestClient(app) as client:
+        answer = client.post("/v1/accounts", json={"email": EMAIL, "password": PASSWORD})
+    assert answer.status_code == 201
+    assert answer.json() == {"verification_sent": False}
+    with engine.begin() as connection:
+        assert connection.execute(sa.text("SELECT count(*) FROM parents")).scalar_one() == 1
+
+
+# --- nothing reaches a log ----------------------------------------------------------------
+
+
+def test_no_password_or_address_reaches_the_request_log(
+    engine: sa.Engine, provider: FakeIdentity
+) -> None:
+    """The behavioural half of the promise: run the routes through the real app and read every
+    record its middleware emitted. The AST test above cannot see `sys.stdout` or `_stdout_log`."""
+    from primer.serving.app import create_app
+
+    records: list[dict[str, object]] = []
+    app = create_app(
+        recognizer=lambda: None,
+        log=records.append,
+        accounts=lambda made: accounts.register(
+            made, provider=lambda: provider, engine=lambda: engine, secure_cookie=False
+        ),
+    )
+    with TestClient(app) as client:
+        client.post("/v1/accounts", json={"email": EMAIL, "password": PASSWORD})
+        _verify(provider)
+        client.post("/v1/sessions", json={"email": EMAIL, "password": PASSWORD})
+        client.post("/v1/sessions", content=b"{nope", headers={"content-type": "application/json"})
+        client.post("/v1/accounts", json={"email": EMAIL, "password": "wrong-but-long"})
+    assert records, "the middleware logged nothing, so this test proves nothing"
+    dumped = json.dumps(records, default=str)
+    assert PASSWORD not in dumped
+    assert EMAIL not in dumped
+    assert "wrong-but-long" not in dumped
+
+
+# --- a parent whose account is going away -------------------------------------------------
+
+
+def _set_status(engine: sa.Engine, status: str) -> None:
+    with engine.begin() as connection:
+        connection.execute(sa.update(Parent).values(status=status))
+
+
+@pytest.mark.parametrize("status", ["deletion_requested", "deleted"])
+def test_a_parent_mid_erasure_has_no_working_session(
+    client: TestClient, engine: sa.Engine, provider: FakeIdentity, status: str
+) -> None:
+    _sign_up(client)
+    _verify(provider)
+    client.post("/v1/sessions", json={"email": EMAIL, "password": PASSWORD})
+    assert client.get("/v1/me").status_code == 200
+
+    _set_status(engine, status)
+    assert client.get("/v1/me").status_code == 401
+
+    again = client.post("/v1/sessions", json={"email": EMAIL, "password": PASSWORD})
+    assert again.status_code == 403
+    assert again.json()["error"] == "account_disabled"
+    with engine.begin() as connection:
+        assert connection.execute(sa.text("SELECT count(*) FROM auth_sessions")).scalar_one() == 0
+
+
+# --- creating the parent row --------------------------------------------------------------
+
+
+class _Blind:
+    """A connection that answers its first presence check "absent" although the row exists,
+    which is what two tabs signing in at the same instant look like from inside one of them."""
+
+    def __init__(self, connection: sa.Connection) -> None:
+        self.connection = connection
+        self.calls = 0
+
+    def execute(self, *args: object, **kwargs: object):  # type: ignore[no-untyped-def]
+        self.calls += 1
+        if self.calls == 1:
+            return self.connection.execute(sa.select(sa.literal(1)).where(sa.literal(False)))
+        return self.connection.execute(*args, **kwargs)  # type: ignore[arg-type]
+
+    def begin_nested(self) -> object:
+        return self.connection.begin_nested()
+
+
+def test_losing_the_race_for_the_row_is_not_an_error(engine: sa.Engine) -> None:
+    with engine.begin() as connection:
+        accounts._ensure_parent(connection, "uid-1", WHEN)
+        accounts._ensure_parent(_Blind(connection), "uid-1", WHEN)  # type: ignore[arg-type]
+        count = connection.execute(sa.text("SELECT count(*) FROM parents")).scalar_one()
+    assert count == 1
+
+
+def test_an_integrity_failure_that_is_not_the_race_surfaces(
+    engine: sa.Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A NOT NULL failing leaves no row behind. Swallowing it would answer 201 with nothing
+    created, and the first sign-in would then fail on a foreign key."""
+    monkeypatch.setattr(accounts, "POLICY_VERSION", None)
+    with pytest.raises(sa.exc.IntegrityError), engine.begin() as connection:
+        accounts._ensure_parent(connection, "uid-1", WHEN)

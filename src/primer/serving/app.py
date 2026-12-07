@@ -55,6 +55,7 @@ from primer.illustration.interface import FakeIllustrator
 from primer.readability.interface import FakeReadabilityScorer
 from primer.safety.interface import FakeSafetyClassifier
 from primer.serving.accounts import register as register_accounts
+from primer.serving.answers import fail
 from primer.serving.book import Book, build_book
 from primer.speech.interface import FakeSpeechSynthesizer
 from primer.story.interface import FakeStoryWriter, StoryRequest, StoryWriter
@@ -68,11 +69,6 @@ MAX_BODY_BYTES = 21 * 1024 * 1024
 DRY_RUN_DRAWING_REF = "fixture://dry-run"
 
 Log = Callable[[dict[str, Any]], None]
-
-
-def fail(status: int, error: str, message: str) -> JSONResponse:
-    """The error shape `app/js/api.js` reads: ``{error, message}`` plus the status."""
-    return JSONResponse({"error": error, "message": message}, status_code=status)
 
 
 # ------------------------------------------------------------------------------- dry run

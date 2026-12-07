@@ -36,9 +36,11 @@ import sqlalchemy as sa
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from primer.serving import identity as identity_module
 from primer.serving import sessions
+from primer.serving.answers import fail
 from primer.serving.identity import (
     AccountDisabled,
     EmailAlreadyRegistered,
@@ -51,7 +53,7 @@ from primer.serving.identity import (
     TooManyAttempts,
     WeakPassword,
 )
-from primer.serving.models import AuthSession, Gate, Parent
+from primer.serving.models import DEFAULT_GATE_TTL_S, AuthSession, Gate, Parent
 
 #: The cookie the browser carries. Named for what it is; `app/js/api.js` never reads it, because it
 #: cannot: HttpOnly is the point.
@@ -81,13 +83,7 @@ REFUSALS: dict[type[IdentityError], tuple[int, str, str]] = {
 }
 
 
-def fail(status: int, error: str, message: str) -> JSONResponse:
-    """The error shape `app/js/api.js` reads. Kept local so this module imports nothing from
-    `app.py`, which would make the dependency run the wrong way."""
-    return JSONResponse({"error": error, "message": message}, status_code=status)
-
-
-def _refuse(error: IdentityError) -> JSONResponse:
+def _refuse(request: Request, error: IdentityError) -> JSONResponse:
     """A provider refusal, as an answer.
 
     The message comes from the table above and never from the exception: `InvalidCredentials`
@@ -95,6 +91,9 @@ def _refuse(error: IdentityError) -> JSONResponse:
     may one day carry provider text that nobody has read.
     """
     status, code, message = REFUSALS.get(type(error), (503, "unavailable", "Try again soon."))
+    # The exception's *type*, never its text: `app.py`'s middleware logs this, so an operator can
+    # tell a misconfigured key from a weak password without a password ever reaching a log.
+    request.state.error = type(error).__name__
     return fail(status, code, message)
 
 
@@ -111,12 +110,30 @@ class Sign(BaseModel):
     password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=1024)
 
 
-def _body(raw: object) -> Sign | JSONResponse:
+async def _body(request: Request) -> Sign | JSONResponse:
+    """The request's `Sign`, or the refusal to send.
+
+    Only `application/json` is read. A cross-origin HTML form can post `text/plain` without a
+    preflight, and the cookie this route sets would then sign the victim's browser in as the
+    attacker; refusing every other type forces a preflight, which this app does not answer.
+
+    The body is parsed *inside* the `try`: malformed JSON and bytes that are not UTF-8 are a
+    client's mistake and answer 400, not a 500. Pydantic's report is deliberately not shown: it
+    quotes the input, and the input is a password.
+    """
+    media = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if media != "application/json":
+        return fail(415, "bad_type", "Send application/json.")
     try:
-        return Sign.model_validate(raw)
+        return Sign.model_validate_json(await request.body())
     except ValidationError:
-        # Deliberately not Pydantic's report: it quotes the input, and the input is a password.
         return fail(400, "bad_body", "Send an email address and a password of six or more.")
+
+
+def _private(answer: Response) -> Response:
+    """Nothing here is for a shared cache: it carries or describes a session."""
+    answer.headers["Cache-Control"] = "no-store"
+    return answer
 
 
 def register(
@@ -143,47 +160,46 @@ def register(
             held["engine"] = make_engine()
         return held["engine"]
 
-    @app.post("/v1/accounts")
-    async def sign_up(request: Request) -> Response:
-        """Create an account with the provider, then the row that says it is ours.
-
-        The provider is asked first. If it refuses -- the address is taken, the password is weak --
-        there is no row to undo, which is why the order is this way round and not the other.
-        """
-        body = _body(await request.json())
-        if isinstance(body, JSONResponse):
-            return body
+    def sign_up_now(request: Request, body: Sign) -> Response:
+        """The blocking half of sign-up: two provider calls and a database write."""
         try:
             credential = provider().sign_up(body.email, body.password)
         except IdentityError as error:
-            return _refuse(error)
+            return _refuse(request, error)
 
         with database().begin() as connection:
             _ensure_parent(connection, credential.uid, now())
 
         try:
             provider().send_verification_link(credential.id_token)
-        except IdentityError:
+        except IdentityError as error:
             # The account exists and the row exists; only the mail failed. Saying "account made,
             # ask for the link again" is more use than a 500 that hides which half happened.
+            request.state.error = type(error).__name__
             return JSONResponse({"verification_sent": False}, status_code=201)
         return JSONResponse({"verification_sent": True}, status_code=201)
 
-    @app.post("/v1/sessions")
-    async def sign_in(request: Request) -> Response:
-        """Sign in, and hand the browser this product's own session.
+    @app.post("/v1/accounts")
+    async def sign_up(request: Request) -> Response:
+        """Create an account with the provider, then the row that says it is ours.
 
-        An unverified account is refused here rather than at every endpoint behind it, and this is
-        the moment the server learns the link was clicked -- the provider does not tell us.
+        The provider is asked first. If it refuses -- the address is taken, the password is weak --
+        there is no row to undo, which is why the order is this way round and not the other. The
+        provider and the database are synchronous, so they run in a worker thread: a slow provider
+        must not stall `/healthz` or the drawing route on the event loop.
         """
-        body = _body(await request.json())
+        body = await _body(request)
         if isinstance(body, JSONResponse):
             return body
+        return await run_in_threadpool(sign_up_now, request, body)
+
+    def sign_in_now(request: Request, body: Sign) -> Response:
+        """The blocking half of sign-in."""
         try:
             credential = provider().sign_in(body.email, body.password)
             account = provider().account(credential.id_token)
         except IdentityError as error:
-            return _refuse(error)
+            return _refuse(request, error)
 
         if not account.email_verified:
             return fail(403, "not_verified", "Open the link we emailed you, then sign in again.")
@@ -194,6 +210,15 @@ def register(
             # The create-on-first-request path: a verified provider user with no row of ours gets
             # one. It is how an account made before this product's tables existed still works.
             _ensure_parent(connection, account.uid, moment)
+            status = connection.execute(
+                sa.select(Parent.status).where(Parent.uid == account.uid)
+            ).scalar_one()
+            if status != "active":
+                # Mid-erasure or erased: no session, and none left over from before.
+                connection.execute(
+                    sa.delete(AuthSession).where(AuthSession.uid == account.uid)
+                )
+                return fail(*REFUSALS[AccountDisabled])
             connection.execute(
                 sa.insert(AuthSession).values(
                     sid_hash=session.sid_hash,
@@ -203,7 +228,9 @@ def register(
                 )
             )
 
-        answer = JSONResponse({"ok": True})
+        # Verified by construction: a session exists only for a verified account, and `app/js`
+        # reads this field to decide between the dashboard and the code screen.
+        answer = JSONResponse({"ok": True, "verified": True})
         answer.set_cookie(
             AUTH_COOKIE,
             session.token,
@@ -213,10 +240,22 @@ def register(
             path="/",
             max_age=int(SESSION_TTL.total_seconds()),
         )
-        return answer
+        return _private(answer)
+
+    @app.post("/v1/sessions")
+    async def sign_in(request: Request) -> Response:
+        """Sign in, and hand the browser this product's own session.
+
+        An unverified account is refused here rather than at every endpoint behind it, and this is
+        the moment the server learns the link was clicked -- the provider does not tell us.
+        """
+        body = await _body(request)
+        if isinstance(body, JSONResponse):
+            return body
+        return await run_in_threadpool(sign_in_now, request, body)
 
     @app.delete("/v1/sessions")
-    async def sign_out(request: Request) -> Response:
+    def sign_out(request: Request) -> Response:
         """Delete the row, then the cookie. The row first: a cookie cleared on a device whose row
         survived is a session that still works for anyone who kept the token."""
         token = request.cookies.get(AUTH_COOKIE)
@@ -228,8 +267,11 @@ def register(
                     )
                 )
         answer = Response(status_code=204)
-        answer.delete_cookie(AUTH_COOKIE, path="/")
-        return answer
+        # The attributes the cookie was set with, so a browser that matches on them still clears it.
+        answer.delete_cookie(
+            AUTH_COOKIE, path="/", httponly=True, secure=secure_cookie, samesite="strict"
+        )
+        return _private(answer)
 
     @app.get("/v1/me")
     def who(request: Request) -> Response:
@@ -241,38 +283,37 @@ def register(
         show the address is an open question for the slice that builds it, not something to solve
         by storing a second copy.
 
-        `verified` is not here either, and for a better reason: sign-in refuses an unverified
-        account, so a session existing is the answer.
+        `verified` is `True` because sign-in refuses an unverified account: a session existing is
+        the answer, and `app/js` reads the field.
         """
         parent = _signed_in(request, database(), now())
         if parent is None:
-            return fail(401, "not_signed_in", "Sign in to continue.")
-        return JSONResponse({"uid": parent, "gate_open": False})
+            return _private(fail(401, "not_signed_in", "Sign in to continue."))
+        return _private(JSONResponse({"uid": parent, "verified": True, "gate_open": False}))
 
 
-#: The policy the parent agreed to at sign-up. A constant until something versions it; the column
-#: exists because brief §1 wants to know which text was agreed, and a NULL there would be a row
-#: that cannot answer that question later.
+#: The policy version in force when the row was made. **Not a record that the parent agreed to
+#: it**: nothing in sign-up shows a policy or asks for consent yet, and `parents.policy_version` is
+#: NOT NULL, so the column cannot stay empty. The slice that shows the policy and records the
+#: agreement overwrites this at that moment; until then this answers "which text was current".
 POLICY_VERSION = "v1"
-
-#: What a new gate row starts with, matching `tools/demo/store.py`'s value and brief §7's proposal.
-GATE_TTL_S = 900
 
 
 def _signed_in(request: Request, engine: sa.Engine, moment: dt.datetime) -> str | None:
     """The uid behind the cookie, or None.
 
     Expiry is checked here rather than by a sweep: a row that outlives its `expires_at` must not
-    sign anybody in while it waits to be deleted.
+    sign anybody in while it waits to be deleted. So is the parent's status: a parent whose
+    deletion has been requested has no working session, whatever rows remain.
     """
     token = request.cookies.get(AUTH_COOKIE)
     if not token:
         return None
     with engine.begin() as connection:
         row = connection.execute(
-            sa.select(AuthSession.uid, AuthSession.expires_at).where(
-                AuthSession.sid_hash == sessions.digest(token)
-            )
+            sa.select(AuthSession.uid, AuthSession.expires_at)
+            .join(Parent, Parent.uid == AuthSession.uid)
+            .where(AuthSession.sid_hash == sessions.digest(token), Parent.status == "active")
         ).one_or_none()
     if row is None:
         return None
@@ -306,7 +347,7 @@ def _ensure_parent(connection: sa.Connection, uid: str, moment: dt.datetime) -> 
                 "created_at": moment,
             },
         ),
-        (Gate, {"uid": uid, "failed_attempts": 0, "gate_session_ttl_s": GATE_TTL_S}),
+        (Gate, {"uid": uid, "failed_attempts": 0, "gate_session_ttl_s": DEFAULT_GATE_TTL_S}),
     ):
         present = connection.execute(
             sa.select(table.uid).where(table.uid == uid)
@@ -317,8 +358,15 @@ def _ensure_parent(connection: sa.Connection, uid: str, moment: dt.datetime) -> 
         try:
             connection.execute(sa.insert(table).values(**values))
         except sa.exc.IntegrityError:
-            # Another request got there between the read and the write. Its row is as good as
-            # the one this request would have made.
             savepoint.rollback()
+            # Another request got there between the read and the write, and its row is as good
+            # as the one this request would have made -- but only if it is there. Any other
+            # integrity failure (a CHECK, a NOT NULL, a missing parent) leaves the row absent and
+            # must surface rather than become a 201 with nothing behind it.
+            present = connection.execute(
+                sa.select(table.uid).where(table.uid == uid)
+            ).one_or_none()
+            if present is None:
+                raise
         else:
             savepoint.commit()
