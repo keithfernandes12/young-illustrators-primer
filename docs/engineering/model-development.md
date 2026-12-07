@@ -223,7 +223,8 @@ before either writes a loader.
   path. Page-to-page similarity alone would score six identical pages of the *wrong* character at 1.0,
   which is exactly the failure the metric exists to catch. Proposed threshold **≥ 0.80**, to be re-set
   from the spread the baseline configuration actually produces.
-  `thresholds.json` holds `null` for it today. That does not make the group safe: a missing
+  KAN-104's calibration chose 0.6883 on page pairs (`consistency/CARD.md`). Until the KAN-48 gate PR
+  writes it in, `thresholds.json` holds `null`. That does not make the group safe: a missing
   `clip_consistency` still prints `FAIL … metric missing`, and gating the illustration group alone
   returns `GATE_RESULT: INCONCLUSIVE` with a non-zero exit, because nothing in the selection has a
   threshold to compare. Today the illustration group cannot *pass* — it can certainly fail.

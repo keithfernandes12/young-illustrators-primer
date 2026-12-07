@@ -15,7 +15,7 @@ related: [model-development, model-stages-and-data-coverage, mvp-cloud-deploy, w
 
 Stage 6 of the model stage map: a pretrained CLIP similarity score, run once per book, deciding whether
 a book's pages still look like the character the child drew. It feeds the gated `clip_consistency` key,
-whose threshold in `.claude/skills/golden-gate/thresholds.json` is still `null`. The stage lives in
+whose threshold in `.claude/skills/golden-gate/thresholds.json` is 0.6883 once the KAN-48 gate PR merges. The stage lives in
 `src/primer/illustration/` because `Illustrator.consistency()` and `contract.METRIC_OWNERS` put it
 there. It sits in its own subpackage, `consistency/`, so the stage 6 owner and the KAN-42 illustration
 owner never edit the same file. Jira: KAN-48 (the consistency benchmark) and KAN-42 (illustration,
@@ -182,7 +182,8 @@ This slice closes the course-audit gaps in KAN-144, before S2's run, so that run
 | Slice | State | PR | Notes |
 |---|---|---|---|
 | S1 | merged 2026-11-14 | [#24](https://github.com/keithfernandes12/young-illustrators-primer/pull/24) | KAN-103; merged by kushpatel02 (`61cf4e4`) |
-| S2 | in review | [#120](https://github.com/keithfernandes12/young-illustrators-primer/pull/120) | KAN-104; run 2026-12-06 by rutvijsurti, registered as `primer-consistency` v1 (`candidate`); `production` waits on the team's OK of the threshold |
+| S2 | merged 2026-12-06 | [#120](https://github.com/keithfernandes12/young-illustrators-primer/pull/120) | KAN-104; merged by keithfernandes12 (`633506e`); run 2026-12-06 by rutvijsurti, registered as `primer-consistency` v1 (`candidate`) |
+| Gate | proposed | KAN-48 gate PR (draft) | `clip_consistency >= 0.6883` in `thresholds.json`; merges only on the team's OK, then a person moves `production` to v1 |
 | S3 | merged 2026-12-06 | [#110](https://github.com/keithfernandes12/young-illustrators-primer/pull/110) | KAN-105; merged by keithfernandes12 (`dd7725b`); `IllustratorModel.consistency()` wired. Golden-set `clip_consistency` from generated books, and re-setting the threshold from them, wait on S2 and on rendered references |
 | S4 | merged 2026-12-06 | [#109](https://github.com/keithfernandes12/young-illustrators-primer/pull/109) | KAN-144; merged by keithfernandes12 (`8803cf7`); its `register.py` 2.17 fix also landed for the illustration model in #118 (KAN-200) |
 | S5 | merged 2026-12-06 | [#111](https://github.com/keithfernandes12/young-illustrators-primer/pull/111) | KAN-198; merged by keithfernandes12 (`2b0aeeb`); review #111-F1 to F3 fixed |
@@ -235,6 +236,11 @@ pairs). It is *proposed* as `clip_consistency ≥ 0.6883` (about 0.69, the regis
 not written into `thresholds.json`, because that gate needs the team's approval (KAN-42). At the
 blueprint's ≥ 0.80, test recall on page pairs is 0.31. These are page-pair rates; book-level rates
 wait on the golden set (S3).
+
+**2026-12-06** (KAN-48): The gate PR writes 0.6883 into `thresholds.json` as a placeholder rather than
+leaving it `null`. A `null` key compares nothing, so `--only illustration` is INCONCLUSIVE and the
+group cannot pass. The value is re-set from generated books once S3's golden set exists. Merging it
+is the team's approval; a test pins the gate to the registered `scorer.json` threshold.
 
 ## Verified facts
 
