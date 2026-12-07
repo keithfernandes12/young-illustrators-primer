@@ -1,0 +1,71 @@
+# Drift, decay and retraining thresholds for yip-story (drift.py, retrain.py, story-monitor workflow).
+# Every number that decides "retrain" or "redeploy" lives here, so it is reviewed like code and a
+# result cannot move it.
+name: story-monitor
+
+# Which logs count as "recent": the story-monitor workflow reads this many days of story_request lines.
+window_days: 7
+# Fewer recent requests than this and the check reports "insufficient data" and decides nothing: on a
+# handful of requests, a drift test or a rate means little and would trigger retraining on noise.
+min_requests: 30
+
+drift:
+  # Evidently's DataDriftPreset over the request features (telemetry.FEATURES): live requests against
+  # the validation requests production was measured on. A column drifts when its test's p-value is
+  # below `column_threshold` (Evidently's default stattests: K-S for numeric, chi-squared for few-valued).
+  column_threshold: 0.05
+  # Retrain when at least this share of the feature columns drift.
+  drifted_share: 0.5
+
+decay:
+  # Retrain when a live rate falls more than `tolerance` below production_metrics in story_serve.yaml.
+  # Absolute, on a 0-1 scale. Rates are computed over the window exactly as evaluate.py does.
+  tolerance: 0.10
+  metrics: [target_word_inclusion, success_rate, first_attempt_valid_json_rate]
+  # And when flagged attempts over all attempts (evaluate.py's raw_safety_flag_rate) rise above this,
+  # whatever production had.
+  max_raw_safety_flag_rate: 0.2
+
+retrain:
+  # Retraining on CPU = re-running the zero-shot grid (grid.py) on validation requests rebuilt from the
+  # latest data version. QLoRA fine-tuning needs a CUDA GPU and is not part of this loop (CARD.md).
+  grid_config: story_grid.yaml
+  # Every validation request (there are 30, asking for 75 target words), both models x 2 temperatures:
+  # ~120 stories, ~3 h on a GitHub-hosted runner (4 vCPU) at ~90 s a story, inside its 6 h job limit.
+  # Fewer requests make the comparison noise (PR #104 review F6): at 10 requests (25 words) one word
+  # included is 0.04.
+  max_requests: 30
+  # The candidate is proposed only if, on the same latest requests, its target_word_inclusion is at
+  # least min_improvement higher AND that gain survives the request-level noise test below, its
+  # success_rate is no lower, and it passes the grid's safety filters (retrain.compare).
+  #
+  # Why the noise test is over requests (PR #104 review F16). The words are not independent: a
+  # request's 2-3 target words share one prompt and one story, so they succeed or fail together. The
+  # earlier bound (binomial SD over 60 words, 0.073 for a difference, so 0.15 = 2 SDs) counted each word
+  # as a separate draw and understated the noise. Simulated (30 requests of 2-3 words, inclusion ~0.20,
+  # candidate the best of 3 configurations no better than production; 1500 trials each), gain >= 0.15
+  # alone proposes a no-better candidate 3% of the time when words are independent, but 10-13% when a
+  # request's words move together (per-request inclusion ~ Beta, concentration 1 to 0.3). In the worst
+  # case (all of a request's words together, no pairing benefit) the request-level SD of the difference
+  # is sqrt(2 x 0.16 / 30) = 0.103, so 0.15 is ~1.5 SDs, not 2.
+  #
+  # So min_improvement is now an effect-size floor, the smallest gain worth a person's review: 0.15 is
+  # at least 12 of 75 words (0.16), 9 of the 60-word floor, never one word. Whether that gain is noise is decided per run
+  # by a paired bootstrap over requests, which uses the run's own spread between requests and so needs
+  # no independence assumption: the candidate is proposed only if the noise.alpha / (configurations
+  # compared) quantile of its bootstrapped gain is above zero. With 4 grid points that is the 1.7%
+  # quantile, so the chance that some no-better configuration is proposed stays <= 5% (Bonferroni over
+  # the best-of-3 pick). In the same simulation this rule proposes a no-better candidate 2-5% of the time
+  # in every case above, and still proposes a real +0.20 gain 59-69% of the time (gain >= 0.15 alone:
+  # 66-73%; one candidate against production) and a +0.30 gain 89-96%. test_monitoring_config.py re-runs a smaller version of that
+  # simulation against these numbers.
+  min_improvement: 0.15
+  noise:
+    alpha: 0.05      # family-wise: split over the configurations the candidate was picked from
+    draws: 10000     # bootstrap resamples; the 1.7% quantile then rests on ~170 draws
+    seed: 0          # fixed, so a verdict is reproducible from its grid results
+  # And enough evidence to bootstrap: a percentile bootstrap over clusters undercovers when there are few
+  # of them (with 10 requests a resample has only ~6.5 distinct ones), so fewer than 20 requests, or
+  # fewer than 60 target words, propose nothing (retrain.compare). The latest data gives 30 and 75.
+  min_requests: 20
+  min_target_words: 60

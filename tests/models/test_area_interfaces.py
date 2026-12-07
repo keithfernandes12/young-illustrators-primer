@@ -710,3 +710,32 @@ def test_approval_does_not_change_who_the_character_is():
 def test_the_analysis_lists_its_humanoids():
     analysis = FakeDrawingRecognizer(label="child", also=("dragon", "house")).analyse(b"x")
     assert [character.label for character in analysis.humanoids] == ["child"]
+
+
+def test_the_serving_image_installs_what_the_grid_measured():
+    """PR #104 review F25: the serving image installs with -c the training image's constraints, every
+    story and story-serve dependency is pinned there, and both images and the downloader agree on torch
+    and huggingface-hub. A mismatch would otherwise show as nothing: each image passes on its own."""
+    import re
+    import tomllib
+
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+
+    serve = (SRC / "story" / "serve.Dockerfile").read_text(encoding="utf-8")
+    train = (SRC / "story" / "Dockerfile").read_text(encoding="utf-8")
+    code = [line for line in serve.splitlines() if not line.strip().startswith("#")]
+    install = next(line for line in code if "pip install" in line and ".[story,story-serve]" in line)
+    assert "-c src/primer/story/constraints.txt" in install
+    prefetch = next(line for line in code if "pip install" in line and "huggingface_hub" in line)
+    pins = _pins("story")
+    inline = dict(re.findall(r'"([A-Za-z0-9_.-]+)==([^"]+)"', prefetch))
+    assert inline and all(pins[canonicalize_name(n)] == v for n, v in inline.items()), (inline, "!= constraints.txt")
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    for spec in [*project["dependencies"], *project["optional-dependencies"]["story"],
+                 *project["optional-dependencies"]["story-serve"]]:
+        name = canonicalize_name(Requirement(spec).name)
+        if name != "torch":
+            assert name in pins, f"{name} is not pinned in constraints.txt"
+    torch = {re.search(r'"torch==([^"]+)"', text).group(1) for text in (serve, train)}
+    assert len(torch) == 1, f"the story images install different torch versions: {torch}"
