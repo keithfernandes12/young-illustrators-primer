@@ -1645,11 +1645,12 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   instance instead of a Firestore database, and its **region** inherits the one-way-door
   status the Firestore location had; S9 reads and writes tables. The schema and the first
   migration are S-db13 in `app-database-and-bookshelf`, which comes before S-db3. The
-  connection path from Cloud Run was decided by the owner on 2026-12-06: the **built-in
-  Cloud SQL connection** (the socket Cloud Run mounts), with a capped `max_instances` and a small
-  pool, because a shared-core instance has a low connection cap and scale-out is the ordinary way
-  to exhaust it. The region is **`us-central1`**. Both are recorded in full in `app-database`'s
-  Decisions, which owns them.
+  connection path from Cloud Run was decided by the owner on 2026-12-06 and revised on
+  2026-12-07: the **Python Connector with IAM database authentication**, with a capped
+  `max_instances` and a small pool, because a shared-core instance has a low connection cap and
+  scale-out is the ordinary way to exhaust it. The application stores no database password. The
+  region is **`us-central1`**. Both are recorded in full in `app-database`'s Decisions, which owns
+  them.
 
 - **2026-11-14** — S6a takes **`google/siglip2-base-patch16-224`**, pinned at revision
   `75de2d55…`, as the recogniser's tower. The brief rates SigLIP 2 highest of the Apache-2.0

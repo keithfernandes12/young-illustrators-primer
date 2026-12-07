@@ -202,13 +202,31 @@ together. Each is recorded with what it costs, because none of them is free.
 1. **The Cloud SQL instance is in `us-central1`.** The region the rest of the project already
    names. It is fixed at creation, so it is a one-way door; it is recorded here rather than left
    to whoever runs `terraform apply`.
-2. **Cloud Run reaches Cloud SQL through the built-in connection** — the Unix socket Cloud Run
-   mounts, which SQLAlchemy points at. No Python Connector, no Auth Proxy sidecar. The protection
-   is not the connection method but the two settings beside it, so they are part of the decision
-   rather than a tuning detail: **cap `max_instances`**, and keep the pool small (`pool_size` 2–3,
-   `max_overflow` 0). The smallest shared-core tier defaults to roughly 25 connections, and memory
-   is the real limit rather than the flag — so `SHOW max_connections` is read **from the instance
-   once it exists**, and the cap is derived from that number rather than from this paragraph.
+2. **Cloud Run reaches Cloud SQL through the Python Connector, with IAM database
+   authentication** (revised 2026-12-07; first written as the built-in socket with a password).
+   The application holds no database password at all: the service account *is* the database user,
+   and `enable_iam_auth=True` makes the connector fetch and refresh the credential. Still no Auth
+   Proxy sidecar. The two settings beside it are part of the decision rather than a tuning detail:
+   **cap `max_instances`**, and keep the pool small (`pool_size` 2–3, `max_overflow` 0). The
+   smallest shared-core tier defaults to roughly 25 connections, and memory is the real limit
+   rather than the flag — so `SHOW max_connections` is read **from the instance once it exists**,
+   and the cap is derived from that number rather than from this paragraph.
+
+   **Why the revision.** The owner chose IAM database authentication over a password, and that
+   choice decides the connector too. IAM logins use an OAuth 2.0 access token as the password, and
+   it is valid for one hour; something has to fetch it and refresh it before it expires. Google's
+   documentation states that automatic IAM database authentication requires a Cloud SQL connector.
+   Writing that refresh by hand against the mounted socket was the alternative, and it buys
+   nothing: a maintained implementation already exists, and a mistake in ours would surface as
+   connections failing exactly one hour after a deploy. **Not confirmed, and not relied on:**
+   no official page describes supplying an IAM token as the password over Cloud Run's
+   `/cloudsql/...` socket. That combination is untested here, which is the second reason the
+   connector wins.
+
+   What the revision costs: a dependency (`cloud-sql-python-connector`) and a connection path that
+   is not a plain DSN, so local development and Cloud Run no longer connect the same way. Local
+   work stays on `infra/app/docker-compose.yml` over TCP; `primer.serving.db` is the only module
+   that may know the difference.
 3. **A session row stores a hash, never the value.** A 256-bit random token is issued, its
    SHA-256 is stored, and lookup is by hash. Plain SHA-256 is correct *because* the token is
    high-entropy random: Argon2 exists to make guessing a low-entropy secret expensive, and
