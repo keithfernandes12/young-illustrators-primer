@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#16101f" />
+    <meta name="description" content="Per-stage model health for Young Illustrator's Primer, read from committed model cards. Measured numbers only." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2316101f'/%3E%3Ccircle cx='32' cy='30' r='18' fill='%23ffc247'/%3E%3Ccircle cx='25' cy='27' r='6' fill='%2316101f'/%3E%3Ccircle cx='39' cy='27' r='6' fill='%2316101f'/%3E%3Cpath d='M27 41 L32 46 L37 41 Z' fill='%2316101f'/%3E%3C/svg%3E" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Model & pipeline health · Primer Ops" />
+    <meta property="og:description" content="Per-stage model health for Young Illustrator's Primer, read from committed model cards. Measured numbers only." />
+    <meta name="twitter:card" content="summary" />
+    <title>Model &amp; pipeline health · Primer Ops</title>
+    <link rel="stylesheet" href="css/tokens.css" />
+    <link rel="stylesheet" href="css/app.css" />
+    <link rel="stylesheet" href="css/dev.css" />
+  </head>
+  <body class="dev">
+    <a class="skip-link" href="#main">Skip to the stages</a>
+    <p class="sr-only" role="status" aria-live="polite" id="announce"></p>
+
+    <header class="dev-bar">
+      <div class="dev-brand">
+        <span class="dev-mark" aria-hidden="true"></span>
+        <div>
+          <h1>Primer Ops</h1>
+          <p class="dev-sub" id="dev-sub">Model &amp; pipeline health</p>
+        </div>
+      </div>
+      <nav class="dev-nav" aria-label="Other views">
+        <a href="index.html">Child app</a>
+        <a href="parent.html">Parent panel</a>
+      </nav>
+    </header>
+
+    <main id="main" class="dev-main" tabindex="-1">
+      <!-- Honest provenance, stated before any number. -->
+      <p class="dev-provenance">
+        Every figure below was measured and is quoted from a committed <code translate="no">CARD.md</code> or plan
+        row, each naming its source. Nothing here is estimated. There is no live traffic to report:
+        the serving API (S9) and the deploy (S10) have not been built, so this page reads committed
+        files rather than MLflow.
+      </p>
+
+      <section aria-labelledby="summary-title">
+        <h2 id="summary-title" class="dev-h2">Where the project stands</h2>
+        <ul class="tiles" id="tiles"></ul>
+      </section>
+
+      <section aria-labelledby="stages-title">
+        <h2 id="stages-title" class="dev-h2">Stages</h2>
+        <p class="dev-note">
+          Lifecycle steps are the six in <code translate="no">docs/engineering/model-development.md</code>:
+          baseline, harness, bias, sensitivity, train/tune, register.
+        </p>
+        <div class="stage-grid" id="stage-grid"></div>
+      </section>
+
+      <section aria-labelledby="live-title">
+        <h2 id="live-title" class="dev-h2">Live service</h2>
+        <div class="dev-empty">
+          <p><strong>Nothing deployed.</strong></p>
+          <p>
+            Request rate, latency and error budget appear here once a service exists to measure.
+            S1 (GCP foundation), S9 (serving API), S10 (canary deploy) and S12 (alerts) are all
+            not started — so this panel stays empty rather than showing a number we made up.
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="js/dev.js"></script>
+  </body>
+</html>

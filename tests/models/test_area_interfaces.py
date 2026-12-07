@@ -93,6 +93,58 @@ def test_the_image_installs_the_package(area):
     assert "|| true" not in "\n".join(code), "a failed install must stop the build"
 
 
+@pytest.mark.parametrize("area", AREAS)
+def test_the_image_installs_the_area_extra(area):
+    """An area with its own pyproject extra installs it in its image, or `train` cannot import its deps.
+
+    The story image installed `.[dev]` alone, so CI's docker smoke test found no torch, transformers,
+    mlflow or matplotlib in it (KAN-146). Areas without an extra of their own are skipped.
+    """
+    import tomllib
+
+    extras = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"][
+        "optional-dependencies"
+    ]
+    if area not in extras:
+        pytest.skip(f"pyproject has no [{area}] extra")
+    text = (SRC / area / "Dockerfile").read_text(encoding="utf-8")
+    code = [line for line in text.splitlines() if not line.strip().startswith("#")]
+    install = next(line for line in code if "pip install" in line and " -e " in line)
+    named = install.split('".[', 1)[1].split(']"', 1)[0].split(",")
+    assert area in named, f"src/primer/{area}/Dockerfile installs {named}, not the [{area}] extra"
+
+
+def test_the_drawing_image_holds_its_packages_to_the_constraints_file():
+    """A rebuild must get the same Python packages: the install passes `-c`, and every dependency is pinned.
+
+    Base dependencies count as much as the `drawing` extra (numpy, pandas and gcsfs are base ones), and
+    names are compared as pip does, so `ruamel.yaml` and `ruamel-yaml` are the same package.
+    """
+    import tomllib
+
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+
+    text = (SRC / "drawing" / "Dockerfile").read_text(encoding="utf-8")
+    install = next(line for line in text.splitlines() if "pip install" in line and " -e " in line)
+    assert "-c src/primer/drawing/constraints.txt" in install
+    pins = {}
+    for line in (SRC / "drawing" / "constraints.txt").read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.startswith("#"):
+            name, _, version = line.partition("==")
+            assert version, f"{line!r} is not an exact pin"
+            pins[canonicalize_name(name)] = version
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    wanted = [*project["dependencies"], *project["optional-dependencies"]["drawing"]]
+    for spec in wanted:
+        requirement = Requirement(spec)
+        if requirement.marker is not None and not requirement.marker.evaluate():
+            continue
+        name = canonicalize_name(requirement.name)
+        if name != "torch":  # the Dockerfile's own layer
+            assert name in pins, f"{name} is not pinned in constraints.txt"
+
+
 def test_the_vertex_template_passes_flags_train_actually_accepts():
     """The template used --output, omitted --data-version, and named a config that did not exist.
 

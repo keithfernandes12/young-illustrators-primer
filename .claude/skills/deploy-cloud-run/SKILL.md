@@ -17,7 +17,8 @@ inlined: run `gcloud help <command>` on every leaf command before running it for
 This skill works in the **shared** team project, `$YIP_SHARED_PROJECT`: the served service and
 Artifact Registry are durable state, which never lives in a member's own project
 (`docs/engineering/model-development.md` section 6). Training compute goes to
-`$YIP_COMPUTE_PROJECT` instead -- see `train-vertex`. `$YIP_PROJECT` still works on its own for a
+`$YIP_COMPUTE_PROJECT` instead (bar the drawing registered run, an owner exception) -- see
+`train-vertex`. `$YIP_PROJECT` still works on its own for a
 single-project checkout. Either way the boundary is traffic, not a project id.
 
 | Action | Who may do it |

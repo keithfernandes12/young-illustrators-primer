@@ -18,6 +18,7 @@ so the declaration line is what makes the reference machine-checkable.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -123,3 +124,30 @@ def test_cloud_skills_mark_their_external_dependencies(skill_file):
         f"{skill_file.parent.name} names external skills without saying they are absent"
     )
     assert "gcloud help" in text, "the one habit worth inlining from the gcloud skill is missing"
+
+
+VENDORED_RULES = SKILLS_DIR / "web-design-guidelines" / "references" / "command.md"
+PINNED_SHA = re.compile(r"^- SHA-256: `([0-9a-f]{64})`$", re.MULTILINE)
+
+
+def test_the_vendored_rules_match_the_hash_their_skill_pins():
+    """"Never update the rules without updating the provenance" is a promise, so check it.
+
+    This file exists because six skills claimed to vendor something and none did. The claim here
+    is better -- the copy is real and the licence is beside it -- but "the hash is still right"
+    is the one part a machine can settle, and an unchecked hash drifts the first time somebody
+    pastes a newer upstream file in without touching the SKILL.md.
+
+    `.gitattributes` is `* text=auto eol=lf`, so the bytes are the same on every platform and a
+    plain byte hash matches what `sha256sum` prints in the skill's own verify step.
+    """
+    skill = (SKILLS_DIR / "web-design-guidelines" / "SKILL.md").read_text(encoding="utf-8")
+    pinned = PINNED_SHA.search(skill)
+    assert pinned, "web-design-guidelines/SKILL.md no longer pins a SHA-256 for its vendored copy"
+    actual = hashlib.sha256(VENDORED_RULES.read_bytes()).hexdigest()
+    assert actual == pinned.group(1), (
+        f"{VENDORED_RULES.relative_to(REPO_ROOT)} changed without its provenance:\n"
+        f"  SKILL.md pins {pinned.group(1)}\n"
+        f"  the file is  {actual}\n"
+        "Update the commit and the SHA-256 in the same commit, or restore the file."
+    )

@@ -1,0 +1,158 @@
+"""The migrations apply, reverse, and leave exactly the schema the models describe.
+
+The drift test is the one that matters. A migration and a model file are two statements of the same
+schema, and the way they fail is that someone edits the models and ships without a migration: the
+rest of the suite passes against `Base.metadata.create_all`, and the deployed database is the one
+that is wrong. Here the schema under test is built by Alembic alone and compared with the models by
+Alembic's own comparator — the same one `--autogenerate` uses, so "no differences" means
+"autogenerate would write an empty migration", which is the real question.
+
+Comparing by hand is what this did first, and it read stronger than it was: column names,
+nullability and primary keys only. A migration that narrowed a column, dropped an index, dropped a
+CHECK constraint or created a table the models never declared passed all of it.
+"""
+
+from __future__ import annotations
+
+import ast
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+import sqlalchemy as sa
+from alembic import command
+from alembic.autogenerate import compare_metadata
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
+
+from primer.serving.models import Base
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_there_is_exactly_one_head(alembic_config: Callable[[str], Config]) -> None:
+    """Two heads mean two people added a migration without reading each other's."""
+    assert len(ScriptDirectory.from_config(alembic_config("sqlite://")).get_heads()) == 1
+
+
+def test_the_migrated_schema_matches_the_models(migrated: str) -> None:
+    """Alembic's own comparator: a difference here is a migration someone did not write."""
+    engine = sa.create_engine(migrated)
+    with engine.connect() as connection:
+        context = MigrationContext.configure(
+            connection, opts={"compare_type": True, "target_metadata": Base.metadata}
+        )
+        differences = compare_metadata(context, Base.metadata)
+    engine.dispose()
+    assert differences == [], f"the models and the migrations disagree: {differences}"
+
+
+def test_upgrade_creates_the_models_tables_and_nothing_else(migrated: str) -> None:
+    engine = sa.create_engine(migrated)
+    tables = set(sa.inspect(engine).get_table_names())
+    engine.dispose()
+    # `alembic_version` is Alembic's own bookkeeping, not part of the schema under test.
+    assert tables - {"alembic_version"} == set(Base.metadata.tables)
+
+
+def test_downgrade_removes_everything_it_made(
+    sqlite_url: str, alembic_config: Callable[[str], Config]
+) -> None:
+    cfg = alembic_config(sqlite_url)
+    command.upgrade(cfg, "head")
+    command.downgrade(cfg, "base")
+    engine = sa.create_engine(sqlite_url)
+    assert set(sa.inspect(engine).get_table_names()) - {"alembic_version"} == set()
+    engine.dispose()
+
+
+def test_the_foreign_keys_cascade(migrated: str) -> None:
+    """A migration that forgot ON DELETE CASCADE would orphan a gate when a family leaves."""
+    engine = sa.create_engine(migrated)
+    inspector = sa.inspect(engine)
+    for table in ("gates", "gate_sessions"):
+        [key] = inspector.get_foreign_keys(table)
+        assert key["referred_table"] == "parents", table
+        assert key["options"].get("ondelete") == "CASCADE", table
+    engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "value"),
+    [("parents", "status", "banana"), ("staff", "role", "superuser")],
+)
+def test_the_closed_sets_are_the_databases_rule(migrated: str, table: str, column: str, value: str) -> None:
+    """Against the migrated schema, because a CHECK constraint only in the models ships nothing.
+
+    SQLite does not reflect CHECK constraints, so the comparator above cannot see one go missing.
+    Writing a forbidden value and being refused can.
+    """
+    engine = sa.create_engine(migrated)
+    row = {
+        "parents": {"uid": "u1", "policy_version": "p", "created_at": "2026-12-06 00:00:00"},
+        "staff": {"uid": "u1", "added_at": "2026-12-06 00:00:00"},
+    }[table] | {column: value}
+    names = ", ".join(row)
+    placeholders = ", ".join(f":{name}" for name in row)
+    with engine.begin() as connection, pytest.raises(sa.exc.IntegrityError):
+        connection.execute(sa.text(f"INSERT INTO {table} ({names}) VALUES ({placeholders})"), row)
+    engine.dispose()
+
+
+def test_a_url_with_a_percent_in_it_still_migrates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Cloud SQL password is percent-encoded in its DSN, and `%` is ConfigParser's escape.
+
+    Storing such a URL in Alembic's config raises `ValueError: invalid interpolation syntax` before
+    anything connects, which would break `alembic upgrade head` on deploy and nowhere else — no
+    local URL and no other test URL here contains a `%`. The environment variable is the path a
+    deploy takes, so it is the path this exercises.
+    """
+    database = tmp_path / "100%25 sure.db"
+    monkeypatch.setenv("PRIMER_DATABASE_URL", f"sqlite+pysqlite:///{database.as_posix()}")
+    cfg = Config(str(ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(ROOT / "alembic"))
+    command.upgrade(cfg, "head")
+    engine = sa.create_engine(f"sqlite+pysqlite:///{database.as_posix()}")
+    assert "parents" in sa.inspect(engine).get_table_names()
+    engine.dispose()
+
+
+def test_the_checked_in_config_names_no_database() -> None:
+    """`alembic.ini` promises it chooses no database; this is what keeps the promise true."""
+    assert "sqlalchemy.url" not in (ROOT / "alembic.ini").read_text(encoding="utf-8")
+
+
+def test_check_constraints_in_migrations_are_named_bare() -> None:
+    """`ck_parents_status` written here becomes `ck_parents_ck_parents_status` on Postgres.
+
+    `op.create_table` builds on the metadata `env.py` passes as `target_metadata`, so
+    `models.NAMING` is applied to the name given — and of the five patterns only the CHECK one
+    contains `%(constraint_name)s`, so only CHECK names are expanded a second time. Nothing in the
+    suite can see it happen: SQLite does not reflect CHECK constraints, so the migrated database
+    looks identical and only Postgres carries the doubled name, where a later `DROP CONSTRAINT`
+    would then miss. Reading the source is the only check available, so it is the one here.
+    """
+    # Parsed, not matched with a regex: a CHECK's SQL string contains `)`, which stopped an earlier
+    # `[^)]*` pattern before it reached `name=`, so it found nothing and the test could not fail.
+    found = 0
+    for path in sorted((ROOT / "alembic" / "versions").glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and _called(node) == "CheckConstraint"):
+                continue
+            for keyword in node.keywords:
+                if keyword.arg == "name" and isinstance(keyword.value, ast.Constant):
+                    found += 1
+                    name = keyword.value.value
+                    assert not str(name).startswith("ck_"), (
+                        f"{path.name}: CHECK named {name!r} becomes 'ck_<table>_{name}'. Name it "
+                        "after the column alone and let the convention expand it, as the models do."
+                    )
+    # A positive control: if the walk ever stops seeing the migration's CHECKs it must fail loudly.
+    assert found >= 1, "no named CheckConstraint found in alembic/versions; this test checks nothing"
+
+
+def _called(node: ast.Call) -> str:
+    function = node.func
+    return function.attr if isinstance(function, ast.Attribute) else getattr(function, "id", "")
