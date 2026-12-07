@@ -126,6 +126,10 @@ def upgrade() -> None:
             "'archived')",
             name="review_state",
         ),
+        sa.CheckConstraint(
+            "status NOT IN ('failed', 'refused') OR review_state = 'draft'",
+            name="review_needs_ready",
+        ),
         sa.CheckConstraint("revision >= 0", name="revision"),
         sa.CheckConstraint("page_count >= 0", name="page_count"),
         sa.CheckConstraint("rating IS NULL OR (rating >= 1 AND rating <= 5)", name="rating"),

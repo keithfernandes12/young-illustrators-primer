@@ -585,6 +585,14 @@ class Book(Base):
     __table_args__ = (
         CheckConstraint(_in("status", BOOK_STATUSES), name="status"),
         CheckConstraint(_in("review_state", BOOK_REVIEW_STATES), name="review_state"),
+        #: Brief §8: a `refused` or `failed` book "never enters review at all", and the library
+        #: query reads `review_state = 'approved'` with no status filter, so a failed book written
+        #: as approved would reach a child's shelf. Narrow on purpose: it says nothing about
+        #: `building`, so a revision's transitions stay the write path's to define.
+        CheckConstraint(
+            "status NOT IN ('failed', 'refused') OR review_state = 'draft'",
+            name="review_needs_ready",
+        ),
         CheckConstraint("revision >= 0", name="revision"),
         CheckConstraint("page_count >= 0", name="page_count"),
         #: Brief §8's scale. Null is allowed and means "not rated"; 0 is not a rating.
