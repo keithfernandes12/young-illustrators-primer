@@ -16,6 +16,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from primer.serving import sessions
 from primer.serving.models import (
     AGE_MODES,
     BOOK_REVIEW_STATES,
@@ -24,10 +25,12 @@ from primer.serving.models import (
     CONSENT_SCOPES,
     CONSENT_STATES,
     DELETION_REASONS,
+    DIGEST_CHARS,
     DRAWING_STATUSES,
     PARENT_STATUSES,
     RETAINED_TABLES,
     STAFF_ROLES,
+    AuthSession,
     Base,
     Child,
     Consent,
@@ -56,7 +59,10 @@ SCHEMA: dict[str, set[str]] = {
         "locked_until",
         "gate_session_ttl_s",
     },
-    "gate_sessions": {"sid", "uid", "expires_at"},
+    # `sid_hash`, never `sid`: the column holds a SHA-256 of a token the browser was handed
+    # once. `test_no_table_stores_a_session_token` is what keeps the distinction.
+    "gate_sessions": {"sid_hash", "uid", "expires_at"},
+    "auth_sessions": {"sid_hash", "uid", "created_at", "expires_at"},
     "children": {
         "child_id",
         "uid",
@@ -220,6 +226,18 @@ CONTENT_DIGESTS = {
 }
 
 
+#: Columns ending in `_hash` that are **digests of a bearer token this product minted**. Plain
+#: SHA-256, and that is deliberate rather than a shortcut: Argon2 exists to make guessing a weak
+#: secret expensive, and these are 256 bits from the system's cryptographic source, so there is
+#: nothing to slow down. Paying Argon2 on every authenticated request would buy nothing.
+#: `gates.pin_hash` is the opposite case — a four-digit PIN is exactly the weak secret Argon2 is
+#: for — which is why the two kinds are listed apart rather than together.
+TOKEN_DIGESTS = {
+    "auth_sessions.sid_hash",
+    "gate_sessions.sid_hash",
+}
+
+
 def test_the_only_hashed_secret_is_the_parent_gates_pin() -> None:
     """`pin_hash` is not a counter-example to "no credential here": no provider offers a second,
     lighter check fifteen minutes into a session, so the parent gate is this product's own.
@@ -241,7 +259,7 @@ def test_the_only_hashed_secret_is_the_parent_gates_pin() -> None:
         for column in sorted(columns)
         if column.endswith("_hash")
     }
-    assert hashed - CONTENT_DIGESTS == {"gates.pin_hash"}
+    assert hashed - CONTENT_DIGESTS - TOKEN_DIGESTS == {"gates.pin_hash"}
 
 
 def test_a_parent_row_carries_no_privilege() -> None:
@@ -280,7 +298,11 @@ def test_sessions_are_looked_up_by_the_parent_they_belong_to() -> None:
     ("table", "child"),
     [
         ("gates", Gate(uid="u1", failed_attempts=0, gate_session_ttl_s=900)),
-        ("gate_sessions", GateSession(sid="s1", uid="u1", expires_at=WHEN)),
+        ("gate_sessions", GateSession(sid_hash="s1", uid="u1", expires_at=WHEN)),
+        (
+            "auth_sessions",
+            AuthSession(sid_hash="a1", uid="u1", created_at=WHEN, expires_at=WHEN),
+        ),
     ],
 )
 def test_the_cascade_is_the_databases_and_not_the_orms(sqlite_engine, migrated, table, child):
@@ -986,3 +1008,73 @@ def test_a_ledger_entry_outlives_the_child_it_refers_to(with_drawing: sa.Engine)
         connection.execute(sa.text("DELETE FROM children WHERE child_id = 'c1'"))
         left = connection.execute(sa.text("SELECT count(*) FROM deletions")).scalar_one()
     assert left == 1
+
+
+# --- S3b-1: the session store ------------------------------------------------------------
+
+
+def test_no_table_stores_a_session_token() -> None:
+    """A bearer token is never a column. Only its digest is, and the name says which.
+
+    The owner answered Question 3 on 2026-12-07: store a SHA-256 of a 256-bit random token, for
+    **both** session tables. A column called `sid` would invite somebody to store the value they
+    were handed, and no type distinguishes a token from its digest — so the name carries the rule
+    and this test enforces it.
+    """
+    offenders = [
+        f"{name}.{column}"
+        for name, columns in SCHEMA.items()
+        for column in sorted(columns)
+        if column in {"sid", "token", "session_id", "bearer"}
+    ]
+    assert offenders == []
+
+
+@pytest.mark.parametrize("table", ["auth_sessions", "gate_sessions"])
+def test_a_session_key_is_the_width_of_a_sha256_digest(table: str) -> None:
+    """64 hex characters. A column wide enough for more is a column somebody can misuse."""
+    column = Base.metadata.tables[table].columns["sid_hash"]
+    assert column.type.length == DIGEST_CHARS
+    assert column.primary_key
+
+
+@pytest.mark.parametrize("table", ["auth_sessions", "gate_sessions"])
+def test_a_session_dies_with_the_parent(table: str) -> None:
+    """Deleting a parent must not leave a usable session behind."""
+    keys = list(Base.metadata.tables[table].foreign_keys)
+    assert [key.ondelete for key in keys] == ["CASCADE"]
+    assert [key.column.table.name for key in keys] == ["parents"]
+
+
+def test_a_minted_token_is_not_what_is_stored() -> None:
+    """The property the whole design rests on, stated as an assertion rather than a comment."""
+    session = sessions.new_session()
+    assert session.token != session.sid_hash
+    assert sessions.digest(session.token) == session.sid_hash
+
+
+def test_two_sessions_are_not_the_same_session() -> None:
+    assert sessions.new_session().token != sessions.new_session().token
+
+
+def test_a_digest_is_hex_and_the_width_the_column_expects() -> None:
+    digest = sessions.digest("anything")
+    assert len(digest) == DIGEST_CHARS
+    assert set(digest) <= set("0123456789abcdef")
+
+
+def test_a_token_carries_the_entropy_the_decision_names() -> None:
+    """256 bits, urlsafe-base64 encoded: 32 bytes becomes 43 characters with no padding.
+
+    The number is load-bearing. `sessions` argues that guessing is not the attack *because* the
+    token is 256 bits of system randomness; shrink it and that argument stops being true while
+    every docstring still claims it.
+    """
+    assert sessions.TOKEN_BYTES == 32
+    assert len(sessions.new_session().token) == 43
+
+
+def test_the_wrong_token_does_not_match() -> None:
+    session = sessions.new_session()
+    assert sessions.matches(session.token, session.sid_hash)
+    assert not sessions.matches(sessions.new_session().token, session.sid_hash)
