@@ -274,6 +274,112 @@ def test_main_wires_the_requests_tags_into_every_run(tmp_path, monkeypatch):
     assert requests_path in logger.runs[-1]["files"], "the summary run carries the requests file"
 
 
+def no_git(tmp_path: Path, monkeypatch) -> None:
+    """As in the story image: no `git` on PATH (python:3.11-slim has none, and .dockerignore drops .git)."""
+    empty = tmp_path / "no-git-bin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+
+
+def run_main_in_image(tmp_path: Path, monkeypatch, env: dict[str, str]) -> list[dict]:
+    """grid.main as the image runs it: no git, the build's environment, the stub model and logger."""
+    import yaml
+
+    from primer.story import grid
+
+    requests_path = tmp_path / "requests.jsonl"
+    write_requests(REQUESTS, requests_path)
+    config = small_config().raw | {"requests": str(requests_path), "out": str(tmp_path / "out"),
+                                   "max_requests": 3, "data_version": "v1.1"}
+    config_path = tmp_path / "grid.yaml"
+    config_path.write_text(yaml.safe_dump(config))
+    logger = RecordingLogger()
+    monkeypatch.setattr(grid, "MlflowLogger", lambda *args, **kwargs: logger)
+    monkeypatch.setattr(grid, "HFChatBackend", backend_for)
+    for key in ("PRIMER_GIT_SHA", "PRIMER_DVC_TAGS"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    no_git(tmp_path, monkeypatch)
+    assert grid.main(["--config", str(config_path), "--owner", "t"]) == 0
+    return logger.runs
+
+
+BAKED = {"data_version": "v1.1", "dvc/stories_text": "a51af736c65e", "dvc/storybook_pages": "279e66a81acc",
+         "dvc/word_lists": "e68217f6c7c0"}
+
+
+def test_a_run_from_the_image_records_the_commit_and_data_the_build_baked_in(tmp_path, monkeypatch):
+    """PR #124 review F2: in the image git is missing, so every run was tagged git_sha=unknown and
+    dvc/*=unavailable. With the build's PRIMER_GIT_SHA and PRIMER_DVC_TAGS, every run (the summary
+    included) names the commit and the data pointers; git_dirty says it cannot tell."""
+    runs = run_main_in_image(tmp_path, monkeypatch, {"PRIMER_GIT_SHA": "abc1234",
+                                                     "PRIMER_DVC_TAGS": json.dumps(BAKED)})
+    assert runs and runs[-1]["name"] == "grid-summary"
+    for run in runs:
+        assert run["tags"]["git_sha"] == "abc1234" and run["tags"]["git_dirty"] == "unknown"
+        for key in ("dvc/stories_text", "dvc/storybook_pages", "dvc/word_lists"):
+            assert run["tags"][key] == BAKED[key], (run["name"], key)
+
+
+def test_without_the_build_arguments_the_image_says_so_rather_than_guessing(tmp_path, monkeypatch):
+    runs = run_main_in_image(tmp_path, monkeypatch, {})
+    for run in runs:
+        assert run["tags"]["git_sha"] == "unknown" and run["tags"]["git_dirty"] == "unknown"
+        assert all(run["tags"][f"dvc/{d}"] == "unavailable" for d in ("stories_text", "word_lists"))
+
+
+@pytest.mark.parametrize("baked", [
+    json.dumps({**BAKED, "data_version": "v0.1"}),   # taken for another data version
+    "not json",
+    json.dumps(["a list"]),
+    json.dumps({"data_version": "v1.1", "dvc/word_lists": 7}),
+], ids=["other-version", "malformed", "not-a-dict", "not-a-string"])
+def test_baked_dvc_tags_are_used_only_for_their_own_data_version(tmp_path, monkeypatch, baked):
+    no_git(tmp_path, monkeypatch)
+    monkeypatch.setenv("PRIMER_DVC_TAGS", baked)
+    assert set(dvc_tags("v1.1").values()) == {"unavailable"}
+
+
+def test_git_wins_over_a_baked_value_where_git_can_answer(monkeypatch):
+    """Outside the image the clone is the source: a stale PRIMER_DVC_TAGS must not override it."""
+    monkeypatch.setenv("PRIMER_DVC_TAGS", json.dumps({**BAKED, "dvc/word_lists": "000000000000"}))
+    exists = subprocess.run(["git", "cat-file", "-e", "data-v1.1:data/word_lists.dvc"], cwd=REPO_ROOT,
+                            capture_output=True, check=False).returncode == 0
+    if not exists:
+        pytest.skip("this clone has no data-v1.1 tag")
+    assert dvc_tags("v1.1")["dvc/word_lists"] != "000000000000"
+
+
+def test_print_dvc_tags_gives_the_value_the_image_reads_back(tmp_path, monkeypatch, capsys):
+    """The build argument round-trips: what --print-dvc-tags prints here, a git-less run reads back."""
+    from primer.story import grid
+
+    monkeypatch.delenv("PRIMER_DVC_TAGS", raising=False)
+    assert grid.main(["--print-dvc-tags"]) == 0
+    printed = capsys.readouterr().out.strip()
+    value = json.loads(printed)
+    assert value["data_version"] == load_config(CONFIG).raw["data_version"]
+    here = dvc_tags(value["data_version"])
+    no_git(tmp_path, monkeypatch)
+    monkeypatch.setenv("PRIMER_DVC_TAGS", printed)
+    assert dvc_tags(value["data_version"]) == here
+
+
+def test_running_the_grid_still_needs_an_owner():
+    from primer.story import grid
+
+    with pytest.raises(SystemExit):
+        grid.main([])
+
+
+def test_git_tags_report_dirty_as_a_string():
+    from primer.story.grid import git_tags
+
+    tags = git_tags()
+    assert tags["git_dirty"] in {"true", "false", "unknown"} and tags["git_sha"]
+
+
 def test_every_run_logs_the_whole_config_and_the_extra_tags():
     """Review Q3 and the plan's DVC tags: params carry the whole config; extra tags reach every run."""
     logger = RecordingLogger()
