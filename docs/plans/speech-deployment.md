@@ -72,7 +72,7 @@ where those slices live. Jira: KAN-44 (the epic), with KAN-194 to KAN-197 as the
 *size: medium*
 
 Package the registered model, build the image, deploy a no-traffic canary, smoke-test it, and
-print the promotion command. Runbook: `docs/runbooks/speech-deployment.md` (added by S2).
+print the promotion command. Runbook: `docs/runbooks/speech-deployment.md` (added by S2). Promotion is two commands: Cloud Run's traffic, then MLflow's `production` alias (`register.py --promote`).
 
 - **Acceptance**: a deploy from a dirty tree or with the MLflow tunnel closed stops in preflight
   with one line saying why. The canary receives no traffic.
@@ -109,7 +109,7 @@ The CI identity is bound to `refs/heads/main` only.
 | Slice | State | PR | Notes |
 |---|---|---|---|
 | S1 | in review | #113 | Fixes for Rutvij's F7 to F10 made 2026-12-07. |
-| S2 | in review | #114 | Revision `yip-asr-00003-rxc` serves 100% (promoted by Kush). |
+| S2 | in review | #114 | Revision `yip-asr-00003-rxc` serves 100% (promoted by Kush). Fixes for F8 to F11 and Adit's package staging made 2026-12-07; the script is now `deploy_asr.sh`. |
 | S3 | in review | #115 | Being changed to email a retraining request (decision below). |
 | S4 | in review | #116 | The cloud half of `setup_ci.sh` has been run. |
 
