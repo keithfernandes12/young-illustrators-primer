@@ -362,6 +362,50 @@ def test_weights_that_differ_from_the_record_are_refused(tmp_path):
     store = seeded_bucket(tmp_path, pretrained=False, sha="cd" * 32)
     with pytest.raises(ValueError, match="do not match the sha256"):
         worker_module.resolve_baseline(store.uri, tmp_path / "cache", "r")
+    assert not (tmp_path / "cache" / "f2660d22b006c292" / "vision.safetensors").exists(), "not left cached"
+
+
+def test_bytes_that_are_not_an_image_are_the_callers_422_not_a_500():
+    """`sheet.decode`, the real decoder, raises PIL's UnidentifiedImageError (an OSError) on them."""
+    from primer.drawing.sheet import decode
+
+    class Decodes:
+        def analyse(self, image):
+            decode(image, 255)
+            raise AssertionError("not reached")
+
+    response = post(ready_worker(Decodes()), body=b"this is not an image at all")
+    assert response.status == 422 and response.body == {"error": "the drawing could not be analysed"}
+
+
+def test_a_real_io_failure_stays_a_500():
+    class Disk:
+        def analyse(self, image):
+            raise OSError("disk full")
+
+    assert post(ready_worker(Disk())).status == 500
+
+
+def test_an_image_too_large_to_decode_safely_is_422():
+    from PIL import Image
+
+    class Bomb:
+        def analyse(self, image):
+            raise Image.DecompressionBombError("too many pixels")
+
+    assert post(ready_worker(Bomb())).status == 422
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [["not", "an", "object"], {"model": {"model": "m"}}, {"analysis": "x"}, {"analysis": {}, "model": "m"}],
+)
+def test_a_malformed_answer_is_a_value_error_not_a_key_or_attribute_error(answer):
+    remote = RemoteRecognizer(
+        "https://draw.example.com", token=lambda audience: "tok", transport=fake_transport(answer, {})
+    )
+    with pytest.raises(ValueError):
+        remote.analyse(b"png")
 
 
 def test_a_stale_cached_file_is_replaced_by_the_registered_one(tmp_path):
@@ -435,6 +479,18 @@ def test_an_authorised_oversized_body_gets_413_over_http():
             base, {"Authorization": GOOD, "Content-Length": str(worker_module.MAX_BODY_BYTES + 1)}
         )
         assert " 413 " in status
+
+
+def test_an_authorised_body_just_over_the_cap_reliably_reads_its_413():
+    """The body is actually sent, not only declared. Draining up to cap + MAX_DRAIN_BYTES means the
+    worker has read it all before answering, so the caller sees 413, never a reset. Five runs, because
+    the earlier under-drain passed only some of the time."""
+    size = worker_module.MAX_BODY_BYTES + worker_module.MAX_DRAIN_BYTES // 2
+    body = b"\0" * size
+    with serving(ready_worker(), socket_timeout=5) as base:
+        for _ in range(5):
+            status = raw_post(base, {"Authorization": GOOD, "Content-Length": str(size)}, body)
+            assert " 413 " in status
 
 
 def test_a_bad_content_length_gets_400_over_http():

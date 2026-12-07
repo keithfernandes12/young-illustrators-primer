@@ -1,12 +1,15 @@
 """The drawing recogniser behind HTTP, served from a member's GPU (mvp-cloud-deploy S6m).
 
     python -m primer.drawing.worker --audience https://<the tunnel's address> \\
-        --artifact-uri gs://yip-models/drawing-staging/artifacts
+        --artifact-uri .local-data/drawing-worker-artifacts
 
 **Where it runs.** The KAN-38 owner decided on 2026-12-07 to serve it from the member's laptop GPU,
 after the project's one RTX PRO 6000 went to `yip-illustrate` and L4 quota was denied. A tunnel
 (Cloudflare Tunnel or ngrok, `docs/runbooks/drawing-worker-setup.md`) gives the laptop a public
-HTTPS address with no open port. The same module runs on Cloud Run unchanged if GPU quota is granted.
+HTTPS address with no open port. Crops and masks of children's drawings stay on the laptop
+(``--artifact-uri`` a local folder) until an approved uploads bucket exists. On Cloud Run, if GPU
+quota is granted, the same module runs with ``--host 0.0.0.0`` and ``--audience`` set to the
+service's own URL.
 
 **Who may call it.** A laptop has no Cloud Run invoker check in front of it, so the worker checks
 every request itself: a Google-signed identity token, for ``--audience``, whose email is one of
@@ -191,6 +194,8 @@ def resolve_baseline(
     if file_sha256(weights) != identity["weights_sha256"]:
         fetch(identity["weights"])
         if file_sha256(weights) != identity["weights_sha256"]:
+            # Not left in the cache: the next start would only hash it again and fail the same way.
+            weights.unlink(missing_ok=True)
             raise ValueError(f"the weights of {baseline} do not match the sha256 in its record")
     return folder, ModelInfo(baseline, False, identity["weights_sha256"], encoder_revision)
 
@@ -361,13 +366,17 @@ class Worker:
             return Response(413, {"error": f"the body is larger than {MAX_BODY_BYTES} bytes"}), None
         if not body:
             return Response(400, {"error": "the body must be the drawing's bytes"}), None
+        from PIL import Image, UnidentifiedImageError
+
         started = self._clock()
         try:
             with self._gpu:
                 analysis = self.recognizer.analyse(body)
-        except ValueError as error:
-            # Bytes that are not an image, or a drawing the sheet cannot use. The message is generic:
-            # the error's own text could describe the drawing.
+        except (ValueError, UnidentifiedImageError, Image.DecompressionBombError) as error:
+            # The caller's bytes: not an image PIL can read (`sheet.decode` raises
+            # UnidentifiedImageError, an OSError -- so OSError itself is not caught, which would make a
+            # real I/O failure the caller's fault), an image too large to decode safely, or a drawing
+            # the sheet cannot use. The message is generic: the error's own text could describe it.
             return Response(422, {"error": "the drawing could not be analysed"}, type(error).__name__), None
         except Exception as error:  # noqa: BLE001 -- uncaught, it drops the connection and logs nothing
             return Response(500, {"error": "the drawing could not be analysed"}, type(error).__name__), None
@@ -414,14 +423,24 @@ def make_server(
         def do_GET(self) -> None:
             self._send(worker.handle("GET", self.path, headers=self._headers()))
 
-        def _refuse_unread(self, length: int) -> None:
-            """Read and discard up to `MAX_BODY_BYTES` of the body, then close.
+        def _refuse_unread(self, length: int, limit: int) -> None:
+            """Read and discard up to ``limit`` bytes of the body, then close.
 
             Unread bytes at close make the operating system reset the connection, and the caller
-            then loses the answer; discarding them chunk by chunk lets the 401 arrive. Nothing is
-            held in memory, and a longer claimed body is simply closed on.
+            then loses the answer; discarding them chunk by chunk lets the refusal arrive. Nothing is
+            held in memory. A body longer than ``limit`` is closed on, and its sender may see a reset
+            instead of the status:
+
+            - a refused caller (no or wrong token, unknown route) gets up to `MAX_BODY_BYTES`, so a
+              misconfigured ``yip-api`` sending a whole drawing sees its 401 rather than a reset it
+              would report as "worker unreachable";
+            - an authorised caller over the cap gets `MAX_BODY_BYTES` + `MAX_DRAIN_BYTES`, so one
+              just over it reliably sees its 413; a body larger still may see a reset.
+
+            The cost is that a stranger can make a handler thread read up to 15 MiB; capping threads
+            or connections is a tracked follow-up.
             """
-            self._discard(min(max(length, 0), MAX_BODY_BYTES))
+            self._discard(min(max(length, 0), limit))
             self.close_connection = True
 
         def do_POST(self) -> None:
@@ -434,24 +453,23 @@ def make_server(
                 self.close_connection = True
                 return
             if urlparse(self.path).path != ROUTE_ANALYSE:
-                self._refuse_unread(length)
+                self._refuse_unread(length, MAX_BODY_BYTES)
                 self._send(worker.handle("POST", self.path, headers=self._headers()))
                 return
             denied = worker.authorise(self._headers())
             if denied is not None:
-                self._refuse_unread(length)
+                self._refuse_unread(length, MAX_BODY_BYTES)
                 worker.log_refusal(ROUTE_ANALYSE, denied)
                 self._send(denied)
                 return
             if length > MAX_BODY_BYTES:
                 # Refused by its declared length, so an oversized body is never held in memory.
-                self._discard(min(length, MAX_DRAIN_BYTES))
+                self._refuse_unread(length, MAX_BODY_BYTES + MAX_DRAIN_BYTES)
                 self._send(
                     worker.handle(
                         "POST", self.path, headers=self._headers(), length=length, preauthorised=True
                     )
                 )
-                self.close_connection = True
             else:
                 self._send(
                     worker.handle(
@@ -542,7 +560,10 @@ def main(argv: list[str] | None = None) -> int:
         "--allowed-caller-id",
         action="append",
         default=None,
-        help=f"a unique account id (the token's sub) allowed to call (default {DEFAULT_CALLER_ID}, yip-api's)",
+        help=(
+            f"a unique account id (the token's sub) allowed to call (default {DEFAULT_CALLER_ID}, yip-api's; "
+            "naming any caller, by email or id, replaces both defaults)"
+        ),
     )
     # Loopback by default: the tunnel connects from this machine, and nothing else should.
     parser.add_argument("--host", default="127.0.0.1")

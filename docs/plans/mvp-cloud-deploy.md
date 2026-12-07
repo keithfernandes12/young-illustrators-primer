@@ -1437,8 +1437,10 @@ model, and nothing turned the recogniser into something `yip-api` could call.
   `gs://yip-models/models/drawing/aliases.json` (S6h). It downloads the weights once, compares their
   sha256 with the model's record (a cached file too; a mismatch is refetched once, then refused), and
   reports which model answers. `--weights-folder` takes a local folder instead.
-  **On 2026-12-07 `baseline` was still the pretrained model;** the tuned S6k candidate was only the
-  `challenger`, so promoting it is what makes the worker serve it.
+  **The KAN-38 owner promoted the tuned S6k candidate on 2026-12-07:** `baseline` is
+  `0254249274d310d4` (test top-5 0.9440), with `previous-baseline` the pretrained model. So the
+  worker serves the tuned model through the alias. The promotion's checks passed: the verdict was for
+  the challenger's weights, and against the stored baseline's exact reports.
 - **`docs/runbooks/drawing-worker-setup.md`:** tunnel, worker, outside check, hand-off to `yip-api`,
   and the Cloud Run steps for later.
 
