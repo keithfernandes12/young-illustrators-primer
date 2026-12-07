@@ -101,13 +101,13 @@ disparity is claimed from them.
 | Code that checks bias and reports | **Partial** | `slices.py` reports every slice with its size and `judged`. Not Fairlearn `MetricFrame`: with all slices under the floor there is nothing to judge yet |
 | Bias mitigation | **Not applicable yet** | Nothing is trained, so there is no training data to re-weight; `balance_by_swap` applies to training pairs (plan S2) |
 | Hyperparameter tuning | **Partial (reduced grid)** | temperature × max_new_tokens per model, exhaustive over a 4-point grid cut down for the Mac (see "Grid" above); max_new_tokens has one value, so its sensitivity is not measured here. Optuna arrives with QLoRA |
-| Experiment tracking | **Done** | One MLflow run per grid point, local git-ignored SQLite store (`.local-data/mlflow.db`, artifacts in `.local-data/mlartifacts`), with the section 2 tags plus `level_source`; re-logged to the shared server when it exists |
-| Result visualisations | **Done** | `charts.py`: comparison bars and the temperature sweep (needs the `story` extra) |
+| Experiment tracking | **Done** | One MLflow run per grid point, local git-ignored SQLite store (`.local-data/mlflow.db`, artifacts in `.local-data/mlartifacts`), with the section 2 tags plus `level_source`. The shared MLflow server exists (`docs/runbooks/mlflow-server.md`), but these runs have not been re-logged to it yet |
+| Result visualisations | **Partial** | `charts.py` draws comparison bars and the temperature sweep (needs the `story` extra) into a run's output folder; none are committed to the repo |
 | Sensitivity analysis | **Partial** | Hyperparameter spreads (`sensitivity.py`). Prompt-constraint ablation is deferred (plan S8a). SHAP/LIME do not apply to a generative stage |
 | Constrained decoding (KAN-39) | **Deferred** | M1 samples freely and retries on invalid JSON. Grammar-constrained decoding (`outlines` / `xgrammar`, plan S4) comes once the grid shows how often small models break the JSON |
 | `story_quality_mean` (gated) | **Deferred** | Needs an LLM-as-judge (plan open question 3). Listed in `metrics.json` under `not_measured`, never faked |
 | Push to Artifact / Model Registry | **Deferred** | Registration requires a golden-gate PASS and a run reproducible on Vertex (ADR `bounded-local-training-for-agents`); weights are pinned by Hugging Face revision meanwhile |
-| Docker | **Deferred** | `Dockerfile` is the area stub; a container cannot use the Mac's MPS, so this submission runs natively |
+| Docker | **Deferred** | `Dockerfile` installs the `story` extra (KAN-146), but its entrypoint, `primer.story.train`, is still a stub; a container cannot use the Mac's MPS, so this submission runs natively |
 | CI/CD that triggers training and validation | **Partial** | CI runs every unit test here with a stub model. The real-model grid is manual on the Mac; a workflow change goes in its own `.github/` PR |
 | Automated bias detection that can block | **Not applicable yet** | No gated bias key exists in `contract.py`; adding one is a team change, not this stage's |
 | Notifications, rollback | **Deferred** | Both hang off registration and deployment (registry alias, Cloud Run revision), which come later |

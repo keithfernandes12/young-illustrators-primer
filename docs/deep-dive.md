@@ -238,7 +238,7 @@ the front end will not need to change when the API lands (`tools/demo/README.md`
 | 3 | Story writer | Qwen2.5-0.5B / 1.5B-Instruct | not yet; QLoRA fine-tuning deferred | target-word inclusion best **0.20** (gate 0.95), so no configuration selected | local |
 | 4 | Readability scorer | not chosen yet | — | not measured; a Flesch–Kincaid formula stands in | stub |
 | 5 | Safety classifier | not chosen yet | — | not measured; a word avoid-list stands in | stub |
-| 6a | Illustration | Stable Diffusion 1.5 + ControlNet-Scribble | no, pretrained | **7.43 s** per page on an RTX PRO 6000 GPU | Cloud Run `yip-illustrate`, private staging |
+| 6a | Illustration | Stable Diffusion 1.5 + ControlNet-Scribble | no, pretrained | **7.43 s** for one page on an RTX PRO 6000 GPU canary | Cloud Run `yip-illustrate`, private staging; normal routing is on a CPU demo revision, no GPU route live |
 | 6b | Character consistency | CLIP ViT-B/32 | **yes**, calibrated | ROC-AUC **0.843** on test | registered in MLflow (`primer-consistency` v1, `candidate`) |
 | 7 | Narration (TTS) | — | — | no owner yet (KAN-43); the browser's own on-device voice stands in | — |
 | 8 | Read-aloud speech recognition | Whisper small.en with guards | no, evaluated | WER **0.260** (target 0.25) | registered as a labelled demo, below its target |
@@ -423,8 +423,8 @@ is Postgres for storage and Google Identity Platform for parent accounts.
 | **Bias** | Fairlearn `MetricFrame` slices per model (country, source, language, age, gender) | each area's `CARD.md` and `bias_report.py` |
 | **Evaluation gate** | a golden set of 100 scenarios, per-stage metrics compared with the targets in `thresholds.json` | `configs/golden/`, `src/primer/evaluation/golden.py` |
 | **CI** | ruff, mypy, pytest on every PR; PR-title and commit-format checks; per-area checks on CPU; Docker image builds | `.github/workflows/`, `docs/engineering/ci.md` |
-| **Deployment** | Cloud Build → Artifact Registry → Cloud Run. Canaries start with `--no-traffic`, and a person promotes them | `docs/runbooks/illustration-deployment.md` |
-| **Monitoring** | illustration latency metric and an alert at 2% errors; a KS drift monitor for consistency scores; pipeline drift emails | `src/primer/illustration/monitor.py` |
+| **Deployment** | Cloud Build builds and import-tests the illustration image into Artifact Registry (its trigger is still disabled); a person deploys to Cloud Run with `deploy_canary.sh`. Canaries start with `--no-traffic`, and a person promotes them | `docs/runbooks/illustration-deployment.md` |
+| **Monitoring** | illustration latency metric and an alert at 2% errors; a KS drift monitor for consistency scores, run by hand; pipeline drift emails | `src/primer/illustration/monitor.py` |
 
 **How each model moves to production.** Every model area follows the same six lifecycle steps
 (`docs/engineering/model-development.md`):
@@ -459,7 +459,7 @@ project per team member.
 | Cloud Storage | the data bucket (versioned objects), the DVC remote, model artifacts, MLflow artifacts |
 | Compute Engine | the MLflow server, reachable only through IAP |
 | Artifact Registry + Cloud Build | container images, one per model area |
-| Cloud Run | `yip-illustrate` (GPU, private staging); `yip-api` and the web app are next |
+| Cloud Run | `yip-illustrate` (private staging: GPU revisions kept, normal routing on a CPU demo revision); `yip-api` and the web app are next |
 | Vertex AI | training jobs: quota and service accounts are ready, and no job has been launched yet |
 | Cloud SQL (Postgres) + Identity Platform | decided for accounts and the bookshelf. The tables and identity client are written; the instance is not created yet |
 
