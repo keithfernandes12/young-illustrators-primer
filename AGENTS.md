@@ -28,6 +28,9 @@ deployment, §8 failure analysis).
   models, so `app/` can be walked through before any stage ships. **Not the serving API** —
   that is S9 / KAN-136 in `src/primer/serving/` — and never deployed. `tools/demo/README.md`.
 - `docs/` — decisions, plans, procedures. See **Documents** below.
+- `alembic/` — the app database's migrations; its models are `src/primer/serving/models.py` and its
+  connection `src/primer/serving/db.py`. Schema changes ship as a migration, never as something
+  application code creates at startup (`docs/adrs/app-store-postgres-and-identity-platform.md`).
 - `scripts/` — repo checks (`check_docs.py`, `check_pr.py`), `audit_open_questions.py` (plan open
   questions that no slice or Jira issue owns) and `scan_duplicates.py` (advisory duplicate scan).
 - `.claude/` — agent settings, guard hooks and skills. `.githooks/` — the commit-message check.
@@ -48,6 +51,9 @@ mypy src                                     # type-check
 python scripts/check_docs.py                 # docs frontmatter (also runs inside pytest)
 python .claude/skills/verify/scripts/verify.py   # everything CI runs, plus privacy lint and an advisory duplicate scan; one PASS/FAIL line
 primer-data --data-uri .local-data run <source> --batch-size 2   # pipeline, locally
+pip install -e ".[db]"                       # the Postgres driver for the app's own database
+docker compose -f infra/app/docker-compose.yml up -d             # that database, on your machine
+alembic upgrade head                         # its schema; from the repository root, never elsewhere
 pip install -e ".[dashboard]" && streamlit run dashboards/tracker/app.py
 pip install -e ".[sheet]"                    # the character sheet: drawing's torch + transformers, plus torchvision
 # Local GPU (Windows, CUDA 13.0). An extra cannot choose a torch build, so the line above installs

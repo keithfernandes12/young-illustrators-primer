@@ -1,0 +1,253 @@
+---
+title: The app database on Postgres, with Identity Platform holding the credential
+type: plan
+created: 2026-12-06
+updated: 2026-12-06
+status: active
+author: rishiparekh
+jira: [KAN-51, KAN-68]
+tags: [serving, persistence, postgres, alembic, auth, privacy, coppa]
+related: [mvp-cloud-deploy, app-store-postgres-and-identity-platform, app-database-and-bookshelf]
+---
+
+# The app database on Postgres, with Identity Platform holding the credential
+
+> Built on `docs/adrs/app-store-postgres-and-identity-platform.md`, the decision, and
+> `docs/briefs/app-database-and-bookshelf.md`, the design it decided against (PR #103, merged).
+
+## Where things stand
+
+`src/primer/serving/` holds one module, `book.py`, and no store at all. The product runs today on
+`tools/demo/store.py` (KAN-164, PR #101): a SQLite file behind a FastAPI harness, written as a
+throwaway, which nonetheless implements the whole of `app-database-and-bookshelf` relationally and
+proves the design works. `app-store-postgres-and-identity-platform` turned that into the decision —
+Postgres with Alembic migrations, Identity Platform as the only holder of a parent credential —
+and this plan is how the product gets there. The epics are KAN-51 (storage and the app database)
+and KAN-68 (parent accounts and consent); `docs/project_scoping.md` §9 is the deployment context.
+
+The demo harness keeps working throughout. It is retired onto these models in S6, not before, so
+that no slice here leaves the product unrunnable.
+
+## Sources read
+
+- `docs/adrs/app-store-postgres-and-identity-platform.md` — the decision, its options and its costs.
+- `docs/briefs/app-database-and-bookshelf.md` — §1 (fields), §3 (the store argument), §5
+  (deletion), §6 (consent), §7 (accounts and the gate), §10 (what is never stored).
+- `tools/demo/store.py` on `feat/KAN-164-demo-harness`, as the schema that already works.
+- `docs/plans/mvp-cloud-deploy.md` S1 and S13, for what the deployed environment is and is not.
+- Jira KAN-51, KAN-68, and the open PRs (#91, #92, #93, #101, #103, #104).
+- The provider's documentation for the built-in email **link** flow and for custom claims.
+
+Not read: anything inside a running Identity Platform project — none exists yet. Assumed: that the
+deployed environment is the single one S1 provisions, and that nobody wants a second GCP project.
+
+## Contract
+
+- **Target behaviour** — the product's data lives in Postgres; every schema change is a committed
+  Alembic migration; a developer gets a working database from one compose file and one command; the
+  parent's credential and address exist only with the identity provider; privilege lives in a table
+  the sign-up path cannot write.
+- **Not doing** — the bucket layout for drawings, pages and audio (brief §2; it is unchanged by the
+  store and belongs with the deletion slice); anything that changes what `build_book` is handed;
+  a second GCP project.
+- **Patterns to follow** — `tools/demo/store.py` for the schema and the state machines;
+  `infra/mlflow/docker-compose.yml` for how this repo runs a local Postgres; `primer.serving.book`
+  for module shape.
+- **Boundaries** — `primer.serving` may not import from `tools/`; nothing outside
+  `primer.serving.db` decides what "the database" means; a theme, a nickname or a label never
+  reaches a log, a URL or an object name.
+- **Test plan** — the schema's rules are tests, not comments: no credential column, no address
+  column, no privilege on a parent row, and a migration that is proved to match the models rather
+  than assumed to. Fakes replace the identity provider until S3.
+
+## Slices
+
+### S1 · Identity tables, migrations, and a database per developer
+
+*size: medium*
+
+SQLAlchemy models for `parents`, `staff`, `gates` and `gate_sessions`; the Alembic scaffold and the
+first migration; `infra/app/docker-compose.yml`; `sqlalchemy` and `alembic` as dependencies and
+`psycopg` as a `db` extra.
+
+- **Why separate** — it is the precondition for everything else here, and it is the slice where the
+  ADR's two absences become something a test enforces rather than something a document asks for.
+- **Touches** — `src/primer/serving/{models,db}.py`, `alembic/`, `alembic.ini`, `infra/app/`,
+  `pyproject.toml`, `requirements.txt`, `tests/serving/`.
+- **Acceptance** — `alembic upgrade head` creates the four tables on Postgres and reverses cleanly;
+  the migration and the models are proved to agree; adding an `email` or `password` column anywhere
+  fails the suite.
+- **Testing** — drift (remove a column from the migration → the comparison fails), the credential
+  and address bans (add such a column → the parametrised test fails), the cascade (drop
+  `ON DELETE CASCADE` → the gate outlives its parent), one head, up and down.
+- **Depends on** — nothing. **Jira** — KAN-51.
+
+### S2 · The rest of the schema
+
+*size: medium*
+
+`children`, `settings`, `consents`, `drawings`, `books`, `pages`, `deletions`, `objects`, as
+migrations, with the brief's state machines as constraints where a constraint can hold them.
+
+- **Why separate** — S1 is new design the ADR changed; this is largely transcription from a schema
+  that already runs, and mixing the two would hide which is which.
+- **Acceptance** — the demo's SQLite schema and these migrations describe the same tables.
+- **Depends on** — S1. **Jira** — KAN-51.
+
+### S3 · Parent accounts on Identity Platform
+
+*size: large*
+
+Sign-up, the provider's built-in verification **link**, sign-in, and the create-on-first-request
+path that gives a verified provider user a `parents` row — with the reconcile for the two states
+that path can leave behind. A verifier Protocol with a fake, so every test here is hermetic.
+
+- **Why separate** — it is the first slice that needs a cloud resource, and the Protocol has to
+  exist before the resource does or nothing can be tested until someone finishes a console task.
+- **Acceptance** — an unverified user reaches no endpoint; a provider user with no row, and a row
+  with no provider user, are both detected and named.
+- **Depends on** — S1, and the person-run steps under *Open questions*. **Jira** — KAN-68.
+
+### S4 · The parent gate
+
+*size: medium*
+
+The PIN, Argon2id, the backoff and lockout, the gate session and its TTL, and the server-side check
+on every parent endpoint — not only on the screen.
+
+- **Why separate** — it is the one part of authentication no identity provider does for us, and the
+  brief (§7) already works out why `auth_time` cannot carry it.
+- **Depends on** — S3. **Jira** — KAN-68.
+
+### S5 · Staff, roles and the admin boundary
+
+*size: medium*
+
+Writing `staff`, mirroring the role into a custom claim, revoking refresh tokens when a role is
+withdrawn, the admin check in front of the model-health and app-tracking surfaces, the roles page,
+and the person-run script that creates an environment's first admin.
+
+- **Acceptance** — a staff role grants no read on any child, drawing or book, with a test that
+  fails if it does; a withdrawn role stops working without waiting for a token to expire.
+- **Depends on** — S1 and S3. **Jira** — KAN-51.
+
+### S6 · The demo harness moves onto the models
+
+*size: medium*
+
+`tools/demo/` stops carrying its own DDL and uses these models and migrations, so there is one
+schema rather than two.
+
+- **Why last** — until S2 the models cannot hold a book, and the harness is what the product is
+  demonstrated on in the meantime.
+- **Depends on** — S2, and PR #101 merging. **Jira** — KAN-164.
+
+## Status
+
+| Slice | State | PR | Notes |
+|---|---|---|---|
+| S1 | in review | | Identity tables, Alembic, compose |
+| S2 | not started | | |
+| S3 | not started | | Blocked on the Identity Platform tenant |
+| S4 | not started | | |
+| S5 | not started | | |
+| S6 | not started | | Blocked on #101 |
+
+## Decisions
+
+**2026-12-06** — `staff` carries no email column, for the same reason `parents` carries none: the
+provider holds the address. The cost is that the roles page resolves a UID to an address through
+the provider as it renders, which is a call per row. Taken because one copy of an address is the
+whole of the ADR's argument, and a table of team addresses in a public repository's schema invites
+exactly the seed file the ADR warns about.
+
+**2026-12-06** — `staff` has no foreign key to `parents`. A teammate is not required to have a
+family account, and someone who deletes their own should not thereby lose their admin rights.
+
+**2026-12-06** — Column types stay portable (no `JSONB`, no `UUID`) so that the migration can be
+proved in CI, which installs no database service. The cost: `display_order` is a JSON array
+Postgres cannot index by content, and nothing reads it by content.
+
+**2026-12-06 (correction)** — `parents.status` is the brief's `active | deletion_requested |
+deleted`. S1 first shipped `active | suspended`, which invented a state no document asks for and
+dropped the two §5 needs: `deletion_requested` is set before the deletion walk begins, so that a
+run which stops halfway can be told apart from a live account and resumed. Caught in review
+before the migration was merged, which is the only reason it did not need a second migration to
+undo the first.
+
+**2026-12-06** — The schema guard is a pinned column list per table, not a list of forbidden
+words. A blacklist of `password`/`email` passed `contact_address` and `pwd`, both measured. The
+pinned list fails on *any* new column until someone widens it deliberately, which is the review
+that rule is worth.
+
+## Verified facts
+
+**2026-12-06** — SQLAlchemy 2.1.10 and Alembic 1.20.1 install on this project's Python with one new
+transitive dependency, Mako 1.4.3; MarkupSafe was already pinned. Checked by installing into the
+project venv and reading the metadata.
+
+**2026-12-06** — `docker compose version` is v5.5.1 on the owner's machine, and
+`infra/app/docker-compose.yml` brings a healthy `postgres:16` up on port 5433 without colliding
+with the Airflow stack's Postgres on 5432. Against that container,
+`alembic upgrade head`, `downgrade base` and `upgrade head` again all succeeded, and `psql \d`
+showed the named constraints, `timestamp with time zone` and the `ON DELETE CASCADE` the models
+declare. So S1's acceptance is met on Postgres and not only on SQLite, even though the suite
+itself runs on SQLite.
+
+**2026-12-06** — A CHECK constraint named in full inside a migration is named twice. `op.create_table`
+builds on the metadata `alembic/env.py` passes as `target_metadata`, so `models.NAMING` is applied to
+whatever name it is given, and of the five patterns only the CHECK one contains
+`%(constraint_name)s`. `name="ck_parents_status"` therefore reached Postgres as
+`ck_parents_ck_parents_status`, where a later `DROP CONSTRAINT` would have missed it. Measured with
+`psql`; **no test in the suite could have seen it**, because SQLite does not reflect CHECK
+constraints and the migrated database looked identical. Migrations now name a CHECK after its
+column alone, and `test_check_constraints_in_migrations_are_named_bare` reads the source, which is
+the only check available without a Postgres in CI. This is the clearest argument yet for the CI
+service that S1's open question asks about.
+
+**2026-12-06** — `ConfigParser` interpolates `%` in a value stored with `set_main_option`, so
+putting a percent-encoded password into Alembic's config raises `ValueError: invalid
+interpolation syntax` before anything connects. A Cloud SQL password is percent-encoded in its
+DSN, so this would have broken `alembic upgrade head` on deploy and nowhere else. `alembic/env.py`
+now reads the URL instead of writing it back, and a test migrates a database whose path contains
+`%25`.
+
+**2026-12-06** — The provider's built-in email flows are **links**, not numeric codes, and Google
+sends them from its own infrastructure, so no transactional mail provider is needed. Checked
+against the provider's email-link and email-action-link documentation.
+
+## Open questions
+
+1. **Does the browser talk to the identity provider, or does `yip-api` talk to it on the browser's
+   behalf?** The web SDK reaches Google origins, and the app's CSP is `connect-src 'self'` with
+   `api.js` asserting there is no other origin; there is also no npm, so the SDK would have to be
+   vendored. *Recommended:* the server calls the Identity Toolkit REST API, the browser stays
+   `'self'`, and the session is this product's own cookie. The cost: the server sees a password in
+   transit, though it never stores one. *Decides:* the product owner, before S3.
+2. **Which person-run steps unblock S3?** Enabling Identity Platform on the dev tenant, turning on
+   the email/password provider, adding `localhost` as an authorized domain, and putting the project
+   id and web API key in the git-ignored `.env` with the names mirrored in `.env.example`. An agent
+   cannot do these, and `guard_cloud.py` would stop it trying. *Decides:* whoever holds the GCP
+   project.
+3. **Is `gate_sessions.sid` the bearer value or a hash of it?** It is stored in plaintext today,
+   copying the demo. The brief's own reasoning in §7 — a secret at rest is a credential at rest —
+   applies to a session id as readily as to a one-time code, and anyone who can read the table can
+   impersonate an open gate. *Recommended:* store a hash and compare on lookup, decided before S4
+   writes the first real session rather than after. *Decides:* the product owner.
+4. **Where does the unverified-account sweep get its clock?** Brief §1 had `email_verified_at`
+   and §7 deletes an account unverified after seven days; the provider carries a boolean, not a
+   timestamp, so the sweep as written has nothing to measure. *Recommended:* S3 records when the
+   row was created and sweeps on that, since the row is made at sign-up. *Decides:* the S3 owner.
+5. **What enforces "`primer.serving` may not import from `tools/`"?** Nothing does, and S6 is
+   the slice that will be tempted. *Recommended:* a line in `tests/test_conventions.py`, added
+   by whoever builds S6. *Decides:* the S6 owner.
+6. **Does `staff` need a dedicated Jira issue?** S5 is filed under KAN-51 because it is part of the
+   app database, but nothing in KAN-51's description mentions staff or roles. *Recommended:* a new
+   issue, created by a person. *Decides:* the product owner.
+
+## Out of scope
+
+- The bucket layout, soft-delete settings and the deletion ledger's home: brief §2 and §5, and
+  Question 12 there, which the ADR narrowed but did not close.
+- Anything about model training, evaluation or registration: `mvp-cloud-deploy`.
+- The web app's screens: they are #101, and S5 is the only slice here that adds one.
