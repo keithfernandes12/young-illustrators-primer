@@ -48,6 +48,10 @@ def test_a_proposal_says_nothing_was_promoted_and_asks_for_approval():
     assert subject == "yip-story retrain proposal: approval needed"
     assert "nothing has been promoted" in body and "approve" in body and "https://run" in body
     assert "demo only" in body and "not passed the release gate" in body
+    assert "retrained" not in body.lower(), "re-selection on CPU, not training (R-F3)"
+    _, body = notify.proposed({**VERDICT, "decision": "propose", "noise": {
+        "lower_bound": 0.0412, "alpha": 0.016667, "family_alpha": 0.05, "comparisons": 3, "draws": 10000}}, "u")
+    assert "lower bound of the inclusion gain 0.0412 at alpha 0.016667" in body and "3 configurations" in body
 
 
 def test_a_selection_passing_candidate_is_labelled_as_such_not_as_gate_passing():

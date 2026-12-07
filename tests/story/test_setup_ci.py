@@ -110,3 +110,18 @@ def test_the_main_only_binding_needs_a_pool_that_admits_only_this_repository(tmp
     assert result.returncode != 0 and "SETUP_CI: DONE" not in result.stdout
     assert message in result.stderr
     assert not [c for c in calls if "add-iam-policy-binding" in c], "nothing is granted"
+
+
+def test_the_monitor_account_gets_no_role_that_deploys_or_moves_traffic(tmp_path):
+    """PR #121 review F7: drift, retrain and record run unattended, so their account reads and writes
+    the record but holds no run.developer, run.admin, actAs or Cloud Build role."""
+    mapping = "attribute.ref=assertion.ref;attribute.repository=assertion.repository;google.subject=assertion.sub"
+    result, calls = run_setup(tmp_path, mapping)
+    assert result.returncode == 0, result.stderr
+    monitor = [c for c in calls if "add-iam-policy-binding" in c and "yip-story-monitor@" in c]
+    roles = sorted(c.split("--role=")[1].split()[0] for c in monitor)
+    assert roles == ["roles/iam.workloadIdentityUser", "roles/logging.viewer", "roles/run.viewer",
+                     "roles/storage.objectUser", "roles/storage.objectViewer"]
+    assert all("refs/heads/main" in c for c in monitor if "workloadIdentityUser" in c)
+    assert all("models/story/" in c for c in monitor if "objectUser" in c)
+    assert "GCP_STORY_MONITOR_SA = yip-story-monitor@" in result.stdout

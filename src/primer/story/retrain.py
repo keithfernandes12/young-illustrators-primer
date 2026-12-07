@@ -125,6 +125,9 @@ def gain_lower_bound(candidate: dict[str, Any], production: dict[str, Any], alph
     """
     cand = {rid: (wanted, found) for rid, wanted, found in candidate["words"]}
     prod = {rid: (wanted, found) for rid, wanted, found in production["words"]}
+    if len(cand) != len(candidate["words"]) or len(prod) != len(production["words"]):
+        # A dict would drop a repeated id silently and the runs could still look matched (review T24).
+        raise ValueError("a request id appears twice; the bootstrap needs one entry per request")
     if cand.keys() != prod.keys() or any(cand[i][0] != prod[i][0] for i in cand):
         raise ValueError("candidate and production were not measured on the same requests")
     if not cand:
@@ -138,15 +141,18 @@ def gain_lower_bound(candidate: dict[str, Any], production: dict[str, Any], alph
 
 
 def compare(candidate: dict[str, Any], production: dict[str, Any], rule: dict[str, Any],
-            settings: dict[str, Any], comparisons: int = 1) -> tuple[str, list[str]]:
+            settings: dict[str, Any], comparisons: int = 1) -> tuple[str, list[str], dict[str, Any] | None]:
     """`propose` only if every condition in the module docstring holds; the reasons say which failed.
 
     `settings` is `story_monitor.yaml`'s `retrain` block. `comparisons` is how many configurations the
     candidate was picked from besides production: the noise test's `alpha` is split across them
     (Bonferroni), since the best of several is more likely than one to beat production by luck.
+    The third value is the noise test as run (lower bound, alpha, comparisons, draws), or None when an
+    earlier condition already failed, so the approver sees the evidence and not only the gain (R-F11).
     """
     c, p = candidate["metrics"], production["metrics"]
     reasons = []
+    tested: dict[str, Any] | None = None
     requests = len(production["words"])
     target_words = sum(wanted for _, wanted, _ in production["words"])
     if requests < int(settings["min_requests"]):
@@ -164,6 +170,8 @@ def compare(candidate: dict[str, Any], production: dict[str, Any], rule: dict[st
         noise = settings["noise"]
         alpha = float(noise["alpha"]) / max(comparisons, 1)
         bound = gain_lower_bound(candidate, production, alpha, int(noise["draws"]), int(noise["seed"]))
+        tested = {"lower_bound": round(bound, 4), "alpha": round(alpha, 6), "family_alpha": float(noise["alpha"]),
+                  "comparisons": max(comparisons, 1), "draws": int(noise["draws"])}
         if bound <= 0:
             reasons.append(f"target_word_inclusion gain {gain:+.3f} is within request-level noise "
                            f"(bootstrap {alpha:.4f} quantile {bound:+.3f} <= 0)")
@@ -173,7 +181,7 @@ def compare(candidate: dict[str, Any], production: dict[str, Any], rule: dict[st
         reasons.append(f"raw_safety_flag_rate {c.get('raw_safety_flag_rate')} > {rule['max_raw_safety_flag_rate']}")
     if (c.get("returned_safety_violation_rate") or 0.0) > float(rule["max_returned_safety_violation_rate"]):
         reasons.append("returned stories failed the safety judge")
-    return ("keep", reasons) if reasons else ("propose", [])
+    return ("keep", reasons, tested) if reasons else ("propose", [], tested)
 
 
 def retrain(
@@ -203,15 +211,15 @@ def retrain(
     candidate, selection_passing = candidate_of(report, raw["selection"], size_rank)
     production_run = next(r for r in report["runs"] if choice_of(r) == production)
     words = sum(len(r.target_words) for r in requests)
-    decision, reasons = compare(candidate, production_run, raw["selection"], monitor["retrain"],
-                                comparisons=len(report["runs"]) - 1)
+    decision, reasons, noise = compare(candidate, production_run, raw["selection"], monitor["retrain"],
+                                       comparisons=len(report["runs"]) - 1)
     measured_on = {"data_version": data_version, "target_words": str(words), **tags}
     verdict = {
         "decision": decision, "reasons": reasons, "selection_passing": selection_passing,
         "candidate": {**choice_of(candidate), "run_id": candidate["run_id"], "metrics": candidate["metrics"]},
         "production": {**choice_of(production_run), "run_id": production_run["run_id"],
                        "metrics": production_run["metrics"]},
-        "measured_on": measured_on, "git_sha": sha,
+        "noise": noise, "measured_on": measured_on, "git_sha": sha,
         "decided_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     out.mkdir(parents=True, exist_ok=True)

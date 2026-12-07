@@ -62,14 +62,34 @@ build() {
   status "build done image=$IMAGE"
 }
 
+load_choice() {
+  # Where the serving choice comes from: `env` (STORY_MODEL given), `record` (the production record),
+  # or `config` (no record yet: story_serve.yaml). Called once, before the build, in this shell (not a
+  # subshell) so RECORD_JSON and CHOICE_SOURCE stay set. A record that exists but cannot be read stops
+  # the deploy: deploying the original choice instead would undo a promoted retrain (PR #104 review F26).
+  RECORD_JSON=""
+  if [[ -n "${STORY_MODEL:-}" ]]; then
+    CHOICE_SOURCE=env
+    return 0
+  fi
+  local out="$STATE_DIR/$SERVICE.production.json" found
+  mkdir -p "$STATE_DIR"
+  found="$(bash "$HERE/read_record.sh" "$RECORD" "$PROJECT" "$out")" || {
+    status "FAIL the production record $RECORD could not be read; nothing was built or deployed"
+    exit 1
+  }
+  if [[ "$found" == "RECORD_SOURCE: record" ]]; then
+    CHOICE_SOURCE=record
+    RECORD_JSON="$(cat "$out")"
+  else
+    CHOICE_SOURCE=config
+  fi
+}
+
 serving_env() {
   # Prints ^@^KEY=VALUE@... for --set-env-vars: the serving choice and its label, plus the thread count.
-  # `^@^` makes @ the separator (gcloud topic escaping), since the label holds commas.
-  local record=""
-  if [[ -z "${STORY_MODEL:-}" ]]; then
-    record="$(gcloud storage cat "$RECORD" --project "$PROJECT" 2>/dev/null || true)"
-  fi
-  RECORD_JSON="$record" "$PY" - "$THREADS" <<'PY'
+  # `^@^` makes @ the separator (gcloud topic escaping), since the label holds commas. Needs load_choice.
+  RECORD_JSON="$RECORD_JSON" "$PY" - "$THREADS" <<'PY'
 import json, os, sys
 env = {"STORY_TORCH_THREADS": sys.argv[1]}
 record = json.loads(os.environ["RECORD_JSON"]) if os.environ.get("RECORD_JSON") else {}
@@ -124,6 +144,10 @@ case "${1:-}" in
   *) echo "unknown argument: $1 (see the header of $0)" >&2; exit 2 ;;
 esac
 
+if [[ "$MODE" != build ]]; then
+  load_choice
+fi
+
 if [[ "$MODE" == bootstrap ]]; then
   # Printed, never run: the first revision takes all traffic, which is a person's action.
   echo "gcloud run deploy $SERVICE --project $PROJECT --region $REGION --image $IMAGE \\"
@@ -139,7 +163,7 @@ if [[ "$MODE" == build ]]; then
 fi
 
 ENV_VARS="$(serving_env)"
-status "canary start image=$IMAGE env=$ENV_VARS"
+status "canary start image=$IMAGE choice_from=$CHOICE_SOURCE env=$ENV_VARS"
 bash "$SCRIPTS/deploy_canary.sh" "$SERVICE" "$IMAGE" --set-env-vars "$ENV_VARS" "${SERVICE_FLAGS[@]}"
 status "canary deployed revision=$(cat "$STATE_DIR/$SERVICE.canary") previous=$(cat "$STATE_DIR/$SERVICE.prev")"
 

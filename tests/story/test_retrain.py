@@ -68,6 +68,10 @@ def test_a_better_configuration_on_the_same_requests_is_only_proposed(tmp_path):
     assert record["model"] == LARGE and record["measured_on"]["data_version"] == "v9"
     # selection@1 is not the release gate: the record says so, and still carries "demo only".
     assert record["selection_passing"] is True and record["gate_passing"] is False
+    # R-F11: the approver gets the noise test as run, not only the gain.
+    noise = verdict["noise"]
+    assert noise["lower_bound"] > 0 and noise["comparisons"] == 3 and noise["alpha"] == round(0.05 / 3, 6)
+    assert json.loads((tmp_path / "out" / "verdict.json").read_text())["noise"] == noise
     assert record["label"] == SELECTED_LABEL and "demo only" in record["label"]
 
 
@@ -118,12 +122,12 @@ def test_every_proposal_condition_is_required(candidate, expected):
 def test_too_few_requests_or_words_proposes_nothing_however_large_the_gain():
     better = metrics(success_rate=0.90)
     few = {**better, "words": better["words"][:10]}
-    decision, reasons = compare(few, {**PROD, "words": PROD["words"][:10]}, RULE, SETTINGS)
+    decision, reasons, _ = compare(few, {**PROD, "words": PROD["words"][:10]}, RULE, SETTINGS)
     assert decision == "keep"
     assert reasons[0].startswith("only 10 requests") and reasons[1].startswith("only 25 target words")
     # 20 requests of 2 words clear the request floor but not the 60-word one.
     two = [[f"r{i}", 2, 1] for i in range(20)]
-    decision, reasons = compare({**better, "words": [[r, 2, 2] for r, _, _ in two]}, {**PROD, "words": two},
+    decision, reasons, _ = compare({**better, "words": [[r, 2, 2] for r, _, _ in two]}, {**PROD, "words": two},
                                 RULE, SETTINGS)
     assert decision == "keep" and reasons == ["only 40 target words measured < 60: a gain could be noise"]
 
@@ -147,7 +151,7 @@ def test_a_gain_the_requests_disagree_on_is_noise_even_when_it_clears_the_word_l
     difference (0.13) and clears min_improvement, so the old rule proposed it. Over requests it is 8
     big wins against 9 losses: the bootstrap's lower bound is below zero, so it is not proposed."""
     assert 2 * (2 * 0.2 * 0.8 / 75) ** 0.5 < 0.20  # the old, word-level argument accepts it
-    decision, reasons = compare(mixed(), PROD, RULE, SETTINGS, comparisons=3)
+    decision, reasons, _ = compare(mixed(), PROD, RULE, SETTINGS, comparisons=3)
     assert decision == "keep" and len(reasons) == 1 and "request-level noise" in reasons[0]
     # The same 15 words, gained one each on 15 requests and lost on none, are proposed.
     assert compare(metrics(success_rate=0.25), PROD, RULE, SETTINGS, comparisons=3)[0] == "propose"
@@ -170,6 +174,10 @@ def test_the_bound_is_paired_by_request_and_reproducible():
         gain_lower_bound({**spread, "words": other_wanted}, PROD, 0.05, 100, seed=0)
     with pytest.raises(ValueError, match="no requests"):
         gain_lower_bound({**spread, "words": []}, {**PROD, "words": []}, 0.05, 100, seed=0)
+    # T24: a repeated request id is an error, not silently one entry.
+    doubled = {**spread, "words": spread["words"] + spread["words"][:1]}
+    with pytest.raises(ValueError, match="appears twice"):
+        gain_lower_bound(doubled, {**PROD, "words": PROD["words"] + PROD["words"][:1]}, 0.05, 100, seed=0)
 
 
 def test_more_configurations_compared_makes_the_test_stricter():
