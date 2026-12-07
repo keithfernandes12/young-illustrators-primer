@@ -10,18 +10,18 @@ The speech area listens to a child read a page aloud and reports which words the
 |---|---|---|
 | `SpeechRecognizer` Protocol: `transcribe(samples, sample_rate, prompt=None)`; `Transcript`, `ReadingResult`, `FakeSpeechRecognizer` | `interface.py` | Done |
 | `align(page_index, page_text, transcript)`: labels each page word correct, misread, skipped or inserted | `alignment.py` | Done |
-| `WhisperRecognizer`, `Wav2Vec2Recognizer`, `RecognizerConfig`: weights load on first `transcribe` | `model.py` | Written, **not run** |
+| `WhisperRecognizer`, `Wav2Vec2Recognizer`, `RecognizerConfig`: weights load on first `transcribe` | `model.py` | Run: every candidate below, on Apple MPS and on Cloud Run's CPU |
 | Candidate grid: 9 configurations and the selection rule | `configs/speech_baseline.yaml` | Written |
-| Speechocean762 loader (fallback for MyST), split by speaker, plus synthetic misread and skip labels | `data.py` | Written, **not run** against Hugging Face |
+| Speechocean762 loader (fallback for MyST), split by speaker, plus synthetic misread and skip labels | `data.py` | Run: 500 Speechocean762 test clips from Hugging Face (6 Dec 2026) |
 | WER, misread precision, recall and F1, real-time factor, per-slice metrics, the contract file | `evaluate.py` | Done |
 | Age-band and gender slices, the 100-clip floor, gaps, a bias report | `slices.py` | Done |
 | Added noise and speed perturbation on the winner | `sensitivity.py` | Done |
 | Run every candidate, one MLflow run each, select the best, write the comparison | `train.py` | Done; `--smoke` runs end to end |
-| Register the selected configuration, refuse anything unselected, off target or unpinned | `register.py` | Written; MLflow calls **not run** |
+| Register the selected configuration, refuse anything unselected, off target or unpinned | `register.py` | Run on the team MLflow server: `primer-speech` version 1, alias `candidate` (6 Dec 2026) |
 | CPU image | `Dockerfile` | Written, not built |
-| Serving worker `yip-asr`: `/health`, `/ready`, `POST /v1/readings:score`; smoke client; serving image (KAN-194) | `worker.py`, `release.py`, `serve.Dockerfile` | Tested on the fake and a loopback server; image **not built**, **not deployed** (deploy is KAN-195) |
-| Model card, with every number marked unmeasured | `CARD.md` | Skeleton |
-| Tests (74) | `tests/speech/` | Pass |
+| Serving worker `yip-asr`: `/health`, `/ready`, `POST /v1/readings:score`; smoke client; serving image (KAN-194) | `worker.py`, `release.py`, `serve.Dockerfile` | Deployed (KAN-195): `yip-asr` on Cloud Run, revision `yip-asr-00003-rxc` serving since 7 Dec 2026; the smoke test passes on the live URL |
+| Model card | `CARD.md` | Every number from the logged 8-candidate grid (6 Dec 2026) |
+| Tests | `tests/speech/` | Pass |
 
 ## Run the comparison (on your machine)
 
@@ -130,4 +130,4 @@ mypy src
 
 ## For an AI assistant picking this up
 
-Read, in order: the root `AGENTS.md`, `docs/engineering/model-development.md` (the seven steps and the metrics file shape), `docs/project_scoping.md` sections 5.4, 9 and 11, then this file. All the code for steps 0 to 6 exists and is tested on fakes. What is left needs a person: run `train.py` for real, pin the revisions, fill `CARD.md` from the output, send the MyST request. Do not invent word error rate numbers, and say plainly what was not run. Ask before creating or moving Jira issues.
+Read, in order: the root `AGENTS.md`, `docs/engineering/model-development.md` (the seven steps and the metrics file shape), `docs/project_scoping.md` sections 5.4, 9 and 11, then this file. Steps 0 to 6 have been run: the grid is logged, the chosen model is pinned, registered and serving as `yip-asr`, and `CARD.md` holds the measured numbers. What is left needs a person: the MyST request, and children's speech beyond Speechocean762. Do not invent word error rate numbers, and say plainly what was not run. Ask before creating or moving Jira issues.
