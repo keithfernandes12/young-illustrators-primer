@@ -180,20 +180,29 @@ jobs:
     steps:
       # GitHub creates an environment a job names if it does not exist, with no reviewers, and then
       # the job runs at once. So a missing or deleted `yip-story`, or one whose reviewers were removed,
-      # would promote unapproved. Check it first, before any credential (PR #121 review F3).
-      - name: Refuse unless yip-story has required reviewers
+      # would promote unapproved. Check it first, before any credential (PR #121 review F3). Self-review
+      # must stay prevented too: DEPLOY.md and ci.md say whoever triggered the run cannot approve it, and
+      # turning the flag off would otherwise make that untrue without anyone noticing (#121-T2).
+      # tests/test_story_workflows.py runs this script against a fake `gh`.
+      - name: Refuse unless yip-story has required reviewers and prevents self-review
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          reviewers=$(gh api "repos/$REPO/environments/yip-story" \
-            --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length')
+          environment=$(gh api "repos/$REPO/environments/yip-story")
+          rule=$(jq -c '[.protection_rules[]? | select(.type == "required_reviewers")] | first // {}' <<<"$environment")
+          reviewers=$(jq '[.reviewers[]?] | length' <<<"$rule")
           if [[ "${reviewers:-0}" -lt 1 ]]; then
             msg="The yip-story environment has no required reviewers, so this promotion would be unapproved."
             echo "::error::$msg A repo admin sets them (src/primer/story/DEPLOY.md, step 5). Nothing was promoted."
             exit 1
           fi
-          echo "yip-story requires a reviewer ($reviewers listed)."
+          if [[ "$(jq -r '.prevent_self_review == true' <<<"$rule")" != "true" ]]; then
+            msg="The yip-story environment does not prevent self-review, so whoever triggered this run could approve it."
+            echo "::error::$msg A repo admin turns it back on (src/primer/story/DEPLOY.md, step 5). Nothing was promoted."
+            exit 1
+          fi
+          echo "yip-story requires a reviewer ($reviewers listed) and prevents self-review."
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:

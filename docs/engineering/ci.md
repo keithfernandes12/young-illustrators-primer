@@ -165,7 +165,8 @@ a passing smoke test alone. Every traffic move still has a person behind it:
   traffic.
 - **The approval.** The `promote` job runs in the `yip-story` GitHub environment, which has **required
   reviewers** (DiyaKaswa11, keithfernandes12), prevents self-review and admits only `main`. It does
-  not start until one of them approves it in the run, and not the person whose push started it. Only then does it run the shared promotion script on the smoke-tested
+  not start until one of them approves it in the run, and not the person who triggered it: whoever merged
+  or pushed cannot approve, and the author can if someone else merged, so two people still take part. Only then does it run the shared promotion script on the smoke-tested
   revision, which refuses if the canary tag has moved. A failed smoke test promotes nothing. The
   canary never held traffic, so nothing is rolled back.
 - **The record follows what serves.** For a re-selected choice, `story-monitor.yml`'s `record` job
@@ -177,7 +178,9 @@ a passing smoke test alone. Every traffic move still has a person behind it:
 The environment is created by a person with repo admin (`src/primer/story/DEPLOY.md`, step 5)
 **before** the PR that adds the workflow merges. GitHub would otherwise create it on the first run
 with no reviewers, so `promote`'s first step reads the environment and stops unless it has required
-reviewers. A new workflow that moves traffic needs the same: an environment with required
+reviewers **and** prevents self-review (PR #121 review T2): with the flag off, whoever triggered the run
+could approve it, and the approval above would quietly stop being two people. The check is tested
+from the workflow file itself, against a fake `gh` (`tests/test_story_workflows.py`). A new workflow that moves traffic needs the same: an environment with required
 reviewers, that check, and an entry here.
 
 ## Rules for developers and agents

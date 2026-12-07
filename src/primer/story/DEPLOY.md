@@ -203,7 +203,8 @@ The ids are DiyaKaswa11 (166542390) and keithfernandes12 (133400799), from `gh a
 run cannot approve its promotion, so the other reviewer does. GitHub blocks whoever triggered the run,
 not the change's author: the person who merged or pushed cannot approve, and the author can if
 someone else merged. Either way two people take part, the one who merged or pushed and the one who
-approves. The cost is that a deploy waits while the other reviewer is away. A retrain
+approves. The cost is that a deploy waits while the other reviewer is away. `promote` checks the
+flag before it runs, so if someone turns it off, promotion stops until it is back on. A retrain
 proposal runs as whoever last edited `story-monitor.yml`'s schedule, so that person cannot approve
 it either. Only `main` may deploy to the environment.
 

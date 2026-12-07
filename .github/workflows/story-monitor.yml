@@ -323,15 +323,18 @@ jobs:
           if [[ "$RESULT" == "deployed" && ( "$OUTCOME" == "stale" || "$OUTCOME" == "conflict" ) ]]; then
             # Refused on purpose (record.py): a newer deploy serves, or another run wrote the record.
             python -m primer.story.notify record-skipped --revision "$REVISION" --serving "$SERVING" \
-              --why "$OUTCOME" --verdict work/retrain/verdict.json --run-url "$RUN_URL"
+              --why "$OUTCOME" --verdict work/retrain/verdict.json --record "$RECORD" \
+              --project "$YIP_SHARED_PROJECT" --run-url "$RUN_URL"
             exit 1   # the run shows red, so a person checks the record
           elif [[ "$RESULT" == "deployed" && "$RECORDED" == "success" ]]; then
             python -m primer.story.notify deployed --revision "$REVISION" --reason retrain \
               --verdict work/retrain/verdict.json --run-url "$RUN_URL"
           elif [[ "$RESULT" == "deployed" ]]; then
             # Promoted but not recorded: it serves now, and the next push deploy would revert it.
+            # The email gives `primer.story.record` with this revision, record and project (#104-F17).
             python -m primer.story.notify unrecorded --revision "$REVISION" \
-              --verdict work/retrain/verdict.json --run-url "$RUN_URL"
+              --verdict work/retrain/verdict.json --record "$RECORD" --project "$YIP_SHARED_PROJECT" \
+              --run-url "$RUN_URL"
             exit 1   # and the run shows red, so it is not missed
           else
             python -m primer.story.notify rejected --verdict work/retrain/verdict.json --run-url "$RUN_URL" \
