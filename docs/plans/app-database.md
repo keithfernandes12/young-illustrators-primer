@@ -143,7 +143,7 @@ leaves a gap S1's schema does not yet fill.
   second origin on a parent's screen that the server-side-REST decision existed to avoid. It is
   load-bearing until this slice replaces it — deleting the domain breaks verification email — so
   S3b moves the action URL onto our own domain rather than removing anything first.
-- **Depends on** — S3a, the person-run steps under *Open questions*, and an answer to Question 3.
+- **Depends on** — S3a, and the person-run steps under *Open questions*. Question 3 is answered (a SHA-256 hash).
   Option B is what sharpens that question: it leaves **two** kinds of session at rest, the
   sign-in session and the gate session, so a plaintext `sid` is two bearer tokens rather than one.
   **Jira** — KAN-68.
@@ -195,7 +195,7 @@ schema rather than two.
 | S1 | merged | [#106](https://github.com/keithfernandes12/young-illustrators-primer/pull/106) | merged 2026-12-07 UTC as `3a123f4`. Identity tables, Alembic, compose |
 | S2 | not started | | |
 | S3a | merged | [#107](https://github.com/keithfernandes12/young-illustrators-primer/pull/107) | merged 2026-12-07 UTC as `c6d54e9`. The identity client, its Protocol and its fake |
-| S3b | not started | | Blocked on the Identity Platform tenant, and on Question 3 |
+| S3b | not started | | Blocked on the Identity Platform tenant |
 | S4 | not started | | |
 | S5 | not started | | Reworked 2026-12-06: the admin check reads `staff` per request |
 | S6 | not started | | Its blocker, #101 (the web app and demo harness), merged 2026-12-07 |
@@ -280,7 +280,7 @@ taken on 2026-12-06.
 different sounds with different rules, and this plan's earlier shorthand ran them together.
 Narration is synthesised output and belongs to the `store_narration` consent scope; read-aloud
 audio is the child's own recorded voice and is never stored
-(`docs/briefs/app-database-and-bookshelf.md` §10, the third numbered finding). The brief also
+(`docs/briefs/app-database-and-bookshelf.md` §0, the third numbered finding). The brief also
 records that `src/primer/speech/interface.py:17–21` applies the read-aloud rule to narration while
 citing an ADR that does not exist, so the conflation is in the code as well as in the shorthand.
 
@@ -321,12 +321,12 @@ is where that is held to.
 - **S5 was written for the SDK route and no longer says anything.** Mirroring a role into a custom
   claim and revoking refresh tokens are how you reach an *SDK* session. If the session is this
   product's own cookie and the admin check reads the `staff` table on each request, then a claim is
-  written and read by nobody and a revocation revokes nothing. S5 is marked *needs rework*
-  rather than quietly rewritten, because what replaces it (how fast a withdrawn role must stop
+  written and read by nobody and a revocation revokes nothing. S5 was marked *needs rework*
+  (since rewritten; see the later 2026-12-06 and 2026-12-07 entries) rather than quietly rewritten, because what replaces it (how fast a withdrawn role must stop
   working, and what pays for that) is a decision, not a detail.
 - **S3b needs a table S1 did not build.** A product-owned session is a row somewhere, and that
   makes Question 3 — plaintext or hash — govern two bearer-token tables rather than one. It has
-  to be answered before S3b, not before S4.
+  to be answered before S3b, not before S4 (answered: store a hash).
 
 **2026-12-06 (review)** — `InvalidCredentials` carries a constant message and discards the provider's
 code. Merging `EMAIL_NOT_FOUND` and `INVALID_PASSWORD` into one *type* was not enough: an
