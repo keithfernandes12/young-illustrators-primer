@@ -208,8 +208,10 @@ together. Each is recorded with what it costs, because none of them is free.
 1. **The Cloud SQL instance is in `us-central1`.** The region the rest of the project already
    names. It is fixed at creation, so it is a one-way door; it is recorded here rather than left
    to whoever runs `terraform apply`.
-2. **Cloud Run reaches Cloud SQL through the Python Connector, with IAM database
-   authentication** (revised 2026-12-07; first written as the built-in socket with a password).
+2. **Cloud Run reaches Cloud SQL through the built-in connection.** *Revised the next day; see
+   the 2026-12-07 entry below, which is the one in force.* The text that follows is the revised
+   decision, kept here so the numbered list reads as a whole: **the Python Connector, with IAM
+   database authentication**.
    The application holds no database password at all: the service account *is* the database user,
    and `enable_iam_auth=True` makes the connector fetch and refresh the credential. Still no Auth
    Proxy sidecar. The two settings beside it are part of the decision rather than a tuning detail:
@@ -232,6 +234,20 @@ together. Each is recorded with what it costs, because none of them is free.
    **Not measured:** how a `db-f1-micro` behaves under the real page load. It is a shared-core
    machine, which Google does not recommend for production workloads; it is right for a course
    demonstration, and S10 is where that gets revisited if the demo ever becomes a product.
+
+**2026-12-07 (owner)** — Decision 2 above is revised: **the Python Connector with IAM database
+authentication**, where it first said the built-in socket with a password. The owner chose IAM
+authentication, and that choice decides the connector with it — an IAM login uses an OAuth access
+token as its password, valid for one hour, so something must fetch and refresh it, and Google's
+documentation states that automatic IAM database authentication requires a Cloud SQL connector.
+The application now holds **no database password at all**: the service account is the database
+user. **Not confirmed, and not relied on:** no official page describes supplying an IAM token as
+the password over Cloud Run's `/cloudsql/...` socket, so that combination stays untested here.
+What it costs: one dependency (`cloud-sql-python-connector`), and a connection path that is not a
+plain DSN — local development stays on `infra/app/docker-compose.yml` over TCP, and
+`primer.serving.db` is the only module that may know the difference. This entry is dated apart
+from the five above because a decision that changed deserves a date of its own; the five were
+taken on 2026-12-06.
 
    **Why the revision.** The owner chose IAM database authentication over a password, and that
    choice decides the connector too. IAM logins use an OAuth 2.0 access token as the password, and
@@ -356,6 +372,12 @@ and `roles/cloudsql.client`, and existing as a database user of type `cloud_iam_
 Identity Platform on, with the email/password provider on and email-link sign-in off; secret
 `primer-identity-api-key`. The `postgres` password is in the owner's password manager and no
 machine reads it (`where-secrets-live`).
+
+**No service account can read that secret yet, and that is correct.** Nothing is deployed to read
+it, and `where-secrets-live` grants `roles/secretmanager.secretAccessor` per secret to the one
+service that needs it — so the binding is something **S10 creates** when `yip-api` is deployed,
+not something S1 imports. Written down because "granted to nobody" and "nobody checked" look
+identical in a document read six weeks later.
 
 **2026-12-07 (and the instance it replaced)** — The first instance, `yip-app`, was created as
 **`db-perf-optimized-N-4`, REGIONAL, 100 GB**, reporting `max_connections` **600**. Nobody chose
@@ -485,6 +507,19 @@ against the provider's email-link and email-action-link documentation.
 8. **Does `staff` need a dedicated Jira issue?** S5 is filed under KAN-51 because it is part of the
    app database, but nothing in KAN-51's description mentions staff or roles. *Recommended:* a new
    issue, created by a person. *Decides:* the product owner.
+9. **Which database identity runs the migrations?** Not `postgres`: `where-secrets-live` puts that
+   password in a person's password manager precisely so that no machine reads it, so a migration
+   job needing it would break the ADR in its first week. It runs as a service account over IAM
+   database authentication, like the app — the question is *which* service account. Today
+   `yip-api` was granted `ALL PRIVILEGES` on the database and schema by hand, which means the
+   request-serving identity can drop a table, and privilege separation is a thing this plan
+   insists on everywhere else. *Recommended:* a second service account, `yip-migrate`, holding
+   DDL, with `yip-api` reduced to DML. The costs, stated rather than discovered: a second identity
+   to create and for S1 to import; `ALTER DEFAULT PRIVILEGES` in the migration so each new table
+   is usable by `yip-api` without a manual grant — forget it and the first request *after* a
+   successful migration fails, which is a confusing place to find out; and one more connection out
+   of the four left after `max_instances` 8 × `pool_size` 2. *Decides:* the product owner, because
+   it changes grants that already exist in the console. Raised by the #131 review (F8).
 
 ## Out of scope
 
