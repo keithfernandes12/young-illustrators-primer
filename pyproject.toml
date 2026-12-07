@@ -22,12 +22,37 @@ dependencies = [
     "fairlearn>=0.15",
     "scikit-learn>=1.5",
     "pillow>=10.3",  # illustration: reading drawings and building the ControlNet control image
+    # The app store. Core rather than an extra, because every environment that runs the product
+    # runs its database, and because a migration test that CI cannot install is a test that does
+    # not run. The driver is separate: these two alone need no Postgres (`primer.serving.models`
+    # keeps every column type portable), so CI installs no database and still checks the schema.
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
 ]
 
 [project.optional-dependencies]
 dashboard = ["streamlit>=1.40"]
 dvc = ["dvc[gs]>=3.50"]
 dev = ["pytest>=8.0", "ruff>=0.6", "mypy>=1.10"]
+# Talking to a real Postgres: `infra/app/docker-compose.yml` locally, Cloud SQL deployed.
+# Not pinned in requirements.txt, for the reason `dashboard` and `illustration` are not --
+# `tests/test_requirements.py` pins the dependencies, dev and dvc sets, which CI installs.
+db = ["psycopg[binary]>=3.1"]
+
+# `tools/demo/`, the harness that runs app/ without any model. Not a runtime dependency of
+# anything shipped, but ci.yml's test job installs it: `tests/app/test_demo_harness.py` skips
+# itself when it is absent, and those tests are what hold the consent, gate and deletion rules in
+# place. These three are **deliberately outside requirements.txt**, which is compiled from
+# `dependencies + dev + dvc`. So that job resolves part of its own toolchain fresh on every run,
+# and a FastAPI release can redden an unrelated pull request. That is the trade accepted for a
+# throwaway harness; if it ever costs an afternoon, add `--extra demo` to the regeneration
+# command in requirements.txt's header and recompile, rather than pinning by hand there.
+demo = ["fastapi>=0.110", "uvicorn>=0.29", "httpx>=0.27"]
+# `yip-api`, the serving gateway (`src/primer/serving/app.py`, KAN-136), and what
+# `infra/serving/Dockerfile` installs. The same FastAPI and uvicorn floors as `demo`, so ci.yml's
+# test job, which installs `demo`, runs `tests/serving/test_app.py` too. Not in requirements.txt,
+# for `demo`'s reason.
+serving = ["fastapi>=0.110", "uvicorn>=0.29"]
 # The diffusion stack for illustration/model.py. Gigabytes with CUDA wheels, so ci.yml's test job does
 # not install it (the tests use a fake pipeline); checks-by-type.yml installs it on CPU torch.
 illustration = [
@@ -40,7 +65,9 @@ illustration = [
 # The drawing recogniser's weights. Deliberately not in `dependencies`: ci.yml's test job never
 # installs torch, and `tests/drawing/` runs against a fake encoder there; checks-by-type.yml
 # installs this extra on CPU torch and runs the tests with it. requirements.txt does not pin these --
-# tests/test_requirements.py covers the dependencies, dev and dvc sets (ci.yml installs the first two).
+# tests/test_requirements.py covers the dependencies, dev and dvc sets, which is what the lock is
+# compiled from. That is no longer the same set as any one CI job installs: ci.yml's test job takes
+# `dependencies + dev + demo`, and it resolves from pyproject.toml rather than from the lock.
 # 5.x is the `transformers` API the encoder was written and run against: it returns a
 # `BaseModelOutputWithPooling` from `get_text_features`, where the model card's 4.x example shows a
 # bare tensor. `model.pooled` handles both, but only the 5.x path has been exercised.
@@ -57,17 +84,26 @@ drawing = ["torch>=2.4", "transformers==5.23.0", "mlflow>=2.14", "safetensors>=0
 # the local-GPU reinstall that matches the two is in AGENTS.md -> Commands. Not pinned in
 # requirements.txt, for the same reason as `drawing`.
 sheet = ["torch>=2.4", "transformers==5.23.0", "torchvision>=0.19"]
-# Stage 6 character consistency: pretrained CLIP / DINOv2, and MLflow for the threshold experiment.
+# Stage 6 character consistency: pretrained CLIP / DINOv2, and MLflow and matplotlib (the per-slice
+# chart) for the threshold experiment.
 # The same torch floor as `drawing` and a 5.x transformers range (`drawing` pins 5.23.0 exactly
 # for its recorded numbers; this experiment has no such pin yet). The 5.x `get_image_features`
 # output is the path that has been run (embedders.py also accepts 4.x's bare tensor). Not pinned
 # in requirements.txt, for the same reason as `drawing`.
-consistency = ["torch>=2.4", "transformers>=5.0,<6", "mlflow>=2.14"]
+consistency = ["torch>=2.4", "transformers>=5.0,<6", "mlflow>=2.14", "matplotlib>=3.8"]
 # Story generation (src/primer/story): small pretrained instruct models on the member's Mac (MPS), the
 # grid's MLflow runs and its comparison charts. Not needed for tests, which drive the writer with a stub
 # model; ci.yml's test job does not install it, checks-by-type.yml does. Same torch floor as `drawing`, with transformers in 5.x
 # (`drawing` pins 5.23.0 for its recorded numbers).
 story = ["torch>=2.4", "transformers>=5.0,<6", "mlflow>=2.14", "matplotlib>=3.8"]
+# Serving the story writer on Cloud Run (src/primer/story/serve.py; KAN-39 deploy). Pinned exactly so
+# every rebuild of the image behaves the same. The image installs `.[story,story-serve]`; tests that
+# need FastAPI skip without it.
+story-serve = ["fastapi==0.165.2", "uvicorn==0.55.0", "httpx==0.28.1"]
+# The story drift check (src/primer/story/drift.py). Its own extra, installed in its own environment,
+# never beside the lock: evidently 0.7.23 (the newest) declares pandas>=1.3.5 but fails to import on
+# pandas 3, which requirements.txt pins. pyproject allows pandas>=2.2, so the drift job runs on 2.x.
+story-drift = ["evidently==0.7.23", "pandas>=2.2,<3"]
 # Read-aloud ASR (src/primer/speech). Not needed for tests, which never load weights.
 speech = ["torch>=2.4", "transformers>=5.0,<6", "soundfile>=0.12", "mlflow>=2.14", "matplotlib>=3.8"]
 # What the yip-asr serving image (speech/serve.Dockerfile) imports: `speech` without MLflow and plotting.

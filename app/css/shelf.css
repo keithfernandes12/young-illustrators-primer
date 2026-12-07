@@ -1,0 +1,622 @@
+/* The three surfaces the database brief added: the account screens, the parent's dashboard and
+ * the child's library.
+ *
+ * Two different sets of rules live in this file, and the split is the point:
+ *
+ *   `.adult-*`  — the account screens and the dashboard. A parent's controls. 44px targets, the
+ *                 UI font, ordinary form density. `kids-ux` does not apply here and saying so
+ *                 out loud stops someone "fixing" these to 120px later.
+ *   `.shelf-*`  — the child's library. A child's surface, so every tile and every control obeys
+ *                 the 104/120px floor from `.claude/skills/kids-ux/SKILL.md`, and nothing on it
+ *                 requires reading.
+ *
+ * The parent gate sits on a child's surface and is a parent's control: it is `.adult-*` by
+ * design, and it should look like one so a child can see it is not for them.
+ */
+
+/* --- shared chrome ----------------------------------------------------------------------- */
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ground) 86%, transparent);
+  backdrop-filter: blur(10px);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.top-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--font-kid);
+  font-weight: 800;
+  font-size: 18px;
+  letter-spacing: var(--track-display);
+  color: var(--room-text);
+  text-decoration: none;
+}
+
+.top-brand .lamp {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, var(--glow-hot), var(--glow));
+  box-shadow: 0 0 18px color-mix(in srgb, var(--glow) 60%, transparent);
+}
+
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+/* --- adult surfaces ---------------------------------------------------------------------- */
+
+.adult-main {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-4) var(--space-6);
+  display: grid;
+  gap: var(--space-5);
+}
+
+.adult-main h1 {
+  font-family: var(--font-kid);
+  font-size: clamp(30px, 5vw, 44px);
+  letter-spacing: var(--track-display);
+}
+
+.lede {
+  color: var(--room-text-soft);
+  max-width: 62ch;
+}
+
+.adult-card {
+  background: var(--panel-lit);
+  border: 1px solid var(--panel-edge);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--panel-shadow);
+  padding: var(--space-4);
+  display: grid;
+  gap: var(--space-3);
+}
+
+.adult-card h2 {
+  font-size: 19px;
+  letter-spacing: var(--track-display);
+}
+
+.adult-field {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.adult-field label,
+.adult-field legend {
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: var(--track-caps);
+  color: var(--room-text-soft);
+}
+
+.adult-field input[type="text"],
+.adult-field input[type="email"],
+.adult-field input[type="password"],
+.adult-field input[type="number"],
+.adult-field textarea,
+.adult-field select {
+  min-height: var(--tap-adult);
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--panel-edge);
+  background: var(--ground-sunk);
+  color: var(--panel-text);
+  font: inherit;
+  width: 100%;
+}
+
+/* A six-digit code is retyped from a phone, so the digits are wide, monospaced and spaced. */
+.adult-field input.code {
+  font-family: var(--font-mono);
+  font-size: 28px;
+  letter-spacing: 0.5em;
+  text-align: center;
+  padding-left: 0.5em;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--tap-adult);
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--panel-edge);
+  background: var(--ground-raised);
+  color: var(--panel-text);
+  font-weight: 600;
+  text-decoration: none;
+  transition:
+    transform var(--motion-fast) var(--ease),
+    box-shadow var(--motion-fast) var(--ease);
+}
+
+.btn:hover {
+  transform: translateY(-1px);
+}
+
+.btn:active {
+  transform: translateY(1px);
+}
+
+.btn-primary {
+  background: linear-gradient(180deg, var(--glow-hot), var(--glow));
+  color: var(--ink);
+  border-color: transparent;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--glow) 28%, transparent);
+}
+
+.btn-quiet {
+  background: none;
+  border-color: transparent;
+  color: var(--room-text-soft);
+}
+
+.btn-danger {
+  border-color: color-mix(in srgb, var(--crayon-red) 60%, var(--panel-edge));
+  color: #ff9a92;
+}
+
+.btn[disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.note {
+  font-size: 14px;
+  color: var(--room-text-soft);
+}
+
+.error {
+  font-size: 14px;
+  color: #ffb3ac;
+  min-height: 1.4em;
+}
+
+.ok {
+  font-size: 14px;
+  color: var(--glow-hot);
+  min-height: 1.4em;
+}
+
+.row {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+/* --- the dashboard's child cards ---------------------------------------------------------- */
+
+.kid-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--space-3);
+}
+
+.kid-card {
+  background: var(--panel-lit);
+  border: 1px solid var(--panel-edge);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--panel-shadow);
+  padding: var(--space-4);
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+}
+
+.kid-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.avatar {
+  width: 56px;
+  height: 56px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  font-size: 30px;
+  border-radius: 50%;
+  background: var(--ground-sunk);
+  border: 1px solid var(--panel-edge);
+}
+
+.kid-card h3 {
+  font-family: var(--font-kid);
+  font-size: 22px;
+  letter-spacing: var(--track-display);
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  letter-spacing: var(--track-caps);
+  text-transform: uppercase;
+  border: 1px solid var(--panel-edge);
+  color: var(--room-text-soft);
+}
+
+.tag-wait {
+  border-color: color-mix(in srgb, var(--glow) 55%, transparent);
+  color: var(--glow-hot);
+}
+
+.tag-locked {
+  border-style: dashed;
+}
+
+/* --- the review queue ---------------------------------------------------------------------- */
+
+.review {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: var(--space-4);
+  align-items: start;
+}
+
+@media (max-width: 560px) {
+  .review {
+    grid-template-columns: 1fr;
+  }
+}
+
+.review-art {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  border-radius: var(--radius);
+  background: var(--table);
+  padding: var(--space-2);
+}
+
+.review-pages {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: page;
+}
+
+.review-pages li {
+  display: grid;
+  grid-template-columns: 26px 1fr;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--panel-edge) 60%, transparent);
+}
+
+.review-pages li::before {
+  counter-increment: page;
+  content: counter(page);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--room-text-soft);
+  padding-top: 3px;
+}
+
+.stars {
+  display: flex;
+  gap: 2px;
+}
+
+.star {
+  width: var(--tap-adult);
+  height: var(--tap-adult);
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  color: var(--room-text-soft);
+  border-radius: 50%;
+}
+
+.star[aria-pressed="true"] {
+  color: var(--glow);
+}
+
+/* --- the child's library ------------------------------------------------------------------- */
+
+.shelf-main {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: var(--space-4) var(--space-4) var(--space-6);
+}
+
+.shelf-hello {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4) 0 var(--space-5);
+}
+
+.shelf-hello .avatar {
+  width: 88px;
+  height: 88px;
+  font-size: 46px;
+  background: var(--table);
+  border-color: var(--table-edge);
+  box-shadow: var(--lamp-soft);
+}
+
+.shelf-hello h1 {
+  font-family: var(--font-display, var(--font-kid));
+  font-size: clamp(32px, 6vw, 52px);
+  letter-spacing: var(--track-display);
+  color: var(--room-text);
+}
+
+.shelf {
+  display: grid;
+  /* 160px, not 120: a tile holds a picture and a title, and its tappable area is the whole
+     tile. The floor applies to the control, and the control here is the card. */
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: var(--space-4);
+}
+
+.tile {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  min-height: var(--tap-primary);
+  border-radius: var(--radius-lg);
+  background: var(--table);
+  border: 1px solid var(--table-edge);
+  box-shadow: var(--lamp-soft);
+  color: var(--ink);
+  text-align: left;
+  text-decoration: none;
+  transition:
+    transform var(--motion) var(--ease-lift),
+    box-shadow var(--motion) var(--ease);
+}
+
+.tile:hover,
+.tile:focus-visible {
+  transform: translateY(-6px);
+  box-shadow: var(--lamp);
+}
+
+.tile img,
+.tile svg {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  border-radius: var(--radius);
+  background: #fff;
+}
+
+.tile-title {
+  font-family: var(--font-display, var(--font-kid));
+  font-weight: 700;
+  font-size: 18px;
+  line-height: 1.25;
+  padding: 0 var(--space-2) var(--space-2);
+}
+
+/* A book the child cannot open yet. Their own drawing is still on the shelf, dimmed, so what
+   they made is there even when the story is not -- the wait has something to show. */
+.tile-pending {
+  background: color-mix(in srgb, var(--table) 55%, var(--ground));
+  border-style: dashed;
+  color: var(--room-text);
+  cursor: default;
+}
+
+.tile-pending img {
+  opacity: 0.55;
+  filter: grayscale(0.3);
+}
+
+.tile-pending:hover {
+  transform: none;
+  box-shadow: var(--lamp-soft);
+}
+
+/* The "draw a new one" tile. The primary action on the surface, so it is the loudest thing. */
+.tile-new {
+  background: linear-gradient(180deg, var(--glow-hot), var(--glow));
+  border-color: transparent;
+  color: var(--ink);
+  align-content: center;
+  justify-items: center;
+  gap: var(--space-2);
+  min-height: 200px;
+  font-family: var(--font-display, var(--font-kid));
+  font-weight: 800;
+  font-size: 22px;
+}
+
+.tile-new .mark {
+  font-size: 54px;
+  line-height: 1;
+}
+
+.tile-new[disabled] {
+  background: var(--ground-raised);
+  color: var(--room-text-soft);
+  border: 1px dashed var(--line);
+  cursor: not-allowed;
+}
+
+.shelf-empty {
+  grid-column: 1 / -1;
+  padding: var(--space-5);
+  text-align: center;
+  color: var(--room-text-soft);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-lg);
+}
+
+/* --- the parent gate, sitting on a child's surface ----------------------------------------- */
+
+.gate {
+  border: none;
+  padding: 0;
+  background: none;
+  max-width: 420px;
+  width: calc(100% - 2 * var(--space-4));
+}
+
+.gate::backdrop {
+  background: rgb(8 5 14 / 72%);
+  backdrop-filter: blur(4px);
+}
+
+.gate-inner {
+  background: var(--panel-lit);
+  border: 1px solid var(--panel-edge);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--panel-shadow);
+  padding: var(--space-4);
+  display: grid;
+  gap: var(--space-3);
+  color: var(--panel-text);
+}
+
+.gate h2 {
+  font-size: 20px;
+}
+
+/* --- the demo's own banner ------------------------------------------------------------------
+   Deliberately conspicuous. Nothing behind these screens is a model, and a screenshot of this
+   app should never be mistaken for a screenshot of the product working. */
+
+.demo-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: 6px var(--space-3);
+  background: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--glow) 22%, transparent) 0 12px,
+    transparent 12px 24px
+  );
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  letter-spacing: var(--track-caps);
+  text-transform: uppercase;
+  color: var(--room-text-soft);
+}
+
+.demo-strip a {
+  color: var(--glow-hot);
+}
+
+/* --- utilities ------------------------------------------------------------------------------
+ *
+ * These exist because the Content Security Policy forbids inline styles (`style-src 'self'`),
+ * and that is not a nuisance to work around -- it is the rule that makes "this app talks to its
+ * own origin and nowhere else" enforced at runtime rather than agreed in review. A `style=`
+ * attribute is refused by the browser before it is applied, so the first page written with one
+ * fails visibly and immediately. Everything positional therefore lives here.
+ */
+
+.section-head {
+  margin-bottom: var(--space-3);
+}
+
+/* A list of cards that is not itself a page: the grid's own gap, none of its page padding. */
+.card-list {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.card-list--tight {
+  gap: var(--space-2);
+}
+
+.adult-field + .adult-field,
+.adult-field + .row,
+.adult-card form > .row,
+.adult-card form > .note,
+.adult-card form > button {
+  margin-top: var(--space-3);
+}
+
+.row--between {
+  justify-content: space-between;
+}
+
+.row--bottom {
+  align-items: flex-end;
+}
+
+/* The add-a-child row: three fields that share a line on a laptop and stack on a phone. */
+.row--fields > .adult-field {
+  flex: 1 1 160px;
+}
+
+.row--fields > .adult-field.is-narrow {
+  flex: 1 1 110px;
+}
+
+.book-title {
+  font-family: var(--font-kid);
+  font-size: 22px;
+  margin: 0;
+}
+
+.mail-body {
+  white-space: pre-wrap;
+  font: inherit;
+  margin: 0;
+}
+
+.shelf-row {
+  border-top: 1px solid var(--panel-edge);
+  padding-top: var(--space-2);
+}
+
+details > summary {
+  cursor: pointer;
+  color: var(--room-text-soft);
+  min-height: var(--tap-adult);
+  display: flex;
+  align-items: center;
+}
+
+/* --- narrow screens ---------------------------------------------------------------------- */
+
+@media (max-width: 560px) {
+  /* The full product name wraps to three lines in a 375px header and pushes everything down.
+     The lamp is the mark; the words are the subtitle, and on a phone they can go. */
+  .top-brand {
+    font-size: 16px;
+  }
+
+  .top-brand .words {
+    display: none;
+  }
+
+  /* The review thumbnail took the full column width and became the loudest thing on the
+     screen, above the story it is attached to. It is context, not the subject. */
+  .review-art {
+    max-width: 180px;
+  }
+}

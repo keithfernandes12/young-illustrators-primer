@@ -1,0 +1,44 @@
+# The app's database, on a developer's own machine.
+#
+#   pip install -e ".[db]"                                 # the driver; .[dev] does not bring it
+#   docker compose -f infra/app/docker-compose.yml up -d
+#   PRIMER_NO_DML_ROLE=1 alembic upgrade head              # from the repository root, see below
+#
+# `PRIMER_NO_DML_ROLE=1` says this database has no request-serving role. The grants migration
+# refuses to run on Postgres without either that or `PRIMER_DML_ROLE`, and so does a downgrade.
+#
+# `alembic.ini` sets `prepend_sys_path = src`, which resolves against the working directory rather
+# than against the file, so running the migration from elsewhere would use whichever `primer` is
+# installed instead of this checkout's models.
+#
+# One of these per developer, never shared: that is the whole point of
+# `docs/adrs/app-store-postgres-and-identity-platform.md` putting development on a laptop rather
+# than in a second cloud project. The credentials below are local-only and are in the file on
+# purpose, so that nobody has to be told them; a deployed environment passes
+# `PRIMER_DATABASE_URL` instead and this file is not used there.
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: primer
+      POSTGRES_PASSWORD: primer
+      POSTGRES_DB: primer
+    ports:
+      # 5433, because `docker-compose.yaml` at the repository root already puts the Airflow stack's
+      # Postgres on 5432 and both are often up at once. Bound to the loopback address rather than
+      # to every interface: the credentials above are `primer`/`primer`, and a developer on a cafe
+      # network should not be offering them to the network.
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - appdb:/var/lib/postgresql/data
+    healthcheck:
+      # `alembic upgrade head` run straight after `up -d` otherwise races the first start, which
+      # looks like an intermittent connection refused rather than like a container still booting.
+      test: ["CMD-SHELL", "pg_isready -U primer -d primer"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  appdb:

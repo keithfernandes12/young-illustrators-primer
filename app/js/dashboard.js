@@ -1,0 +1,434 @@
+/* The parent's dashboard: what needs reading, the children, and the consent decision.
+ *
+ * Everything on this page is behind the parent gate, and the gate is checked by the server on
+ * every call. The dialog below is how the parent is *asked*; it is not what protects the page.
+ * That distinction is the whole of the brief's section 7: a gate that only hides a URL leaves
+ * every endpoint behind it open, and the ID token is already in the browser.
+ *
+ * The review queue is the product's safety story made visible. Nothing a model generated
+ * reaches a child until a person has read it, so this list is the only door, and it shows the
+ * actual page text rather than a summary of it.
+ */
+
+import {
+  approveBook,
+  archiveBook,
+  addChild,
+  children,
+  deleteBook,
+  deleteChild,
+  editChild,
+  grantConsent,
+  me,
+  openGate,
+  rateBook,
+  rememberChild,
+  requestChanges,
+  reviews,
+  signOut,
+  unarchiveBook,
+  wholeShelf,
+  withdrawConsent,
+} from "./api.js";
+
+const announce = document.getElementById("announce");
+const gateDialog = document.getElementById("gate-dialog");
+const consentDialog = document.getElementById("consent-dialog");
+
+const AVATARS = {
+  otter: "🦦",
+  moth: "🦋",
+  fox: "🦊",
+  whale: "🐳",
+  beetle: "🐞",
+  owl: "🦉",
+};
+
+const THEMES = {
+  moonrise: "Moonrise Observatory",
+  reef: "Shallow Reef",
+  fernback: "Fernback Valley",
+  thistle: "Thistle Keep",
+  lanternwood: "Lanternwood",
+  starfield: "Twin Suns",
+  puddleday: "Muddy Puddles",
+  ballroom: "The Royal Ball",
+  comicboom: "Comic Panel",
+};
+
+/* --- getting in ------------------------------------------------------------------------- */
+
+async function start() {
+  let who;
+  try {
+    who = await me();
+  } catch {
+    location.replace("account.html");
+    return;
+  }
+  if (!who.verified) {
+    location.replace("account.html");
+    return;
+  }
+  document.getElementById("lede").textContent = `Signed in as ${who.email}.`;
+  if (who.gate_open) {
+    paint();
+  } else {
+    gateDialog.showModal();
+  }
+}
+
+document.getElementById("gate-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const error = document.getElementById("gate-error");
+  error.textContent = "";
+  try {
+    await openGate(document.getElementById("gate-password").value);
+  } catch (problem) {
+    error.textContent = problem.message;
+    return;
+  }
+  document.getElementById("gate-password").value = "";
+  gateDialog.close();
+  paint();
+});
+
+document.getElementById("sign-out").addEventListener("click", async () => {
+  await signOut().catch(() => {});
+  location.replace("account.html");
+});
+
+/* --- painting ---------------------------------------------------------------------------- */
+
+async function paint() {
+  await Promise.all([paintReviews(), paintChildren()]);
+}
+
+/** A node, built without innerHTML: every value below is a parent's or a model's text. */
+function el(tag, props = {}, ...kids) {
+  const node = Object.assign(document.createElement(tag), props);
+  for (const kid of kids.flat()) {
+    if (kid != null) node.append(kid);
+  }
+  return node;
+}
+
+async function paintChildren() {
+  const holder = document.getElementById("children");
+  holder.textContent = "";
+  const { children: kids } = await children();
+  if (kids.length === 0) {
+    holder.append(el("p", { className: "note" }, "No profiles yet. Add one below."));
+    return;
+  }
+  for (const kid of kids) {
+    const locked = kid.consent_state !== "active";
+    const name = kid.nickname || `the ${kid.avatar}`;
+    const card = el(
+      "article",
+      { className: "kid-card" },
+      el(
+        "div",
+        { className: "kid-card-head" },
+        el("span", { className: "avatar", ariaHidden: "true" }, AVATARS[kid.avatar] || "🦦"),
+        el(
+          "div",
+          {},
+          el("h3", {}, name),
+          el("p", { className: "note" }, `${kid.age} years · ${THEMES[kid.theme] || kid.theme}`),
+        ),
+      ),
+      el(
+        "div",
+        { className: "row" },
+        locked
+          ? el("span", { className: "tag tag-locked" }, "Drawing locked")
+          : el("span", { className: "tag" }, `${kid.books.approved} on the shelf`),
+        kid.books.pending > 0
+          ? el("span", { className: "tag tag-wait" }, `${kid.books.pending} to read`)
+          : null,
+        kid.books.archived > 0
+          ? el("span", { className: "tag" }, `${kid.books.archived} archived`)
+          : null,
+      ),
+    );
+
+    const theme = el(
+      "select",
+      { ariaLabel: `Theme for ${name}` },
+      ...Object.entries(THEMES).map(([slug, label]) =>
+        el("option", { value: slug, selected: slug === kid.theme }, label),
+      ),
+    );
+    theme.addEventListener("change", async () => {
+      await editChild(kid.child_id, { theme: theme.value });
+      announce.textContent = `${name}'s theme is now ${THEMES[theme.value]}.`;
+    });
+    card.append(el("div", { className: "adult-field" }, el("label", {}, "Theme"), theme));
+
+    const open = el("a", { className: "btn", href: `library.html?child=${encodeURIComponent(kid.child_id)}` }, "Open their books");
+    open.addEventListener("click", () => rememberChild(kid.child_id));
+    const plan = el("a", { className: "btn btn-quiet", href: `parent.html?child=${encodeURIComponent(kid.child_id)}` }, "Learning plan");
+
+    const consentButton = locked
+      ? el("button", { className: "btn btn-primary", type: "button" }, "Let them draw")
+      : el("button", { className: "btn btn-quiet", type: "button" }, "Withdraw consent");
+    consentButton.addEventListener("click", async () => {
+      if (locked) {
+        document.getElementById("consent-who").textContent = name;
+        consentDialog.returnValue = "";
+        consentDialog.showModal();
+        consentDialog.addEventListener(
+          "close",
+          async () => {
+            if (consentDialog.returnValue !== "grant") return;
+            // Two scopes, and deliberately not the training one: the brief's default is that a
+            // child's drawing is never copied into a corpus, and a tickbox nobody read is not
+            // the place to change that.
+            await grantConsent(kid.child_id, ["store_drawings"]);
+            announce.textContent = `${name} can draw now.`;
+            paint();
+          },
+          { once: true },
+        );
+      } else {
+        await withdrawConsent(kid.child_id);
+        announce.textContent = `Consent withdrawn for ${name}.`;
+        paint();
+      }
+    });
+
+    const remove = el("button", { className: "btn btn-danger", type: "button" }, "Delete profile");
+    remove.addEventListener("click", async () => {
+      if (!confirm(`Delete ${name}'s profile, their drawings and their books? This cannot be undone.`)) return;
+      await deleteChild(kid.child_id);
+      announce.textContent = "Profile deleted.";
+      paint();
+    });
+
+    card.append(el("div", { className: "row" }, open, plan, consentButton, remove));
+    card.append(shelfControls(kid, name));
+    holder.append(card);
+  }
+}
+
+let reviewTimer = null;
+
+async function paintReviews() {
+  const holder = document.getElementById("reviews");
+  holder.textContent = "";
+  const { reviews: items } = await reviews();
+  /* A rewrite finishes while the parent is looking at the queue. Without this they see "come
+   * back in a moment" until they reload, which reads as the request having gone nowhere. */
+  clearTimeout(reviewTimer);
+  if (items.some((item) => item.status === "building")) {
+    reviewTimer = setTimeout(paintReviews, 3000);
+  }
+  if (items.length === 0) {
+    holder.append(
+      el("p", { className: "note" }, "Nothing is waiting. You will get an email when there is."),
+    );
+    return;
+  }
+  for (const item of items) {
+    const who = item.child.nickname || `the ${item.child.avatar}`;
+    const building = item.status === "building";
+    const card = el("article", { className: "adult-card" });
+
+    card.append(
+      el(
+        "div",
+        { className: "row row--between" },
+        el("h3", {}, building ? `A story for ${who} is being rewritten` : `A story for ${who}`),
+        el(
+          "span",
+          { className: "tag tag-wait" },
+          item.revision > 0 ? `Round ${item.revision + 1} of 4` : "First draft",
+        ),
+      ),
+    );
+
+    if (building) {
+      card.append(el("p", { className: "note" }, "Come back in a moment."));
+      holder.append(card);
+      continue;
+    }
+
+    const body = el(
+      "div",
+      { className: "review" },
+      item.drawing_ref
+        ? el("img", { className: "review-art", src: item.drawing_ref, alt: `${who}'s drawing` })
+        : el("div", { className: "review-art" }),
+      el(
+        "div",
+        {},
+        el("h4", { className: "book-title" }, item.story.title),
+        el("ol", { className: "review-pages" }, ...item.story.pages.map((page) => el("li", {}, el("span", {}, page)))),
+      ),
+    );
+    card.append(body);
+
+    const feedback = el("textarea", {
+      rows: 2,
+      placeholder: "What would you like changed?",
+      ariaLabel: "What would you like changed?",
+    });
+
+    const approve = el("button", { className: "btn btn-primary", type: "button" }, "Approve, put it on the shelf");
+    approve.addEventListener("click", async () => {
+      await approveBook(item.book_id);
+      announce.textContent = "Approved.";
+      paint();
+    });
+
+    const change = el(
+      "button",
+      { className: "btn", type: "button", disabled: item.revisions_left === 0 },
+      item.revisions_left === 0 ? "No rounds left" : "Ask for a change",
+    );
+    change.addEventListener("click", async () => {
+      if (!feedback.value.trim()) {
+        feedback.focus();
+        return;
+      }
+      await requestChanges(item.book_id, feedback.value.trim());
+      announce.textContent = "Sent back to be rewritten.";
+      paint();
+    });
+
+    const drop = el("button", { className: "btn btn-danger", type: "button" }, "Delete it");
+    drop.addEventListener("click", async () => {
+      if (!confirm("Delete this story and the drawing it came from?")) return;
+      await deleteBook(item.book_id);
+      paint();
+    });
+
+    card.append(
+      el("div", { className: "adult-field" }, el("label", {}, "Changes"), feedback),
+      el("div", { className: "row" }, approve, change, drop),
+      el(
+        "p",
+        { className: "note" },
+        `Reading level ${item.reading_level ?? "—"} · the drawing was read as "${item.subject?.label ?? "something"}"`,
+      ),
+    );
+    holder.append(card);
+  }
+}
+
+/* --- adding a child ----------------------------------------------------------------------- */
+
+document.getElementById("form-add").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const error = document.getElementById("add-error");
+  error.textContent = "";
+  try {
+    await addChild({
+      nickname: document.getElementById("add-nickname").value.trim(),
+      age: Number(document.getElementById("add-age").value),
+      avatar: document.getElementById("add-avatar").value,
+      theme: document.getElementById("add-theme").value,
+    });
+  } catch (problem) {
+    error.textContent = problem.message;
+    return;
+  }
+  document.getElementById("add-nickname").value = "";
+  announce.textContent = "Profile added. It cannot draw until you say so.";
+  paint();
+});
+
+/* --- the parent's view of one child's shelf -------------------------------------------------
+ *
+ * Rate, archive and delete live here rather than on the child's library, and that placement is
+ * the decision: they are a parent's controls over a child's things, and putting them on the
+ * child's own surface would hand a four-year-old a button that removes their books.
+ *
+ * Loaded only when the parent opens the section. A dashboard with four children would otherwise
+ * fetch four shelves to show four collapsed summaries.
+ */
+
+function shelfControls(kid, name) {
+  const list = el("div", { className: "card-list card-list--tight" });
+  const box = el(
+    "details",
+    {},
+    el("summary", {}, `${name}'s bookshelf`),
+    list,
+  );
+  box.addEventListener(
+    "toggle",
+    async () => {
+      if (!box.open) return;
+      list.textContent = "Loading…";
+      const { books } = await wholeShelf(kid.child_id);
+      const done = books.filter((b) => b.review_state === "approved" || b.review_state === "archived");
+      list.textContent = "";
+      if (done.length === 0) {
+        list.append(el("p", { className: "note" }, "No finished books yet."));
+        return;
+      }
+      for (const b of done) list.append(shelfRow(b));
+    },
+    { once: false },
+  );
+  return box;
+}
+
+function shelfRow(b) {
+  const archived = b.review_state === "archived";
+  const stars = el("div", { className: "stars", role: "group", ariaLabel: "Rating" });
+  for (let n = 1; n <= 5; n += 1) {
+    const star = el("button", {
+      className: "star",
+      type: "button",
+      ariaLabel: `${n} star${n === 1 ? "" : "s"}`,
+      textContent: n <= (b.rating || 0) ? "★" : "☆",
+    });
+    star.setAttribute("aria-pressed", String(n <= (b.rating || 0)));
+    star.addEventListener("click", async () => {
+      // Tapping the current rating clears it: a rating is optional, so there has to be a way back
+      // to none without a separate control.
+      await rateBook(b.book_id, b.rating === n ? null : n);
+      paint();
+    });
+    stars.append(star);
+  }
+
+  const shelve = el(
+    "button",
+    { className: "btn btn-quiet", type: "button" },
+    archived ? "Put it back" : "Archive",
+  );
+  shelve.addEventListener("click", async () => {
+    await (archived ? unarchiveBook(b.book_id) : archiveBook(b.book_id));
+    announce.textContent = archived ? "Back on the shelf." : "Taken off the shelf.";
+    paint();
+  });
+
+  const drop = el("button", { className: "btn btn-danger", type: "button" }, "Delete");
+  drop.addEventListener("click", async () => {
+    if (!confirm(`Delete "${b.title}" and the drawing it came from?`)) return;
+    await deleteBook(b.book_id);
+    paint();
+  });
+
+  return el(
+    "div",
+    { className: "row row--between shelf-row" },
+    el(
+      "div",
+      {},
+      el("strong", {}, b.title || "Untitled"),
+      el(
+        "p",
+        { className: "note" },
+        archived ? "Off the shelf" : `${b.page_count} pages · on the shelf`,
+      ),
+    ),
+    el("div", { className: "row" }, stars, shelve, drop),
+  );
+}
+
+start();

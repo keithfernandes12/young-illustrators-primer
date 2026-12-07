@@ -13,7 +13,8 @@ Six members build six model areas in parallel, so a session may legitimately nam
 - ``YIP_SHARED_PROJECT`` -- the team project. Durable state only: the data bucket, Artifact
   Registry, the models bucket, MLflow, and the served Cloud Run revision. Builds push here.
 - ``YIP_COMPUTE_PROJECT`` -- this member's own project. Compute only: Vertex AI custom jobs and
-  Cloud Run GPU jobs, burning that member's own credits.
+  Cloud Run GPU jobs, burning that member's own credits. Two owner exceptions run in the shared
+  project instead: the drawing CI eval job and the drawing registered Vertex run.
 
 The rules, in order:
 

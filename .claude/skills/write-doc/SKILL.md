@@ -25,7 +25,10 @@ an existing plan or brief rather than starting a parallel one.
 - Copy the folder's `_template.md` to `docs/<folder>/<kebab-slug>.md`. Meeting notes:
   `YYYY-MM-DD-<slug>.md`. No dates, numbers or type prefixes in other names.
 - Frontmatter: `title`, `type` (must match the folder), `created` (today, `YYYY-MM-DD`), `status`
-  (first value for the type: `draft`, or `active` for runbooks/solutions/engineering), `author`
+  (first value for the type: `draft`, or `active` for runbooks/solutions/engineering; **an ADR
+  whose decision is already taken is born `accepted`** — `docs/adrs/AGENTS.md` has the rule, and
+  step 1 routes to `adrs/` only when something *is* decided, so `draft` there is the exception),
+  `author`
   (`gh api user --jq .login`). Optional: `updated`, `jira: [KAN-…]`, `tags`, `related` (bare slugs of
   other documents), `supersedes`, `superseded_by`. No other fields.
 - Fill every section; delete the template's `>` guidance lines. Write plainly: what is true, what

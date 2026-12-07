@@ -1,0 +1,19 @@
+{
+  "_shape": "primer.drawing.interface.DrawingAnalysis",
+  "_note": "candidates is the ranked guess list. The confirm step shows the top few as chips and the child picks; this is why the recogniser is gated on top-5 rather than top-1.",
+  "description": "a round green creature with small wings, a spiky back and four legs, drawn in crayon",
+  "characters": [
+    {
+      "label": "dragon",
+      "confidence": 0.41,
+      "body_type": "creature",
+      "candidates": [
+        { "label": "dragon", "confidence": 0.41 },
+        { "label": "dinosaur", "confidence": 0.22 },
+        { "label": "frog", "confidence": 0.11 },
+        { "label": "turtle", "confidence": 0.07 },
+        { "label": "bird", "confidence": 0.05 }
+      ]
+    }
+  ]
+}

@@ -1,10 +1,153 @@
-# Young Illustrator's Primer
+<p align="center">
+  <img src="docs/assets/logo.svg" alt="Young Illustrator's Primer logo: Pip, a glowing owl, over a crayon line" width="140">
+</p>
 
-A child draws characters and scenes. The Primer turns those drawings into a personalized, illustrated, narrated storybook written at the child's reading level and built around words their parent wants them to learn.
+<h1 align="center">Young Illustrator's Primer</h1>
 
-This is our MLOps course team project (IE 7374), inspired by Y Combinator's *"The Primer"* request for an adaptive AI reading tutor for kids.
+<p align="center"><b>Your child draws the hero. The Primer writes the book.</b></p>
 
-> **Status:** the **data pipeline** is built and running: eight open sources are downloaded, validated, cleaned into six datasets and versioned with DVC; seven sources are orchestrated with Airflow (Amateur Drawings, a 48 GB archive, runs once by hand from the CLI). Model training starts next. This README documents the data pipeline end to end.
+<p align="center">
+  <a href="#watch-it-in-under-a-minute">Video</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="docs/deep-dive.md"><b>Deep dive</b></a> ·
+  <a href="#try-the-demo">Try the demo</a> ·
+  <a href="#1-the-data-pipeline-at-a-glance">Data pipeline</a>
+</p>
+
+---
+
+## What we do
+
+**Young Illustrator's Primer** turns a child's drawing into a personalized picture book that helps
+them learn to read. The child draws a character and taps to confirm what it is. The Primer then
+writes a short story starring that character, at the child's reading level and around words their
+parent wants them to learn. It places the drawing on every page and reads the story aloud,
+highlighting each word as it is spoken. A parent reads every story before it reaches the child's
+bookshelf.
+
+| | |
+|---|---|
+| **Name** | Young Illustrator's Primer |
+| **Logo** | [`docs/assets/logo.svg`](docs/assets/logo.svg) · [PNG, 512 px](docs/assets/logo.png): Pip, the owl who writes the stories |
+| **For** | children aged 3–5 learning to read (5–8 *Grow Vocabulary* mode next), and their parents |
+| **Built by** | Rutvij Surti · Kush Patel · Keith Fernandes · Rishi Parekh · Diya Kaswa · Adit Vakil |
+| **Course** | IE 7374 MLOps, inspired by Y Combinator's *"The Primer"*: an adaptive AI reading tutor for kids |
+
+## Watch it in under a minute
+
+<!-- TODO: replace VIDEO_ID (in both links below) with the YouTube video id once the video is uploaded. -->
+<a href="https://www.youtube.com/watch?v=VIDEO_ID">
+  <img src="docs/assets/readme/child-draw.png" alt="Watch the one-minute demo on YouTube: a child's crayon cat on the Primer's drawing table" width="720">
+</a>
+
+▶ **[Watch the demo on YouTube](https://www.youtube.com/watch?v=VIDEO_ID)** *(link coming soon)*
+
+## How it works
+
+**1. The child draws a hero, then confirms what it is.**
+
+| Draw | Confirm |
+|---|---|
+| <img src="docs/assets/readme/child-draw.png" alt="Draw your hero: a crayon cat on a lit drawing panel with six crayons" width="400"> | <img src="docs/assets/readme/child-confirm.png" alt="Who is this? Picture chips with the recogniser's guesses" width="400"> |
+
+The screens are made for children who cannot read yet: big picture buttons and nothing to type. The
+drawing model guesses what the character is, and the child taps the right answer. Children's
+drawings are hard for models, so the child's tap is what counts.
+
+**2. Pip writes the story, and a grown-up reads it first.**
+
+| Pip writes | The parent reviews |
+|---|---|
+| <img src="docs/assets/readme/child-making.png" alt="Pip is writing your story…" width="400"> | <img src="docs/assets/readme/parent-review.png" alt="Parent dashboard: the new story page by page, with Approve, Ask for a change and Delete" width="400"> |
+
+The story is written at the child's reading level and around the parent's target words. It is
+checked for safety twice: once before it is written and once after. The parent then reads every page
+and either approves it, asks for a change (up to four rounds) or deletes it.
+
+**3. The book goes on the child's shelf, and they read along.**
+
+| The bookshelf | The reader |
+|---|---|
+| <img src="docs/assets/readme/child-shelf.png" alt="Wren's books: approved books and one waiting for a grown-up" width="400"> | <img src="docs/assets/readme/child-reader.png" alt="The reader: the child's cat in a scene, with the word 'This' lit up as it is read aloud" width="400"> |
+
+The child's own drawing is placed on every page. Each word lights up as it is read aloud, and the
+child can tap any word to hear it.
+
+**4. Parents stay in control, and we watch the models.**
+
+| Learning plan and privacy | Model health (for the team) |
+|---|---|
+| <img src="docs/assets/readme/parent-privacy.png" alt="Privacy & data: what this build does today and what is not real yet" width="400"> | <img src="docs/assets/readme/model-health.png" alt="Primer Ops: one card per stage with its gate metric and source" width="400"> |
+
+For each child, a parent sets the story length, the age mode and topics to avoid. Consent comes
+before any drawing is processed, the parent pages sit behind a password gate, and the microphone
+stays off. The team's model-health page shows each stage's measured metric, its target and the file
+the number comes from.
+
+> **About these screenshots.** They come from the **demo harness** (`tools/demo/`), with fictional
+> data. The front end is the real app in `app/`; behind it, stand-ins replace the models, as the
+> striped banner says. Where each trained model stands today is in the
+> [deep dive](docs/deep-dive.md#5-the-models-stage-by-stage).
+
+### Under the hood
+
+```mermaid
+flowchart LR
+    D[Drawing] --> R[Recognise<br/>SigLIP 2, fine-tuned]
+    R --> C{Child<br/>confirms}
+    C --> S1[Safety<br/>check]
+    S1 --> W[Write story<br/>Qwen2.5, reading level<br/>+ target words]
+    W --> S2[Safety<br/>check]
+    S2 --> I[Illustrate<br/>SD 1.5 + ControlNet]
+    I --> N[Narrate]
+    N --> G[Grade level +<br/>character consistency]
+    G --> Q[(Parent<br/>review)]
+    Q --> B[Bookshelf]
+```
+
+| Stage | Model | Where it stands |
+|---|---|---|
+| Drawing recognition | SigLIP 2 base, **fine-tuned by us** | top-5 **0.944** on Quick, Draw! (target 0.85); 0.571 on real children's drawings |
+| Story writer | Qwen2.5-0.5B / 1.5B-Instruct | pipeline built; target-word inclusion 0.20 against a 0.95 gate, so fine-tuning is next |
+| Illustration | Stable Diffusion 1.5 + ControlNet-Scribble | on Cloud Run with a GPU (staging): **7.4 s** per page |
+| Character consistency | CLIP ViT-B/32, **calibrated by us** | ROC-AUC **0.843**; registered in MLflow |
+| Read-aloud speech | Whisper small.en with guards | WER 0.260 against a 0.25 target; registered as a labelled demo |
+| Readability · Safety · Narration | — | stand-ins today (formula, avoid-list, the browser's own voice) |
+
+**MLOps stack:**
+
+- Airflow, DVC and Great Expectations for data
+- MLflow for experiment tracking and the model registry
+- Fairlearn for bias slices, for every model
+- GitHub Actions CI
+- Google Cloud: Cloud Storage, Cloud Run, Vertex AI, Artifact Registry, Cloud Build
+
+**→ [Read the deep dive](docs/deep-dive.md)** for every screen, the request flow, each model's data
+and metrics, the safety and privacy design, the MLOps loop, and what comes next.
+
+## Try the demo
+
+You need Python 3.11+. No cloud account is needed.
+
+```bash
+pip install -e ".[demo]"
+python -m tools.demo.seed --reset
+python -m uvicorn tools.demo.server:app --port 8099
+```
+
+Open <http://127.0.0.1:8099/account.html> and sign in with the demo account in
+[`tools/demo/README.md`](tools/demo/README.md). Emails the product would have sent appear at
+`/mailbox.html`.
+
+---
+
+# Data pipeline reference
+
+> **Status:** the **data pipeline** is built and running. Eight open sources are downloaded,
+> validated, cleaned into six datasets and versioned with DVC. Seven of them are orchestrated with
+> Airflow; Amateur Drawings, a 48 GB archive, is run once by hand from the CLI. The sections below
+> document the pipeline end to end. For the models, serving and the app, see the
+> [deep dive](docs/deep-dive.md).
 
 ## Contents
 
@@ -244,6 +387,8 @@ young-illustrators-primer/
 ├── data/*.dvc                  DVC pointers to versioned data (no data in git)
 ├── tests/                      pytest: data/, dags/, agent_hooks/
 ├── dashboards/tracker/         Streamlit tracker
+├── app/                        the web app: child, parent and model-health screens (static HTML/CSS/JS)
+├── tools/demo/                 demo harness: FastAPI + SQLite + model stand-ins behind app/
 ├── infra/airflow/Dockerfile    Airflow image with the package installed
 ├── docker-compose.yaml         Airflow (local data by default)
 ├── docker-compose.gcs.yaml     override: write to the shared bucket
@@ -276,6 +421,7 @@ Being explicit about what isn't done yet:
 
 ## 13. More docs, contributing, team
 
+- **[Deep dive: how the product works](docs/deep-dive.md)**: every screen, the models, safety and privacy, MLOps.
 - **[Project summary (1 page)](docs/project_scoping_tldr.md)** and the **[full scoping document](docs/project_scoping.md)**.
 - **[Getting started as a new teammate](docs/engineering/onboarding.md)**: set up your clone, then what to read in which order. Working on the code? Read **[AGENTS.md](AGENTS.md)**, the rules everyone and every agent follows.
 - **[Data pipeline reference](src/primer/data/README.md)** · **[Airflow DAGs](dags/README.md)** · **[Tracker dashboard](dashboards/tracker/README.md)**

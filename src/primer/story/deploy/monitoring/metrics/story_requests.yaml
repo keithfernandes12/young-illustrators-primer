@@ -1,0 +1,23 @@
+# One count per /story request, from the structured log line (src/primer/story/telemetry.py). The
+# labels split it into the rates the dashboard shows: status (ok / generation_failed / error), valid
+# JSON on the first attempt and on any attempt, and whether any attempt tripped the safety guardrail.
+description: yip-story requests, by outcome
+filter: >-
+  resource.type="cloud_run_revision" AND resource.labels.service_name="yip-story"
+  AND jsonPayload.event="story_request"
+metricDescriptor:
+  metricKind: DELTA
+  valueType: INT64
+  unit: "1"
+  labels:
+    - key: status
+    - key: model
+    - key: first_attempt_valid_json
+    - key: valid_json
+    - key: safety_flagged
+labelExtractors:
+  status: EXTRACT(jsonPayload.status)
+  model: EXTRACT(jsonPayload.model)
+  first_attempt_valid_json: EXTRACT(jsonPayload.first_attempt_valid_json)
+  valid_json: EXTRACT(jsonPayload.valid_json)
+  safety_flagged: EXTRACT(jsonPayload.safety_flagged)

@@ -2,7 +2,7 @@
 
 The speech area listens to a child read a page aloud and reports which words they misread or skipped, so the next story can adapt. It is the optional read-aloud mode in `docs/project_scoping.md` (section 5.4, P5), switched on or off by the parent. The same area also holds the text-to-speech narration interface (`SpeechSynthesizer`), which another member owns.
 
-**Owner:** Kush Patel. **Jira:** [KAN-44](https://northeastern-team-12.atlassian.net/browse/KAN-44), with one subtask per step below. **Status:** all code for steps 0 to 6 is written and tested on fakes and synthetic arrays. **Nothing has run on real audio**, so there is no word error rate yet. Nothing is committed.
+**Owner:** Kush Patel. **Jira:** [KAN-44](https://northeastern-team-12.atlassian.net/browse/KAN-44), with one subtask per step below. **Status:** the code for steps 0 to 5 is merged, and the evaluation has run on real audio. On 6 Dec 2026 eight candidates were measured on 500 Speechocean762 test clips and logged to MLflow (`CARD.md`). **No candidate meets the 0.25 WER target.** The best available, `whisper-small-en-guarded`, scores WER 0.260 and misread F1 0.576, and is registered as a labelled demo (`gate_passing=false`), not as a pass. Still open: the sensitivity run (KAN-115), a pinned dataset revision (KAN-112), the phoneme-level check (KAN-113) and children's speech data from MyST (KAN-101).
 
 ## What exists today
 
@@ -10,18 +10,18 @@ The speech area listens to a child read a page aloud and reports which words the
 |---|---|---|
 | `SpeechRecognizer` Protocol: `transcribe(samples, sample_rate, prompt=None)`; `Transcript`, `ReadingResult`, `FakeSpeechRecognizer` | `interface.py` | Done |
 | `align(page_index, page_text, transcript)`: labels each page word correct, misread, skipped or inserted | `alignment.py` | Done |
-| `WhisperRecognizer`, `Wav2Vec2Recognizer`, `RecognizerConfig`: weights load on first `transcribe` | `model.py` | Written, **not run** |
-| Candidate grid: 9 configurations and the selection rule | `configs/speech_baseline.yaml` | Written |
-| Speechocean762 loader (fallback for MyST), split by speaker, plus synthetic misread and skip labels | `data.py` | Written, **not run** against Hugging Face |
+| `WhisperRecognizer`, `Wav2Vec2Recognizer`, `RecognizerConfig`: weights load on first `transcribe`; runaway guards | `model.py` | Done; run on 500 real clips |
+| Candidate grid and the bias-aware selection rule | `configs/speech_baseline.yaml` | Done; eight candidates measured |
+| Speechocean762 loader (fallback for MyST), split by speaker, plus synthetic misread and skip labels | `data.py` | Done; dataset revision not pinned yet (KAN-112) |
 | WER, misread precision, recall and F1, real-time factor, per-slice metrics, the contract file | `evaluate.py` | Done |
 | Age-band and gender slices, the 100-clip floor, gaps, a bias report | `slices.py` | Done |
-| Added noise and speed perturbation on the winner | `sensitivity.py` | Done |
-| Run every candidate, one MLflow run each, select the best, write the comparison | `train.py` | Done; `--smoke` runs end to end |
-| Register the selected configuration, refuse anything unselected, off target or unpinned | `register.py` | Written; MLflow calls **not run** |
+| Added noise and speed perturbation on the winner | `sensitivity.py` | Code done; **not run** (KAN-115) |
+| Run every candidate, one MLflow run each, select the best, write the comparison | `train.py` | Done; the full grid ran on 6 Dec 2026 |
+| Register the selected configuration, refuse anything unselected, off target or unpinned; register only if better than `production`, keep a `rollback` (KAN-145) | `register.py` | Done; run `7880ba8a` registered as a labelled demo |
 | CPU image | `Dockerfile` | Written, not built |
-| Serving worker `yip-asr`: `/health`, `/ready`, `POST /v1/readings:score`; smoke client; serving image (KAN-194) | `worker.py`, `release.py`, `serve.Dockerfile` | Tested on the fake and a loopback server; image **not built**, **not deployed** (deploy is KAN-195) |
-| Model card, with every number marked unmeasured | `CARD.md` | Skeleton |
-| Tests (74) | `tests/speech/` | Pass |
+| Serving worker `yip-asr`: `/health`, `/ready`, `POST /v1/readings:score`; smoke client; serving image (KAN-194) | `worker.py`, `release.py`, `serve.Dockerfile` | Tested on the fake and a loopback server; CI builds and lints the image; deployed by KAN-195 |
+| Model card: every candidate's metrics, slices, mitigations and limitations | `CARD.md` | Done, proposed pending team approval |
+| Tests | `tests/speech/` | Pass, in CI |
 
 ## Run the comparison (on your machine)
 
@@ -41,6 +41,8 @@ Then register the winner, after pinning `revision` in the config to a commit sha
 ```bash
 python -m primer.speech.register --run-id <run id from selection.json>
 ```
+
+Selection rejects a candidate whose WER gap between age bands is over `selection.max_slice_gap`. While no model meets the WER target, `selection.json` names a `best_available` run instead; register it as a labelled demo with `--allow-below-target` (the version is tagged `gate_passing=false`). Either way, `register.py` compares the run with the version on the `production` alias and registers nothing unless it is better under the config's `promotion` rule: at least 0.02 lower WER, misread F1 down by no more than 0.01, the runaway rate up by no more than 0.004 and the age gap wider by no more than 0.02 (KAN-145). The comparison is made only on the same data, clips and scoring code (`data_version`, the run's `data.*` params and `asr_clips`, and `scoring_sha256`), using production re-measured in the same `train.py` batch when its own run differs, and the verdict is logged on the candidate's run: `refused`, `failed` (registration raised part-way) or, once the version and its alias exist, `registered`. Each version is tagged with `model_config_sha256`, the hash of its `recognizer.json`. Promoting to `production` (`--alias production --confirm`) keeps the replaced version on `rollback`; `register.py --rollback --confirm` swaps them back.
 
 ## Serving
 
@@ -91,12 +93,12 @@ The steps come from `docs/engineering/model-development.md`. ASR is a pretrained
 
 | Jira | Step | What |
 |---|---|---|
-| KAN-95 | S0 | Interface, types, fake, alignment. **Done** (commit `a39935c`, branch `feat/KAN-95-asr-interface`) |
-| KAN-96 | S1 | Whisper baseline as a named frozen configuration (`whisper-small-en`), word error rate on a hold-out. Code written; **needs a real run** |
-| KAN-97 | S2 | `evaluate.py` writes the shared `metrics.json` shape. **Done** on fakes, not committed |
-| KAN-98 | S3 | Bias slices (age band, gender; accent needs other data) and a report. Code done |
-| KAN-99 | S4 | Sensitivity analysis (added noise, speed perturbation). Code done |
-| KAN-100 | S5 | MLflow tracking, registry, container, complete `CARD.md`. Code written; card numbers wait on the run |
+| KAN-95 | S0 | Interface, types, fake, alignment. **Done** (merged) |
+| KAN-96 | S1 | Whisper baseline as a named frozen configuration (`whisper-small-en`), word error rate on a hold-out. **Done**: baseline WER 0.416 |
+| KAN-97 | S2 | `evaluate.py` writes the shared `metrics.json` shape. **Done** (merged) |
+| KAN-98 | S3 | Bias slices (age band, gender; accent needs other data) and a report. **Done**: age gap 0.250 for the chosen model (`CARD.md` → Slices) |
+| KAN-99 | S4 | Sensitivity analysis (added noise, speed perturbation). Code done; the run is KAN-115 |
+| KAN-100 | S5 | MLflow tracking, registry, container, complete `CARD.md`. **Done**; the promotion rule and rollback are KAN-145 |
 | KAN-101 | S6 | Get MyST access and a fallback evaluation set. Fallback: Speechocean762 in `data.py`. MyST request still to send |
 
 ## Known gaps and risks
@@ -106,7 +108,6 @@ The steps come from `docs/engineering/model-development.md`. ASR is a pretrained
 - **No ASR metric in the shared contract.** `primer.evaluation.contract` has no word error rate key, so this stage's numbers go in `overall` of `metrics.json` as `asr_wer`, `asr_misread_precision`, `asr_misread_recall`, `asr_misread_f1`, `asr_rtf`, `asr_clips` and `asr_reference_words`, and in `CARD.md`. Precision or recall is `null` when undefined (nothing flagged, nothing labelled). Adding a gated key means changing `contract.py` and `.claude/skills/golden-gate/thresholds.json`, agreed with the team.
 - **Whisper tends to auto-correct** what a child misreads, so a transcript alone can hide errors. Selection ranks by misread F1, not WER, for this reason, and the `-prompted` candidates measure how much the page prompt makes it worse. KAN-44's phoneme-level check is not built.
 - **Real runs need a person.** Whisper weights, GPUs and the shared MLflow and registry services are not available to an agent session. Unit tests use the fake and never load weights.
-- This branch is stacked on `docs/model-development-blueprint` (KAN-93, not yet merged), which is where the speech skeleton comes from.
 
 ## Rules for working here
 
@@ -128,4 +129,4 @@ mypy src
 
 ## For an AI assistant picking this up
 
-Read, in order: the root `AGENTS.md`, `docs/engineering/model-development.md` (the seven steps and the metrics file shape), `docs/project_scoping.md` sections 5.4, 9 and 11, then this file. All the code for steps 0 to 6 exists and is tested on fakes. What is left needs a person: run `train.py` for real, pin the revisions, fill `CARD.md` from the output, send the MyST request. Do not invent word error rate numbers, and say plainly what was not run. Ask before creating or moving Jira issues.
+Read, in order: the root `AGENTS.md`, `docs/engineering/model-development.md` (the seven steps and the metrics file shape), `docs/project_scoping.md` sections 5.4, 9 and 11, then this file. Then read `CARD.md`, which holds every measured number. The evaluation, selection and registration have run; what is left needs a person: the sensitivity run (KAN-115), pinning the dataset revision (KAN-112), the phoneme-level check (KAN-113) and the MyST request (KAN-101). Do not invent word error rate numbers, and say plainly what was not run. Ask before creating or moving Jira issues.

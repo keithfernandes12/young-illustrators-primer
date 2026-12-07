@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" preserveAspectRatio="xMidYMax slice" role="img" aria-label="Hanging lanterns in a warm canopy with animal shapes among the leaves">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1c3a2c"/>
+      <stop offset="100%" stop-color="#0f221c"/>
+    </linearGradient>
+    <radialGradient id="lamp" cx="24%" cy="30%" r="55%">
+      <stop offset="0%" stop-color="#ffd18c" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#ffd18c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#sky)"/>
+  <rect width="1600" height="900" fill="url(#lamp)"/>
+
+    <g fill="#163025">
+      <path d="M0 0 L1600 0 L1600 160 Q 1360 300 1120 150 Q 880 310 640 150 Q 380 300 160 160 L0 220 Z"/>
+    </g>
+    <g stroke="#214434" stroke-width="14" fill="none" stroke-linecap="round">
+      <path d="M0 240 Q 300 330 600 250 T 1240 280 T 1600 230"/>
+    </g>
+    <g transform="translate(300 250)">
+      <path d="M0 0 L0 70" stroke="#214434" stroke-width="7"/>
+      <rect x="-28" y="70" width="56" height="70" rx="16" fill="#ffd18c" opacity="0.95"/>
+      <rect x="-34" y="62" width="68" height="14" rx="7" fill="#2b2016"/>
+    </g>
+    <g transform="translate(760 300)">
+      <path d="M0 0 L0 54" stroke="#214434" stroke-width="7"/>
+      <rect x="-22" y="54" width="44" height="56" rx="13" fill="#ffd18c" opacity="0.9"/>
+      <rect x="-27" y="48" width="54" height="12" rx="6" fill="#2b2016"/>
+    </g>
+    <g transform="translate(1270 268)">
+      <path d="M0 0 L0 84" stroke="#214434" stroke-width="7"/>
+      <rect x="-32" y="84" width="64" height="80" rx="18" fill="#ffd18c"/>
+      <rect x="-38" y="76" width="76" height="14" rx="7" fill="#2b2016"/>
+    </g>
+    <path d="M0 690 Q 420 600 860 690 T 1600 660 L1600 900 L0 900 Z" fill="#163024"/>
+    <path d="M0 800 Q 500 730 1040 800 T 1600 780 L1600 900 L0 900 Z" fill="#102319"/>
+    <g fill="#0b1a13">
+      <circle cx="1040" cy="640" r="40"/>
+      <path d="M1012 612 l-14 -34 l34 16 Z"/><path d="M1068 612 l14 -34 l-34 16 Z"/>
+      <circle cx="1026" cy="636" r="6" fill="#ffd18c"/><circle cx="1054" cy="636" r="6" fill="#ffd18c"/>
+    </g>
+  <!-- The scrim. The child's drawing is the art direction; the room is the room. Baked into the
+       file rather than laid over it in CSS, because a fixed overlay needs every page's content to
+       opt into a stacking context and one page forgetting is a page nobody can read. -->
+  <rect width="1600" height="900" fill="#0f221c" opacity="0.34"/>
+</svg>

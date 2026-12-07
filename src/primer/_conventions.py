@@ -43,7 +43,9 @@ class Allowed:
 #: ``.start_run(`` call sites outside the shared logger, by file, with how many each has today.
 START_RUN_ALLOWED: dict[str, Allowed] = {
     "primer/speech/train.py": Allowed(
-        2, "speech's own log_run, and one re-open of a run by id; gaps listed in KAN-128", "KAN-128"
+        2,
+        "speech's own log_run (KAN-128 gaps fixed; one shared logger is KAN-131) and one re-open by id",
+        "KAN-131",
     ),
     "primer/story/grid.py": Allowed(2, "the story grid's MlflowLogger predates tracking.py", "KAN-39"),
     "primer/illustration/consistency/experiment.py": Allowed(
@@ -59,8 +61,9 @@ TAGS_UNCHECKED: dict[str, str] = {
 
 #: Git-state functions other than the shared one, as (file, function name).
 GIT_ALLOWED: dict[tuple[str, str], Allowed] = {
-    ("primer/speech/evaluate.py", "git_sha"): Allowed(1, "speech's copy, no dirty flag (KAN-128)", "KAN-97"),
-    ("primer/story/grid.py", "git_sha"): Allowed(1, "the story grid's copy", "KAN-39"),
+    ("primer/story/grid.py", "git_sha"): Allowed(
+        1, "a one-line wrapper over git_state, kept because #104's retrain.py imports it", "KAN-146"
+    ),
     ("primer/illustration/consistency/experiment.py", "git_sha"): Allowed(
         1, "the consistency experiment's copy", "KAN-103"
     ),
