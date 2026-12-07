@@ -315,3 +315,53 @@ def test_the_module_level_app_has_no_docs_routes():
     """No OpenAPI or Swagger pages on a service that sees children's requests."""
     c = TestClient(app_module.app)
     assert c.get("/docs").status_code == 404 and c.get("/openapi.json").status_code == 404
+
+
+def test_an_oversized_chunked_upload_stops_being_read_at_the_cap():
+    """Refused as soon as the cap is passed, not after the whole body is buffered."""
+    import asyncio
+
+    piece = b"x" * (1024 * 1024)
+    total = app_module.MAX_BODY_BYTES // len(piece) + 50  # far more pieces than the cap allows
+    served = 0
+
+    async def receive():
+        nonlocal served
+        served += 1
+        return {"type": "http.request", "body": piece, "more_body": served < total}
+
+    sent: list[dict] = []
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/v1/drawings",
+        "raw_path": b"/v1/drawings",
+        "query_string": f"child_id={CHILD}".encode(),
+        "headers": [(b"content-type", b"application/json")],
+        "server": ("test", 80),
+        "client": ("test", 1),
+    }
+    app = app_module.create_app(recognizer=lambda: Refuses(), log=lambda record: None)
+    asyncio.run(app(scope, receive, send))
+    assert sent[0]["status"] == 413
+    assert served <= app_module.MAX_BODY_BYTES // len(piece) + 2
+
+
+def test_a_caller_hanging_up_mid_upload_is_a_499_not_a_500():
+    from starlette.requests import ClientDisconnect
+
+    class HangsUp(FakeDrawingRecognizer):
+        def analyse(self, image):
+            raise ClientDisconnect()
+
+    logs = []
+    response = post_drawing(client(HangsUp(), logs))
+    assert response.status_code == 499
+    assert (logs[-1]["status"], logs[-1]["error"]) == (499, "ClientDisconnect")

@@ -43,6 +43,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
 
 from primer.drawing.interface import Character, DrawingAnalysis, DrawingRecognizer, FakeDrawingRecognizer
 
@@ -218,6 +219,11 @@ def create_app(
         # text, so a person can tell a TLS or DNS fault from a sleeping worker (F10).
         try:
             response = await call_next(request)
+        except ClientDisconnect:
+            # The caller hung up mid-upload: nobody is left to answer, and it is not a server fault, so
+            # it is logged as 499 (the usual code for it) and not as a 500 that would trip an alert.
+            request.state.error = "ClientDisconnect"
+            response = Response(status_code=499)
         except Exception as error:  # noqa: BLE001 - the last line of defence; see below
             # Anything a route did not handle (a google.auth credentials error, say) would otherwise
             # reach uvicorn, which answers in plain text and logs the traceback with the exception's
@@ -271,9 +277,16 @@ def create_app(
             declared = 0
         if declared > MAX_BODY_BYTES:
             return fail(413, "too_large", "That drawing is too large.")
-        raw = await request.body()
-        if len(raw) > MAX_BODY_BYTES:
-            return fail(413, "too_large", "That drawing is too large.")
+        # Read in pieces and stop at the cap: a chunked upload declares no length, and `request.body()`
+        # would buffer all of it before the check (review of #139, follow-up).
+        pieces: list[bytes] = []
+        read = 0
+        async for piece in request.stream():
+            read += len(piece)
+            if read > MAX_BODY_BYTES:
+                return fail(413, "too_large", "That drawing is too large.")
+            pieces.append(piece)
+        raw = b"".join(pieces)
         try:
             body = json.loads(raw or b"{}")
             image = decode_data_url(str(body.get("image", ""))) if isinstance(body, dict) else None
