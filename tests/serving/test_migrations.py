@@ -209,11 +209,93 @@ def test_an_unrecognised_deletions_table_stops_the_upgrade(
     )
 
 
+def _columns(url: str, table: str) -> set[str]:
+    engine = sa.create_engine(url)
+    names = {column["name"] for column in sa.inspect(engine).get_columns(table)}
+    engine.dispose()
+    return names
+
+
+def test_the_session_migration_deletes_plaintext_gate_rows(
+    sqlite_url: str, alembic_config: Callable[[str], Config]
+) -> None:
+    """A plaintext session id cannot be read as a digest of itself, so the rows must not survive.
+
+    Kept rows would key on a value no incoming token can ever hash to: a gate nobody can walk
+    through and nobody can close. Mutating the migration to keep them must fail here.
+    """
+    config = alembic_config(sqlite_url)
+    command.upgrade(config, "c73b1e4f8a90")
+    engine = sa.create_engine(sqlite_url)
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "INSERT INTO parents (uid, status, policy_version, created_at) "
+                "VALUES ('p1', 'active', 'v1', '2026-12-07 00:00:00')"
+            )
+        )
+        connection.execute(
+            sa.text(
+                "INSERT INTO gate_sessions (sid, uid, expires_at) "
+                "VALUES ('plaintext-session-id', 'p1', '2026-12-08 00:00:00')"
+            )
+        )
+    engine.dispose()
+
+    command.upgrade(config, "head")
+
+    engine = sa.create_engine(sqlite_url)
+    with engine.connect() as connection:
+        assert connection.execute(sa.text("SELECT count(*) FROM gate_sessions")).scalar_one() == 0
+    engine.dispose()
+    assert "sid_hash" in _columns(sqlite_url, "gate_sessions")
+    assert "sid" not in _columns(sqlite_url, "gate_sessions")
+
+
+def test_the_session_migration_downgrades_one_step(
+    sqlite_url: str, alembic_config: Callable[[str], Config]
+) -> None:
+    """The rename goes back and the new table goes away. The head-to-base downgrade cannot see this.
+
+    An earlier migration drops `gate_sessions` whatever its columns are called, so only a
+    one-step downgrade proves this migration put the old column back.
+    """
+    config = alembic_config(sqlite_url)
+    command.upgrade(config, "head")
+    engine = sa.create_engine(sqlite_url)
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "INSERT INTO parents (uid, status, policy_version, created_at) "
+                "VALUES ('p1', 'active', 'v1', '2026-12-07 00:00:00')"
+            )
+        )
+        connection.execute(
+            sa.text(
+                "INSERT INTO gate_sessions (sid_hash, uid, expires_at) "
+                f"VALUES ('{'a' * 64}', 'p1', '2026-12-08 00:00:00')"
+            )
+        )
+    engine.dispose()
+
+    command.downgrade(config, "c73b1e4f8a90")
+
+    # A digest is not a token: left in a `sid` column the old code could never match it.
+    engine = sa.create_engine(sqlite_url)
+    with engine.connect() as connection:
+        assert connection.execute(sa.text("SELECT count(*) FROM gate_sessions")).scalar_one() == 0
+    engine.dispose()
+    assert _columns(sqlite_url, "gate_sessions") == {"sid", "uid", "expires_at"}
+    engine = sa.create_engine(sqlite_url)
+    assert "auth_sessions" not in sa.inspect(engine).get_table_names()
+    engine.dispose()
+
+
 def test_the_foreign_keys_cascade(migrated: str) -> None:
     """A migration that forgot ON DELETE CASCADE would orphan a gate when a family leaves."""
     engine = sa.create_engine(migrated)
     inspector = sa.inspect(engine)
-    for table in ("gates", "gate_sessions"):
+    for table in ("gates", "gate_sessions", "auth_sessions"):
         [key] = inspector.get_foreign_keys(table)
         assert key["referred_table"] == "parents", table
         assert key["options"].get("ondelete") == "CASCADE", table
