@@ -108,7 +108,7 @@ flowchart LR
 | Stage | Model | Where it stands |
 |---|---|---|
 | Drawing recognition | SigLIP 2 base, **fine-tuned by us** | top-5 **0.944** on Quick, Draw! (target 0.85); 0.571 on real children's drawings |
-| Story writer | Qwen2.5-0.5B / 1.5B-Instruct | pipeline built; target-word inclusion 0.20 against a 0.95 gate, so fine-tuning is next |
+| Story writer | Qwen2.5-0.5B / 1.5B-Instruct | pipeline built; target-word inclusion 0.20 against a 0.95 gate, so fine-tuning is next. The best configuration is served as a demo that does not pass the gate: `yip-story`, private Cloud Run CPU |
 | Illustration | Stable Diffusion 1.5 + ControlNet-Scribble | private Cloud Run staging: a one-page GPU canary smoke ran in **7.4 s**; normal routing is back on a CPU demo revision, so no GPU route is live |
 | Character consistency | CLIP ViT-B/32, **calibrated by us** | ROC-AUC **0.843**; registered in MLflow |
 | Read-aloud speech | Whisper small.en with guards | WER 0.260 against a 0.25 target; registered as a labelled demo |
@@ -231,7 +231,7 @@ primer-data --data-uri .local-data sources              # list sources
 primer-data --data-uri .local-data run clear_corpus     # ingest + validate + preprocess one source
 ```
 
-Dependencies are declared in [`pyproject.toml`](pyproject.toml) (extras: `dev`, `dvc` and `dashboard`, plus one per model area: `drawing`, `sheet`, `consistency`, `illustration`, `story` and `speech`). The main `ci.yml` test job installs `dev` and `demo` only; `checks-by-type.yml` installs each of the six model extras on CPU torch when its area changes and every Monday, see [`docs/engineering/ci.md`](docs/engineering/ci.md#checks-by-type). [`requirements.txt`](requirements.txt) pins every package (those dependencies plus the `dev` and `dvc` extras) to exact versions for Python 3.11+ on Linux, macOS and Windows, so another machine gets the same environment. A test fails if it falls out of step with `pyproject.toml`, and its header gives the command to regenerate it. The Airflow image pins `apache-airflow==3.3.2` in [`infra/airflow/Dockerfile`](infra/airflow/Dockerfile).
+Dependencies are declared in [`pyproject.toml`](pyproject.toml) (extras: `dev`, `demo`, `dvc`, `dashboard`, `db` and `serving`, plus one per model area: `drawing`, `sheet`, `consistency`, `illustration`, `story` and `speech`, and the story service's `story-serve` and `story-drift`). The main `ci.yml` test job installs `dev` and `demo` only; `checks-by-type.yml` installs each of the six model extras on CPU torch when its area changes and every Monday, see [`docs/engineering/ci.md`](docs/engineering/ci.md#checks-by-type). [`requirements.txt`](requirements.txt) pins every package (those dependencies plus the `dev` and `dvc` extras) to exact versions for Python 3.11+ on Linux, macOS and Windows, so another machine gets the same environment. A test fails if it falls out of step with `pyproject.toml`, and its header gives the command to regenerate it. The Airflow image pins `apache-airflow==3.3.2` in [`infra/airflow/Dockerfile`](infra/airflow/Dockerfile).
 
 ## 3. Data sources
 

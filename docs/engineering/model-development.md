@@ -63,7 +63,8 @@ Until the fourth lands, nobody can run a real training job, however finished the
 
 This layout exists in every area already: `interface.py` is real, and `primer.serving.book.build_book`
 composes all six on fakes. The other modules started as stubs that raise `NotImplementedError`:
-drawing and speech have filled in all but one, story about half, illustration its model and
+drawing and speech have filled in all but one (for drawing, only `register.py`'s command line still
+raises; its registry code is real), story about half, illustration its model and
 registry, and readability and safety none yet. `src/primer/drawing/` is the
 most complete area to copy from — not a layout to create.
 
