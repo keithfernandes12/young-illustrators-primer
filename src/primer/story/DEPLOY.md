@@ -338,7 +338,7 @@ in it is the drift job's to catch.
    true`), or the best available under the same rule without its success filter. It is **proposed**
    only if all of these hold:
    - it is a different configuration;
-   - its inclusion is at least **0.15** higher (11 of 75 words), and that gain is not noise: in a
+   - its inclusion is at least **0.15** higher (at least 12 of 75 words, 9 of 60), and that gain is not noise: in a
      paired bootstrap over the requests, its lower bound is above zero;
    - its success rate is no lower;
    - it passes the safety filters;
@@ -368,17 +368,17 @@ in it is the drift job's to catch.
    **If a promotion is NOT recorded** (email "deployed but NOT recorded": the write failed for another
    reason, such as a `gcloud` error), the new choice serves but the record still names the old one, so
    the next push deploy would put the old one back. Write it by hand with the same script, so it gets
-   the same checks and the same `revision` and `recorded_at` fields. The email gives these commands
-   with the run's id, revision, record and project filled in:
+   the same checks and the same `revision` and `recorded_at` fields. Copy the commands from the email,
+   which has the run's id, revision, record and project filled in. Their shape:
 
    ```bash
    gh run download <run id> --name story-retrain --dir work/retrain
    python -m primer.story.record --candidate work/retrain/candidate_record.json \
-     --revision <promoted revision> --uri "$RECORD" --project "$YIP_SHARED_PROJECT"
+     --revision <promoted revision> --uri <record URI> --project <project>
    ```
 
-   `RECORD` and `YIP_SHARED_PROJECT` are the values in `story-monitor.yml`'s `env`. `RECORD_OUTCOME=written`
-   is done. `stale` means another revision serves now: leave the record as it is. `conflict` means
+   The record URI is the production record named in "Routine deploys" above.
+   `RECORD_OUTCOME=written` is done. `stale` means another revision serves now: leave the record as it is. `conflict` means
    someone else was writing it: run the command again. Never copy `candidate_record.json` over the
    record with `gcloud storage cp`, which skips both checks.
 

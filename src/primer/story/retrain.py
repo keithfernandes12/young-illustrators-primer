@@ -125,8 +125,10 @@ def gain_lower_bound(candidate: dict[str, Any], production: dict[str, Any], alph
     """
     cand = {rid: (wanted, found) for rid, wanted, found in candidate["words"]}
     prod = {rid: (wanted, found) for rid, wanted, found in production["words"]}
-    if cand.keys() != prod.keys():
+    if cand.keys() != prod.keys() or any(cand[i][0] != prod[i][0] for i in cand):
         raise ValueError("candidate and production were not measured on the same requests")
+    if not cand:
+        raise ValueError("no requests to bootstrap over")
     ids = sorted(cand)
     wanted = np.array([cand[i][0] for i in ids], dtype=float)
     diff = np.array([cand[i][1] - prod[i][1] for i in ids], dtype=float)

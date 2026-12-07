@@ -165,6 +165,11 @@ def test_the_bound_is_paired_by_request_and_reproducible():
     assert gain_lower_bound(PROD, PROD, 0.05, 2000, seed=0) == 0.0
     with pytest.raises(ValueError, match="same requests"):
         gain_lower_bound({**spread, "words": spread["words"][1:]}, PROD, 0.05, 100, seed=0)
+    other_wanted = [[rid, wanted + 1, found] for rid, wanted, found in spread["words"]]
+    with pytest.raises(ValueError, match="same requests"):
+        gain_lower_bound({**spread, "words": other_wanted}, PROD, 0.05, 100, seed=0)
+    with pytest.raises(ValueError, match="no requests"):
+        gain_lower_bound({**spread, "words": []}, {**PROD, "words": []}, 0.05, 100, seed=0)
 
 
 def test_more_configurations_compared_makes_the_test_stricter():

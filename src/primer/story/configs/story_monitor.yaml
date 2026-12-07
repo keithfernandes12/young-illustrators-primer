@@ -50,14 +50,14 @@ retrain:
   # is sqrt(2 x 0.16 / 30) = 0.103, so 0.15 is ~1.5 SDs, not 2.
   #
   # So min_improvement is now an effect-size floor, the smallest gain worth a person's review: 0.15 is
-  # 11 of 75 words, 9 of the 60-word floor, never one word. Whether that gain is noise is decided per run
+  # at least 12 of 75 words (0.16), 9 of the 60-word floor, never one word. Whether that gain is noise is decided per run
   # by a paired bootstrap over requests, which uses the run's own spread between requests and so needs
   # no independence assumption: the candidate is proposed only if the noise.alpha / (configurations
   # compared) quantile of its bootstrapped gain is above zero. With 4 grid points that is the 1.7%
   # quantile, so the chance that some no-better configuration is proposed stays <= 5% (Bonferroni over
   # the best-of-3 pick). In the same simulation this rule proposes a no-better candidate 2-5% of the time
   # in every case above, and still proposes a real +0.20 gain 59-69% of the time (gain >= 0.15 alone:
-  # 66-73%) and a +0.30 gain 89-96%. test_monitoring_config.py re-runs a smaller version of that
+  # 66-73%; one candidate against production) and a +0.30 gain 89-96%. test_monitoring_config.py re-runs a smaller version of that
   # simulation against these numbers.
   min_improvement: 0.15
   noise:
