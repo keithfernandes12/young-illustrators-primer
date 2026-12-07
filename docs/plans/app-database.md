@@ -118,10 +118,19 @@ CHECK constraints where a constraint can hold it.
 - **Why separate** — `books` alone has twenty-five columns and two state machines (§8), and
   `pages` carries the word timings. This is also where the brief's §10 "deliberately not stored"
   list has to be checked field by field.
-- **Acceptance** — the two book axes are separate columns with separate CHECKs, so a state like
-  "failed and approved" cannot be written; `deletions` holds no `child_id` and no `uid`; and, the
-  line the S2a/S2b split dropped and the review put back, **the demo's SQLite schema and these
-  migrations describe the same tables**. S6 is what makes that matter: `tools/demo/store.py`
+- **Acceptance** — the two book axes are separate columns with separate CHECKs, so neither can
+  be asked to carry the other's states. **The pairing is not a schema rule**: `status = 'failed'`
+  with `review_state = 'approved'` is writable, and brief §8's "only a book that reached `ready`
+  ever enters review" and "archived is only reachable from approved" are enforced by the write
+  path (S4/S5), not here. A cross-column CHECK was weighed and left out, because a revision
+  rebuilding an approved book legitimately has `status = 'building'` with a review state that is
+  not `draft`, and the schema should not guess that transition table before the write path has
+  one (#138 review, F4). `deletions` holds no `child_id` and no `uid`.
+- **Not done here, and moved to S6** (#138 review, F6): **the demo's SQLite schema and these
+  migrations do not yet describe the same tables**, and no test compares them. `tools/demo/store.py`
+  has no `words` or `drawing_sheets` table, no `pages.narration_object`, `duration_s` or
+  `word_timings`, no status CHECK on `drawings`, and a different `books.safety` default. S6 is
+  what makes that matter: `tools/demo/store.py`
   writes `INSERT INTO settings (child_id)` and leans on its own DDL defaults, which these
   migrations deliberately do not have, so the port must name every column or go through the ORM.
 - **Depends on** — S2a. **Jira** — KAN-51.

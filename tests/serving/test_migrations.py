@@ -29,9 +29,13 @@ from alembic.script import ScriptDirectory
 
 from primer.serving.models import (
     AGE_MODES,
+    BOOK_REVIEW_STATES,
+    BOOK_STATUSES,
     CONSENT_RECORD_STATES,
     CONSENT_SCOPES,
     CONSENT_STATES,
+    DELETION_REASONS,
+    DRAWING_STATUSES,
     PARENT_STATUSES,
     RETAINED_TABLES,
     STAFF_ROLES,
@@ -247,6 +251,10 @@ def test_the_closed_sets_are_the_databases_rule(migrated: str, table: str, colum
         ("children", "consent_state", CONSENT_STATES),
         ("consents", "scope", CONSENT_SCOPES),
         ("consents", "state", CONSENT_RECORD_STATES),
+        ("drawings", "status", DRAWING_STATUSES),
+        ("books", "status", BOOK_STATUSES),
+        ("books", "review_state", BOOK_REVIEW_STATES),
+        ("deletions", "reason", DELETION_REASONS),
     ],
 )
 def test_each_closed_set_in_the_migration_is_exactly_the_models(

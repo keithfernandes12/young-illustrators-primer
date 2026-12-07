@@ -127,10 +127,11 @@ CONSENT_SCOPES = (
 #: which is also why nothing in this module offers a way to update one.
 CONSENT_RECORD_STATES = ("granted", "withdrawn")
 
-#: `drawings.status`. A drawing is either the child's current contribution or a row kept only so
-#: that the book which used it still has something to point at. There is no `deleted` state that
-#: keeps the bytes: deletion removes the object and writes a `deletions` row.
-DRAWING_STATUSES = ("active", "removed")
+#: `drawings.status`, brief §1: `active | orphaned`. An orphaned drawing is one no longer attached
+#: to anything the child can see; the row stays until a deletion removes it. There is no `deleted`
+#: state that keeps the bytes: deletion removes the object, deletes the row (so `books.drawing_id`
+#: goes NULL by its `SET NULL`) and writes a `deletions` row.
+DRAWING_STATUSES = ("active", "orphaned")
 
 #: `books.status`, brief §1 -- **the pipeline's axis**. The reader polls this, and a refusal is a
 #: `Book` rather than an error, which is why `refused` is a status and not an exception.
@@ -471,6 +472,8 @@ class Drawing(Base):
         CheckConstraint(_in("status", DRAWING_STATUSES), name="status"),
         #: Access pattern: a child's drawings, newest first.
         Index("ix_drawings_child_id_created_at", "child_id", "created_at"),
+        #: Duplicate detection, and the join key against the `deletions` ledger.
+        Index("ix_drawings_content_hash", "content_hash"),
     )
 
 
@@ -607,6 +610,14 @@ class Page(Base):
     #: own recorded voice is a different sound with a different rule and is never stored at all
     #: (brief §0, third finding).
     narration_object: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    #: Length of the narration in seconds, brief §1. Null while there is no narration.
+    duration_s: Mapped[float | None] = mapped_column(Float, nullable=True)
+    #: `[{word, start, end}, ...]`, brief §1: what read-along highlighting is driven by, which the
+    #: brief calls the teaching mechanism. Null while there is no narration. `none_as_null` so a
+    #: Python `None` is SQL NULL and not the JSON document `null`.
+    word_timings: Mapped[list[dict[str, object]] | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
     alt_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: Whether this page's picture was conditioned on the child's sketch, which is what the
     #: consistency score is about.
