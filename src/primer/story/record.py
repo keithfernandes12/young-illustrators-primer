@@ -134,7 +134,8 @@ def _attempt(candidate: Path, *, revision: str, uri: str, service: str, region: 
     return Outcome("error", serving, f"copy failed: {err[:300]}")
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
+    """The command line; notify.py's "NOT recorded" email gives a command that this parses (its test checks)."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--revision", required=True)
@@ -142,7 +143,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--service", default="yip-story")
     parser.add_argument("--region", default="us-central1")
     parser.add_argument("--project", default="young-illustrators-primer")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     result = record(args.candidate, revision=args.revision, uri=args.uri, service=args.service,
                     region=args.region, project=args.project)
     print(f"RECORD_OUTCOME={result.outcome}")

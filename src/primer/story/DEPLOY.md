@@ -200,8 +200,10 @@ gh api repos/$REPO/environments/yip-story \
 
 The ids are DiyaKaswa11 (166542390) and keithfernandes12 (133400799), from `gh api users/<login>`.
 **Self-review is prevented** (Keith's suggestion on #121): the person whose push or merge started the
-run cannot approve its promotion, so the other reviewer does. A change always gets a second pair of
-eyes before it serves, at the cost that a deploy waits while the other reviewer is away. A retrain
+run cannot approve its promotion, so the other reviewer does. GitHub blocks whoever triggered the run,
+not the change's author: the person who merged or pushed cannot approve, and the author can if
+someone else merged. Either way two people take part, the one who merged or pushed and the one who
+approves. The cost is that a deploy waits while the other reviewer is away. A retrain
 proposal runs as whoever last edited `story-monitor.yml`'s schedule, so that person cannot approve
 it either. Only `main` may deploy to the environment.
 
@@ -336,13 +338,18 @@ in it is the drift job's to catch.
    true`), or the best available under the same rule without its success filter. It is **proposed**
    only if all of these hold:
    - it is a different configuration;
-   - its inclusion is at least **0.15** higher;
+   - its inclusion is at least **0.15** higher (11 of 75 words), and that gain is not noise: in a
+     paired bootstrap over the requests, its lower bound is above zero;
    - its success rate is no lower;
-   - it passes the safety filters.
+   - it passes the safety filters;
+   - there were at least 20 requests and 60 target words to measure.
 
-   0.15 is about two standard deviations of the difference between two configurations' inclusion over
-   these words, so one or two words of luck cannot win (review F6; the reasoning is in
-   `story_monitor.yaml`). Otherwise production stays ("retrain rejected").
+   The noise test is over **requests**, not words, because a request's 2-3 words share one story and
+   succeed or fail together (review F16). Its level is 5% split over the configurations the candidate
+   was picked from (1.7% each for the grid's 4 points), so a configuration no better than production is
+   proposed at most about 5% of the time, however much a request's words move together. 0.15 is the
+   smallest gain worth a person's review, not the noise bound. The reasoning and the simulation behind
+   these numbers are in `story_monitor.yaml`. Otherwise production stays ("retrain rejected").
 4. **Propose, then a person decides.** A proposal is emailed ("approval needed") with both
    configurations' numbers. `story-deploy.yml` deploys the candidate as a 0% canary and smoke-tests it.
    Then it **waits for a reviewer's approval** on the `yip-story` environment, the same gate as every
@@ -357,6 +364,23 @@ in it is the drift job's to catch.
    it fail instead of overwriting. A failed copy is retried from the start, up to 3 times, so the
    newest serving revision wins even if an older run copied first. A refused write is emailed ("record NOT written") and the run
    shows red. The record is left as is: check it against what serves before changing it by hand.
+
+   **If a promotion is NOT recorded** (email "deployed but NOT recorded": the write failed for another
+   reason, such as a `gcloud` error), the new choice serves but the record still names the old one, so
+   the next push deploy would put the old one back. Write it by hand with the same script, so it gets
+   the same checks and the same `revision` and `recorded_at` fields. The email gives these commands
+   with the run's id, revision, record and project filled in:
+
+   ```bash
+   gh run download <run id> --name story-retrain --dir work/retrain
+   python -m primer.story.record --candidate work/retrain/candidate_record.json \
+     --revision <promoted revision> --uri "$RECORD" --project "$YIP_SHARED_PROJECT"
+   ```
+
+   `RECORD` and `YIP_SHARED_PROJECT` are the values in `story-monitor.yml`'s `env`. `RECORD_OUTCOME=written`
+   is done. `stale` means another revision serves now: leave the record as it is. `conflict` means
+   someone else was writing it: run the command again. Never copy `candidate_record.json` over the
+   record with `gcloud storage cp`, which skips both checks.
 
    The retrain's MLflow store (`mlflow.db`, the grid's runs) is uploaded with the run's artifacts,
    because a GitHub runner cannot reach the IAP-only shared server.

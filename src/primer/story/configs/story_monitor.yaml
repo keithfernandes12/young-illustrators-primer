@@ -36,15 +36,36 @@ retrain:
   # included is 0.04.
   max_requests: 30
   # The candidate is proposed only if, on the same latest requests, its target_word_inclusion is at
-  # least this much higher, its success_rate is no lower, and it passes the grid's safety filters.
-  # Why 0.15: inclusion is a rate over >= 60 target words (>= 2 per request), around production's 0.20.
-  # One config's rate then has a binomial SD of sqrt(0.2 x 0.8 / 60) = 0.052, and the difference of two
-  # configs sqrt(2) x 0.052 = 0.073. 0.15 is about 2 of those SDs, so a gain this size is unlikely to
-  # be sampling noise; it is 9 more words of 60 (11 of 75), never one. test_monitoring_config.py
-  # checks the bound holds whenever either number is edited. The candidate is the best of several
-  # configurations, so the real false-positive rate is above a single comparison's: that is one more
-  # reason the gain is a proposal a person approves, never a promotion.
+  # least min_improvement higher AND that gain survives the request-level noise test below, its
+  # success_rate is no lower, and it passes the grid's safety filters (retrain.compare).
+  #
+  # Why the noise test is over requests (PR #104 review F16). The words are not independent: a
+  # request's 2-3 target words share one prompt and one story, so they succeed or fail together. The
+  # earlier bound (binomial SD over 60 words, 0.073 for a difference, so 0.15 = 2 SDs) counted each word
+  # as a separate draw and understated the noise. Simulated (30 requests of 2-3 words, inclusion ~0.20,
+  # candidate the best of 3 configurations no better than production; 1500 trials each), gain >= 0.15
+  # alone proposes a no-better candidate 3% of the time when words are independent, but 10-13% when a
+  # request's words move together (per-request inclusion ~ Beta, concentration 1 to 0.3). In the worst
+  # case (all of a request's words together, no pairing benefit) the request-level SD of the difference
+  # is sqrt(2 x 0.16 / 30) = 0.103, so 0.15 is ~1.5 SDs, not 2.
+  #
+  # So min_improvement is now an effect-size floor, the smallest gain worth a person's review: 0.15 is
+  # 11 of 75 words, 9 of the 60-word floor, never one word. Whether that gain is noise is decided per run
+  # by a paired bootstrap over requests, which uses the run's own spread between requests and so needs
+  # no independence assumption: the candidate is proposed only if the noise.alpha / (configurations
+  # compared) quantile of its bootstrapped gain is above zero. With 4 grid points that is the 1.7%
+  # quantile, so the chance that some no-better configuration is proposed stays <= 5% (Bonferroni over
+  # the best-of-3 pick). In the same simulation this rule proposes a no-better candidate 2-5% of the time
+  # in every case above, and still proposes a real +0.20 gain 59-69% of the time (gain >= 0.15 alone:
+  # 66-73%) and a +0.30 gain 89-96%. test_monitoring_config.py re-runs a smaller version of that
+  # simulation against these numbers.
   min_improvement: 0.15
-  # And it is enforced on the words actually measured: a data version with fewer requests, or fewer
-  # words per request, proposes nothing (retrain.compare), since 0.15 is sized for at least 60.
+  noise:
+    alpha: 0.05      # family-wise: split over the configurations the candidate was picked from
+    draws: 10000     # bootstrap resamples; the 1.7% quantile then rests on ~170 draws
+    seed: 0          # fixed, so a verdict is reproducible from its grid results
+  # And enough evidence to bootstrap: a percentile bootstrap over clusters undercovers when there are few
+  # of them (with 10 requests a resample has only ~6.5 distinct ones), so fewer than 20 requests, or
+  # fewer than 60 target words, propose nothing (retrain.compare). The latest data gives 30 and 75.
+  min_requests: 20
   min_target_words: 60
