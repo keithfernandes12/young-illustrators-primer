@@ -8,7 +8,7 @@
 #
 #   docker build -f src/primer/story/Dockerfile \
 #     --build-arg GIT_SHA=$(git rev-parse --short HEAD) \
-#     --build-arg GIT_DIRTY=$(test -z "$(git status --porcelain -- src)" && echo false || echo true) \
+#     --build-arg GIT_DIRTY=$(test -z "$(git status --porcelain -- src pyproject.toml README.md)" && echo false || echo true) \
 #     --build-arg DVC_TAGS="$(python -m primer.story.grid --print-dvc-tags)" \
 #     -t story:$(git rev-parse --short HEAD) .
 #
@@ -16,10 +16,15 @@
 # requests the grid reads (.local-data/story/validation_requests.jsonl, written by primer.story.data),
 # and it is where the MLflow store (.local-data/mlflow.db, .local-data/mlartifacts) and the outputs
 # (.local-data/story/grid) are written. .dockerignore keeps .local-data out of the image, so without
-# the mount the run stops at a missing requests file and its MLflow runs vanish with the container:
+# the mount the run stops at a missing requests file and its MLflow runs vanish with the container.
+# Pass --experiment yip-story-image: mlflow.db stores each experiment's artifact root as an absolute
+# path, so the `yip-story` experiment a native run created points at a host path (/Users/..., C:/...)
+# that the container would create inside itself and lose with --rm, as root on Linux (PR #124 review
+# F3). An experiment of the image's own keeps /work/.local-data/mlartifacts, inside the mount, on any
+# host, Windows included. The grid stops at start if an experiment's root does not match:
 #
 #   docker run --rm -v "$PWD/.local-data:/work/.local-data" -v "$HOME/.cache/huggingface:/hf" \
-#     story:<sha> --owner <github-user>
+#     story:<sha> --owner <github-user> --experiment yip-story-image
 #
 # On a Linux host add `--user "$(id -u):$(id -g)"`, or the files written to .local-data belong to root
 # (Docker Desktop on a Mac maps the owner itself).

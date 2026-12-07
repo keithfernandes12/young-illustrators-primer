@@ -459,3 +459,48 @@ def test_config_params_and_dvc_tags_shapes():
         # everywhere would otherwise pass. A clone without the tag may still say "unavailable".
         assert re.fullmatch(r"[0-9a-f]{12}", value) if exists else value == "unavailable", (key, value)
     assert dvc_tags("v0.0-no-such-version") == dict.fromkeys(tags, "unavailable")
+
+
+def test_a_store_whose_artifact_root_is_elsewhere_stops_the_grid_at_start(tmp_path, monkeypatch):
+    """PR #124 review F3: mlflow.db keeps the absolute artifact root it was created with. A run from
+    another directory (the image at /work, a member's checkout) must stop at start, not log for an hour
+    into a path outside the mount. The same directory reuses the store."""
+    pytest.importorskip("mlflow", reason="in the `story` extra")
+    from primer.story.grid import MlflowLogger
+
+    native, other = tmp_path / "native", tmp_path / "container"
+    native.mkdir()
+    other.mkdir()
+    store = f"sqlite:///{tmp_path / 'mlflow.db'}"
+    monkeypatch.chdir(native)
+    MlflowLogger(store, "yip-story", ".local-data/mlartifacts")
+    MlflowLogger(store, "yip-story", ".local-data/mlartifacts")  # same directory: fine
+    monkeypatch.chdir(other)
+    with pytest.raises(ValueError, match="stores its artifacts at"):
+        MlflowLogger(store, "yip-story", ".local-data/mlartifacts")
+
+
+@pytest.mark.parametrize(("argv", "expected"), [([], "yip-story"), (["--experiment", "yip-story-image"],
+                                                                     "yip-story-image")])
+def test_main_logs_to_the_experiment_named_on_the_command_line(tmp_path, monkeypatch, argv, expected):
+    """PR #124 review F3: the image's documented run passes --experiment so its artifact root stays in the mount."""
+    import yaml
+
+    from primer.story import grid
+
+    requests_path = tmp_path / "requests.jsonl"
+    write_requests(REQUESTS, requests_path)
+    config = small_config().raw | {"requests": str(requests_path), "out": str(tmp_path / "out"),
+                                   "max_requests": 3, "experiment": "yip-story"}
+    config_path = tmp_path / "grid.yaml"
+    config_path.write_text(yaml.safe_dump(config))
+    seen: list[str] = []
+
+    def logger(_uri, experiment, *_args, **_kwargs):
+        seen.append(experiment)
+        return RecordingLogger()
+
+    monkeypatch.setattr(grid, "MlflowLogger", logger)
+    monkeypatch.setattr(grid, "HFChatBackend", backend_for)
+    assert grid.main(["--config", str(config_path), "--owner", "t", *argv]) == 0
+    assert seen == [expected]

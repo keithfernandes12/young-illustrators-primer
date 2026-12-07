@@ -15,6 +15,7 @@ CHECK constraint or created a table the models never declared passed all of it.
 from __future__ import annotations
 
 import ast
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -26,7 +27,20 @@ from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 
-from primer.serving.models import Base
+from primer.serving.models import (
+    AGE_MODES,
+    BOOK_REVIEW_STATES,
+    BOOK_STATUSES,
+    CONSENT_RECORD_STATES,
+    CONSENT_SCOPES,
+    CONSENT_STATES,
+    DELETION_REASONS,
+    DRAWING_STATUSES,
+    PARENT_STATUSES,
+    RETAINED_TABLES,
+    STAFF_ROLES,
+    Base,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -41,7 +55,7 @@ def test_the_migrated_schema_matches_the_models(migrated: str) -> None:
     engine = sa.create_engine(migrated)
     with engine.connect() as connection:
         context = MigrationContext.configure(
-            connection, opts={"compare_type": True, "target_metadata": Base.metadata}
+            connection, opts={"compare_type": True, "compare_server_default": True, "target_metadata": Base.metadata}
         )
         differences = compare_metadata(context, Base.metadata)
     engine.dispose()
@@ -56,14 +70,224 @@ def test_upgrade_creates_the_models_tables_and_nothing_else(migrated: str) -> No
     assert tables - {"alembic_version"} == set(Base.metadata.tables)
 
 
-def test_downgrade_removes_everything_it_made(
+def test_downgrade_removes_everything_it_made_except_what_must_outlive_it(
     sqlite_url: str, alembic_config: Callable[[str], Config]
 ) -> None:
+    """Everything goes but `RETAINED_TABLES`, which is the owner's decision of 2026-12-06.
+
+    This test used to assert that nothing at all remained, and that was the finding: a downgrade is
+    sold as the reversible direction, and it was the one command that could irreversibly destroy
+    the proof that consent was given.
+    """
     cfg = alembic_config(sqlite_url)
     command.upgrade(cfg, "head")
     command.downgrade(cfg, "base")
     engine = sa.create_engine(sqlite_url)
-    assert set(sa.inspect(engine).get_table_names()) - {"alembic_version"} == set()
+    remaining = set(sa.inspect(engine).get_table_names()) - {"alembic_version"}
+    engine.dispose()
+    assert remaining == set(RETAINED_TABLES)
+
+
+def test_a_consent_record_survives_a_downgrade_and_the_upgrade_after_it(
+    sqlite_url: str, alembic_config: Callable[[str], Config]
+) -> None:
+    """The whole point, end to end: the row is still readable with no schema left around it.
+
+    The second half matters as much as the first. A table that survives a downgrade is still there
+    on the way back up, so `upgrade()` has to tolerate finding it -- and if it did not, the
+    exemption would turn every re-upgrade into a crash instead of a lost record.
+    """
+    cfg = alembic_config(sqlite_url)
+    command.upgrade(cfg, "head")
+    engine = sa.create_engine(sqlite_url)
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "INSERT INTO consents (consent_id, uid, child_id, scope, state, method, "
+                "actor_uid, occurred_at, policy_version) VALUES ('k1','p1','c1',"
+                "'core_processing','granted','signed_form','p1','2026-12-06 00:00:00','v1')"
+            )
+        )
+
+    command.downgrade(cfg, "base")
+    with engine.connect() as connection:
+        assert connection.execute(sa.text("SELECT count(*) FROM consents")).scalar() == 1
+
+    command.upgrade(cfg, "head")
+    with engine.connect() as connection:
+        assert connection.execute(sa.text("SELECT count(*) FROM consents")).scalar() == 1
+        # The index is not dropped on the way down, so nothing has to rebuild it on the way up.
+        assert "ix_consents_child_id_scope_occurred_at" in {
+            index["name"] for index in sa.inspect(engine).get_indexes("consents")
+        }
+    engine.dispose()
+
+
+def test_an_unrecognised_consents_table_stops_the_upgrade(
+    sqlite_url: str, alembic_config: Callable[[str], Config]
+) -> None:
+    """Tolerating an existing table must not mean trusting it.
+
+    Skipping silently would let the upgrade run against a schema this migration did not create,
+    and the rest of it would then be built around columns nobody checked.
+    """
+    engine = sa.create_engine(sqlite_url)
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text("CREATE TABLE consents (consent_id TEXT PRIMARY KEY, something_else TEXT)")
+        )
+    engine.dispose()
+    with pytest.raises(RuntimeError, match="RETAINED_TABLES"):
+        command.upgrade(alembic_config(sqlite_url), "head")
+    # SQLite has no transactional DDL, so a refusal that came after `children` and `settings` were
+    # created would leave them behind and the retry would die on "table children already exists".
+    engine = sa.create_engine(sqlite_url)
+    left = set(sa.inspect(engine).get_table_names())
+    engine.dispose()
+    assert not {"children", "settings"} & left, f"the refusal left tables behind: {left}"
+
+
+def test_a_ledger_entry_survives_a_downgrade_and_the_upgrade_after_it(
+    sqlite_url: str, alembic_config: Callable[[str], Config]
+) -> None:
+    """`deletions` is the second retained table, and it needs its own proof rather than S2a's.
+
+    The ledger is the only record that something was removed. A freeze that honours deletions
+    reads `content_hash` from here, so losing this table silently re-admits a contribution a
+    parent asked us to forget -- which is the failure a downgrade must not be able to cause.
+    """
+    cfg = alembic_config(sqlite_url)
+    command.upgrade(cfg, "head")
+    engine = sa.create_engine(sqlite_url)
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "INSERT INTO deletions (entry_id, record_id, content_hash, deleted_at, reason) "
+                "VALUES ('x1','d1','" + "a" * 64 + "','2026-12-07 00:00:00','parent_delete')"
+            )
+        )
+
+    command.downgrade(cfg, "base")
+    with engine.connect() as connection:
+        assert connection.execute(sa.text("SELECT count(*) FROM deletions")).scalar() == 1
+
+    command.upgrade(cfg, "head")
+    with engine.connect() as connection:
+        assert connection.execute(sa.text("SELECT count(*) FROM deletions")).scalar() == 1
+        # Not dropped on the way down, so nothing has to rebuild it on the way up.
+        assert "ix_deletions_content_hash" in {
+            index["name"] for index in sa.inspect(engine).get_indexes("deletions")
+        }
+    engine.dispose()
+
+
+def test_an_unrecognised_deletions_table_stops_the_upgrade(
+    sqlite_url: str, alembic_config: Callable[[str], Config]
+) -> None:
+    """The same refusal as S2a's, asked again because S2b has its own guard and its own order.
+
+    The ordering is the part worth testing twice: the check runs before any DDL, so a refusal
+    cannot leave `drawings` or `books` behind for the retry to die on.
+    """
+    engine = sa.create_engine(sqlite_url)
+    engine.dispose()
+    cfg = alembic_config(sqlite_url)
+    command.upgrade(cfg, "cbf48deb29ff")
+    engine = sa.create_engine(sqlite_url)
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text("CREATE TABLE deletions (entry_id TEXT PRIMARY KEY, something_else TEXT)")
+        )
+    engine.dispose()
+    with pytest.raises(RuntimeError, match="RETAINED_TABLES"):
+        command.upgrade(alembic_config(sqlite_url), "head")
+    engine = sa.create_engine(sqlite_url)
+    left = set(sa.inspect(engine).get_table_names())
+    engine.dispose()
+    assert not {"drawings", "books", "pages", "words"} & left, (
+        f"the refusal left tables behind: {left}"
+    )
+
+
+def _columns(url: str, table: str) -> set[str]:
+    engine = sa.create_engine(url)
+    names = {column["name"] for column in sa.inspect(engine).get_columns(table)}
+    engine.dispose()
+    return names
+
+
+def test_the_session_migration_deletes_plaintext_gate_rows(
+    sqlite_url: str, alembic_config: Callable[[str], Config]
+) -> None:
+    """A plaintext session id cannot be read as a digest of itself, so the rows must not survive.
+
+    Kept rows would key on a value no incoming token can ever hash to: a gate nobody can walk
+    through and nobody can close. Mutating the migration to keep them must fail here.
+    """
+    config = alembic_config(sqlite_url)
+    command.upgrade(config, "c73b1e4f8a90")
+    engine = sa.create_engine(sqlite_url)
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "INSERT INTO parents (uid, status, policy_version, created_at) "
+                "VALUES ('p1', 'active', 'v1', '2026-12-07 00:00:00')"
+            )
+        )
+        connection.execute(
+            sa.text(
+                "INSERT INTO gate_sessions (sid, uid, expires_at) "
+                "VALUES ('plaintext-session-id', 'p1', '2026-12-08 00:00:00')"
+            )
+        )
+    engine.dispose()
+
+    command.upgrade(config, "head")
+
+    engine = sa.create_engine(sqlite_url)
+    with engine.connect() as connection:
+        assert connection.execute(sa.text("SELECT count(*) FROM gate_sessions")).scalar_one() == 0
+    engine.dispose()
+    assert "sid_hash" in _columns(sqlite_url, "gate_sessions")
+    assert "sid" not in _columns(sqlite_url, "gate_sessions")
+
+
+def test_the_session_migration_downgrades_one_step(
+    sqlite_url: str, alembic_config: Callable[[str], Config]
+) -> None:
+    """The rename goes back and the new table goes away. The head-to-base downgrade cannot see this.
+
+    An earlier migration drops `gate_sessions` whatever its columns are called, so only a
+    one-step downgrade proves this migration put the old column back.
+    """
+    config = alembic_config(sqlite_url)
+    command.upgrade(config, "head")
+    engine = sa.create_engine(sqlite_url)
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "INSERT INTO parents (uid, status, policy_version, created_at) "
+                "VALUES ('p1', 'active', 'v1', '2026-12-07 00:00:00')"
+            )
+        )
+        connection.execute(
+            sa.text(
+                "INSERT INTO gate_sessions (sid_hash, uid, expires_at) "
+                f"VALUES ('{'a' * 64}', 'p1', '2026-12-08 00:00:00')"
+            )
+        )
+    engine.dispose()
+
+    command.downgrade(config, "c73b1e4f8a90")
+
+    # A digest is not a token: left in a `sid` column the old code could never match it.
+    engine = sa.create_engine(sqlite_url)
+    with engine.connect() as connection:
+        assert connection.execute(sa.text("SELECT count(*) FROM gate_sessions")).scalar_one() == 0
+    engine.dispose()
+    assert _columns(sqlite_url, "gate_sessions") == {"sid", "uid", "expires_at"}
+    engine = sa.create_engine(sqlite_url)
+    assert "auth_sessions" not in sa.inspect(engine).get_table_names()
     engine.dispose()
 
 
@@ -71,7 +295,7 @@ def test_the_foreign_keys_cascade(migrated: str) -> None:
     """A migration that forgot ON DELETE CASCADE would orphan a gate when a family leaves."""
     engine = sa.create_engine(migrated)
     inspector = sa.inspect(engine)
-    for table in ("gates", "gate_sessions"):
+    for table in ("gates", "gate_sessions", "auth_sessions"):
         [key] = inspector.get_foreign_keys(table)
         assert key["referred_table"] == "parents", table
         assert key["options"].get("ondelete") == "CASCADE", table
@@ -98,6 +322,42 @@ def test_the_closed_sets_are_the_databases_rule(migrated: str, table: str, colum
     with engine.begin() as connection, pytest.raises(sa.exc.IntegrityError):
         connection.execute(sa.text(f"INSERT INTO {table} ({names}) VALUES ({placeholders})"), row)
     engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "values"),
+    [
+        ("parents", "status", PARENT_STATUSES),
+        ("staff", "role", STAFF_ROLES),
+        ("children", "age_mode", AGE_MODES),
+        ("children", "consent_state", CONSENT_STATES),
+        ("consents", "scope", CONSENT_SCOPES),
+        ("consents", "state", CONSENT_RECORD_STATES),
+        ("drawings", "status", DRAWING_STATUSES),
+        ("books", "status", BOOK_STATUSES),
+        ("books", "review_state", BOOK_REVIEW_STATES),
+        ("deletions", "reason", DELETION_REASONS),
+    ],
+)
+def test_each_closed_set_in_the_migration_is_exactly_the_models(
+    migrated: str, table: str, column: str, values: tuple[str, ...]
+) -> None:
+    """The migrated CHECK admits these values and no others.
+
+    Writing one junk value proves a CHECK exists, not that it is the right one: a set widened in
+    the migration alone (`'banana'` added to a state list) refuses the junk the test happened to
+    pick and admits the rest, and `compare_metadata` cannot see it because SQLite does not reflect
+    CHECK constraints. So read the constraint's own text from the database and compare the set.
+    """
+    engine = sa.create_engine(migrated)
+    with engine.connect() as connection:
+        ddl = connection.execute(
+            sa.text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = :t"), {"t": table}
+        ).scalar_one()
+    engine.dispose()
+    match = re.search(rf"CHECK \(\s*{column} IN \(([^)]*)\)\s*\)", ddl)
+    assert match, f"no `{column} IN (...)` CHECK found in the migrated {table}: {ddl}"
+    assert set(re.findall(r"'([^']*)'", match.group(1))) == set(values)
 
 
 def test_a_url_with_a_percent_in_it_still_migrates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

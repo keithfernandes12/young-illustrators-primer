@@ -190,6 +190,8 @@ def test_the_story_image_bakes_the_commit_and_names_the_mount_its_paths_need():
     assert "--build-arg GIT_DIRTY=" in text
     assert "--build-arg GIT_SHA=" in text and "--print-dvc-tags" in text
     assert "WORKDIR /work" in code and '-v "$PWD/.local-data:/work/.local-data"' in text
+    assert "--experiment yip-story-image" in text, "the image needs its own experiment (#124-F3)"
+    assert "git status --porcelain -- src pyproject.toml README.md" in text, "what the image copies (#124-T3)"
     ignored = (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8").split()
     assert ".local-data" in ignored, "if .local-data were in the image, the mount note would be wrong"
     config = yaml.safe_load((SRC / "story" / "configs" / "story_grid.yaml").read_text(encoding="utf-8"))
