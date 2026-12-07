@@ -124,6 +124,17 @@ The drift check needs its own environment, because evidently does not import on 
 `python3.11 -m venv .venv-drift && .venv-drift/bin/pip install -e ".[dev,story-drift]"`.
 Its one real-Evidently test lives apart, in `tests/story_drift/`: `.venv-drift/bin/pytest tests/story_drift`.
 
+The model-comparison grid can also run from the story training image, `src/primer/story/Dockerfile`
+(its grid entrypoint and build arguments come with #124; build it as the Dockerfile's comment says).
+Mount the git-ignored `.local-data`, which holds the requests the grid reads and is where its outputs
+and the MLflow store (`mlflow.db`, `mlartifacts`) are written. `.dockerignore` keeps it out of the
+image, so without the mount the run stops at a missing requests file and its runs are lost:
+
+```bash
+docker run --rm -v "$PWD/.local-data:/work/.local-data" -v "$HOME/.cache/huggingface:/hf" \
+  story:<sha> --owner <github-user>
+```
+
 ## One-time cloud setup
 
 A person runs every command below; agents do not change IAM or move traffic. Granting roles needs IAM
