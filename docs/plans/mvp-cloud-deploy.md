@@ -13,9 +13,10 @@ related: [app-store-postgres-and-identity-platform, ai-coding-framework, ci-hard
 
 ## Where things stand
 
-On 2026-11-07 `main` has the data pipeline (`src/primer/data/`, seven sources, Airflow 3.3 DAGs in
+This paragraph is the starting point, as of 2026-11-07; what has landed since is in **Status** at the
+end. On 2026-11-07 `main` had the data pipeline (`src/primer/data/`, seven sources, Airflow 3.3 DAGs in
 Docker Compose, DVC pointers) and the AI coding framework. Every model area
-(`src/primer/{drawing,story,readability,illustration,speech,safety,serving}/`) and `app/` is empty.
+(`src/primer/{drawing,story,readability,illustration,speech,safety,serving}/`) and `app/` was empty.
 The MVP (`docs/project_scoping.md` §10, due 2026-11-15) needs an end-to-end cloud deployment, the
 safety and readability gate, parent settings, a CI eval gate and monitoring. This plan is the
 backlog that people and `loop-worker` iterations pull from, one slice per PR. Every slice is a
