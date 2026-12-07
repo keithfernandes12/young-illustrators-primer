@@ -166,10 +166,14 @@ def test_a_write_that_keeps_losing_is_a_conflict_and_writes_nothing(tmp_path):
     assert world.content.get("model") == "Z" and len(copies(world)) == record.ATTEMPTS
 
 
-def test_an_unreadable_record_is_an_error_not_a_conflict(tmp_path):
+@pytest.mark.parametrize("err", ["ERROR: 403 PERMISSION_DENIED",
+                                 "ERROR: (gcloud.auth) Your default credentials were not found.",
+                                 "ERROR: The project p was not found or you lack access."])
+def test_an_unreadable_record_is_an_error_not_a_conflict(tmp_path, err):
+    """Only gcloud's missing-object answer means "no record yet"; another "not found" is a failure."""
     def runner(cmd):
         if cmd[1:4] == ["storage", "objects", "describe"]:
-            return subprocess.CompletedProcess(cmd, 1, "", "ERROR: 403 PERMISSION_DENIED")
+            return subprocess.CompletedProcess(cmd, 1, "", err)
         raise AssertionError(f"must stop after the generation read: {cmd}")
 
     result = record.record(candidate(tmp_path, "A"), revision="r", uri=URI, service="yip-story",

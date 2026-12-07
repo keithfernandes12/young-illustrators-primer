@@ -29,6 +29,8 @@ case "$*" in
     case "$DESCRIBE" in
       ok) exit 0 ;;
       404) echo "ERROR: (gcloud.storage.objects.describe) gs://yip-models/models%2Fstory%2Fproduction.json not found: 404." >&2; exit 1 ;;
+      project) echo "ERROR: (gcloud.storage.objects.describe) The project young-illustrators-primer was not found or you lack access." >&2; exit 1 ;;
+      creds) echo "ERROR: (gcloud.auth) Your default credentials were not found." >&2; exit 1 ;;
       *) echo "ERROR: (gcloud.storage.objects.describe) HTTPError 403: does not have storage.objects.get access" >&2; exit 1 ;;
     esac ;;
   "storage cp"*)
@@ -79,7 +81,7 @@ def test_no_record_yet_is_none_and_leaves_no_file(tmp_path):
     assert not out.exists()
 
 
-@pytest.mark.parametrize(("describe", "cp_fails"), [("403", False), ("ok", True)])
+@pytest.mark.parametrize(("describe", "cp_fails"), [("403", False), ("creds", False), ("project", False), ("ok", True)])
 def test_a_record_that_cannot_be_read_stops_the_caller(tmp_path, describe, cp_fails):
     result, out = read(tmp_path, describe, cp_fails)
     assert result.returncode == 1
