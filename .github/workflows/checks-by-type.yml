@@ -109,6 +109,7 @@ jobs:
             # The privilege boundary: the grants migration, anything it grants on, and the tests
             # that prove it. `pyproject.toml` because the `db` extra is what makes psycopg present.
             grants:
+              - 'alembic.ini'
               - 'alembic/**'
               - 'src/primer/serving/**'
               - 'tests/serving/**'
@@ -390,15 +391,13 @@ jobs:
       - run: airflow db migrate
       - run: pytest tests/dags -v
 
-  # --- Notebooks -------------------------------------------------------------------------------
-  # ruff in ci.yml already lints .ipynb code. This job keeps outputs out of the repository: an
-  # output cell can hold a child's drawing, a name or a bucket listing.
+  # --- Grants ----------------------------------------------------------------------------------
   # KAN-224. `tests/serving/test_grants.py` proves the privilege split: the request-serving role
   # may write rows and may not drop a table, and a table created after the grants migration is
-  # reachable without a further grant. Those nine tests need a database with roles, so they skip
+  # reachable without a further grant. Those tests need a database with roles, so they skip
   # everywhere else -- which meant nothing in CI stopped a regression of the boundary two slices
   # were spent building. A skip here would recreate exactly that hole, so the job proves the
-  # database is reachable before pytest runs rather than trusting a green summary over nine
+  # database is reachable before pytest runs rather than trusting a green summary over
   # skipped tests.
   #
   # Local equivalent (docs/engineering/ci.md): bring up infra/app/docker-compose.yml, then
@@ -439,12 +438,26 @@ jobs:
           cache: pip
       - run: pip install -e ".[dev,db]"
       # The guard that makes this job worth having. Without it an unset or unreachable database
-      # leaves nine skipped tests and a green job, which is the state KAN-224 exists to end.
+      # leaves skipped tests and a green job, which is the state KAN-224 exists to end.
       - run: python -c "import os, sqlalchemy as sa; sa.create_engine(os.environ['PRIMER_TEST_POSTGRES_URL']).connect().close(); print('database reachable')"
-      # -rs prints the reason for any skip, so a skip that survives the guard is visible in the log
-      # rather than hidden in a count.
-      - run: pytest tests/serving/test_grants.py -rs
+      # The guard above proves the database answers; this proves the tests ran. A skip that survives
+      # it (a renamed variable, a new skip path) still leaves a green summary, so fail on any skip,
+      # as `model-extras` does. -rs prints the reason.
+      - name: Run the grants tests, failing on any skip
+        run: |
+          set +e
+          pytest tests/serving/test_grants.py -q -rs | tee "$RUNNER_TEMP/pytest.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          if grep -qE '[0-9]+ skipped' "$RUNNER_TEMP/pytest.log"; then
+            echo "::error::grants tests skipped with the database reachable; see the SKIPPED lines above"
+            exit 1
+          fi
+          exit "$status"
 
+  # --- Notebooks -------------------------------------------------------------------------------
+  # ruff in ci.yml already lints .ipynb code. This job keeps outputs out of the repository: an
+  # output cell can hold a child's drawing, a name or a bucket listing.
   notebooks:
     needs: changes
     if: needs.changes.outputs.notebooks == 'true' || needs.changes.outputs.all == 'true'
