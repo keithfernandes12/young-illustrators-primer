@@ -1,179 +1,159 @@
 ---
-title: Set up GCP for the private drawing-recogniser GPU service
+title: Serve the drawing recogniser from a member's GPU, privately, for yip-api
 type: runbook
 created: 2026-12-07
 status: active
 author: rishiparekh
-tags: [drawing, cloud-run, gpu, iam, serving, KAN-38]
+tags: [drawing, serving, gpu, tunnel, iam, KAN-38]
 related: [mvp-cloud-deploy, illustration-deployment, drawing-vertex-training, app-database-and-bookshelf]
 ---
 
-# Set up GCP for the private drawing-recogniser GPU service
+# Serve the drawing recogniser from a member's GPU, privately, for yip-api
 
 ## When to use it
 
-Use it to stand up `yip-drawing`: a private Cloud Run service on one L4 GPU that recognises a child's
-drawing for the gateway (`yip-api`). It runs the label path (SigLIP 2) and the character sheet
-(Florence-2, SAM 2.1, ViTPose), so it returns the description the story writer uses. Plan slice
-**S6m** in `docs/plans/mvp-cloud-deploy.md` has the decisions.
+Use it to run the drawing worker (`python -m primer.drawing.worker`, plan slice **S6m**) on the
+member's laptop GPU, reachable by `yip-api` and nobody else.
 
-**Two phases.**
-- **Steps 1–4 can be done now.** They create the identity, its read access and check the quota.
-- **Steps 5–8 wait for S6m's code:** the worker and its image. Until then there is nothing to
-  deploy.
+**Why a laptop.** The KAN-38 owner decided this on 2026-12-07. The project's one RTX PRO 6000
+(quota 1000 milli-GPU) is `yip-illustrate`'s, and L4 quota for Cloud Run was denied. On the
+member's RTX 4060 the whole character sheet measured 2.00 GiB of VRAM and 0.82 s a drawing.
 
-**Every step is an admin's.** Each one creates a resource or changes IAM, which the guard hooks
-refuse from an agent session.
+**What it costs instead.**
+- **It serves only while the laptop is on, awake, online and running the worker.**
+- **The drawings reach a personal machine,** so use synthetic or consented drawings only (KAN-94).
+- **It runs the laptop's environment,** not a deployed image revision.
 
-**Git Bash.** The commands use `$VAR` and `\` line continuations, which PowerShell does not.
+If GPU quota is granted later, the same worker runs on Cloud Run; see the last section.
+
+**Git Bash.** GPU work runs from Git Bash on this machine; PowerShell doesn't reliably reach the
+GPU.
 
 ## Before you start
 
-- Sign in as yourself: `gcloud auth login`. Use no service-account key files.
-- **Check the project ID.** It is `young-illustrators-primer`, with two l's in "illustrators". A
-  typo makes GCP report "permission denied … (or it may not exist)".
-- Set these once per shell:
-
-```bash
-export PROJECT=young-illustrators-primer
-export REGION=us-central1
-export SA=yip-drawing@$PROJECT.iam.gserviceaccount.com
-export GATEWAY_SA=yip-api@$PROJECT.iam.gserviceaccount.com
-gcloud config set project $PROJECT
-```
+- **The project's virtual environment** with the `drawing` and `sheet` extras: torch with CUDA,
+  transformers 5.23.0, torchvision. The SigLIP 2, Florence-2, SAM 2.1 and ViTPose weights should
+  already be in your Hugging Face cache from earlier runs.
+- **Your own Google credentials:** `gcloud auth application-default login`. The worker reads
+  `gs://yip-models` (the alias file and the weights) and writes crops and masks with them. Use no
+  key files.
+- **Free memory.** The worker needs about 3–4 GB of RAM and 2 GiB of VRAM.
+  - Pause OneDrive.
+  - Keep Docker Desktop capped at 6 GB (`%USERPROFILE%\.wslconfig`), or quit it.
+  - Don't train on the GPU while serving: a training run takes another 5.3 GB of VRAM.
+- **A tunnel program,** installed by you. One of:
+  - [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)
+    (no account for a quick tunnel);
+  - [`ngrok`](https://ngrok.com/download) (a free account gives one fixed address).
+- **Which model it serves.** The worker serves the model the **`baseline`** alias names in
+  `gs://yip-models/models/drawing/aliases.json`. On 2026-12-07 that was still the **pretrained**
+  model (top-5 0.5436). The tuned one (0.9440) was only the `challenger`. To serve the tuned one,
+  either promote it first (`python -m primer.drawing.register comparison promote …`, a person's
+  step), or pass `--weights-folder .local-data/s6k-winner`.
 
 ## Steps
 
-### 1. Create the service's own identity
+### 1. Start the tunnel and note its address
 
 ```bash
-gcloud iam service-accounts create yip-drawing --project=$PROJECT \
-  --display-name="yip-drawing recogniser (Cloud Run runtime)"
+cloudflared tunnel --url http://127.0.0.1:8080
 ```
 
-- **Expect:** `Created service account [yip-drawing]`.
-- **If it says it already exists,** someone made it: skip to step 2.
+- **Expect** a line like `https://<random-words>.trycloudflare.com`. That's the worker's public
+  address.
+- **A quick tunnel's address changes every time it restarts.** For one that doesn't, use a named
+  Cloudflare tunnel on your own domain, or ngrok's free fixed domain:
+  `ngrok http --url=<your-domain>.ngrok-free.app 8080`.
 
-### 2. Let it read the model weights, and nothing else in that bucket
+### 2. Start the worker, with that address as its audience
 
-The service reads `models/drawing/aliases.json` and the weights the `baseline` alias points to.
+In a second Git Bash window, from the repository root:
 
 ```bash
-gcloud storage buckets add-iam-policy-binding gs://yip-models \
-  --member=serviceAccount:$SA --role=roles/storage.objectViewer
+export URL=https://<the address from step 1>
+.venv/Scripts/python.exe -m primer.drawing.worker --audience "$URL" \
+  --artifact-uri gs://yip-models/drawing-staging/artifacts
 ```
 
-- **Read-only.** It never writes to `yip-models`, so it gets no write role.
+- **Expect:** `"listening"`, then, after a minute or two, `"weights loaded"` with the model id.
+- **Only `yip-api` may call it.** It accepts a request only with a Google-signed identity token for
+  `$URL`, issued to `yip-api@young-illustrators-primer.iam.gserviceaccount.com`. Every other request
+  gets 401, even though the address is public.
+- **It listens on `127.0.0.1` only.** The tunnel connects from this machine; nothing else on your
+  network can reach it.
+- **To serve the tuned model** without promoting it, add `--weights-folder .local-data/s6k-winner`.
 
-### 3. Let it read the drawings it is asked about
-
-A request carries a `gs://` reference to the uploaded drawing; the service reads it.
-
-- **For staging, before real uploads exist,** use a synthetic prefix in `yip-models`, as the
-  illustration worker did (`illustration-staging/`). Step 2 already covers it:
-  `gs://yip-models/drawing-staging/drawings/`.
-- **For real children's drawings,** the uploads bucket is **`gs://yip-user-content`**. The
-  app-database work owns it (`docs/briefs/app-database-and-bookshelf.md`), and it does not exist
-  yet. When it does, grant read on it, and only on it:
+### 3. Check it from outside
 
 ```bash
-gcloud storage buckets add-iam-policy-binding gs://yip-user-content \
-  --member=serviceAccount:$SA --role=roles/storage.objectViewer
+curl -s "$URL/healthz"
+curl -s -o /dev/null -w "%{http_code}\n" -X POST --data-binary @some-drawing.png "$URL/v1/drawings:analyse"
 ```
 
-- **No real child's drawing goes to the service before that bucket's owner approves it** (KAN-94).
+- **Expect** `{"status": "ok"}`, then **401** for the unauthenticated POST.
 
-### 4. Check the GPU quota for Cloud Run services
-
-- **Where:** in the Console, **IAM & Admin → Quotas & System Limits**. Filter for **Cloud Run** and
-  **nvidia_l4_gpu_allocation_no_zonal_redundancy**, region us-central1.
-- **What Google says:** a project's first Cloud Run L4 deployment in a region is automatically
-  granted 3 GPUs, with zonal redundancy off. `yip-illustrate` runs on a different GPU type
-  (`nvidia-rtx-pro-6000`, per `illustration-deployment.md`), so it does not use this L4 quota.
-- **If the limit shows 0** and the first deployment does not lift it, request 1.
-
-### 5. Push the image (after S6m's code exists)
-
-S6m's PR names the tag. Build and push it as in `drawing-vertex-training.md`, step 1–2:
+**Optional, to test with the real identity:** let yourself mint `yip-api`'s token for a few
+minutes, call the worker as `yip-api`, then remove the grant. It's powerful, so don't leave it in
+place.
 
 ```bash
-export TAG=<the commit S6m names>
-export IMAGE=$REGION-docker.pkg.dev/$PROJECT/yip/drawing-worker:$TAG
-gcloud auth configure-docker $REGION-docker.pkg.dev
-docker push $IMAGE
+gcloud iam service-accounts add-iam-policy-binding yip-api@young-illustrators-primer.iam.gserviceaccount.com \
+  --member=user:<your Google account> --role=roles/iam.serviceAccountTokenCreator --project=young-illustrators-primer
+TOKEN=$(gcloud auth print-identity-token \
+  --impersonate-service-account=yip-api@young-illustrators-primer.iam.gserviceaccount.com --audiences="$URL")
+curl -s -H "Authorization: Bearer $TOKEN" "$URL/readyz"
+gcloud iam service-accounts remove-iam-policy-binding yip-api@young-illustrators-primer.iam.gserviceaccount.com \
+  --member=user:<your Google account> --role=roles/iam.serviceAccountTokenCreator --project=young-illustrators-primer
 ```
 
-### 6. Deploy the service: private, GPU, scales to zero
+### 4. Point yip-api at it
 
-```bash
-gcloud run deploy yip-drawing --project=$PROJECT --region=$REGION \
-  --image=$IMAGE --service-account=$SA \
-  --no-allow-unauthenticated \
-  --gpu=1 --gpu-type=nvidia-l4 --no-gpu-zonal-redundancy \
-  --cpu=8 --memory=32Gi --no-cpu-throttling \
-  --min-instances=0 --max-instances=1 --concurrency=1 --timeout=300
-```
+`yip-api` uses `primer.drawing.client.RemoteRecognizer("$URL")` as `build_book`'s recogniser. Wiring
+it in, and the setting that holds the URL, is S9 / KAN-136's. Give that owner the address. With a
+quick tunnel, give the new address every time the tunnel restarts.
 
-- **`--no-allow-unauthenticated`:** only callers granted `run.invoker` (step 7) can reach it.
-- **The GPU and its size:** one L4. Google requires at least 4 CPU and 16 GiB, and recommends 8 CPU
-  and 32 GiB.
-- **`--no-cpu-throttling`:** instance-based billing, which Google requires for GPU services.
-- **`--min-instances=0`:** decided 2026-12-07. Nothing runs while idle, and the GPU is billed only
-  while an instance is alive. The first call after a quiet spell waits for a cold start; that is
-  fine because the book is built in the background. Check the current L4 rate at
-  <https://cloud.google.com/run/pricing> before raising it. One warm L4 is roughly $16 a day for
-  the GPU alone.
-- **`--max-instances=1`:** a cost ceiling. It must stay below the region's GPU quota.
+### 5. While it's serving
 
-### 7. Let only the gateway call it
-
-```bash
-gcloud run services add-iam-policy-binding yip-drawing --project=$PROJECT --region=$REGION \
-  --member=serviceAccount:$GATEWAY_SA --role=roles/run.invoker
-```
-
-**Check:**
-
-```bash
-gcloud run services get-iam-policy yip-drawing --project=$PROJECT --region=$REGION
-```
-
-- **Expect** exactly one `roles/run.invoker` member, `serviceAccount:yip-api@…`, and **no
-  `allUsers` or `allAuthenticatedUsers`**.
-
-### 8. Smoke-check it
-
-As an admin you can call it with your own identity token:
-
-```bash
-URL=$(gcloud run services describe yip-drawing --project=$PROJECT --region=$REGION --format='value(status.url)')
-curl -sS -H "Authorization: Bearer $(gcloud auth print-identity-token)" "$URL/healthz"
-```
-
-- **Expect** `ok` and the model the `baseline` alias resolved to. The first call may take minutes
-  while the instance starts and loads its weights.
-- **Expect a call without the header to return 403.**
+- **Keep the laptop plugged in,** with sleep off, and both windows open.
+- **Watch the worker's log lines:** one per request, with route, status, latency, model and the
+  number of characters found. Never a drawing, label or description.
 
 ## If something goes wrong
 
-- **"permission denied … or it may not exist":** check the project ID first (two l's).
-- **Step 6 fails on quota:** go back to step 4.
-- **403 from `yip-api`:** step 7 is missing, or `yip-api` is deployed with another account. Check
-  `gcloud run services describe yip-api --format='value(spec.template.spec.serviceAccountName)'`.
+- **Every call gets 401:**
+  - check that `--audience` is exactly the address callers use, with no trailing path;
+  - check that the caller is `yip-api@…`;
+  - check the caller fetched its token for that audience.
+- **`/readyz` stays 503:** the weights are still loading, or they failed. A failure shows as
+  `"weights failed to load"` with an error type.
+  - **No baseline alias:** the alias file has no `baseline`.
+  - **OSError:** a missing Hugging Face file.
+  - **ValueError:** a weights file whose sha256 doesn't match.
+- **CUDA out of memory:** something else is on the GPU. Stop any training run.
+- **The laptop ran out of memory or slept:** see *Before you start*. Restart the tunnel and the
+  worker, and with a quick tunnel, give `yip-api` the new address.
 
-**Undo, in reverse order:**
+**Undo:**
+- Ctrl-C in both windows. The tunnel's address stops working at once, and nothing in GCP changed.
+- Crops and masks written to `gs://yip-models/drawing-staging/artifacts/` stay until a person
+  deletes them.
 
-```bash
-gcloud run services remove-iam-policy-binding yip-drawing --project=$PROJECT --region=$REGION \
-  --member=serviceAccount:$GATEWAY_SA --role=roles/run.invoker
-gcloud run services delete yip-drawing --project=$PROJECT --region=$REGION
-gcloud storage buckets remove-iam-policy-binding gs://yip-models \
-  --member=serviceAccount:$SA --role=roles/storage.objectViewer
-gcloud iam service-accounts delete $SA --project=$PROJECT
-```
+## If GPU quota is granted later: Cloud Run
 
-- **Deleting the service stops all billing for it.** Scaling to zero already does while it is
-  idle.
-- **Prefer disabling the service account to deleting it** (`gcloud iam service-accounts disable
-  $SA`) if you might come back. A new account created under the same name is a different
-  identity, and none of the old grants carry over to it.
+The same worker runs unchanged as a private Cloud Run service. Cloud Run's own IAM then does the
+caller check too; keep the worker's own check as well.
+
+1. **A runtime account** `yip-drawing@…`, with `roles/storage.objectViewer` on `gs://yip-models`.
+   Add read on `gs://yip-user-content` once that bucket exists (the app-database work owns it).
+2. **Push an image** with the worker. S6l's drawing image, with a serving entrypoint, is a
+   follow-up.
+3. **Deploy:**
+   ```bash
+   gcloud run deploy yip-drawing --no-allow-unauthenticated --service-account=yip-drawing@… \
+     --gpu=1 --gpu-type=nvidia-l4 --no-gpu-zonal-redundancy --cpu=8 --memory=32Gi \
+     --no-cpu-throttling --min-instances=0 --max-instances=1
+   ```
+   Pass the service's URL as `--audience`. Per Google's GPU page (read 2026-12-07), a GPU service
+   needs instance-based billing and at least 4 CPU and 16 GiB.
+4. **Only `yip-api` may invoke it:** `gcloud run services add-iam-policy-binding yip-drawing
+   --role=roles/run.invoker --member=serviceAccount:yip-api@…`, with no `allUsers`.

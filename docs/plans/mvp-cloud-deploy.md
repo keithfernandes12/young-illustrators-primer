@@ -1399,48 +1399,68 @@ winner, for a person to launch. It also meets the course guidelines' §8.1 (Dock
 - **Blocked by, for the launch only.** Push to Artifact Registry `yip`, and the launcher's
   `roles/aiplatform.user` (the project owner); then a person's launch.
 
-### S6m · The drawing recogniser as a private GPU service
+### S6m · The drawing recogniser as a private worker, served from a member's GPU
 
 *Added 2026-12-07 at the KAN-38 owner's request,* after the app-deployment write-up found that every
 stage but this one had a serving story. `build_book` calls `recognizer.analyse(drawing)` in-process
 (`src/primer/serving/book.py`), the deployed `yip-api` is a 1 vCPU / 512 MiB placeholder with no
-model, and nothing turned the recogniser into something a Cloud Run service can call.
+model, and nothing turned the recogniser into something `yip-api` could call.
 
 **Decisions (the KAN-38 owner, 2026-12-07).**
-- **Its own private GPU service, `yip-drawing`,** not in-process in `yip-api` and not inside
-  `yip-illustrate`. The API stays small and scales on traffic; the recogniser scales on GPU.
-- **The label path and the character sheet both,** so the service returns the whole `Analysis`:
-  the label, the description the writer uses, and the character embeddings the illustrator uses.
-- **Scales to zero** (`--min-instances=0`). The book is built in the background (`POST /v1/books`
-  returns 202), so a cold start does not hold a child's screen. One warm L4 is roughly $16 a day
-  for the GPU alone.
+- **A private worker of its own,** not in-process in `yip-api` and not inside `yip-illustrate`.
+  The API stays small and scales on traffic.
+- **The label path and the character sheet both,** so it returns the whole `Analysis`: the label,
+  the description the writer uses, and the character embeddings the illustrator uses.
+- **Served from the member's laptop GPU, for now.** First choice was a Cloud Run GPU service that
+  scales to zero. Two quota facts ruled it out: the project's RTX PRO 6000 quota is one GPU
+  (1000 milli-GPU), which `yip-illustrate` uses, and L4 quota for Cloud Run was denied. A tunnel
+  (Cloudflare Tunnel or ngrok) gives the laptop a public HTTPS address with no open port. The same
+  worker runs unchanged on Cloud Run if quota is granted.
+  - **It serves only while the laptop is on.**
+  - **Drawings reach a personal machine,** so use synthetic or consented ones only (KAN-94).
 
-**What.**
-- **`src/primer/drawing/worker.py`:** `POST /v1/drawings:analyse` and `/healthz`, on
-  `illustration/worker.py`'s pattern. The input is a `gs://` reference to the uploaded drawing, and
-  the output is the `Analysis`. It returns to the caller only.
-- **`src/primer/drawing/client.py`:** a `RemoteRecognizer` implementing `DrawingRecognizer` on
-  `illustration/client.py`'s pattern, so `build_book` is unchanged. It uses an identity token for the
-  service's audience, and refuses redirects so a token never reaches another origin.
-- **Weights:** at startup the service resolves `baseline` through
-  `gs://yip-models/models/drawing/aliases.json` (S6h), loads those weights checked against their
-  sha256, and reports which model answered. A rollback is an alias move and a restart.
-- **Image:** S6l's CUDA drawing image, plus the sheet's `torchvision`, with a serving entrypoint and
-  the SigLIP 2 and sheet weights copied in at build time, so a cold start downloads nothing from
-  Hugging Face.
-- **Privacy, required:** the drawing, the predicted label and the child's nickname reach no log, no
-  URL and no object name. A `gs://` reference never reaches the browser.
+**What (built in #134).**
+- **`src/primer/drawing/worker.py`:** `GET /healthz`, `GET /readyz` and `POST /v1/drawings:analyse`,
+  on `illustration/worker.py`'s standard-library pattern.
+  - **Input and output:** the drawing's bytes are the body (`DrawingRecognizer.analyse` takes
+    bytes, and they never go in a URL), and the `Analysis` comes back as JSON.
+  - **The caller check:** a laptop has no Cloud Run invoker check, so the worker verifies a
+    Google-signed identity token itself (the audience, plus an allowed caller defaulting to
+    `yip-api`'s account). Everyone else gets 401. It listens on loopback, for the tunnel.
+  - **Privacy:** one log line per request, with no drawing, label, description or reference. Crops
+    and masks go under content-hash names.
+- **`src/primer/drawing/client.py`:** `RemoteRecognizer`, a `DrawingRecognizer`, so `build_book` is
+  unchanged. It reuses the illustration client's identity token and no-redirect transport.
+- **`src/primer/drawing/wire.py`:** the `Analysis` to and from JSON, one module for both sides.
+- **Weights:** at load the worker resolves `baseline` through
+  `gs://yip-models/models/drawing/aliases.json` (S6h). It downloads the weights once, checks them by
+  sha256, and reports which model answers. `--weights-folder` takes a local folder instead.
+  **On 2026-12-07 `baseline` was still the pretrained model;** the tuned S6k candidate was only the
+  `challenger`, so promoting it is what makes the worker serve it.
+- **`docs/runbooks/drawing-worker-setup.md`:** tunnel, worker, outside check, hand-off to `yip-api`,
+  and the Cloud Run steps for later.
 
-**Not doing.** Making `yip-api` call it (S9 / KAN-136 wires the client in), the uploads bucket
-(`gs://yip-user-content`, owned by the app-database work), real children's drawings before KAN-94,
-and any deploy (a person's, `docs/runbooks/drawing-worker-setup.md`).
+**Not doing.** Wiring `RemoteRecognizer` into `yip-api` (S9 / KAN-136); the uploads bucket
+(`gs://yip-user-content`, the app-database work); real children's drawings before KAN-94; a serving
+image for Cloud Run (a follow-up once quota exists).
 
-**Blocked by.** S6l (the image). For the deploy only: the runbook's admin steps (a runtime account
-`yip-drawing` reading `yip-models`, `yip-api` as the only invoker, Cloud Run L4 quota for services).
+**Blocked by.** Nothing for the code. For serving: a person runs the tunnel and the worker, and gives
+`yip-api`'s owner the address.
 
-**Proof.** Hermetic tests for the contract, the client and the alias resolution, on illustration's
-pattern; a local GPU run of the service in the container; a privacy check that a request's
-drawing reference, label and nickname appear in no log line.
+**Proof.**
+- **34 hermetic tests:**
+  - the routes and their auth (401 without the gateway's token, on `/readyz` and the analyse route);
+  - no drawing, label or reference in any log line;
+  - the wire round trip;
+  - the client's request and its model pinning;
+  - the real HTTP server on localhost;
+  - the token verifier;
+  - alias resolution and the content-hash artifacts.
+- **A measured run on the member's RTX 4060** (2026-12-07): the real character sheet behind
+  `Worker.handle`, on 30 held-out kiddraw drawings:
+  - **through the live `baseline` alias** (pretrained): 30 of 30 answered, each with a character
+    and a description, 0.65 s mean and 0.85 s p95, 2.02 GiB peak VRAM, 42 s to load;
+  - **from the tuned S6k weights:** 30 of 30, 0.61 s mean and 0.72 s p95, 2.78 GiB, 11 s to load.
 
 ### S7a · Illustration model, pretrained baseline
 
@@ -1663,7 +1683,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6k-1 | merged | [#88](https://github.com/keithfernandes12/young-illustrators-primer/pull/88) | merged 2026-12-06 UTC as `e2e761d`. `primer.drawing.sweep`: learning rate × weight decay grid (9 trials at 1,000 steps), 2 seed replicates, selection on 5,000 `val` drawings, main effects, `sweep` tracking kind. KAN-38 |
 | S6k-2 | merged | [#89](https://github.com/keithfernandes12/young-illustrators-primer/pull/89) | merged 2026-12-06 UTC as `4ff5d9c`. builds on [#88](https://github.com/keithfernandes12/young-illustrators-primer/pull/88) (merged). sweep run (`06948932`): at 1,000 steps learning rate is the setting (8.9 `val` points against a 0.96-point seed range), no clear weight-decay effect detected in this grid (0.09); winner lr 3e-5 / wd 0.1, at the grid's edge. Retrained at 2,000 steps: **`drawing_top5_acc` 0.9440** on `test` (S6d-2b 0.9249: +1.9 points, one seed each, most plausibly the learning rate with step count; no clear weight-decay effect was detected at these budgets), bias bar passes (only SA named), PROMOTE **against the zero-shot baseline**; S6i was not run against S6d-2b, so the bias bar against it is not checked; kiddraw 0.5713 (S6d-2b 0.5679); `yoga` concentration 36% (S6d-2b 31%), reported. KAN-38 |
 | S6l | in progress | branch `feat/KAN-38-drawing-image` | the real drawing image (torch 2.14.1+cu130), `cloud_train` (train, stamp `where`, upload; log later), the tuned config, a one-L4 Vertex job spec and its runbook. Image `16a1be2` (10.7 GB) trains in a container on the local GPU: 300 steps, val top-5 0.5527 to 0.8320, as S6d-1 on the laptop. The launch is a person's, blocked on the launcher's `roles/aiplatform.user` and on the shared-project setup landing. KAN-38 |
-| S6m | not started | | `yip-drawing`, a private Cloud Run L4 service: the label path and the character sheet, weights through the `baseline` alias, scales to zero (owner, 2026-12-07); worker and client on illustration's pattern. Admin setup: `docs/runbooks/drawing-worker-setup.md`. Blocked by S6l. KAN-38 |
+| S6m | in review | [#134](https://github.com/keithfernandes12/young-illustrators-primer/pull/134) | the drawing worker (`/v1/drawings:analyse`, its own Google-token check, weights through the `baseline` alias) and `RemoteRecognizer`; served from the member's GPU through a tunnel, after RTX PRO 6000 quota (1, used by `yip-illustrate`) and L4 quota (denied) ruled out Cloud Run (owner, 2026-12-07). Measured on the RTX 4060: 0.6 s a drawing, 2.0–2.8 GiB. Runbook `drawing-worker-setup.md`. KAN-38 |
 | S7a | merged | [#13](https://github.com/keithfernandes12/young-illustrators-primer/pull/13) | merged 2026-11-14 as `741d798`. pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b-1 | merged | [#95](https://github.com/keithfernandes12/young-illustrators-primer/pull/95) | merged as `77347e7`; worker, routes and CUDA image; synthetic RTX smoke recorded below |
 | S7b-2 | merged; release acceptance open | [#96](https://github.com/keithfernandes12/young-illustrators-primer/pull/96) | merged as `7ff601c`; immutable package mirrored and checked; quality-approved registry publication awaits real evaluation |
