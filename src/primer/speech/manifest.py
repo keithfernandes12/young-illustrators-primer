@@ -14,11 +14,14 @@ was built for another configuration, never becomes ready while reporting the old
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+from primer._serving import sha256_file
+
+__all__ = ["MANIFEST", "REQUIRED_FILES", "ManifestError", "sha256_file", "verify"]
 
 MANIFEST = "manifest.json"
 #: What ``model.build`` reads from a snapshot; a manifest that omits one would let it go unchecked.
@@ -28,15 +31,6 @@ _HEX64 = re.compile(r"[0-9a-f]{64}")
 
 class ManifestError(ValueError):
     """The package is not the one the configuration selects. The message names files, never data."""
-
-
-def sha256_file(path: Path) -> str:
-    """The SHA-256 of a file, read in 1 MiB blocks so a gigabyte of weights is never held at once."""
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def _entry(name: object, entry: object) -> tuple[str, str, int]:
@@ -56,17 +50,18 @@ def _entry(name: object, entry: object) -> tuple[str, str, int]:
     return name, sha, size
 
 
-def verify(package_root: Path, config_sha256: str) -> dict[str, Any]:
+def verify(package_root: Path, config_sha256: str, manifest_name: str = MANIFEST) -> dict[str, Any]:
     """The manifest of `package_root`, after checking it binds `config_sha256` to the weights there.
 
     Raises ``ManifestError`` if the manifest was written for another configuration, omits a required
-    file, or lists a file that is missing or whose size or SHA-256 differs. Sizes are checked for every
-    file before any is hashed, so a wrong package is refused without reading a gigabyte first.
+    file, lists a file that is missing or whose size or SHA-256 differs, or does not list a file that
+    is under ``weights/`` (``model.build`` would read it unchecked). Sizes are checked for every file
+    before any is hashed, so a wrong package is refused without reading a gigabyte first.
     """
     try:
-        manifest = json.loads((package_root / MANIFEST).read_text(encoding="utf-8"))
+        manifest = json.loads((package_root / manifest_name).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        raise ManifestError(f"{MANIFEST} is missing or is not JSON") from None
+        raise ManifestError(f"{manifest_name} is missing or is not JSON") from None
     if not isinstance(manifest, dict):
         raise ManifestError(f"{MANIFEST} is not a JSON object")
     if manifest.get("model_config_sha256") != config_sha256:
@@ -78,6 +73,13 @@ def verify(package_root: Path, config_sha256: str) -> dict[str, Any]:
     missing = sorted(set(REQUIRED_FILES) - set(files))
     if missing:
         raise ManifestError(f"{MANIFEST} does not list {', '.join(missing)}")
+
+    weights = package_root / "weights"
+    present = {p.relative_to(package_root).as_posix() for p in weights.rglob("*") if p.is_file()}
+    unlisted = sorted(present - set(files))
+    if unlisted:
+        shown = ", ".join(unlisted[:5]) + (" and more" if len(unlisted) > 5 else "")
+        raise ManifestError(f"weights/ holds files {MANIFEST} does not list: {shown}")
 
     for name, _, size in entries:
         path = package_root / name

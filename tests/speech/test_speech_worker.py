@@ -685,6 +685,30 @@ def test_the_manifest_refuses_a_package_that_is_not_the_one_it_lists(tmp_path, c
         verify(tmp_path, config_sha256(config.read_bytes()))
 
 
+def test_a_file_added_under_weights_after_packaging_fails_the_load(tmp_path, fake_build, logs):
+    """#113-F10: model.build would read an unlisted file (here a generation config), so it must not pass."""
+    config, manifest = _package(tmp_path)
+    (tmp_path / "weights" / "generation_config.json").write_text("{}")
+
+    worker = _loaded(config, manifest, logs=logs)
+
+    assert worker.handle("GET", "/ready").status == 503
+    assert logs[-1]["reason"] == "weights/ holds files manifest.json does not list: weights/generation_config.json"
+    assert fake_build == []
+
+
+def test_the_manifest_named_by_the_flag_is_the_one_checked(tmp_path, fake_build, logs):
+    """#113-F10: --manifest names a file; a manifest.json beside it must not be read instead."""
+    config, manifest = _package(tmp_path)
+    named = tmp_path / "release-manifest.json"
+    named.write_text(manifest.read_text())
+    manifest.write_text("{}")  # the default name now holds nothing usable
+
+    worker = _loaded(config, named, logs=logs)
+
+    assert worker.handle("GET", "/ready").status == 200
+
+
 def test_main_refuses_a_manifest_that_does_not_cover_the_weights_it_would_read(tmp_path, monkeypatch):
     from primer.speech import worker
     from primer.speech.worker import main

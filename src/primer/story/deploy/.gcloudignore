@@ -1,0 +1,8 @@
+# What `gcloud builds submit` uploads for the yip-story image: pyproject.toml, README.md and src/ only.
+# Everything else is excluded, above all .local-data/ and .venv/ (gigabytes, and local data).
+/*
+!/pyproject.toml
+!/README.md
+!/src/
+**/__pycache__/
+**/*.egg-info/

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" preserveAspectRatio="xMidYMax slice" role="img" aria-label="Sunlight falling through shallow water onto kelp and a sand floor">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#15454f"/>
+      <stop offset="100%" stop-color="#0b2229"/>
+    </linearGradient>
+    <radialGradient id="lamp" cx="50%" cy="0%" r="55%">
+      <stop offset="0%" stop-color="#ffd28d" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#ffd28d" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#sky)"/>
+  <rect width="1600" height="900" fill="url(#lamp)"/>
+
+    <g opacity="0.3" fill="#9fe6ef">
+      <path d="M180 0 L300 0 L470 900 L330 900 Z"/>
+      <path d="M700 0 L790 0 L880 900 L790 900 Z"/>
+      <path d="M1180 0 L1320 0 L1400 900 L1250 900 Z"/>
+    </g>
+    <path d="M0 770 Q 400 700 800 760 T 1600 720 L1600 900 L0 900 Z" fill="#1d5460"/>
+    <path d="M0 845 Q 520 790 1080 840 T 1600 825 L1600 900 L0 900 Z" fill="#c8a978"/>
+    <g stroke="#2f7d6a" stroke-width="16" fill="none" stroke-linecap="round" opacity="0.9">
+      <path d="M210 880 C 150 720 270 660 200 520"/>
+      <path d="M268 884 C 330 740 230 680 300 560"/>
+      <path d="M1340 880 C 1270 740 1390 670 1320 540"/>
+      <path d="M1404 886 C 1470 760 1370 690 1440 580"/>
+    </g>
+    <g fill="#ffd28d" opacity="0.75">
+      <circle cx="960" cy="600" r="7"/><circle cx="1010" cy="660" r="5"/><circle cx="905" cy="665" r="5"/>
+    </g>
+  <!-- The scrim. The child's drawing is the art direction; the room is the room. Baked into the
+       file rather than laid over it in CSS, because a fixed overlay needs every page's content to
+       opt into a stacking context and one page forgetting is a page nobody can read. -->
+  <rect width="1600" height="900" fill="#0b2229" opacity="0.34"/>
+</svg>

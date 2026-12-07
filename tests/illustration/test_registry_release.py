@@ -120,7 +120,7 @@ def test_a_snapshot_without_the_tokenizer_or_feature_extractor_config_is_not_pac
         package(tmp_path / "out", downloaded)
 
 
-def _fake_mlflow(monkeypatch, tmp_path, *, tags=None, run_id="run-1"):
+def _fake_mlflow(monkeypatch, tmp_path, *, tags=None, run_id="run-1", exists=False):
     """`mlflow` and `mlflow.tracking` stand-ins: a client serving the committed config, and a recorder."""
     import sys
     import types
@@ -137,7 +137,17 @@ def _fake_mlflow(monkeypatch, tmp_path, *, tags=None, run_id="run-1"):
 
         def get_run(self, rid):
             data = types.SimpleNamespace(tags=good_tags if tags is None else tags, metrics=metrics)
-            return types.SimpleNamespace(data=data)
+            info = types.SimpleNamespace(artifact_uri=f"mlflow-artifacts:/1/{rid}/artifacts")
+            return types.SimpleNamespace(data=data, info=info)
+
+        def create_registered_model(self, name):
+            calls.append(("create_model", name))
+            if exists:
+                raise RegistryError("RESOURCE_ALREADY_EXISTS")
+
+        def create_model_version(self, name, source, run_id):
+            calls.append(("register", source, name))
+            return types.SimpleNamespace(version="7")
 
         def download_artifacts(self, rid, path):
             calls.append(("download", rid, path))
@@ -149,17 +159,26 @@ def _fake_mlflow(monkeypatch, tmp_path, *, tags=None, run_id="run-1"):
         def set_registered_model_alias(self, name, alias, number):
             calls.append(("alias", name, alias, number))
 
+    class RegistryError(Exception):
+        def __init__(self, error_code):
+            super().__init__(error_code)
+            self.error_code = error_code
+
     def register_model(uri, name):
-        calls.append(("register", uri, name))
-        return types.SimpleNamespace(version="7")
+        # The shared server is MLflow 2.17: with the 3.18 client, register_model on a runs:/ file URI
+        # needs the 3.x logged-model API, which that server lacks (KAN-200).
+        raise AssertionError("register_model needs the 3.x logged-model API, which the 2.17 server lacks")
 
     mlflow = types.ModuleType("mlflow")
     mlflow.register_model = register_model
     tracking = types.ModuleType("mlflow.tracking")
     tracking.MlflowClient = Client
-    mlflow.tracking = tracking
+    exceptions = types.ModuleType("mlflow.exceptions")
+    exceptions.MlflowException = RegistryError
+    mlflow.tracking, mlflow.exceptions = tracking, exceptions
     monkeypatch.setitem(sys.modules, "mlflow", mlflow)
     monkeypatch.setitem(sys.modules, "mlflow.tracking", tracking)
+    monkeypatch.setitem(sys.modules, "mlflow.exceptions", exceptions)
     return calls
 
 
@@ -193,8 +212,19 @@ def test_registration_registers_the_config_and_moves_the_alias(monkeypatch, tmp_
     calls = _fake_mlflow(monkeypatch, tmp_path)
     assert main(["--run-id", "run-1", "--min-consistency", "0.85", "--alias", "production", "--confirm"]) == 0
 
-    assert ("register", "runs:/run-1/illustration.yaml", MODEL_NAME) in calls
+    assert ("register", "mlflow-artifacts:/1/run-1/artifacts/illustration.yaml", MODEL_NAME) in calls
     assert calls[-1] == ("alias", MODEL_NAME, "production", "7")
+
+
+def test_registration_adds_a_version_when_the_model_already_exists(monkeypatch, tmp_path):
+    """KAN-200: a second registration finds the model there and still creates the next version."""
+    from primer.illustration.register import MODEL_NAME, main
+
+    calls = _fake_mlflow(monkeypatch, tmp_path, exists=True)
+    assert main(["--run-id", "run-1", "--min-consistency", "0.85"]) == 0
+    assert ("create_model", MODEL_NAME) in calls
+    assert ("register", "mlflow-artifacts:/1/run-1/artifacts/illustration.yaml", MODEL_NAME) in calls
+    assert calls[-1] == ("alias", MODEL_NAME, "candidate", "7")
 
 
 def test_resolving_a_registry_version_writes_its_verified_config_once(monkeypatch, tmp_path):

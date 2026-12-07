@@ -13,7 +13,8 @@ Six members build six model areas in parallel, so a session may legitimately nam
 - ``YIP_SHARED_PROJECT`` -- the team project. Durable state only: the data bucket, Artifact
   Registry, the models bucket, MLflow, and the served Cloud Run revision. Builds push here.
 - ``YIP_COMPUTE_PROJECT`` -- this member's own project. Compute only: Vertex AI custom jobs and
-  Cloud Run GPU jobs, burning that member's own credits.
+  Cloud Run GPU jobs, burning that member's own credits. Two owner exceptions run in the shared
+  project instead: the drawing CI eval job and the drawing registered Vertex run.
 
 The rules, in order:
 
@@ -97,6 +98,13 @@ READ_ONLY_VERBS = {
 HELPER_SCRIPTS = {
     "promote.sh": "runs a traffic promotion, which is how a change goes live",
     "rollback.sh": "shifts live traffic between revisions",
+    # Both copies (infra/illustration, infra/speech) create a runtime account and grant it IAM.
+    "bootstrap-runtime.sh": "writes IAM for a runtime service account",
+    # The speech and story CI setups grant a deployer account IAM and write repository settings.
+    "setup_ci.sh": "writes IAM and repository settings for a CI deployer",
+    # Named uniquely so it can be refused by name: matching "deploy.sh" by path was stepped around with
+    # `cd infra/speech && bash deploy.sh` (review of #114, F1 and F8). The script also refuses itself.
+    "deploy_asr.sh": "applies a Cloud Run service YAML for yip-asr, which can move its traffic",
 }
 
 RISKY = [

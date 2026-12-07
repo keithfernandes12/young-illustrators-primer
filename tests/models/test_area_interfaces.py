@@ -93,6 +93,113 @@ def test_the_image_installs_the_package(area):
     assert "|| true" not in "\n".join(code), "a failed install must stop the build"
 
 
+@pytest.mark.parametrize("area", AREAS)
+def test_the_image_installs_the_area_extra(area):
+    """An area with its own pyproject extra installs it in its image, or `train` cannot import its deps.
+
+    The story image installed `.[dev]` alone, so CI's docker smoke test found no torch, transformers,
+    mlflow or matplotlib in it (KAN-146). Areas without an extra of their own are skipped.
+    """
+    import tomllib
+
+    extras = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"][
+        "optional-dependencies"
+    ]
+    if area not in extras:
+        pytest.skip(f"pyproject has no [{area}] extra")
+    text = (SRC / area / "Dockerfile").read_text(encoding="utf-8")
+    code = [line for line in text.splitlines() if not line.strip().startswith("#")]
+    install = next(line for line in code if "pip install" in line and " -e " in line)
+    named = install.split('".[', 1)[1].split(']"', 1)[0].split(",")
+    assert area in named, f"src/primer/{area}/Dockerfile installs {named}, not the [{area}] extra"
+
+
+def _pins(area: str) -> dict[str, str]:
+    from packaging.utils import canonicalize_name
+
+    pins = {}
+    for line in (SRC / area / "constraints.txt").read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.startswith("#"):
+            name, _, version = line.partition("==")
+            assert version, f"{line!r} is not an exact pin"
+            pins[canonicalize_name(name)] = version
+    return pins
+
+
+@pytest.mark.parametrize(("area", "extras"), [("drawing", ["drawing"]), ("story", ["dev", "story"])])
+def test_the_image_holds_its_packages_to_the_constraints_file(area, extras):
+    """A rebuild must get the same Python packages: the install passes `-c`, and every dependency is pinned.
+
+    Base dependencies count as much as the area's extras (numpy, pandas and gcsfs are base ones), and
+    names are compared as pip does, so `ruamel.yaml` and `ruamel-yaml` are the same package. The story
+    image pinned three packages on its install line and left the rest free (PR #124 review F1).
+    """
+    import tomllib
+
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+
+    text = (SRC / area / "Dockerfile").read_text(encoding="utf-8")
+    install = next(line for line in text.splitlines() if "pip install" in line and " -e " in line)
+    assert f"-c src/primer/{area}/constraints.txt" in install
+    pins = _pins(area)
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    wanted = [*project["dependencies"], *(d for e in extras for d in project["optional-dependencies"][e])]
+    for spec in wanted:
+        requirement = Requirement(spec)
+        if requirement.marker is not None and not requirement.marker.evaluate():
+            continue
+        name = canonicalize_name(requirement.name)
+        if name != "torch":  # the Dockerfile's own layer
+            assert name in pins, f"{name} is not pinned in constraints.txt"
+
+
+def test_the_story_pins_hold_the_extras_transitive_packages_and_nothing_inline():
+    """PR #124 review F1: tokenizers, huggingface-hub and safetensors decide tokenization and loading, but
+    are not named in pyproject, so they moved on a rebuild. They are pinned, with the extra's own
+    packages, in constraints.txt and only there: a second pin on the install line could disagree."""
+    pins = _pins("story")
+    for name in ("transformers", "tokenizers", "huggingface-hub", "safetensors", "mlflow", "matplotlib",
+                 "numpy", "pandas"):
+        assert name in pins, f"{name} is not pinned in src/primer/story/constraints.txt"
+    assert "torch" not in pins, "torch is the Dockerfile's own layer, from PyTorch's CPU index"
+    text = (SRC / "story" / "Dockerfile").read_text(encoding="utf-8")
+    code = "\n".join(line for line in text.splitlines() if not line.strip().startswith("#"))
+    statements = code.replace("\\\n", " ").splitlines()  # a RUN continued over several lines is one
+    install = [line for line in statements if "pip install" in line and " -e " in line]
+    assert len(install) == 1, install
+    after_torch = install[0].split('"torch==', 1)[-1].split('"', 1)[-1]  # torch's own pin is allowed
+    assert "==" not in after_torch, "pin in constraints.txt, not on the install line"
+
+
+def test_the_story_image_bakes_the_commit_and_names_the_mount_its_paths_need():
+    """PR #124 review F2: the image has no git, so the build must pass the commit (GIT_SHA ->
+    PRIMER_GIT_SHA, read by primer._git) and the data pointers (DVC_TAGS -> PRIMER_DVC_TAGS, read by the
+    grid). And the grid's requests, outputs and MLflow store are all under .local-data, which
+    .dockerignore keeps out, so the documented run mounts it at the working directory's .local-data."""
+    import yaml
+
+    from primer._git import SHA_ENV
+    from primer.story.grid import DIRTY_ENV, DVC_ENV
+
+    text = (SRC / "story" / "Dockerfile").read_text(encoding="utf-8")
+    code = "\n".join(line for line in text.splitlines() if not line.strip().startswith("#"))
+    assert "ARG GIT_SHA" in code and f"{SHA_ENV}=${{GIT_SHA}}" in code
+    assert "ARG DVC_TAGS" in code and f"{DVC_ENV}=${{DVC_TAGS}}" in code
+    assert "ARG GIT_DIRTY" in code and f"{DIRTY_ENV}=${{GIT_DIRTY}}" in code
+    assert "--build-arg GIT_DIRTY=" in text
+    assert "--build-arg GIT_SHA=" in text and "--print-dvc-tags" in text
+    assert "WORKDIR /work" in code and '-v "$PWD/.local-data:/work/.local-data"' in text
+    assert "--experiment yip-story-image" in text, "the image needs its own experiment (#124-F3)"
+    assert "git status --porcelain -- src pyproject.toml README.md" in text, "what the image copies (#124-T3)"
+    ignored = (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8").split()
+    assert ".local-data" in ignored, "if .local-data were in the image, the mount note would be wrong"
+    config = yaml.safe_load((SRC / "story" / "configs" / "story_grid.yaml").read_text(encoding="utf-8"))
+    paths = [config["requests"], config["out"], config["mlflow_artifact_location"],
+             config["mlflow_tracking_uri"].removeprefix("sqlite:///")]
+    assert all(path.startswith(".local-data/") for path in paths), paths
+
+
 def test_the_vertex_template_passes_flags_train_actually_accepts():
     """The template used --output, omitted --data-version, and named a config that did not exist.
 
@@ -603,3 +710,32 @@ def test_approval_does_not_change_who_the_character_is():
 def test_the_analysis_lists_its_humanoids():
     analysis = FakeDrawingRecognizer(label="child", also=("dragon", "house")).analyse(b"x")
     assert [character.label for character in analysis.humanoids] == ["child"]
+
+
+def test_the_serving_image_installs_what_the_grid_measured():
+    """PR #104 review F25: the serving image installs with -c the training image's constraints, every
+    story and story-serve dependency is pinned there, and both images and the downloader agree on torch
+    and huggingface-hub. A mismatch would otherwise show as nothing: each image passes on its own."""
+    import re
+    import tomllib
+
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+
+    serve = (SRC / "story" / "serve.Dockerfile").read_text(encoding="utf-8")
+    train = (SRC / "story" / "Dockerfile").read_text(encoding="utf-8")
+    code = [line for line in serve.splitlines() if not line.strip().startswith("#")]
+    install = next(line for line in code if "pip install" in line and ".[story,story-serve]" in line)
+    assert "-c src/primer/story/constraints.txt" in install
+    prefetch = next(line for line in code if "pip install" in line and "huggingface_hub" in line)
+    pins = _pins("story")
+    inline = dict(re.findall(r'"([A-Za-z0-9_.-]+)==([^"]+)"', prefetch))
+    assert inline and all(pins[canonicalize_name(n)] == v for n, v in inline.items()), (inline, "!= constraints.txt")
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    for spec in [*project["dependencies"], *project["optional-dependencies"]["story"],
+                 *project["optional-dependencies"]["story-serve"]]:
+        name = canonicalize_name(Requirement(spec).name)
+        if name != "torch":
+            assert name in pins, f"{name} is not pinned in constraints.txt"
+    torch = {re.search(r'"torch==([^"]+)"', text).group(1) for text in (serve, train)}
+    assert len(torch) == 1, f"the story images install different torch versions: {torch}"

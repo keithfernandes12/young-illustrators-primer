@@ -290,10 +290,21 @@ def encode_png(pixels: RGB | Mask) -> bytes:
 
 
 def decode(image: bytes, background: int) -> RGB:
-    """The drawing as an RGB array: decoded and composited exactly as the recogniser does it."""
+    """The drawing as an RGB array: decoded and composited exactly as the recogniser does it.
+
+    Raises ValueError for bytes that are not a readable image. PIL reports a cut-off file
+    ("image file is truncated") and an unknown format (UnidentifiedImageError) as OSError. Every byte
+    here is already in memory, so an OSError while decoding them can only describe the image, never a
+    disk or network failure. Callers can then tell the drawing's fault (ValueError) from their own.
+    """
     from PIL import Image
 
-    array: RGB = np.asarray(flattened(Image.open(io.BytesIO(image)), background))
+    try:
+        opened = Image.open(io.BytesIO(image))
+        opened.load()  # decode now: a truncated file fails here, not later inside the recogniser
+        array: RGB = np.asarray(flattened(opened, background))
+    except OSError as error:
+        raise ValueError(f"not a readable image ({type(error).__name__})") from error
     return array
 
 
