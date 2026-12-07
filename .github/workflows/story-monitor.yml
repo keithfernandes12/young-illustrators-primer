@@ -12,7 +12,8 @@ name: story-monitor
 #               itself, and nothing on CPU passes the release gate (PR #104 review F4). Only after the
 #               approved promotion is the new choice recorded.
 #
-# A person may start it by hand (force_retrain); agents cannot (guard_bash.py refuses `gh workflow run`).
+# A person may start it by hand (force_retrain). Agents must not; guard_bash.py refuses the direct forms
+# (`gh workflow run`, the dispatch API), but it is not a sandbox (PR #121 review F6, KAN-213).
 
 on:
   schedule:

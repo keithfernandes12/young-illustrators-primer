@@ -167,8 +167,8 @@ it**. Diya decided this for KAN-39 on 2026-12-06, after PR #104's review: an ear
 a passing smoke test alone. Every traffic move still has a person behind it:
 
 - **Who starts it.** It deploys only from `main` (a run started on another branch cannot sign in,
-  because only `refs/heads/main` may act as the deploy account): after a reviewed and merged PR, a person's manual run, or
-  `story-monitor.yml` proposing a re-selected configuration (nothing is trained) that beat production
+  because only `refs/heads/main` may act as the deploy account): after a reviewed and merged PR, a
+  person's manual run, or `story-monitor.yml` proposing a re-selected configuration (nothing is trained) that beat production
   on the same requests.
   Agents must not start it or approve it, and the hooks refuse the direct forms. They are a guard
   against mistakes, not a sandbox: a call wrapped in `curl` with `gh auth token`, `xargs` or a
@@ -176,14 +176,17 @@ a passing smoke test alone. Every traffic move still has a person behind it:
   that holds is the `yip-story` environment's required reviewers with self-review prevented, below.
   `guard_bash.py` refuses `gh workflow run`. It also refuses
   writes to the `.../dispatches`, `.../pending_deployments` and run or job re-run APIs, and the
-  GraphQL deployment-review mutations (and any GraphQL call with `--input`). Nor can they change the
-  approval: it refuses every write under `.../environments/`, and the GraphQL environment mutations. Paths are matched ignoring case.
+  GraphQL deployment-review mutations (and any GraphQL call with `--input`). For the approval itself,
+  it refuses the direct forms of every write under `.../environments/` and the GraphQL environment
+  mutations; the same wrapped calls get past these too. Paths are matched ignoring case.
   `.claude/settings.json` also denies `gh workflow run`.
 - **What runs unattended.** It authenticates as `yip-story-deployer` through Workload Identity
   Federation, with no key. That account is usable from `main` only, and its Cloud Run role is on the
   `yip-story` service alone. It deploys a **0%-traffic canary** with the shared `deploy_canary.sh`
   and smoke-tests that exact revision (`smoke_test.sh` plus a real `POST /story`). None of that moves
-  traffic.
+  traffic. `story-monitor.yml`'s unattended drift, retrain and record jobs sign in as
+  `yip-story-monitor` instead, which reads logs, data and the production record and writes only the
+  record: no role that deploys or moves traffic (PR #121 review F7; `setup_ci.sh` step 6/6).
 - **The approval.** The `promote` job runs in the `yip-story` GitHub environment, which has **required
   reviewers** (DiyaKaswa11, keithfernandes12), prevents self-review and admits only `main`. It does
   not start until one of them approves it in the run, and not the person who triggered it: whoever
