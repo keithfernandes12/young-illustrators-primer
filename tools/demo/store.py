@@ -11,16 +11,32 @@ disagree. A `child_id` column stands in for the path segment.
 
 Four shortcuts matter enough to name, because each would be wrong in production:
 
-* **`password_hash` exists here.** The brief (section 7) is explicit that no password hash appears
-  anywhere in the schema, because Firebase Auth holds the credential. There is no Firebase in a
-  demo, so this column is the stand-in for it, and it is the first thing to delete when Auth
-  arrives. `scrypt` with a per-row salt, so the file is not a plaintext password list.
+* **A password hash exists here, in `demo_credentials`.** The brief (section 7) is explicit that
+  no password hash appears anywhere in the schema, because the identity provider holds the
+  credential. There is no provider in a demo, so this is the stand-in -- but it is no longer a
+  column on `parents`, which now comes from `primer.serving.models` and is physically unable to
+  hold one. The stand-in is quarantined in a table whose name says what it is, and it is the
+  first thing to delete when `primer.serving.identity` is wired in. `scrypt` with a per-row
+  salt, so the file is not a plaintext password list.
 * **Deletion is a real DELETE**, and the ledger is written but nothing consumes it. The brief's
   deletion design -- expiring buckets, exclusion from future dataset versions, the two things that
   genuinely cannot be undone -- is the hard part of the whole problem and is not modelled.
 * **Pseudonymity is approximated.** Ids are random UUIDv4 as the brief requires, but a SQLite file
   on a laptop is not the access-controlled subtree the design leans on.
 * **There is no word jar.** `children/{cid}/words` is in the brief and no screen reads it yet.
+  The table now exists, because the product's schema has it; nothing writes to it here.
+
+**The product's tables are not defined in this file any more.** They are created by the real
+Alembic migrations against this SQLite file, from `primer.serving.models` -- one schema rather
+than two (`docs/plans/app-database.md` S6). What is left below is only what the demo invents to
+stand in for something the product does not keep in Postgres at all: objects in a bucket, mail
+that would have been sent, the one-time code, and the credential the provider would hold.
+
+That has a consequence worth stating, because it is the reason this slice is more than a delete:
+**the real schema has no DDL defaults.** The models put defaults on the Python side deliberately
+(S2a's 2026-12-06 decision), so every INSERT here now names every column it needs. A row that used
+to arrive half-specified and be completed by SQLite is now completed by this file, where a reader
+can see what the value is.
 
 The seed is obviously fictional (`seed.py`). No real child data belongs in this file, ever.
 """
@@ -40,15 +56,22 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from primer.serving.models import DEFAULT_PAGES, DEFAULT_VOICE
+
 #: Where the demo keeps its database. `.local-data/` is git-ignored (.gitignore:87).
 DB_PATH = Path(".local-data/demo/primer-demo.db")
 
 #: The pipeline's axis (brief section 8). The reader polls it; a refusal is a Book, not an error.
 STATUSES = ("building", "ready", "refused", "failed")
 
-#: The human's axis. Kept apart from `status`, because merged they produce states like
-#: "failed and approved" and force every query to understand both.
+#: The human axis (brief section 8). Separate from `STATUSES`, because merging the two would
+#: invent states like "failed and approved" and force every query to understand both.
 REVIEW_STATES = ("draft", "awaiting_review", "changes_requested", "approved", "archived")
+
+#: Brief section 7: how long a passed gate stays open. A `gates` column rather than a constant in
+#: the real schema -- this is the value a new row starts with, now that no DDL default supplies
+#: one.
+GATE_TTL_S = 900
 
 #: Brief section 6. "Erased" is not a value here -- the row is gone.
 CONSENT_STATES = ("pending_consent", "active", "withdrawn")
@@ -112,49 +135,23 @@ def one_of(name: str, value: str, allowed: tuple[str, ...]) -> str:
     return value
 
 SCHEMA = """
--- Brief section 1, `parents/{uid}`. `email` and `password_hash` are the Firebase Auth stand-in
--- and have no counterpart in the real schema; everything else is the brief's field list.
-CREATE TABLE IF NOT EXISTS parents (
+-- Only what the demo invents. Every product table comes from the migrations; see the module
+-- docstring. A table here is a stand-in for something that is not in Postgres in production.
+
+-- The identity provider's job, done badly on purpose. `parents` cannot hold these columns any
+-- more: it comes from `primer.serving.models`, where their absence is enforced by a test.
+-- `primer.serving.identity` is the real path, and this table is what it replaces.
+CREATE TABLE IF NOT EXISTS demo_credentials (
     uid               TEXT PRIMARY KEY,
     email             TEXT NOT NULL UNIQUE,
     password_hash     TEXT NOT NULL,
     email_verified_at TEXT,
-    status            TEXT NOT NULL DEFAULT 'active',
-    policy_version    TEXT NOT NULL,
-    display_order     TEXT,
-    created_at        TEXT NOT NULL
-);
-
--- `parents/{uid}/private/gate`. Its own table for the brief's reason: a handler that reads the
--- parent row cannot leak a credential it does not hold.
-CREATE TABLE IF NOT EXISTS gates (
-    uid                TEXT PRIMARY KEY,
-    pin_hash           TEXT,
-    pin_set_at         TEXT,
-    failed_attempts    INTEGER NOT NULL DEFAULT 0,
-    locked_until       TEXT,
-    gate_session_ttl_s INTEGER NOT NULL DEFAULT 900,
     FOREIGN KEY (uid) REFERENCES parents (uid) ON DELETE CASCADE
 );
 
--- Signed in. Firebase Auth's ID token in the real thing, an opaque id here.
-CREATE TABLE IF NOT EXISTS auth_sessions (
-    sid        TEXT PRIMARY KEY,
-    uid        TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    FOREIGN KEY (uid) REFERENCES parents (uid) ON DELETE CASCADE
-);
-
--- The gate session of brief section 7: short-lived, scoped to parent endpoints, dropped the
--- moment a child surface is opened. A gate that only hides a page is not a gate.
-CREATE TABLE IF NOT EXISTS gate_sessions (
-    sid        TEXT PRIMARY KEY,
-    uid        TEXT NOT NULL,
-    expires_at TEXT NOT NULL,
-    FOREIGN KEY (uid) REFERENCES parents (uid) ON DELETE CASCADE
-);
-
--- `verifications/{uid}`: the one-time code, hashed, with the brief's limits.
+-- `verifications/{uid}`: the one-time code, hashed, with the brief's limits. The product sends
+-- the provider's own verification link instead (the owner's 2026-12-06 decision), so this has no
+-- counterpart in the real schema either.
 CREATE TABLE IF NOT EXISTS verifications (
     uid          TEXT PRIMARY KEY,
     code_hash    TEXT NOT NULL,
@@ -165,110 +162,13 @@ CREATE TABLE IF NOT EXISTS verifications (
     FOREIGN KEY (uid) REFERENCES parents (uid) ON DELETE CASCADE
 );
 
--- `parents/{uid}/children/{child_id}`. No gender column and no pronoun column: the owner decided
--- against the first on 2026-12-05 and the brief found no consumer for the second.
-CREATE TABLE IF NOT EXISTS children (
-    child_id      TEXT PRIMARY KEY,
-    uid           TEXT NOT NULL,
-    nickname      TEXT NOT NULL DEFAULT '',
-    avatar        TEXT NOT NULL,
-    theme         TEXT NOT NULL,
-    age           INTEGER NOT NULL,
-    age_mode      TEXT NOT NULL,
-    consent_state TEXT NOT NULL DEFAULT 'pending_consent',
-    created_at    TEXT NOT NULL,
+-- The sign-in session. The product keeps one too, but as a digest rather than the token
+-- (Question 3, answered 2026-12-07); until that lands this stays the demo's own.
+CREATE TABLE IF NOT EXISTS auth_sessions (
+    sid        TEXT PRIMARY KEY,
+    uid        TEXT NOT NULL,
+    created_at TEXT NOT NULL,
     FOREIGN KEY (uid) REFERENCES parents (uid) ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS settings (
-    child_id        TEXT PRIMARY KEY,
-    pages           INTEGER NOT NULL DEFAULT 6,
-    target_words    TEXT NOT NULL DEFAULT '[]',
-    avoid           TEXT NOT NULL DEFAULT '[]',
-    read_aloud      INTEGER NOT NULL DEFAULT 0,
-    store_narration INTEGER NOT NULL DEFAULT 0,
-    voice           TEXT NOT NULL DEFAULT 'warm',
-    FOREIGN KEY (child_id) REFERENCES children (child_id) ON DELETE CASCADE
-);
-
--- `consents/{consent_id}`: append-only, top level, and deliberately NOT inside the parent subtree
--- so that deleting a child does not destroy the proof that consent was given. No foreign key for
--- exactly that reason -- a cascade here would be the bug.
-CREATE TABLE IF NOT EXISTS consents (
-    consent_id     TEXT PRIMARY KEY,
-    uid            TEXT NOT NULL,
-    child_id       TEXT NOT NULL,
-    scope          TEXT NOT NULL,
-    state          TEXT NOT NULL,
-    method         TEXT NOT NULL,
-    evidence_ref   TEXT,
-    actor_uid      TEXT NOT NULL,
-    occurred_at    TEXT NOT NULL,
-    policy_version TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS drawings (
-    drawing_id   TEXT PRIMARY KEY,
-    child_id     TEXT NOT NULL,
-    image_object TEXT NOT NULL,
-    content_hash TEXT NOT NULL,
-    analysis     TEXT NOT NULL,
-    status       TEXT NOT NULL DEFAULT 'active',
-    created_at   TEXT NOT NULL,
-    FOREIGN KEY (child_id) REFERENCES children (child_id) ON DELETE CASCADE
-);
-
--- `…/books/{book_id}`. Two axes, `status` and `review_state`, and the shelf sorts on
--- `approved_at` rather than `created_at` so a long revision round does not land in the past.
-CREATE TABLE IF NOT EXISTS books (
-    book_id          TEXT PRIMARY KEY,
-    child_id         TEXT NOT NULL,
-    created_at       TEXT NOT NULL,
-    status           TEXT NOT NULL DEFAULT 'building',
-    review_state     TEXT NOT NULL DEFAULT 'draft',
-    approved_at      TEXT,
-    archived_at      TEXT,
-    revision         INTEGER NOT NULL DEFAULT 0,
-    feedback         TEXT,
-    rating           INTEGER,
-    rated_at         TEXT,
-    model_versions   TEXT NOT NULL DEFAULT '{}',
-    title            TEXT NOT NULL DEFAULT '',
-    cover_object     TEXT,
-    thumb_object     TEXT,
-    subject          TEXT NOT NULL DEFAULT '{}',
-    description      TEXT NOT NULL DEFAULT '',
-    drawing_id       TEXT,
-    reading_level    REAL,
-    consistency      REAL,
-    safety           TEXT NOT NULL DEFAULT '{"flagged": false, "reasons": []}',
-    page_count       INTEGER NOT NULL DEFAULT 0,
-    request_snapshot TEXT NOT NULL DEFAULT '{}',
-    FOREIGN KEY (child_id) REFERENCES children (child_id) ON DELETE CASCADE
-);
-
--- Access patterns 1 and 2: the shelf reads by child, newest approval first.
-CREATE INDEX IF NOT EXISTS books_shelf ON books (child_id, review_state, approved_at DESC);
-
-CREATE TABLE IF NOT EXISTS pages (
-    book_id               TEXT NOT NULL,
-    idx                   INTEGER NOT NULL,
-    text                  TEXT NOT NULL,
-    illustration_object   TEXT,
-    alt_text              TEXT NOT NULL DEFAULT '',
-    conditioned_on_sketch INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (book_id, idx),
-    FOREIGN KEY (book_id) REFERENCES books (book_id) ON DELETE CASCADE
-);
-
--- `deletions/{entry_id}`: no child_id, no uid, nothing about a parent. It outlives everything it
--- refers to, so it has to be safe to keep forever.
-CREATE TABLE IF NOT EXISTS deletions (
-    entry_id     TEXT PRIMARY KEY,
-    record_id    TEXT NOT NULL,
-    content_hash TEXT NOT NULL,
-    deleted_at   TEXT NOT NULL,
-    reason       TEXT NOT NULL
 );
 
 -- Demo-only. Stands in for the object bucket, so a drawing is an object *name* on the book row
@@ -337,6 +237,28 @@ def check_secret(secret: str, stored: str) -> bool:
     return secrets.compare_digest(digest.hex(), digest_hex)
 
 
+def migrate(path: Path) -> None:
+    """Create the product's tables in `path` by running the real migrations against it.
+
+    Not `Base.metadata.create_all`. The migrations are what reach Postgres, and a demo built from
+    the models would pass while a migration that disagreed with them shipped broken -- the exact
+    gap `tests/serving/test_migrations.py` exists to close. Running them here makes the demo a
+    second, cheap check that they produce a schema the product can actually use.
+
+    The grants migration is a no-op on SQLite (it has no roles), so nothing here needs a role.
+    """
+    from alembic import command
+    from alembic.config import Config
+
+    root = Path(__file__).resolve().parents[2]
+    config = Config(str(root / "alembic.ini"))
+    config.set_main_option("script_location", str(root / "alembic"))
+    # A Windows path can contain a drive letter and backslashes; a `%` in it would be read as
+    # configparser interpolation.
+    config.set_main_option("sqlalchemy.url", f"sqlite:///{path.as_posix()}".replace("%", "%%"))
+    command.upgrade(config, "head")
+
+
 class Store:
     """One connection, one lock.
 
@@ -354,6 +276,7 @@ class Store:
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.execute("PRAGMA foreign_keys = ON")
+            migrate(path)
             self._conn.executescript(SCHEMA)
             self._conn.commit()
 
@@ -404,23 +327,48 @@ class Store:
     # -- parents --------------------------------------------------------------------------
 
     def create_parent(self, email: str, password: str, policy_version: str) -> str:
+        """The parent row, its gate, and the credential the provider would hold.
+
+        One transaction: a parent with no gate row cannot pass the gate, and a credential with no
+        parent is a sign-in that leads nowhere.
+        """
         uid = new_id()
-        self.run(
-            "INSERT INTO parents (uid, email, password_hash, policy_version, created_at)"
-            " VALUES (?, ?, ?, ?, ?)",
-            (uid, email.strip().lower(), hash_secret(password), policy_version, now()),
-        )
-        self.run("INSERT INTO gates (uid) VALUES (?)", (uid,))
+        with self.transaction():
+            self.run(
+                "INSERT INTO parents (uid, status, policy_version, display_order, created_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (uid, "active", policy_version, json.dumps([]), now()),
+            )
+            self.run(
+                "INSERT INTO demo_credentials (uid, email, password_hash) VALUES (?, ?, ?)",
+                (uid, email.strip().lower(), hash_secret(password)),
+            )
+            # Every column, because the real schema has no DDL defaults to fall back on.
+            self.run(
+                "INSERT INTO gates (uid, failed_attempts, gate_session_ttl_s) VALUES (?, ?, ?)",
+                (uid, 0, GATE_TTL_S),
+            )
         return uid
 
     def parent_by_email(self, email: str) -> dict[str, Any] | None:
-        return self.one("SELECT * FROM parents WHERE email = ?", (email.strip().lower(),))
+        """The parent, joined to the stand-in credential, so callers see one row as before."""
+        return self.one(
+            "SELECT p.*, c.email, c.password_hash, c.email_verified_at"
+            " FROM parents p JOIN demo_credentials c ON c.uid = p.uid"
+            " WHERE c.email = ?",
+            (email.strip().lower(),),
+        )
 
     def parent(self, uid: str) -> dict[str, Any] | None:
-        return self.one("SELECT * FROM parents WHERE uid = ?", (uid,))
+        return self.one(
+            "SELECT p.*, c.email, c.password_hash, c.email_verified_at"
+            " FROM parents p JOIN demo_credentials c ON c.uid = p.uid"
+            " WHERE p.uid = ?",
+            (uid,),
+        )
 
     def mark_verified(self, uid: str) -> None:
-        self.run("UPDATE parents SET email_verified_at = ? WHERE uid = ?", (now(), uid))
+        self.run("UPDATE demo_credentials SET email_verified_at = ? WHERE uid = ?", (now(), uid))
         # The brief: on success the verification document is deleted, so one place says verified
         # and it is not the absence of a record.
         self.run("DELETE FROM verifications WHERE uid = ?", (uid,))
@@ -532,7 +480,14 @@ class Store:
                 now(),
             ),
         )
-        self.run("INSERT INTO settings (child_id) VALUES (?)", (child_id,))
+        # Every column. The models put these defaults on the Python side (S2a, 2026-12-06), so
+        # the database no longer completes a half-specified row -- this is where the starting
+        # settings are now visible.
+        self.run(
+            "INSERT INTO settings (child_id, pages, target_words, avoid, read_aloud,"
+            " store_narration, voice) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (child_id, DEFAULT_PAGES, json.dumps([]), json.dumps([]), 0, 0, DEFAULT_VOICE),
+        )
         return child_id
 
     def children(self, uid: str) -> list[dict[str, Any]]:
@@ -758,7 +713,7 @@ class Store:
         drawing_id = new_id()
         self.run(
             "INSERT INTO drawings (drawing_id, child_id, image_object, content_hash, analysis,"
-            " created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            " status, created_at) VALUES (?, ?, ?, ?, ?, 'active', ?)",
             (
                 drawing_id,
                 child_id,
@@ -783,8 +738,11 @@ class Store:
     ) -> str:
         book_id = new_id()
         self.run(
-            "INSERT INTO books (book_id, child_id, created_at, status, review_state, drawing_id,"
-            " request_snapshot) VALUES (?, ?, ?, 'building', 'draft', ?, ?)",
+            "INSERT INTO books (book_id, child_id, created_at, status, review_state, revision,"
+            " model_versions, title, subject, description, safety, page_count, drawing_id,"
+            " request_snapshot)"
+            " VALUES (?, ?, ?, 'building', 'draft', 0, '{}', '', '{}', '',"
+            " '{\"flagged\": false, \"reasons\": []}', 0, ?, ?)",
             (book_id, child_id, now(), drawing_id, json.dumps(request_snapshot)),
         )
         return book_id

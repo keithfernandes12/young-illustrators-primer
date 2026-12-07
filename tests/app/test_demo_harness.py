@@ -13,6 +13,8 @@ foreign key, so a row cascade leaves the pictures behind and the UI cannot tell.
 from __future__ import annotations
 
 import base64
+import re
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -686,8 +688,6 @@ def test_a_book_being_rewritten_stays_in_the_parents_queue(demo, client):
     for status, review_state, expected in [
         ("ready", "awaiting_review", True),
         ("building", "changes_requested", True),
-        ("refused", "changes_requested", False),
-        ("failed", "awaiting_review", False),
         ("ready", "approved", False),
     ]:
         demo.store.run(
@@ -697,6 +697,21 @@ def test_a_book_being_rewritten_stays_in_the_parents_queue(demo, client):
         assert (book_id in queued()) is expected, (
             f"{status} + {review_state} should {'' if expected else 'not '}be in the queue"
         )
+
+    # The two remaining probes this test used to run -- `refused` + `changes_requested` and
+    # `failed` + `awaiting_review` -- are no longer states a row can hold. Since the demo moved
+    # onto the product's schema (S6), `ck_books_review_needs_ready` refuses them outright: brief
+    # §8 says a refused or failed book never enters review, and that is now the database's rule
+    # rather than something `reviews_for` has to remember to filter.
+    #
+    # Asserting the refusal is strictly stronger than asserting the query hides it. If the CHECK
+    # is ever relaxed, this fails and the filter's defence is needed again.
+    for status, review_state in [("refused", "changes_requested"), ("failed", "awaiting_review")]:
+        with pytest.raises(sqlite3.IntegrityError, match="review_needs_ready"):
+            demo.store.run(
+                "UPDATE books SET status = ?, review_state = ? WHERE book_id = ?",
+                (status, review_state, book_id),
+            )
 
 
 def test_the_parents_target_word_reaches_every_story(demo):
@@ -738,3 +753,58 @@ def test_the_parents_target_word_reaches_every_story(demo):
             assert missing == [], (
                 f"{pages} pages, {kind}: {len(missing)} of 60 stories dropped the target word"
             )
+
+
+# --- S6: one schema, not two -------------------------------------------------------------
+
+
+def test_the_demo_defines_no_table_the_product_owns():
+    """The point of S6, as a test rather than a promise.
+
+    `tools/demo/store.py` used to carry a `CREATE TABLE` for every table in the brief, beside the
+    migrations that create the same tables for Postgres. Two schemas drift: a column added to one
+    is a column missing from the other, and the demo is where the product is shown.
+
+    What the demo may still define is what the product does not keep in its database at all --
+    objects in a bucket, mail that would have been sent, the one-time code, and the credential the
+    identity provider holds. Anything else must come from the migrations.
+    """
+    from tools.demo import store
+
+    from primer.serving.models import Base
+
+    defined = set(re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", store.SCHEMA))
+    product = set(Base.metadata.tables)
+    assert defined & product == set(), (
+        f"the demo redefines tables the product owns: {sorted(defined & product)}"
+    )
+    assert defined == {"demo_credentials", "verifications", "auth_sessions", "objects", "outbox"}
+
+
+def test_the_demo_cannot_store_a_parents_address_or_password():
+    """The ban the product's schema enforces, now enforced for the demo's `parents` too.
+
+    The stand-in moved to `demo_credentials`, whose name says what it is. `parents` comes from
+    `primer.serving.models`, where `tests/serving/test_models.py` fails if an address or a
+    credential appears -- so the demo physically cannot grow one back on that table.
+    """
+    from primer.serving.models import Base
+
+    parents = set(Base.metadata.tables["parents"].columns.keys())
+    assert parents & {"email", "password_hash", "email_verified_at"} == set()
+
+
+def test_the_demo_schema_is_applied_by_the_real_migrations(demo):
+    """The tables exist, and they exist because the migrations ran -- `alembic_version` proves it.
+
+    A demo built with `create_all` would pass every test above while a migration that disagreed
+    with the models shipped broken. This is the cheap second check that the migrations produce a
+    schema the product can actually use.
+    """
+    version = demo.store.one("SELECT version_num FROM alembic_version")
+    assert version is not None
+    tables = {
+        row["name"]
+        for row in demo.store.all("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    assert {"parents", "children", "books", "pages", "drawings", "consents"} <= tables
