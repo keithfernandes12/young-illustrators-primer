@@ -110,8 +110,9 @@ class MlflowLogger:
             raise ValueError(
                 f"MLflow experiment {experiment!r} in {tracking_uri} stores its artifacts at "
                 f"{existing.artifact_location}, but this run would put them at {location}. Run from the "
-                "directory that created it (in the image: mount .local-data at the same absolute path "
-                "and pass -w, as the Dockerfile shows), or use a fresh tracking store.")
+                "directory that created it, or pass --experiment with a name of its own: the image's "
+                "documented run uses --experiment yip-story-image, and a moved checkout needs a new name "
+                "(or a fresh .local-data/mlflow.db).")
         mlflow.set_experiment(experiment)
         self._mlflow = mlflow
 
@@ -343,6 +344,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", type=Path, default=Path(__file__).parent / "configs" / "story_grid.yaml")
     parser.add_argument("--owner", help="GitHub username, for the MLflow `owner` tag (required to run)")
     parser.add_argument("--requests", type=Path, help="overrides the config's requests file")
+    parser.add_argument("--experiment", help="overrides the config's MLflow experiment; the image's documented "
+                        "run uses its own, since an experiment keeps the absolute artifact root it was made with")
     parser.add_argument("--print-dvc-tags", action="store_true",
                         help="print the image's DVC_TAGS build argument for the config's data version, and exit")
     args = parser.parse_args(argv)
@@ -360,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
     requests_path = args.requests or Path(config.raw["requests"])
     requests = limit_requests(read_requests(requests_path), config.raw.get("max_requests"))
     print(f"{len(requests)} requests x {len(config.points())} configurations")
-    logger = MlflowLogger(str(config.raw["mlflow_tracking_uri"]), str(config.raw["experiment"]),
+    logger = MlflowLogger(str(config.raw["mlflow_tracking_uri"]), args.experiment or str(config.raw["experiment"]),
                           config.raw.get("mlflow_artifact_location"))
     git = git_tags()
     sha = git["git_sha"]

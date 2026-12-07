@@ -478,3 +478,29 @@ def test_a_store_whose_artifact_root_is_elsewhere_stops_the_grid_at_start(tmp_pa
     monkeypatch.chdir(other)
     with pytest.raises(ValueError, match="stores its artifacts at"):
         MlflowLogger(store, "yip-story", ".local-data/mlartifacts")
+
+
+@pytest.mark.parametrize(("argv", "expected"), [([], "yip-story"), (["--experiment", "yip-story-image"],
+                                                                     "yip-story-image")])
+def test_main_logs_to_the_experiment_named_on_the_command_line(tmp_path, monkeypatch, argv, expected):
+    """PR #124 review F3: the image's documented run passes --experiment so its artifact root stays in the mount."""
+    import yaml
+
+    from primer.story import grid
+
+    requests_path = tmp_path / "requests.jsonl"
+    write_requests(REQUESTS, requests_path)
+    config = small_config().raw | {"requests": str(requests_path), "out": str(tmp_path / "out"),
+                                   "max_requests": 3, "experiment": "yip-story"}
+    config_path = tmp_path / "grid.yaml"
+    config_path.write_text(yaml.safe_dump(config))
+    seen: list[str] = []
+
+    def logger(_uri, experiment, *_args, **_kwargs):
+        seen.append(experiment)
+        return RecordingLogger()
+
+    monkeypatch.setattr(grid, "MlflowLogger", logger)
+    monkeypatch.setattr(grid, "HFChatBackend", backend_for)
+    assert grid.main(["--config", str(config_path), "--owner", "t", *argv]) == 0
+    assert seen == [expected]

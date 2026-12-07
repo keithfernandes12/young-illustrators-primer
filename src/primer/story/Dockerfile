@@ -8,23 +8,23 @@
 #
 #   docker build -f src/primer/story/Dockerfile \
 #     --build-arg GIT_SHA=$(git rev-parse --short HEAD) \
-#     --build-arg GIT_DIRTY=$(test -z "$(git status --porcelain -- src pyproject.toml)" && echo false || echo true) \
+#     --build-arg GIT_DIRTY=$(test -z "$(git status --porcelain -- src pyproject.toml README.md)" && echo false || echo true) \
 #     --build-arg DVC_TAGS="$(python -m primer.story.grid --print-dvc-tags)" \
 #     -t story:$(git rev-parse --short HEAD) .
 #
-# Run the grid with the git-ignored .local-data mounted at the SAME absolute path as on the host, and
-# that directory as the working directory. It holds the validation
+# Run the grid with the git-ignored .local-data mounted at /work/.local-data. It holds the validation
 # requests the grid reads (.local-data/story/validation_requests.jsonl, written by primer.story.data),
 # and it is where the MLflow store (.local-data/mlflow.db, .local-data/mlartifacts) and the outputs
 # (.local-data/story/grid) are written. .dockerignore keeps .local-data out of the image, so without
 # the mount the run stops at a missing requests file and its MLflow runs vanish with the container.
-# The same path matters because mlflow.db stores the experiment's artifact root as an absolute path:
-# mounted at /work instead, a store a native run created would send the container's artifacts to a
-# host path that does not exist inside it (PR #124 review F3). The grid refuses such a mismatch at
-# start rather than losing the artifacts:
+# Pass --experiment yip-story-image: mlflow.db stores each experiment's artifact root as an absolute
+# path, so the `yip-story` experiment a native run created points at a host path (/Users/..., C:/...)
+# that the container would create inside itself and lose with --rm, as root on Linux (PR #124 review
+# F3). An experiment of the image's own keeps /work/.local-data/mlartifacts, inside the mount, on any
+# host, Windows included. The grid stops at start if an experiment's root does not match:
 #
-#   docker run --rm -v "$PWD/.local-data:$PWD/.local-data" -w "$PWD" -v "$HOME/.cache/huggingface:/hf" \
-#     story:<sha> --owner <github-user>
+#   docker run --rm -v "$PWD/.local-data:/work/.local-data" -v "$HOME/.cache/huggingface:/hf" \
+#     story:<sha> --owner <github-user> --experiment yip-story-image
 #
 # On a Linux host add `--user "$(id -u):$(id -g)"`, or the files written to .local-data belong to root
 # (Docker Desktop on a Mac maps the owner itself).
