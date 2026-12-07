@@ -143,3 +143,14 @@ def test_the_monitor_reads_the_record_with_the_helper_that_stops_on_a_failed_rea
     assert text.count('bash src/primer/story/deploy/read_record.sh "$RECORD" "$YIP_SHARED_PROJECT" '
                       "work/production.json") == 2
     assert "storage cp \"$RECORD\"" not in text
+
+
+def test_the_retrain_grid_installs_the_story_images_pins():
+    """#121-T4: the retrain job selects a configuration, so it must run the versions the images serve."""
+    import re
+
+    retrain = yaml.safe_load(WORKFLOW.with_name("story-monitor.yml").read_text())["jobs"]["retrain"]
+    install = "\n".join(s.get("run", "") for s in retrain["steps"] if "pip install" in s.get("run", ""))
+    assert 'pip install -c src/primer/story/constraints.txt -e ".[story]"' in install
+    serve = (WORKFLOW.parents[2] / "src" / "primer" / "story" / "serve.Dockerfile").read_text()
+    assert re.search(r'"torch==([^"]+)"', install).group(1) == re.search(r'"torch==([^"]+)"', serve).group(1)
