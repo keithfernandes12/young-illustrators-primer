@@ -8,7 +8,9 @@ applied and leaves a later table unreachable.
 
 The privileges themselves need a database with roles, which CI does not have. Those tests are
 skipped unless `PRIMER_TEST_POSTGRES_URL` names one -- `infra/app/docker-compose.yml` brings a
-suitable one up, and the URL must be of a role that may create databases and roles. A skipped test
+suitable one up, and the URL must be of a role that may create databases and roles, for example
+`postgresql+psycopg://primer:primer@127.0.0.1:5432/primer` (the compose superuser; use `127.0.0.1`,
+because `localhost` can hang on Windows). A skipped test
 proves nothing, so the run against a real Postgres is recorded in the pull request, and the tests
 below are written to be re-run: each makes its own database and its own roles, with names that
 cannot collide, and removes them afterwards. Nothing in the named database is touched.

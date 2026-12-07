@@ -58,7 +58,7 @@ python .claude/skills/verify/scripts/verify.py   # everything CI runs, plus priv
 primer-data --data-uri .local-data run <source> --batch-size 2   # pipeline, locally
 pip install -e ".[db]"                       # the Postgres driver for the app's own database
 docker compose -f infra/app/docker-compose.yml up -d             # that database, on your machine
-PRIMER_NO_DML_ROLE=1 alembic upgrade head   # its schema; repository root only. The variable says compose has no request-serving role; without it the grants migration refuses
+PRIMER_NO_DML_ROLE=1 alembic upgrade head   # its schema (bash; in PowerShell set $env:PRIMER_NO_DML_ROLE=1 first); repository root only. The variable says compose has no request-serving role; without it the grants migration refuses
 pip install -e ".[dashboard]" && streamlit run dashboards/tracker/app.py
 pip install -e ".[sheet]"                    # the character sheet: drawing's torch + transformers, plus torchvision
 # Local GPU (Windows, CUDA 13.0). An extra cannot choose a torch build, so the line above installs

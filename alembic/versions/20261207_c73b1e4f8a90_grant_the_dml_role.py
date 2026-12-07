@@ -31,6 +31,17 @@ tomorrow's.
 would include it, and the DML role has no business writing the migration history. The grant is
 made table by table for that one reason.
 
+**Every table must be created by `yip-migrate`.** `GRANT` by a role that does not own the table,
+and has no grant option, raises only a *warning* in Postgres: the migration would be recorded as
+applied having granted nothing on that table. Alembic creates every table here, so the migrator
+owns them all, and the runbook's database has none yet; a table made by hand as `postgres` or as
+`yip-api` is outside this migration and is the way to break it (review N2, not demonstrated).
+
+**It grants every table the same rights, on purpose.** That includes `deletions` and `consents`,
+which are append-only by design: the schema does not enforce that, so the serving role can
+`UPDATE` or `DELETE` them. Tightening it (`SELECT, INSERT` only on those two) is owned by KAN-217
+and KAN-221, not decided here (review N1).
+
 **No `FOR ROLE`.** `ALTER DEFAULT PRIVILEGES` with no `FOR ROLE` applies to the role executing it,
 which is `yip-migrate` -- exactly the role whose future `CREATE TABLE`s need covering. The `FOR
 ROLE` form would need the executor to be a member of that role, which on Cloud SQL means granting
