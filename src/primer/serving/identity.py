@@ -42,7 +42,7 @@ import secrets
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -296,14 +296,18 @@ class HttpsTransport:
 
 
 def _decode(raw: bytes) -> Mapping[str, Any]:
+    decoded: object = None
+    unreadable = False
     try:
         decoded = json.loads(raw or b"{}")
-    except json.JSONDecodeError:
-        raise IdentityUnavailable("the identity provider answered with something other than JSON") from None
+    except ValueError:  # JSONDecodeError and UnicodeDecodeError both
+        unreadable = True
+    # Raised after the handler has exited: inside it, `__context__` would keep the body (and any
+    # token in it) on the exception, and `from None` only hides that from the display.
+    if unreadable:
+        raise IdentityUnavailable("the identity provider answered with something other than JSON")
     if not isinstance(decoded, dict):
-        raise IdentityUnavailable(
-            "the identity provider answered with JSON that was not an object"
-        ) from None
+        raise IdentityUnavailable("the identity provider answered with JSON that was not an object")
     return decoded
 
 
@@ -418,7 +422,7 @@ def _check_scheme(base_url: str) -> None:
     )
 
 
-def _text(value: object) -> str:
+def _required_str(value: object) -> str:
     """A required string, refusing the empty and the absent.
 
     `str(value)` alone would turn a JSON `null` into the four characters `None` -- a uid that
@@ -432,9 +436,9 @@ def _text(value: object) -> str:
 def _credential(payload: Mapping[str, Any]) -> Credential:
     try:
         return Credential(
-            uid=_text(payload["localId"]),
-            id_token=_text(payload["idToken"]),
-            refresh_token=_text(payload["refreshToken"]),
+            uid=_required_str(payload["localId"]),
+            id_token=_required_str(payload["idToken"]),
+            refresh_token=_required_str(payload["refreshToken"]),
             expires_in_s=int(payload["expiresIn"]),
         )
     except (KeyError, TypeError, ValueError) as error:
@@ -444,7 +448,7 @@ def _credential(payload: Mapping[str, Any]) -> Credential:
 def _account(user: Mapping[str, Any]) -> Account:
     try:
         return Account(
-            uid=_text(user["localId"]),
+            uid=_required_str(user["localId"]),
             # `is True`, not `bool(...)`: this is the flag that decides whether an unverified
             # parent reaches anything, so it fails closed. `bool("false")` is `True`, and an
             # answer that sent the string would otherwise admit exactly who it meant to keep out.
@@ -467,7 +471,9 @@ class FakeIdentity:
     link in their mail.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, now: Callable[[], dt.datetime] | None = None) -> None:
+        #: A clock a test can set, so the 7-day unverified sweep can be run without waiting.
+        self._now = now or (lambda: dt.datetime.now(tz=dt.UTC))
         self._passwords: dict[str, str] = {}
         self._uids: dict[str, str] = {}
         self._verified: set[str] = set()
@@ -489,7 +495,7 @@ class FakeIdentity:
         uid = f"fake-{len(self._uids) + 1:04d}"
         self._uids[email] = uid
         self._passwords[email] = password
-        self._created[uid] = dt.datetime.now(tz=dt.UTC)
+        self._created[uid] = self._now()
         return self._issue(uid)
 
     def sign_in(self, email: str, password: str) -> Credential:

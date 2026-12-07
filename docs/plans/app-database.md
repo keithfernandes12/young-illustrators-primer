@@ -186,7 +186,7 @@ schema rather than two.
 |---|---|---|---|
 | S1 | in review | #106 | Identity tables, Alembic, compose |
 | S2 | not started | | |
-| S3a | in review | | The identity client, its Protocol and its fake |
+| S3a | in review | #107 | The identity client, its Protocol and its fake |
 | S3b | not started | | Blocked on the Identity Platform tenant, and on Question 3 |
 | S4 | not started | | |
 | S5 | needs rework | | Written for the web SDK route; see the 2026-12-06 decision |

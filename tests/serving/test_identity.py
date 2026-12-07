@@ -55,7 +55,7 @@ EMAIL = "a.parent@example.com"
 PASSWORD = "correct horse battery staple"
 KEY = "AIzaSyTESTKEYTESTKEYTESTKEY"
 
-SIGNED_IN = {"localId": "uid-1", "idToken": "id-tok", "refreshToken": "ref-tok", "expiresIn": "3600"}
+SIGNED_IN = {"localId": "uid-1", "idToken": "id-tok", "refreshToken": "ref-tok", "expiresIn": "1800"}
 
 
 class Recorder:
@@ -145,8 +145,26 @@ def test_only_a_real_boolean_true_counts_as_verified(sent: dict[str, Any]) -> No
 def test_a_credential_carries_what_a_session_will_need() -> None:
     credential = client(Recorder()).sign_in(EMAIL, PASSWORD)
     assert credential == Credential(
-        uid="uid-1", id_token="id-tok", refresh_token="ref-tok", expires_in_s=3600
+        uid="uid-1", id_token="id-tok", refresh_token="ref-tok", expires_in_s=1800
     )
+
+
+def test_an_expiry_that_is_not_a_number_is_refused() -> None:
+    with pytest.raises(IdentityError, match="documented shape"):
+        client(Recorder(200, SIGNED_IN | {"expiresIn": "soon"})).sign_in(EMAIL, PASSWORD)
+
+
+@pytest.mark.parametrize("users", [{"a": 1}, "abc", 7])
+def test_a_users_value_that_is_not_a_list_is_no_account(users: object) -> None:
+    with pytest.raises(AccountNotFound):
+        client(Recorder(200, {"users": users})).account("id-tok")
+
+
+def test_the_fake_stamps_accounts_from_its_clock() -> None:
+    moment = dt.datetime(2026, 1, 2, 3, 4, 5, tzinfo=dt.UTC)
+    fake = FakeIdentity(now=lambda: moment)
+    credential = fake.sign_up(EMAIL, PASSWORD)
+    assert fake.account(credential.id_token).created_at == moment
 
 
 def test_no_tenant_is_sent_unless_one_is_configured() -> None:
@@ -402,7 +420,7 @@ def test_a_refusal_is_read_rather_than_raised(monkeypatch: pytest.MonkeyPatch) -
     body = json.dumps({"error": {"message": "EMAIL_EXISTS"}}).encode()
 
     def fake_urlopen(request: Any, timeout: float) -> _Response:
-        raise urllib.error.HTTPError(request.full_url, 400, "Bad Request", {}, io.BytesIO(body))  # type: ignore[arg-type]
+        raise urllib.error.HTTPError(request.full_url, 400, "Bad Request", http.client.HTTPMessage(), io.BytesIO(body))
 
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
     status, payload = HttpsTransport().post(f"{BASE_URL}/accounts:signUp", {}, {})
@@ -465,6 +483,20 @@ def test_an_answer_that_is_not_json_is_an_identity_error(monkeypatch: pytest.Mon
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
     with pytest.raises(IdentityUnavailable):
         HttpsTransport().post(f"{BASE_URL}/accounts:signUp", {}, {})
+
+
+@pytest.mark.parametrize(
+    "raw", [b'{"idToken":"SECRET-TOKEN-ABC" oops', b"\xff\xfe{}", b'["a list"]']
+)
+def test_an_undecodable_answer_keeps_no_body_on_the_exception(
+    monkeypatch: pytest.MonkeyPatch, raw: bytes
+) -> None:
+    """Truncated JSON, invalid UTF-8 and a non-object are all `IdentityUnavailable`, and none keeps
+    the body (which can hold a token) as `__context__`."""
+    monkeypatch.setattr("urllib.request.urlopen", lambda request, timeout: _Response(200, raw))
+    with pytest.raises(IdentityUnavailable) as raised:
+        HttpsTransport().post(f"{BASE_URL}/accounts:signUp", {}, {})
+    assert raised.value.__context__ is None
 
 
 # --- the factory -------------------------------------------------------------------------------
