@@ -182,7 +182,8 @@ schema rather than two.
 **2026-12-06 (review, Adit-Vakil)** — when a grant and a withdrawal share an `occurred_at`, **the
 withdrawal wins**, so the tie fails closed: if the grant cannot be shown to be newer, the scope reads
 as withdrawn. `models.latest_consent(child_id, scope)` is the one query that applies it (order by
-`occurred_at` desc, withdrawn first, `consent_id`), served by the existing index. The cost is that a
+`occurred_at` desc, withdrawn first, `consent_id`), narrowed by the existing index to the rows at
+the newest time. No slice calls it yet: the first caller is the consent-write path, KAN-216. The cost is that a
 parent who withdraws and re-grants inside one tick must grant again; the opposite error processes
 a child's data without consent. A rule a person may want to overrule, so it is recorded here, not
 only in the docstring. Tested on the migrated database in both write orders.
@@ -378,7 +379,8 @@ against the provider's email-link and email-action-link documentation.
    the whole no-foreign-key design exists to keep — the one thing COPPA asks us to be able to
    show, removed by a command whose whole promise is that it is reversible. See the Decisions
    section for what the exemption cost.
-6. **Carried into S2b by the S2a review, none of them blocking:** `consents` has no index on `uid`,
+6. **Carried into S2b by the S2a review, none of them blocking** (retention, append-only and the
+   `uid` lookup: KAN-217; the evidence object name and the first `latest_consent` caller: KAN-216): `consents` has no index on `uid`,
    while a GDPR subject-access request is per parent; a grant and a withdrawal with the same
    `occurred_at` were once unordered; now decided, see the 2026-12-06 tie-break entry under Decisions;
    "append-only" is a docstring claim with no `REVOKE` or trigger behind it; `children.consent_state`

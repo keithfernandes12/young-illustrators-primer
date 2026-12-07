@@ -71,15 +71,14 @@ Rules and reasons: `docs/engineering/ci.md`.
   pin actions to a commit, pass event data through `env:`, and start new gates warn-only. *Renamed
   required checks block every PR; write tokens and unpinned actions are the usual CI attack paths.*
 - **A schema change is tested against the migration, not only against the models**, and at least
-  one *legal* value of every closed set is written into the migrated database. *A test that builds
-  the schema with `Base.metadata.create_all` cannot see a migration that disagrees with the models,
-  and the migration is what reaches Postgres. Tests that only write forbidden values prove a CHECK
-  exists and nothing about which values it allows: measured on KAN-51 S2a, a `server_default` added
-  to the migration alone, and a renamed enum value in the migration alone, both left the whole suite
-  green — one would have started children consented, the other would have broken every read-aloud
-  grant.*
+  one *legal* value of every closed set is written into the migrated database; a server default
+  is compared (`compare_server_default`) and a CHECK's own text is compared, not only its name.
+  *A test that builds the schema with `Base.metadata.create_all` cannot see a migration that
+  disagrees with the models, and the migration is what reaches Postgres. A forbidden value proves a
+  CHECK exists, not which values it admits, and `compare_metadata` ignores defaults unless asked:
+  a default or a widened set added to the migration alone leaves the suite green.*
 - **A mutation used to check a test's teeth is applied where the defect would live.** *Mutating the
-  source finds source bugs; the same eighteen probes said nothing about the migration beside it.*
+  source finds source bugs and says nothing about the migration beside it.*
 - CI is green on the PR's latest commit — not an older run, and not after a blind re-run.
 
 ## Finding categories (used by the `review-pr` skill)

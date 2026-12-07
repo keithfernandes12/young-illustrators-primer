@@ -264,7 +264,10 @@ def test_a_new_profile_cannot_default_its_way_to_consented(sqlite_engine, sqlite
             session.commit()
 
 
-def test_the_nickname_cannot_outgrow_the_briefs_cap() -> None:
+def test_the_nickname_column_declares_the_briefs_24_character_cap() -> None:
+    """Only the *declared* length. The database enforces it (an `IntegrityError` on SQLite, a
+    `DataError` on Postgres); the API is what must truncate first, as the demo does, so that a long
+    nickname is a clean answer and not a 500."""
     assert Child.__table__.c.nickname.type.length == 24
 
 

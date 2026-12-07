@@ -362,7 +362,9 @@ class Consent(Base):
     method: Mapped[str] = mapped_column(String(32), nullable=False)
     #: The object name of the signed form, if there is one. Brief §10 makes this the single place
     #: a child's real name may legitimately exist, because a consent form normally carries one --
-    #: and it is a name in a bucket, never a column here.
+    #: and it is a name in a bucket, never a column here. **The write path must generate this
+    #: name (a random id), never derive it from an upload's filename**: the schema cannot stop a
+    #: child's name reaching this row, and the row outlives erasure (KAN-216).
     evidence_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
     #: Which parent performed it. Not a foreign key, for the same reason as `uid` above.
     actor_uid: Mapped[str] = mapped_column(UID, nullable=False)
@@ -391,7 +393,15 @@ def latest_consent(child_id: str, scope: str) -> Select[Consent]:
     processes a child's data without consent. `consent_id` is the last key only so the order is
     total -- records tied on time *and* state say the same thing, so it never changes the answer.
 
-    The query is `LIMIT 1` over this order, served by `ix_consents_child_id_scope_occurred_at`.
+    The query is `LIMIT 1` over this order. `ix_consents_child_id_scope_occurred_at` narrows it to
+    this child and scope and orders by time; the withdrawn-first key then only has to separate
+    the handful of rows tied at the newest instant.
+
+    On SQLite a tie exists only if both rows were written the same way: the column is a string
+    there, and the ORM writes `00:00:00.000000` where raw SQL may write `00:00:00`, so the same
+    instant can sort apart. Postgres (`timestamptz`) is unaffected. Test ties through one path.
+
+    It has no caller yet; the consent-write path (KAN-216) is the first.
     Not a person's call to change quietly: see the S2a decision in `docs/plans/app-database.md`.
     """
     withdrawn_first = case((Consent.state == "withdrawn", 0), else_=1)
