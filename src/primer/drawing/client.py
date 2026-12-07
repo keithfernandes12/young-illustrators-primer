@@ -14,15 +14,13 @@ from collections.abc import Callable
 from typing import Any
 from urllib.request import Request
 
-from primer.drawing.interface import DrawingAnalysis
-from primer.drawing.wire import from_wire
-from primer.drawing.worker import ROUTE_ANALYSE
-
 # `_origin` is private to illustration's client, but it is the one HTTPS-origin check the two clients
 # share; this module already imports that client's token and transport. Imported rather than copied,
 # so the two cannot drift (review of #134, F6). Making it public is the illustration owner's change.
-from primer.illustration.client import _origin as https_origin
-from primer.illustration.client import authenticated_transport, identity_token
+from primer._http import authenticated_transport, https_origin, identity_token
+from primer.drawing.interface import DrawingAnalysis
+from primer.drawing.wire import from_wire
+from primer.drawing.worker import ROUTE_ANALYSE
 
 
 class RemoteRecognizer:
