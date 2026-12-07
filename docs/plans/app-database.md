@@ -7,17 +7,13 @@ status: active
 author: rishiparekh
 jira: [KAN-51, KAN-68]
 tags: [serving, persistence, postgres, alembic, auth, privacy, coppa]
-related: [mvp-cloud-deploy]
+related: [mvp-cloud-deploy, app-store-postgres-and-identity-platform, app-database-and-bookshelf]
 ---
 
 # The app database on Postgres, with Identity Platform holding the credential
 
-> **Depends on PR #103**, which carries the two documents this plan is built on:
-> `docs/adrs/app-store-postgres-and-identity-platform.md`, the decision, and
-> `docs/briefs/app-database-and-bookshelf.md`, the design it decided against. Neither is on
-> `main` yet, which is why `related` names only `mvp-cloud-deploy`: `scripts/check_docs.py`
-> refuses a `related` entry that does not resolve, and a dangling link is worse than a late
-> one. Both slugs belong there, and go in the pull request that follows #103 merging.
+> Built on `docs/adrs/app-store-postgres-and-identity-platform.md`, the decision, and
+> `docs/briefs/app-database-and-bookshelf.md`, the design it decided against (PR #103, merged).
 
 ## Where things stand
 
