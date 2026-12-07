@@ -1,0 +1,52 @@
+# Cloud Run service for yip-api (KAN-136, mvp-cloud-deploy S9a). A person deploys it:
+#
+#   gcloud run services replace infra/serving/service.yaml \
+#     --project=young-illustrators-primer --region=us-central1
+#
+# Replace IMAGE_TAG first. Fill in DRAWING_WORKER_URL with the drawing worker's tunnel address to
+# switch /v1/drawings on (docs/runbooks/drawing-worker-setup.md); left empty, that route answers 503.
+#
+# PRIVATE until sessions and consent exist (app-database S3b/S4). `services replace` grants no
+# invoker, and nobody should add `allUsers` here: /v1/drawings would otherwise let anyone send
+# images to the drawing worker. Call it with an identity token:
+#   curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" "$URL/healthz"
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: yip-api
+  labels:
+    yip-area: serving
+spec:
+  template:
+    metadata:
+      annotations:
+        # app-database plan: max_instances 4 with a pool of 2 per instance stays under Cloud SQL's limit.
+        autoscaling.knative.dev/maxScale: "4"
+        autoscaling.knative.dev/minScale: "0"
+    spec:
+      serviceAccountName: yip-api@young-illustrators-primer.iam.gserviceaccount.com
+      # A full-size drawing upload holds about 80 MiB at once (21 MiB body, a 21 MiB str from
+      # json.loads, a 21 MiB split copy, 15 MiB decoded) while it waits up to 120 s on the worker.
+      # 8 of them is about 640 MiB, which fits in 1 Gi with the interpreter and imports; 40 did not
+      # (review of #139, F4).
+      containerConcurrency: 8
+      timeoutSeconds: 300
+      containers:
+        - image: us-central1-docker.pkg.dev/young-illustrators-primer/yip/yip-api:IMAGE_TAG
+          ports:
+            - containerPort: 8080
+          resources:
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          env:
+            - name: DRAWING_WORKER_URL
+              value: ""
+            # Optional: refuse an analysis from any other model than the promoted baseline.
+            - name: DRAWING_EXPECTED_MODEL
+              value: ""
+          startupProbe:
+            httpGet:
+              path: /healthz
+            periodSeconds: 2
+            failureThreshold: 15

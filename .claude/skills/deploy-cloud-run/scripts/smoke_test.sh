@@ -2,10 +2,17 @@
 # Usage: smoke_test.sh <service> [tag]   -> prints SMOKE_RESULT: PASS|FAIL
 source "$(dirname "$0")/_common.sh"
 SERVICE="$1"; TAG="${2:-canary}"
-URL="$(tag_url "$SERVICE" "$TAG")"
+# SMOKE_URL points the same checks at a service that is not on Cloud Run, such as a local container:
+#   SMOKE_URL=http://127.0.0.1:8080 smoke_test.sh yip-api
+URL="${SMOKE_URL:-$(tag_url "$SERVICE" "$TAG")}"
 [[ -z "$URL" ]] && { echo "no URL for tag $TAG"; echo "SMOKE_RESULT: FAIL"; exit 1; }
-TOKEN="$(gcloud auth print-identity-token 2>/dev/null || true)"
-AUTH=(); [[ -n "$TOKEN" ]] && AUTH=(-H "Authorization: Bearer $TOKEN")
+# The identity token is for the Cloud Run URL only: never send it to a SMOKE_URL, which may be
+# plain http or any host.
+AUTH=()
+if [[ -z "${SMOKE_URL:-}" ]]; then
+  TOKEN="$(gcloud auth print-identity-token 2>/dev/null || true)"
+  [[ -n "$TOKEN" ]] && AUTH=(-H "Authorization: Bearer $TOKEN")
+fi
 ok=1
 code=$(curl -s -o /dev/null -w '%{http_code}' "${AUTH[@]}" "$URL/healthz" || echo 000)
 echo "GET /healthz -> $code"; [[ "$code" == "200" ]] || ok=0
