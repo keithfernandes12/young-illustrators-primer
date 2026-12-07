@@ -73,8 +73,36 @@ on personal billing until their credits are spent.
 
 - **Acceptance** — `terraform -chdir=infra validate` and `plan` are clean, and `plan` shows no
   destroy or replace for any resource imported from what people created by hand (the bucket
-  `yip-models`, Artifact Registry `yip`, the service accounts, the Workload Identity pool); a
-  person runs `apply`.
+  `yip-models`, Artifact Registry `yip`, the service accounts that already exist — `yip-migrate`
+  does not — and the Workload Identity pool); a
+  person runs `apply`; and `yip-api`'s service account holds neither
+  `roles/iam.serviceAccountUser` nor `roles/iam.serviceAccountTokenCreator` on `yip-migrate`,
+  because an identity that can impersonate the DDL role is the DDL role.
+- **What this slice must import, not create** (made by hand on 2026-12-07, before this slice
+  existed): Cloud SQL instance `yip-db`; service account `yip-api` with bindings for
+  `roles/cloudsql.instanceUser` and `roles/cloudsql.client`, and its database user inside the
+  instance; secret `primer-identity-api-key`.
+- **`yip-migrate` is made by hand first, then imported like the rest.** It does not exist yet;
+  `docs/runbooks/app-database-identities.md` steps 1–2 create the service account, its two Cloud
+  SQL role bindings and its database user. This slice imports them afterwards. Creating it here
+  *and* there is the collision the #131 review found (F30), so whichever of the two runs second
+  must import rather than create. If this slice runs first, the runbook's steps 1–2 are skipped
+  and it starts at step 3. The two accounts are not interchangeable:
+  `yip-migrate` holds DDL and `yip-api` holds DML (`app-database`, 2026-12-07). **`yip-api` must
+  not hold `roles/iam.serviceAccountUser` or `roles/iam.serviceAccountTokenCreator` on
+  `yip-migrate`**, or it can impersonate its way back to DDL; this slice is where that becomes
+  visible in a `plan` rather than a promise.
+  Recreating any of the imported resources is a destroy-and-replace of a live resource, which
+  this slice's own acceptance forbids. The instance is **`yip-db`** (`db-f1-micro`, ZONAL, 10 GB,
+  with `cloudsql.iam_authentication=on`); an earlier, far larger instance was created by the
+  console's default edition and deleted the same day, so Terraform must not import or recreate
+  `yip-app`. See `app-database`'s Verified facts for the rest, and for why the name differs.
+- **Also this slice's, because no other slice claims them** (#131 review, F16): both database
+  users as Terraform resources. The one-time revoke-and-regrant that reduces `yip-api` to DML is
+  **`docs/runbooks/app-database-identities.md`**, a person-only step — it runs as `postgres`,
+  whose password `where-secrets-live` keeps out of every machine's reach. S10 owns the migration
+  job itself: the Cloud Run Job that runs `alembic upgrade head` as `yip-migrate` to completion
+  before traffic shifts.
 - **Depends on** — nothing. **Jira** — KAN-165. Keith owns it (decided 2026-12-04, recorded in
   `docs/runbooks/drawing-candidate-ci-setup.md` step 1), and it imports those resources rather
   than recreating them.
@@ -1525,6 +1553,10 @@ real consistency callback is used.
 `src/primer/speech/`: Piper or Kokoro on CPU with word timestamps for read-along highlighting.
 
 - **Acceptance** — a page of text returns audio plus word timings; runs on a CPU Cloud Run instance.
+- **Owner's decision, 2026-12-06** — this slice is built, and it is what narrates a book. The
+  browser's `speechSynthesis` in `app/` is a stand-in that does not survive the first real book.
+  Narration is stored under the `store_narration` consent scope; the child's own recorded voice is
+  not stored at all, and the two must not be run together in the schema or in `speech/`.
 - **Depends on** — nothing. **Jira** — to create.
 
 ### S9 · Serving API
@@ -1549,6 +1581,16 @@ Dockerfiles, Cloud Build, and the `deploy-cloud-run` scripts wired for `yip-api`
 
 - **Acceptance** — a canary at 10%, a passing smoke test, promotion, and a rollback have each been run
   once on staging and recorded under Verified facts.
+- **And the migration job** (#131 review, F16), because no other slice owns it: a Cloud Run Job
+  that runs `alembic upgrade head` as **`yip-migrate`**, to completion, *before* traffic shifts —
+  the ordering the connection arithmetic in `app-database` assumes. Its environment sets
+  `PRIMER_DML_ROLE` to `yip-api`'s database-user name; without it the migration refuses to run,
+  by design. Acceptance checks the privilege rather than the revision:
+  `has_table_privilege('<dml role>', '<a real table>', 'INSERT')` is true after the job, since
+  Alembic records a revision as applied whether or not it granted anything.
+- **And the first canary answers a question the sizing rests on**: whether Cloud Run applies
+  `max-instances` per revision or per service. Record it in Verified facts
+  (`app-database` decision 2 assumes per revision, and says it is unverified).
 - **Depends on** — S1, S9. **Jira** — to create.
 
 ### S11 · CI eval gate (own PR, `.github/` rules apply)
@@ -1642,9 +1684,12 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   instance instead of a Firestore database, and its **region** inherits the one-way-door
   status the Firestore location had; S9 reads and writes tables. The schema and the first
   migration are S-db13 in `app-database-and-bookshelf`, which comes before S-db3. The
-  connection path from Cloud Run (the Python Connector, an Auth Proxy sidecar, or a capped
-  `max_instances`) is **not yet decided** and belongs to S-db13 — a shared-core instance has
-  a low connection cap and scale-out is the ordinary way to exhaust it.
+  connection path from Cloud Run was decided by the owner on 2026-12-06 and revised on
+  2026-12-07: the **Python Connector with IAM database authentication**, with a capped
+  `max_instances` and a small pool, because a shared-core instance has a low connection cap and
+  scale-out is the ordinary way to exhaust it. The application stores no database password. The
+  region is **`us-central1`**. Both are recorded in full in `app-database`'s Decisions, which owns
+  them.
 
 - **2026-11-14** — S6a takes **`google/siglip2-base-patch16-224`**, pinned at revision
   `75de2d55…`, as the recogniser's tower. The brief rates SigLIP 2 highest of the Apache-2.0
