@@ -128,9 +128,28 @@ SELECT datdba::regrole AS db_owner FROM pg_database WHERE datname = 'primer';
 SELECT nspowner::regrole AS schema_owner FROM pg_namespace WHERE nspname = 'public';
 ```
 
-**Expected:** both `postgres` (or `cloudsqlsuperuser`). If either is `yip-api@…`, stop: the
-revokes below will not constrain it, and ownership has to be reassigned first with
+**Expected:** neither resolves to `yip-api@…`. Do not expect two literal names: on PostgreSQL 15
+and later the `public` schema is owned by **`pg_database_owner`**, a predefined role that resolves
+to whichever role owns the current database, and the database itself is typically
+`cloudsqlsuperuser` on Cloud SQL. A run on 2026-12-07 returned exactly that pair, and an earlier
+version of this page would have had the reader treat a correct result as a mismatch. **The stop
+condition is "it resolves to `yip-api`"**, not "it is not one of these two names". If it does,
+stop: the revokes below will not constrain an owner, and ownership has to be reassigned first with
 `ALTER DATABASE … OWNER TO` / `ALTER SCHEMA … OWNER TO`.
+
+**Ownership is not the only way rights survive a revoke.** A role that is a *member* of
+`cloudsqlsuperuser`, of `pg_database_owner`, or of any role holding privileges here inherits them,
+and step 3 revokes nothing from a group. Check membership too:
+
+```sql
+SELECT r.rolname FROM pg_auth_members m
+  JOIN pg_roles r ON r.oid = m.roleid
+  JOIN pg_roles u ON u.oid = m.member
+ WHERE u.rolname = 'yip-api@young-illustrators-primer.iam';
+```
+
+**Expected:** no rows, or `cloudsqliamuser` alone — the group every Cloud SQL IAM user belongs to.
+Anything else is a path around the whole split, and the revokes below will not close it.
 
 Then run the block. It is idempotent, so a re-run is safe.
 
