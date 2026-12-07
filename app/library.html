@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en" data-theme="thistle">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#1c1226" />
+    <meta name="description" content="A child's bookshelf: the stories they have made, and a big button to make another." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2316101f'/%3E%3Ccircle cx='32' cy='30' r='18' fill='%23ffc247'/%3E%3Ccircle cx='25' cy='27' r='6' fill='%2316101f'/%3E%3Ccircle cx='39' cy='27' r='6' fill='%2316101f'/%3E%3Cpath d='M27 41 L32 46 L37 41 Z' fill='%2316101f'/%3E%3C/svg%3E" />
+    <title>My books · Young Illustrator's Primer</title>
+    <link rel="stylesheet" href="css/tokens.css" />
+    <link rel="stylesheet" href="css/app.css" />
+    <link rel="stylesheet" href="css/themes.css" />
+    <link rel="stylesheet" href="css/shelf.css" />
+  </head>
+  <body>
+    <p class="demo-strip">Demo harness · no models, seeded data</p>
+    <a class="skip-link" href="#main">Skip to the books</a>
+    <p class="sr-only" role="status" aria-live="polite" id="announce"></p>
+
+    <header class="top">
+      <span class="top-brand"><span class="lamp" aria-hidden="true"></span> My books</span>
+      <nav class="top-actions" aria-label="For grown-ups">
+        <!-- A parent's control sitting on a child's surface. It looks like one on purpose, so a
+             child can see it is not for them; kids-ux's sizes do not apply to it. -->
+        <a class="btn btn-quiet" href="dashboard.html">Grown-ups</a>
+      </nav>
+    </header>
+
+    <main id="main" class="shelf-main" tabindex="-1">
+      <div class="shelf-hello">
+        <span class="avatar" id="avatar" aria-hidden="true">🦦</span>
+        <h1 id="hello">My books</h1>
+      </div>
+
+      <div class="shelf" id="shelf">
+        <p class="shelf-empty">Loading…</p>
+      </div>
+    </main>
+
+    <script type="module" src="js/library.js"></script>
+  </body>
+</html>

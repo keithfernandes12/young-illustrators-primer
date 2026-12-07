@@ -22,6 +22,8 @@ workerPoolSpecs:
           value: yip-story
         - name: MLFLOW_TRACKING_URI
           value: https://YOUR-MLFLOW-SERVER
+# In your compute project you create this account yourself. The drawing registered run is the
+# exception: it uses yip-trainer@young-illustrators-primer (drawing-candidate-ci-setup.md, step 4).
 serviceAccount: yip-trainer@YIP_COMPUTE_PROJECT.iam.gserviceaccount.com
 # Optional cost saver if the trainer resumes from GCS checkpoints:
 # scheduling:

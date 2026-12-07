@@ -78,8 +78,10 @@ def _merge(*parts: Mapping[str, float]) -> dict[str, float]:
 def run_tags(result: Mapping[str, Any], *, owner: str, kind: str) -> dict[str, str]:
     """The seven comparison tags, plus what kind of file the run copies.
 
-    ``where`` is ``local`` unless ``YIP_WHERE`` says otherwise: only a Vertex job sets it, and a
-    wrong ``local`` is the safer error, because a registered model has to be a Vertex run.
+    ``where`` is the record's own ``where`` if it has one (`cloud_train` writes it, because that run
+    is logged later from another machine), else ``$YIP_WHERE``, else ``local``: only a Vertex job
+    sets it, and a wrong ``local`` is the safer error, because a registered model has to be a
+    Vertex run.
     """
     if not owner.strip():
         raise ValueError("--owner is required with --mlflow: runs from six machines are told apart by it")
@@ -91,7 +93,9 @@ def run_tags(result: Mapping[str, Any], *, owner: str, kind: str) -> dict[str, s
         "git_sha": str(result.get("git_sha") or "unknown"),
         "base_model": str(result["encoder"]),
         "gate_group": STAGE,
-        "where": os.environ.get("YIP_WHERE", "local"),
+        # A cloud run records where it ran in its own file (`cloud_train`), because it is logged later
+        # from a machine whose environment says local; the file wins over the logger's environment.
+        "where": str(result.get("where") or os.environ.get("YIP_WHERE", "local")),
         "kind": kind,
         # Whether the code differed from `git_sha` when the run started: a sha alone over-claims.
         # `None` is what the CLIs write when git failed or timed out; it must read "unknown", not "none".
@@ -237,6 +241,9 @@ def train_params(record: Mapping[str, Any]) -> dict[str, str]:
         "stopped_by": str(record["stopped_by"]),
         "data_uri": str(record["data_uri"]),
     }
+    if record.get("image_uri"):
+        # The image the run trained in (a cloud run records it), so runs filter by it in MLflow.
+        params["image_uri"] = str(record["image_uri"])
     return params
 
 
