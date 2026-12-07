@@ -97,7 +97,7 @@ def package(config_bytes: bytes, out_root: Path, download: Downloader = hub_down
     out_root.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".{folder.name}.", suffix=".partial", dir=out_root))
     try:
-        _write(staging, snapshot, config, config_bytes)
+        _write_package(staging, snapshot, config, config_bytes)
         verify(staging)
         staging.rename(folder)
     except BaseException:
@@ -106,7 +106,7 @@ def package(config_bytes: bytes, out_root: Path, download: Downloader = hub_down
     return folder
 
 
-def _write(folder: Path, snapshot: Path, config: RecognizerConfig, config_bytes: bytes) -> None:
+def _write_package(folder: Path, snapshot: Path, config: RecognizerConfig, config_bytes: bytes) -> None:
     weights = folder / WEIGHTS
     weights.mkdir()
     files: dict[str, dict[str, Any]] = {}
