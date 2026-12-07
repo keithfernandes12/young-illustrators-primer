@@ -75,11 +75,23 @@ on personal billing until their credits are spent.
   `yip-models`, Artifact Registry `yip`, the service accounts, the Workload Identity pool); a
   person runs `apply`.
 - **What this slice must import, not create** (made by hand on 2026-12-07, before this slice
-  existed): Cloud SQL instance `yip-db`; service accounts `yip-api` **and `yip-migrate`**, each
-  with bindings for `roles/cloudsql.instanceUser` and `roles/cloudsql.client`; secret
-  `primer-identity-api-key`. The two service accounts are not interchangeable — `yip-migrate`
-  holds DDL and `yip-api` holds DML (`app-database`, 2026-12-07) — so importing one and
-  recreating the other quietly undoes the separation.
+  existed): Cloud SQL instance `yip-db`; service account `yip-api` with bindings for
+  `roles/cloudsql.instanceUser` and `roles/cloudsql.client`, and its database user inside the
+  instance; secret `primer-identity-api-key`.
+- **What this slice must create rather than import**: the `yip-migrate` service account, its two
+  Cloud SQL role bindings, and its database user (`google_sql_user`, type
+  `cloud_iam_service_account`). It does not exist yet — see `app-database`'s 2026-12-07 "the plan
+  is ahead of the database" entry — so a `plan` that shows it being created is correct, and a
+  `plan` that shows `yip-api` being created is not. The two accounts are not interchangeable:
+  `yip-migrate` holds DDL and `yip-api` holds DML (`app-database`, 2026-12-07). **`yip-api` must
+  not hold `roles/iam.serviceAccountUser` or `roles/iam.serviceAccountTokenCreator` on
+  `yip-migrate`**, or it can impersonate its way back to DDL; this slice is where that becomes
+  visible in a `plan` rather than a promise.
+- **Also this slice's, because no other slice claims them** (#131 review, F16): the two database
+  users as Terraform resources, and whatever carries the one-time revoke-and-regrant that reduces
+  `yip-api` to DML. S10 owns the migration job itself — the Cloud Run Job that runs
+  `alembic upgrade head` as `yip-migrate` before traffic shifts — and its acceptance should say
+  so rather than leaving it to the first person who needs it.
   Recreating any of them is a destroy-and-replace of a live resource, which this slice's own
   acceptance forbids. The instance is **`yip-db`** (`db-f1-micro`, ZONAL, 10 GB, with
   `cloudsql.iam_authentication=on`); an earlier, far larger instance was created by the console's

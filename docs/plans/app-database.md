@@ -227,7 +227,17 @@ together. Each is recorded with what it costs, because none of them is free.
    the migration job, a developer's `psql`, and anything else that connects have to fit into — so
    a slice that adds a second connecting service revisits this arithmetic rather than assuming
    room. One of the four is now spent: the migration job connects as `yip-migrate` (see the
-   2026-12-07 decision), short-lived and single-connection, leaving three. `max_overflow` is 0 on purpose: an overflow connection is the pool quietly exceeding the
+   2026-12-07 decision), short-lived and single-connection, leaving three.
+
+   **Corrected 2026-12-07, after the #131 review (F17): `max_instances` is 4, not 8.** Cloud Run
+   applies `max-instances` **per revision**, and a rollout runs two revisions at once while
+   traffic shifts. At 8 the worst case during a deploy is 2 × 8 × 2 = 32 connections against a
+   budget of about 20 — so the sizing held only as long as nobody deployed, which is the worst
+   kind of correct. At 4 the steady state is 8 and a rollout peaks at 16, leaving room for
+   `yip-migrate` and a developer's `psql`. The cost is a lower ceiling on concurrent instances;
+   for a demonstration whose slowest stage is a GPU queue, that ceiling is not what will bind.
+
+   `max_overflow` is 0 on purpose: an overflow connection is the pool quietly exceeding the
    cap this decision exists to enforce, and a request that waits is better than an instance that
    cannot connect at all. Also set `pool_recycle` under an hour: an IAM credential is an OAuth
    token valid for one hour, and while the connector refreshes it for *new* connections, a pool
@@ -244,21 +254,53 @@ be able to drop a table. `yip-api` was granted `ALL PRIVILEGES` by hand while th
 being set up, which made the service that answers a child's page request also the service that
 could delete the book it is reading.
 
-Three obligations come with it, and each is a thing that breaks loudly if skipped.
+Four obligations come with it. The first three fail loudly; the fourth only shows under load.
 
-- **`ALTER DEFAULT PRIVILEGES FOR ROLE "yip-migrate@…"`**, so that every table a later migration
-  creates is usable by `yip-api` without a hand-written grant. Skip it and the *migration*
-  succeeds while the first request after it fails on a table that exists — a failure that points
-  at the wrong place. The default privileges are set once, by a person, at the same prompt as
-  the grants.
+- **The default privileges are set inside migration 0001, running as `yip-migrate`** — one
+  mechanism, not two. An earlier draft of this entry said a person sets them once by hand, while
+  Question 9 said the migration does it; the #131 review (F12) caught the plan describing both.
+  The migration wins for two reasons. `ALTER DEFAULT PRIVILEGES` **with no `FOR ROLE`** applies to
+  the role executing it, so running it as `yip-migrate` needs no role membership at all; doing it
+  by hand as `postgres` needs `FOR ROLE "yip-migrate@…"`, and that form requires the executor to
+  be a *member* of that role, which on Cloud SQL (where `postgres` is `cloudsqlsuperuser`, not a
+  true superuser) means an extra `GRANT "yip-migrate@…" TO postgres` first. **Marked to verify on
+  the instance**, not asserted. And a step inside a migration is testable — two roles in the
+  compose database, a migration, then an insert as the DML role — where a step in a runbook is
+  only ever remembered.
+  Skip it however it is done and the *migration* succeeds while the first request after it fails
+  on a table that plainly exists, which points at the wrong component.
+- **`yip-migrate` must own every object**, because default privileges follow the creating role.
+  Anything created by `postgres` or by `yip-api` is outside them, and no amount of
+  `ALTER DEFAULT PRIVILEGES FOR ROLE "yip-migrate@…"` reaches it. The database is empty today, so
+  there is nothing to hand over; after the first migration runs as `yip-migrate` the rule
+  maintains itself, and the only way to break it is to create a table from a `psql` prompt.
+- **The grants are enumerated, and sequences are separate.** `yip-api` gets
+  `SELECT, INSERT, UPDATE, DELETE` — not `ALL`, which also carries `TRUNCATE`, `TRIGGER` and
+  `REFERENCES`, two of which undo the point of the split. Default privileges `ON TABLES` do not
+  cover sequences, so a second `ON SEQUENCES` line is needed: nothing uses an identity column
+  today, which is exactly why this is worth writing down before S2 adds one. And `yip-api` keeps
+  `USAGE` on the schema — a `REVOKE ALL ON SCHEMA public` takes away the privilege it needs to
+  see any table at all, so the revoke and the re-grant are one step, not two.
 - **One more connection**, out of the four left after `max_instances` 8 × `pool_size` 2 inside a
   budget of about 20. The migration job is short-lived and single-connection, so the figure is 1
   rather than a pool; the remaining three stay as headroom for a developer's `psql` and for
   whatever connects next.
-- **A second identity for S1 to import**, alongside `yip-api`, and its two Cloud SQL roles.
+- **A second identity**, with its two Cloud SQL roles *and* its own database user inside the
+  instance (`cloud_iam_service_account`; `google_sql_user` in Terraform). The IAM bindings alone
+  do not make a Postgres role, and an identity that can reach the instance but has no role in it
+  fails at connect time (#131 review, F15).
 
-What this does **not** buy: protection from a compromised `yip-api` writing nonsense into rows it
-is allowed to write. It removes the catastrophic verbs, not the ordinary ones.
+What this does **not** buy, stated precisely because the first version of this sentence overclaimed
+and the #131 review (F14) was right to say so. **`yip-api` keeps `DELETE`.** It can empty `books`
+with one unqualified statement, so "it could delete the book it is reading" — the rationale this
+decision was first argued with — remains true after the split. What the split removes is `DROP`,
+`TRUNCATE` and `ALTER`: schema loss, not row loss. Row loss is the business of backups and of the
+code review that reads every statement without a `WHERE`.
+
+**And the separation is only real if `yip-api` cannot become `yip-migrate`.** If `yip-api`'s
+service account holds `roles/iam.serviceAccountUser` or `roles/iam.serviceAccountTokenCreator` on
+`yip-migrate`, it can impersonate its way to DDL and the whole arrangement is decoration. Neither
+role is granted today; S1's Terraform is where that becomes something a `plan` would show.
 
 **2026-12-07 (owner)** — Decision 2 above is revised: **the Python Connector with IAM database
 authentication**, where it first said the built-in socket with a password. The owner chose IAM
@@ -397,6 +439,16 @@ and `roles/cloudsql.client`, and existing as a database user of type `cloud_iam_
 Identity Platform on, with the email/password provider on and email-link sign-in off; secret
 `primer-identity-api-key`. The `postgres` password is in the owner's password manager and no
 machine reads it (`where-secrets-live`).
+
+**2026-12-07 — the plan is ahead of the database, deliberately, and this is the gap.** The
+`yip-migrate` decision below is recorded but **not applied**. What exists on the instance: the
+database user for `yip-api`, holding `ALL PRIVILEGES` on `primer` and on `public`, granted by hand
+during setup. What does not exist yet: the `yip-migrate` service account, its two Cloud SQL role
+bindings, its database user, the revoke-and-regrant that reduces `yip-api` to DML, and the default
+privileges. Until a person runs those, the live database is the *old* arrangement and the plan
+describes the intended one. Nothing uses the database yet, so the gap costs nothing today; it is
+written here because a plan that reads as if it were applied is how a missing grant is discovered
+in production. Raised by the #131 review (F11).
 
 **No service account can read that secret yet, and that is correct.** Nothing is deployed to read
 it, and `where-secrets-live` grants `roles/secretmanager.secretAccessor` per secret to the one
@@ -540,10 +592,11 @@ against the provider's email-link and email-action-link documentation.
    request-serving identity can drop a table, and privilege separation is a thing this plan
    insists on everywhere else. *Recommended:* a second service account, `yip-migrate`, holding
    DDL, with `yip-api` reduced to DML. The costs, stated rather than discovered: a second identity
-   to create and for S1 to import; `ALTER DEFAULT PRIVILEGES` in the migration so each new table
-   is usable by `yip-api` without a manual grant — forget it and the first request *after* a
-   successful migration fails, which is a confusing place to find out; and one more connection out
-   of the four left after `max_instances` 8 × `pool_size` 2. **Decided 2026-12-07 by the product
+   to create and for S1 to import; default privileges so each new table is usable by `yip-api`
+   without a manual grant — forget them and the first request *after* a successful migration
+   fails, which is a confusing place to find out; and one more connection. **Where those default
+   privileges are set, and the rest of the mechanics, are in the 2026-12-07 Decisions entry,
+   which is the single description** — this paragraph deliberately no longer says how. **Decided 2026-12-07 by the product
    owner: yes, a separate `yip-migrate`.** See the Decisions entry of that date for what it
    obliges. Raised by the #131 review (F8).
 
