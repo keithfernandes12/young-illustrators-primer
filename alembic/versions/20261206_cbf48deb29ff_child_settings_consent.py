@@ -64,6 +64,9 @@ CONSENT_COLUMNS = frozenset(
 
 
 def upgrade() -> None:
+    # Asked first, before any DDL. SQLite has no transactional DDL, so a refusal raised after
+    # `children` and `settings` exist would leave them behind and the retry would fail on them.
+    consents_survived = _already_there("consents", CONSENT_COLUMNS)
     op.create_table(
         "children",
         sa.Column("child_id", sa.String(length=36), nullable=False),
@@ -108,7 +111,7 @@ def upgrade() -> None:
 
     # No foreign key, by design. See this module's docstring and `models.Consent`.
     # Created only if a previous downgrade did not leave it standing -- see `RETAINED_TABLES`.
-    if _already_there("consents", CONSENT_COLUMNS):
+    if consents_survived:
         return
     op.create_table(
         "consents",

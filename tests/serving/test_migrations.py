@@ -15,6 +15,7 @@ CHECK constraint or created a table the models never declared passed all of it.
 from __future__ import annotations
 
 import ast
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -26,7 +27,16 @@ from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 
-from primer.serving.models import RETAINED_TABLES, Base
+from primer.serving.models import (
+    AGE_MODES,
+    CONSENT_RECORD_STATES,
+    CONSENT_SCOPES,
+    CONSENT_STATES,
+    PARENT_STATUSES,
+    RETAINED_TABLES,
+    STAFF_ROLES,
+    Base,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -41,7 +51,7 @@ def test_the_migrated_schema_matches_the_models(migrated: str) -> None:
     engine = sa.create_engine(migrated)
     with engine.connect() as connection:
         context = MigrationContext.configure(
-            connection, opts={"compare_type": True, "target_metadata": Base.metadata}
+            connection, opts={"compare_type": True, "compare_server_default": True, "target_metadata": Base.metadata}
         )
         differences = compare_metadata(context, Base.metadata)
     engine.dispose()
@@ -125,6 +135,12 @@ def test_an_unrecognised_consents_table_stops_the_upgrade(
     engine.dispose()
     with pytest.raises(RuntimeError, match="RETAINED_TABLES"):
         command.upgrade(alembic_config(sqlite_url), "head")
+    # SQLite has no transactional DDL, so a refusal that came after `children` and `settings` were
+    # created would leave them behind and the retry would die on "table children already exists".
+    engine = sa.create_engine(sqlite_url)
+    left = set(sa.inspect(engine).get_table_names())
+    engine.dispose()
+    assert not {"children", "settings"} & left, f"the refusal left tables behind: {left}"
 
 
 def test_the_foreign_keys_cascade(migrated: str) -> None:
@@ -158,6 +174,38 @@ def test_the_closed_sets_are_the_databases_rule(migrated: str, table: str, colum
     with engine.begin() as connection, pytest.raises(sa.exc.IntegrityError):
         connection.execute(sa.text(f"INSERT INTO {table} ({names}) VALUES ({placeholders})"), row)
     engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "values"),
+    [
+        ("parents", "status", PARENT_STATUSES),
+        ("staff", "role", STAFF_ROLES),
+        ("children", "age_mode", AGE_MODES),
+        ("children", "consent_state", CONSENT_STATES),
+        ("consents", "scope", CONSENT_SCOPES),
+        ("consents", "state", CONSENT_RECORD_STATES),
+    ],
+)
+def test_each_closed_set_in_the_migration_is_exactly_the_models(
+    migrated: str, table: str, column: str, values: tuple[str, ...]
+) -> None:
+    """The migrated CHECK admits these values and no others.
+
+    Writing one junk value proves a CHECK exists, not that it is the right one: a set widened in
+    the migration alone (`'banana'` added to a state list) refuses the junk the test happened to
+    pick and admits the rest, and `compare_metadata` cannot see it because SQLite does not reflect
+    CHECK constraints. So read the constraint's own text from the database and compare the set.
+    """
+    engine = sa.create_engine(migrated)
+    with engine.connect() as connection:
+        ddl = connection.execute(
+            sa.text("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = :t"), {"t": table}
+        ).scalar_one()
+    engine.dispose()
+    match = re.search(rf"CHECK \(\s*{column} IN \(([^)]*)\)\s*\)", ddl)
+    assert match, f"no `{column} IN (...)` CHECK found in the migrated {table}: {ddl}"
+    assert set(re.findall(r"'([^']*)'", match.group(1))) == set(values)
 
 
 def test_a_url_with_a_percent_in_it_still_migrates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

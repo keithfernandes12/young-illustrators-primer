@@ -214,8 +214,11 @@ is split out precisely so a handler that reads a drawing cannot leak an embeddin
 `scope`, `state` and `age_mode` are CHECK constraints: the first three decide whether a child's
 drawing may be processed at all and the fourth picks the pipeline preset, so a bad value is a
 behaviour bug rather than a cosmetic one. `avatar` and `theme` are **not** constrained — brief §9
-makes a theme a set of static assets, the worst an unknown value does is fail to find a picture,
-and pinning them would mean a migration to ship a colour. `consents.method` is not constrained
+makes a theme a set of static assets, and pinning them would mean a migration to ship a colour.
+That is a cost argument, not a safety one: an unknown theme is not harmless (`tools/demo/store.py`
+records one that was `javascript:alert(1)`, and brief §1 says a theme is never a colour or a URL),
+so the app's validation is load-bearing and the guard lives in one place that is not the schema.
+A portable shape check on the column is an open question. `consents.method` is not constrained
 either, because the brief's list ends in an ellipsis and its Question 2 is open; inventing a closed
 set here would be the schema answering a question the brief left to a person.
 
