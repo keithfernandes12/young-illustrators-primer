@@ -45,7 +45,7 @@ one place that says, per stage, whether a model exists, whether a service runs i
 client can reach it — and two of the six have no implementation at all, so a Fake there is not a
 switch waiting to be flipped.
 
-A new client copies `src/primer/illustration/client.py` rather than inventing its own transport:
-an identity token for the service's **canonical audience**, redirects refused, and object
-references returned instead of bytes. That convention was decided when the first private worker
+A new client imports `authenticated_transport` and `identity_token` from `src/primer/illustration/client.py` (as `drawing/client.py` does) rather than inventing its own transport:
+an identity token for the service's **canonical audience**, redirects refused, and, for
+bytes, object references returned instead of the bytes. That convention was decided when the first private worker
 landed; the map says why each part of it is there.
