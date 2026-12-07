@@ -29,6 +29,12 @@ exists to avoid. So this issues a short-lived cookie of its own, with the TTL re
 for fifteen minutes is enough to change the secret that guards it, and the recovery path — a parent
 who forgot the PIN re-authenticates and sets a new one — becomes a way to keep an open gate forever.
 
+**That recovery path is a demo-only compromise, by the owner's dated decision of 2026-12-07 in
+`docs/plans/app-database.md`.** On a family tablet with an autofilled password a child can sign
+in, set a PIN of their own and open the gate. Before a family who is not in the room uses this,
+changing an established PIN must require the old PIN, and forgetting it must go out of band
+through the provider's email, never through "sign in again". The next slice inherits that.
+
 **What is not here.** `app/js/api.js` still sends a password to `/v1/gate:check`, because the demo
 harness is still the thing being shown and it is the provider there. Switching the client and the
 demo to a PIN is one function and the field it reads, and it belongs with the slice that does both
@@ -212,7 +218,15 @@ def register(
             values: dict[str, object] = {"failed_attempts": 0, "locked_until": None}
             if HASHER.check_needs_rehash(pin_hash):
                 values["pin_hash"] = HASHER.hash(body.pin)
-            connection.execute(sa.update(Gate).where(Gate.uid == uid).values(**values))
+            # For the hash that was *verified*, not for the row: Argon2 runs between the charge
+            # and here, outside any transaction, and a PIN changed in that window must neither be
+            # overwritten by an upgrade of the old one nor let the old PIN open a gate (the change
+            # deleted every gate session, and this one would be inserted after it).
+            stale = connection.execute(
+                sa.update(Gate).where(Gate.uid == uid, Gate.pin_hash == pin_hash).values(**values)
+            ).rowcount
+            if stale == 0:
+                return fail(401, "bad_pin", "That is not the PIN.")
             # Bound the table: this parent's gates that have already lapsed are dead weight.
             connection.execute(
                 sa.delete(GateSession).where(

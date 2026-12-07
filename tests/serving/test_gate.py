@@ -312,7 +312,7 @@ def _uid(engine: sa.Engine) -> str:
         return str(connection.execute(sa.select(Gate.uid)).scalar_one())
 
 
-def _gate_row(engine: sa.Engine):  # type: ignore[no-untyped-def]
+def _gate_row(engine: sa.Engine) -> sa.Row[tuple[int, dt.datetime | None]]:
     with engine.begin() as connection:
         return connection.execute(sa.select(Gate.failed_attempts, Gate.locked_until)).one()
 
@@ -554,3 +554,91 @@ def test_a_burst_that_keeps_losing_the_race_is_busy_not_locked(
     answer = gated.post("/v1/gate:check", json={"pin": PIN})
     assert answer.status_code == 429
     assert answer.json()["error"] == "gate_busy"
+
+
+def test_a_pin_changed_during_the_check_is_not_undone_or_bypassed(
+    gated: TestClient, engine: sa.Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rival (a PIN change on another instance) commits while Argon2 verifies the old PIN. The
+    success write used to be `WHERE uid`, so an upgraded old hash overwrote the new PIN and the
+    old PIN still opened a gate inserted after the change had deleted them all."""
+    real = gate.HASHER.verify
+    new_hash = gate.HASHER.hash("1357")
+
+    def change_pin_mid_verify(hashed: str, pin: str) -> bool:
+        result = real(hashed, pin)
+        with engine.begin() as connection:
+            connection.execute(sa.update(Gate).values(pin_hash=new_hash))
+            connection.execute(sa.delete(GateSession))
+        return result
+
+    monkeypatch.setattr(
+        gate,
+        "HASHER",
+        _Hasher(verify=change_pin_mid_verify, check_needs_rehash=lambda hashed: True),
+    )
+    answer = gated.post("/v1/gate:check", json={"pin": PIN})
+    assert answer.status_code == 401
+    assert gate.GATE_COOKIE not in answer.cookies
+    assert _count(engine, GateSession) == 0
+    with engine.begin() as connection:
+        assert connection.execute(sa.select(Gate.pin_hash)).scalar_one() == new_hash
+
+
+def test_setting_a_pin_never_runs_on_the_event_loop(
+    signed_in: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`HASHER.hash` is as heavy as `verify`."""
+    import asyncio
+
+    seen: list[bool] = []
+    real = gate.HASHER.hash
+
+    def watching(pin: str) -> str:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            seen.append(False)
+        else:
+            seen.append(True)
+        return real(pin)
+
+    monkeypatch.setattr(gate, "HASHER", _Hasher(hash=watching))
+    assert signed_in.put("/v1/gate/pin", json={"pin": PIN}).status_code == 204
+    assert seen == [False]
+
+
+def test_a_new_pin_clears_the_count_as_well_as_the_lock(
+    gated: TestClient, engine: sa.Engine
+) -> None:
+    """A parent who recovers while locked at five must not be locked again by their first typo."""
+    for _ in range(5):
+        gated.post("/v1/gate:check", json={"pin": "0000"})
+    assert _gate_row(engine).failed_attempts >= 3
+    assert gated.put("/v1/gate/pin", json={"pin": "1357"}).status_code == 204
+    row = _gate_row(engine)
+    assert row.failed_attempts == 0
+    assert row.locked_until is None
+
+
+def test_a_lock_written_without_moving_the_count_still_stops_the_charge(
+    gated: TestClient, engine: sa.Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The claim's `locked_until` predicate: a lock appears between the read and the claim while
+    the count stays put. The claim must lose, the retry must see the lock, and nothing is charged."""
+    real = gate._locked
+    state = {"rival": True}
+    until = WHEN + dt.timedelta(seconds=120)
+
+    def lock_between_read_and_claim(*args: object) -> bool:
+        if state["rival"]:
+            state["rival"] = False
+            with engine.begin() as connection:
+                connection.execute(sa.update(Gate).values(locked_until=until))
+        return real(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(gate, "_locked", lock_between_read_and_claim)
+    answer = gated.post("/v1/gate:check", json={"pin": "0000"})
+    assert answer.status_code == 429
+    assert answer.json()["error"] == "gate_locked"
+    assert _gate_row(engine).failed_attempts == 0
