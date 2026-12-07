@@ -1,17 +1,23 @@
 name: speech-promote
 
-# Moves yip-asr's traffic to a canary that speech-deploy.yml (or retraining) deployed and smoke-tested.
-# A PERSON starts it, from the Actions tab, naming the revision, and a reviewer on the
-# yip-asr-production environment approves it before it runs.
+# Moves yip-asr's traffic to a canary that speech-deploy.yml deployed and smoke-tested, then moves
+# MLflow's `production` alias to that canary's model version, so the registry names what serves.
+# A PERSON starts it from the Actions tab, naming the revision and model version from the deploy
+# summary, and a different person on the yip-asr-production environment approves it before it runs
+# (prevent_self_review, infra/speech/setup_ci.sh step 5).
 #
-# The gate is checked first and fails closed: a workflow that names an environment GitHub does not
-# have creates one with no reviewers, which would promote without anyone approving.
+# The gate fails closed: a workflow that names an environment GitHub does not have creates one with
+# no reviewers, which would promote without anyone approving (review of #116, F1).
 
 on:
   workflow_dispatch:
     inputs:
       revision:
-        description: "The canary revision to promote (deploy summary or email), e.g. yip-asr-00007-abc"
+        description: "The canary revision to promote (deploy summary or email), e.g. yip-asr-1a2b3c4-1207120000"
+        type: string
+        required: true
+      model_version:
+        description: "The primer-speech model version that revision serves (deploy summary)"
         type: string
         required: true
 
@@ -32,40 +38,73 @@ env:
 
 jobs:
   gate:
-    if: github.ref == 'refs/heads/main'
+    # Skipped, not failed, until setup_ci.sh has run (review of #116, F3).
+    if: github.ref == 'refs/heads/main' && vars.GCP_ASR_DEPLOYER_SA != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
       actions: read
+      id-token: write
     steps:
+      - name: Check the inputs
+        env:
+          REVISION: ${{ inputs.revision }}
+          MODEL_VERSION: ${{ inputs.model_version }}
+        run: |
+          [[ "$REVISION" =~ ^yip-asr-[a-z0-9-]+$ ]] || { echo "::error::'$REVISION' is not a yip-asr revision name"; exit 1; }
+          [[ "$MODEL_VERSION" =~ ^[0-9]+$ ]] || { echo "::error::'$MODEL_VERSION' is not a model version number"; exit 1; }
       - name: Require reviewers on yip-asr-production
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          REVISION: ${{ inputs.revision }}
+        # A missing environment is an error of its own, never a reviewer count: `|| echo 0` once
+        # appended 0 to a 404 body, the comparison failed to parse, and the gate passed.
         run: |
-          if ! [[ "$REVISION" =~ ^yip-asr-[a-z0-9-]+$ ]]; then
-            echo "::error::'$REVISION' is not a yip-asr revision name"
+          if ! reviewers="$(gh api "repos/$REPO/environments/yip-asr-production" \
+              --jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length')"; then
+            echo "::error::could not read the yip-asr-production environment; refusing to promote (infra/speech/setup_ci.sh, step 5)"
             exit 1
           fi
-          reviewers="$(gh api "repos/$REPO/environments/yip-asr-production" \
-            --jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length' 2>/dev/null || echo 0)"
-          if [[ "$reviewers" -lt 1 ]]; then
-            echo "::error::yip-asr-production has no required reviewers; refusing to promote (infra/speech/setup_ci.sh, step 5)"
+          if ! [[ "$reviewers" =~ ^[0-9]+$ ]] || (( reviewers < 1 )); then
+            echo "::error::yip-asr-production has no required reviewers ('$reviewers'); refusing to promote"
             exit 1
           fi
+          echo "gate: $reviewers required-reviewer rule(s) on yip-asr-production"
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_ASR_DEPLOYER_SA }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      - name: Require a passed smoke test for exactly this revision
+        env:
+          REVISION: ${{ inputs.revision }}
+        # deploy_asr.sh logs `step=smoke result=ok` with `canary=<revision>` only after SMOKE_RESULT: PASS
+        # (review of #116, F4). A failed canary has no such entry.
+        run: |
+          passed="$(gcloud logging read \
+            "logName=\"projects/$YIP_SHARED_PROJECT/logs/yip-deploy\" AND jsonPayload.step=\"smoke\" AND jsonPayload.result=\"ok\" AND jsonPayload.detail:\"canary=$REVISION\"" \
+            --freshness=30d --limit=1 --format='value(jsonPayload.detail)' --project="$YIP_SHARED_PROJECT")"
+          if [[ "$passed" != *"PASS"* ]]; then
+            echo "::error::no passed smoke test is logged for $REVISION; refusing to promote it"
+            exit 1
+          fi
+          echo "smoke: $passed"
 
   promote:
     needs: gate
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     environment: yip-asr-production   # a reviewer approves here, before any step runs
     permissions:
       contents: read
       id-token: write
+    env:
+      MLFLOW_TRACKING_URI: http://localhost:5000
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
@@ -80,23 +119,41 @@ jobs:
         if: always()
         with:
           python-version: "3.11"
+      - name: Install
+        run: |
+          pip install --index-url https://download.pytorch.org/whl/cpu torch
+          pip install -e ".[speech]"
+      - name: Open the MLflow tunnel (docs/runbooks/mlflow-server.md)
+        run: |
+          gcloud compute start-iap-tunnel mlflow 5000 --local-host-port=localhost:5000 \
+            --zone=us-central1-a --project="$YIP_SHARED_PROJECT" > .mlflow-tunnel.log 2>&1 &
+          for _ in $(seq 1 30); do curl -fsS http://localhost:5000/health >/dev/null 2>&1 && exit 0; sleep 2; done
+          cat .mlflow-tunnel.log; echo "::error::the MLflow tunnel did not open"; exit 1
+      - name: Record the promoted model as production in the registry
+        env:
+          MODEL_VERSION: ${{ inputs.model_version }}
+        # Without this the registry still names the old model, so the next registration compares with
+        # it and a push redeploys it (review of #114, F9; #116, F6).
+        run: python -m primer.speech.register --promote "$MODEL_VERSION" --confirm
       - name: Email the result
         if: always()
         env:
           OUTCOME: ${{ job.status }}
           REVISION: ${{ inputs.revision }}
+          MODEL_VERSION: ${{ inputs.model_version }}
           ACTOR: ${{ github.triggering_actor }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           PRIMER_ALERT_EMAILS: ${{ secrets.PRIMER_ALERT_EMAILS }}
           PRIMER_SMTP_USER: ${{ secrets.PRIMER_SMTP_USER }}
           PRIMER_SMTP_PASSWORD: ${{ secrets.PRIMER_SMTP_PASSWORD }}
         run: |
-          pip install --no-deps -e .
+          pip install --no-deps -e . >/dev/null 2>&1 || true
           python - <<'EOF'
           import os
           from primer.data.alerts import send_alert
           ok = os.environ["OUTCOME"] == "success"
-          body = (f"{os.environ['REVISION']} {'now serves all yip-asr traffic' if ok else 'was NOT promoted'}; "
+          what = f"{os.environ['REVISION']} (model version {os.environ['MODEL_VERSION']})"
+          body = (f"{what} {'now serves all yip-asr traffic and is production in MLflow' if ok else 'was NOT fully promoted: check the run'}; "
                   f"started by {os.environ['ACTOR']}.\n{os.environ['RUN_URL']}")
           send_alert(f"[yip-asr] {'promoted' if ok else 'promotion failed'}", body)
           EOF

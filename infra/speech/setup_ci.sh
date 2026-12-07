@@ -36,34 +36,59 @@ if [[ "$PART" != github ]]; then
 NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
 POOL="projects/$NUMBER/locations/global/workloadIdentityPools/github"
 
-# 1. The pool must map attribute.repository, or the binding below would match nothing (KAN-190).
-MAPPING="$(gcloud iam workload-identity-pools providers describe github-repo --workload-identity-pool=github \
-  --location=global --project "$PROJECT" --format='value(attributeMapping."attribute.repository")')"
-if [[ "$MAPPING" != "assertion.repository" ]]; then
-  echo "refusing: provider github-repo does not map attribute.repository (found '$MAPPING')" >&2
+# 1. The binding below names a branch, not a repository (review of #116, F2), so the shared provider
+# must map attribute.ref, and must admit this repository alone: `refs/heads/main` then means this
+# repository's main. Both are checked, as story's setup_ci.sh (#104) does; the provider is shared, so
+# a person changes it, not this script.
+PROVIDER=(github-repo --workload-identity-pool=github --location=global --project "$PROJECT")
+MAPPING="$(gcloud iam workload-identity-pools providers describe "${PROVIDER[@]}" \
+  --format='value(attributeMapping."attribute.ref")')"
+if [[ "$MAPPING" != "assertion.ref" ]]; then
+  echo "refusing: provider github-repo does not map attribute.ref (found '$MAPPING'), so a main-only" >&2
+  echo "binding would match no token. A pool admin adds it, then re-run this:" >&2
+  echo "  gcloud iam workload-identity-pools providers update-oidc github-repo --workload-identity-pool=github --location=global \\" >&2
+  echo "    --project=$PROJECT --attribute-mapping=google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" >&2
+  exit 1
+fi
+CONDITION="$(gcloud iam workload-identity-pools providers describe "${PROVIDER[@]}" --format='value(attributeCondition)')"
+if [[ "$CONDITION" != "assertion.repository=='$REPO'" ]]; then
+  echo "refusing: provider github-repo admits '${CONDITION:-any repository}', not only $REPO, so a main-only" >&2
+  echo "binding would let another repository's main act as the deployer. Ask the pool's owner." >&2
   exit 1
 fi
 
-# 2. The identity, impersonable only by workflows from this repository.
+# 2. The identity, impersonable only by workflows running on main: a pull request or any other branch
+# cannot get it, so the workflows' `if: github.ref == 'refs/heads/main'` is not the only guard. The
+# earlier repository-wide binding (any branch) is removed.
 if [[ -z "$(gcloud iam service-accounts list --project "$PROJECT" --filter="email:$SA" --format='value(email)')" ]]; then
   gcloud iam service-accounts create yip-asr-deployer --project "$PROJECT" --display-name "GitHub Actions: yip-asr deploy and monitor"
 fi
 gcloud iam service-accounts add-iam-policy-binding "$SA" --project "$PROJECT" \
-  --role roles/iam.workloadIdentityUser --member "principalSet://iam.googleapis.com/$POOL/attribute.repository/$REPO"
+  --role roles/iam.workloadIdentityUser --member "principalSet://iam.googleapis.com/$POOL/attribute.ref/refs/heads/main"
+gcloud iam service-accounts remove-iam-policy-binding "$SA" --project "$PROJECT" \
+  --role roles/iam.workloadIdentityUser --member "principalSet://iam.googleapis.com/$POOL/attribute.repository/$REPO" \
+  >/dev/null 2>&1 || true   # absent on a fresh setup
 
 # 3. What the workflows do, and nothing more.
 gcloud run services add-iam-policy-binding yip-asr --region "$REGION" --project "$PROJECT" \
   --member "serviceAccount:$SA" --role roles/run.developer          # deploy and promote yip-asr only
+gcloud run services add-iam-policy-binding yip-asr --region "$REGION" --project "$PROJECT" \
+  --member "serviceAccount:$SA" --role roles/run.invoker            # the smoke test calls the canary URL
 gcloud iam service-accounts add-iam-policy-binding "$RUNTIME" --project "$PROJECT" \
   --member "serviceAccount:$SA" --role roles/iam.serviceAccountUser  # run revisions as yip-asr
 gcloud artifacts repositories add-iam-policy-binding yip --location "$REGION" --project "$PROJECT" \
   --member "serviceAccount:$SA" --role roles/artifactregistry.writer
 for role in roles/cloudbuild.builds.editor roles/logging.logWriter roles/logging.viewer \
-            roles/iap.tunnelResourceAccessor roles/compute.viewer roles/serviceusage.serviceUsageConsumer; do
-  # Cloud Build, the deploy log, reading request logs, the MLflow tunnel (mlflow-server.md), and
-  # serviceusage.services.use, which a federated identity needs to call the project's APIs at all
-  # (the story CI accounts hold it for the same reason).
+            roles/serviceusage.serviceUsageConsumer; do
+  # Cloud Build, the deploy log, reading request logs, and serviceusage.services.use, which a federated
+  # identity needs to call the project's APIs at all (the story CI accounts hold it for the same reason).
   gcloud projects add-iam-policy-binding "$PROJECT" --member "serviceAccount:$SA" --role "$role" --condition=None
+done
+# The MLflow tunnel (docs/runbooks/mlflow-server.md) on the mlflow VM only, not every VM in the project
+# (review of #116, F10).
+for role in roles/iap.tunnelResourceAccessor roles/compute.viewer; do
+  gcloud compute instances add-iam-policy-binding mlflow --zone us-central1-a --project "$PROJECT" \
+    --member "serviceAccount:$SA" --role "$role"
 done
 # `gcloud builds submit` stages the source in gs://<project>_cloudbuild and runs the build as the
 # project's default build account, which the caller must be allowed to act as. A person's admin
@@ -85,10 +110,11 @@ fi
 # 4. The repository variable the workflows read.
 gh variable set GCP_ASR_DEPLOYER_SA --repo "$REPO" --body "$SA"
 
-# 5. The approval gate speech-promote.yml checks for. It fails closed if this is missing.
+# 5. The approval gate speech-promote.yml checks for. It fails closed if this is missing. The person who
+# starts a promotion cannot approve it (review of #116, F7), so name at least two reviewers.
 IDS="$(IFS=,; for login in $REVIEWERS; do printf '{"type":"User","id":%s},' "$(gh api "users/$login" --jq .id)"; done)"
 gh api -X PUT "repos/$REPO/environments/yip-asr-production" --input - <<EOF
-{"reviewers":[${IDS%,}],"prevent_self_review":false,"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
+{"reviewers":[${IDS%,}],"prevent_self_review":true,"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
 EOF
 gh api -X POST "repos/$REPO/environments/yip-asr-production/deployment-branch-policies" -f name=main -f type=branch >/dev/null || true
 
