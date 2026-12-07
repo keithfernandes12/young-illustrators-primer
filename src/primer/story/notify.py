@@ -5,9 +5,10 @@
     python -m primer.story.notify rejected  --verdict work/retrain/verdict.json [--why "..."] --run-url <url>
     python -m primer.story.notify deployed  --revision <rev> [--verdict verdict.json] --reason push|retrain --run-url <url>
     python -m primer.story.notify deploy-failed --revision <rev> --reason push|retrain --run-url <url>
-    python -m primer.story.notify unrecorded --revision <rev> --verdict verdict.json --run-url <url>
+    python -m primer.story.notify unrecorded --revision <rev> --verdict verdict.json --record <uri> \
+        --project <project> --run-url <url>
     python -m primer.story.notify record-skipped --revision <rev> --serving <rev> --why stale|conflict \
-        --verdict verdict.json --run-url <url>
+        --verdict verdict.json --record <uri> --project <project> --run-url <url>
 
 Three events from the brief -- retraining triggered, a new model deployed, a retrain rejected -- plus
 a retrain's proposal, which waits for a person to approve its promotion (nothing promotes by itself),
@@ -93,22 +94,39 @@ def deployed(revision: str, reason: str, run_url: str, verdict: dict[str, Any] |
     return f"yip-story deployed: {revision}", "\n".join(lines)
 
 
-def unrecorded(revision: str, verdict: dict[str, Any], run_url: str) -> tuple[str, str]:
+def _run_id(run_url: str) -> str:
+    """The Actions run id at the end of `.../actions/runs/<id>`, for `gh run download`."""
+    tail = run_url.rstrip("/").rsplit("/", 1)[-1]
+    return tail if "/actions/runs/" in run_url and tail.isdigit() else "<run id>"
+
+
+def unrecorded(revision: str, verdict: dict[str, Any], run_url: str, record_uri: str,
+               project: str) -> tuple[str, str]:
     """A retrained choice was approved and promoted, but writing the production record failed. It serves
-    now, and the next push deploy, which reads the record, would quietly put the old choice back."""
+    now, and the next push deploy, which reads the record, would quietly put the old choice back.
+
+    The fix it gives is `primer.story.record` with this run's revision, record and project, not a plain
+    copy: the by-hand write then makes the same checks as the workflow's (the revision still serves, and
+    nobody wrote the record meanwhile) and adds the same `revision` and `recorded_at` (PR #104 review F17).
+    """
     cand = verdict.get("candidate", {})
     lines = [f"ACTION NEEDED: yip-story revision {revision} serves 100% of traffic ({_choice(cand)}), but the",
              "production record was not written. The next push deploy reads the record and would serve the",
              "previous choice again.", "",
-             "Write the record by hand from the run's story-retrain artifact (DEPLOY.md, \"Drift and retraining\"):",
-             ("  gcloud storage cp candidate_record.json gs://yip-models/models/story/production.json "
-              "--project young-illustrators-primer"), "",
+             "Write the record by hand from this run's story-retrain artifact, through the same checks as the",
+             "workflow (DEPLOY.md, \"Drift and retraining\", \"If a promotion is NOT recorded\"):",
+             f"  gh run download {_run_id(run_url)} --name story-retrain --dir work/retrain",
+             (f"  python -m primer.story.record --candidate work/retrain/candidate_record.json "
+              f"--revision {revision} --uri {record_uri} --project {project}"), "",
+             "RECORD_OUTCOME=written (exit 0) is done. stale (exit 3) means another revision serves now: leave",
+             "the record as it is. conflict (exit 4) means someone else was writing it: run the command again.",
+             "",
              f"Run: {run_url}"]
     return f"yip-story deployed but NOT recorded: {revision}", "\n".join(lines)
 
 
 def record_skipped(revision: str, serving: str, why: str, verdict: dict[str, Any],
-                   run_url: str) -> tuple[str, str]:
+                   run_url: str, record_uri: str, project: str) -> tuple[str, str]:
     """The record write was refused (`primer.story.record`): writing it would have been stale or would
     have overwritten a concurrent write. The record is left as is, and a person checks it."""
     cand = verdict.get("candidate", {})
@@ -121,10 +139,9 @@ def record_skipped(revision: str, serving: str, why: str, verdict: dict[str, Any
     lines = [f"CHECK: yip-story revision {revision} ({_choice(cand)}) was approved and promoted, but the",
              "production record was NOT written, on purpose.", "", *cause, "",
              "The record was left as is. Check that it names the choice of the revision serving 100% now:",
-             ("  gcloud storage cat gs://yip-models/models/story/production.json "
-              "--project young-illustrators-primer"),
-             ("  gcloud run services describe yip-story --region us-central1 "
-              "--project young-illustrators-primer --format='value(status.traffic)'"),
+             f"  gcloud storage cat {record_uri} --project {project}",
+             (f"  gcloud run services describe yip-story --region us-central1 "
+              f"--project {project} --format='value(status.traffic)'"),
              "Do not copy this run's candidate_record.json over it unless this revision serves.", "",
              f"Run: {run_url}"]
     return f"yip-story record NOT written ({why}): {revision}", "\n".join(lines)
@@ -149,7 +166,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--why")
     parser.add_argument("--serving", default="")
     parser.add_argument("--run-url", default="")
+    parser.add_argument("--record", help="the production record's URI (unrecorded, record-skipped)")
+    parser.add_argument("--project", help="the project that holds the record and the service")
     args = parser.parse_args(argv)
+    if args.event in ("unrecorded", "record-skipped") and not (args.record and args.project):
+        parser.error(f"{args.event} needs --record and --project, so its email names the real record")
 
     def load(path: Path | None) -> dict[str, Any]:
         return json.loads(path.read_text(encoding="utf-8")) if path and path.exists() else {}
@@ -161,10 +182,10 @@ def main(argv: list[str] | None = None) -> int:
     elif args.event == "rejected":
         subject, body = rejected(load(args.verdict), args.run_url, args.why)
     elif args.event == "unrecorded":
-        subject, body = unrecorded(args.revision, load(args.verdict), args.run_url)
+        subject, body = unrecorded(args.revision, load(args.verdict), args.run_url, args.record, args.project)
     elif args.event == "record-skipped":
         subject, body = record_skipped(args.revision, args.serving, args.why or "stale", load(args.verdict),
-                                       args.run_url)
+                                       args.run_url, args.record, args.project)
     elif args.event == "deployed":
         subject, body = deployed(args.revision, args.reason, args.run_url, load(args.verdict) or None)
     else:
