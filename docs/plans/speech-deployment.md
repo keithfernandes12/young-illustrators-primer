@@ -87,8 +87,9 @@ print the promotion command. Runbook: `docs/runbooks/speech-deployment.md` (adde
 retraining request to the owner. `retrain.py` is a person-run re-selection that stops after
 register and prints the deploy command.
 
-- **Acceptance**: a window with too few events reads INSUFFICIENT_DATA, not BREACH. Nothing in S3
-  deploys or moves traffic.
+- **Acceptance**: one runaway or one 5xx in 30 requests is not a breach; a window where every request
+  failed is an outage, not INSUFFICIENT_DATA; records of another model are left out. Nothing in S3
+  retrains by itself, deploys or moves traffic.
 - **Depends on**: S1, S2.
 - **Jira**: KAN-196.
 
@@ -110,7 +111,7 @@ The CI identity is bound to `refs/heads/main` only.
 |---|---|---|---|
 | S1 | in review | #113 | Fixes for Rutvij's F7 to F10 made 2026-12-07. |
 | S2 | in review | #114 | Revision `yip-asr-00003-rxc` serves 100% (promoted by Kush). Fixes for F8 to F11 and Adit's package staging made 2026-12-07; the script is now `deploy_asr.sh`. |
-| S3 | in review | #115 | Being changed to email a retraining request (decision below). |
+| S3 | in review | #115 | Changed 2026-12-07: a model breach emails a request (with a 7-day cooldown), an outage never asks for retraining, and `retrain.py` stops after register. Fixes for F1 to F13 and Adit's 5xx check. |
 | S4 | in review | #116 | The cloud half of `setup_ci.sh` has been run. |
 
 ## Decisions

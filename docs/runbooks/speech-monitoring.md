@@ -1,74 +1,80 @@
 ---
-title: Monitor yip-asr for drift and decay, and retrain on a breach
+title: Monitor yip-asr for drift and decay, and act on a retraining request
 type: runbook
 created: 2026-12-06
 status: active
 author: kushpatel02
 jira: [KAN-196, KAN-145]
 tags: [speech, asr, monitoring, drift, retraining]
-related: [illustration-deployment, model-development]
+related: [illustration-deployment, model-development, speech-deployment]
 ---
 
-# Monitor yip-asr for drift and decay, and retrain on a breach
+# Monitor yip-asr for drift and decay, and act on a retraining request
 
 ## When to use it
 
-After `yip-asr` is deployed (`docs/runbooks/speech-deployment.md`): weekly, or whenever the worker's alert fires. The daily GitHub Actions job (KAN-197) runs these same commands; this runbook is how a person runs or checks them by hand.
+After `yip-asr` is deployed (`docs/runbooks/speech-deployment.md`): weekly, whenever the worker's alert fires, or when a retraining request arrives by email. The daily GitHub Actions job (KAN-197) runs steps 2 and 3; this runbook is how a person runs or checks them by hand.
 
-**What is watched** (thresholds and their reasons: `src/primer/speech/configs/speech_monitor.yaml`):
+**What is watched** (thresholds and their reasons: `src/primer/speech/configs/speech_monitor.yaml`, each checked on load):
 
-| Signal | Kind | Breach when |
-|---|---|---|
-| Clip length, page length, words heard against page words | Input drift (KS test against the first week after deploy) | At least half the features differ at p < 0.01 |
-| Runaway rate (the recogniser inventing words) | Decay | Above 2% of scored requests |
-| Mean misread rate | Decay | Up more than 0.15 on the baseline week |
-| 5xx share, p95 latency | Decay | Above 2%; above 15 s |
-| WER on 100 labelled hold-out clips | Decay, the only labelled check | Up more than 0.03 on the registered WER |
+| Signal | Kind | Breach when | Asks for retraining? |
+|---|---|---|---|
+| Clip length, page length | Input drift (KS test against the baseline) | Both differ at p < 0.01 | Yes |
+| Runaway rate (the recogniser inventing words) | Decay | At least 3 runaways and 2 points above the baseline's own rate | Yes |
+| Mean misread rate | Decay | Up more than 0.15 on the baseline | Yes |
+| Mean words heard over page words | Decay (the model dropping words) | Down more than 0.2 on the baseline | Yes |
+| 5xx share, p95 latency | Operations, on all requests (at least 20) | At least 3 errors and above 2%; above 15 s | No: an outage, which retraining cannot fix |
+| WER on the clips the model was registered on | Reproducibility | Up more than 0.01 on the registered WER | No: a broken image or changed weights |
 
-The worker logs counts only, so nothing here reads a child's audio, words or page text.
+Only the baseline's model is judged: records from another model (a canary, or a model promoted since the baseline) are left out and named in `decision.json`. The worker logs counts only, so nothing here reads a child's audio, words or page text.
+
+**Nothing retrains or deploys by itself.** A model breach emails the owner a retraining request, at most once a week while it lasts. A person decides what to change and runs step 4.
 
 ## Before you start
 
-- The deployment runbook's "Before you start": the repo installed, gcloud signed in, `MLFLOW_TRACKING_URI` set for retraining.
-- For notifications, `PRIMER_ALERT_EMAILS`, `PRIMER_SMTP_USER` and `PRIMER_SMTP_PASSWORD` (`src/primer/data/alerts.py`). Without them every alert is logged instead of emailed.
-- Retraining re-runs model selection and, if the result is better, deploys a canary: it needs everything a deploy needs. Promotion is still a person's step.
+- The deployment runbook's "Before you start": the repo installed, gcloud signed in, `MLFLOW_TRACKING_URI` set for step 4.
+- `pip install -e ".[speech-monitor]"` for steps 1 to 3 (the KS test); `.[speech]` for the hold-out and step 4.
+- For email, `PRIMER_ALERT_EMAILS`, `PRIMER_SMTP_USER` and `PRIMER_SMTP_PASSWORD` (`src/primer/data/alerts.py`). Without them the request is logged instead of emailed.
 
 ## Steps
 
-1. **Save the baseline**, once, about a week after a deploy:
+1. **Save the baseline**, about a week after a promotion, and again after every promotion:
    ```bash
    gcloud logging read 'resource.labels.service_name="yip-asr" AND jsonPayload.route="/v1/readings:score"' --freshness=7d --format=json > .local-data/speech/monitor/baseline-logs.json
-   .venv/bin/python -m primer.speech.monitor baseline --logs .local-data/speech/monitor/baseline-logs.json --out .local-data/speech/monitor/baseline.json
+   .venv/bin/python -m primer.speech.monitor baseline --logs .local-data/speech/monitor/baseline-logs.json --model-config <first 12 characters of the serving model's config hash> --out .local-data/speech/monitor/baseline.json
    ```
-   You should see `BASELINE: … scored=N`. Save a new one after each promotion.
+   You should see `BASELINE: … scored=N model_config=…`. `/ready` on the serving revision reports the hash. Without `--model-config`, a window holding two models' records is refused.
 2. **Check the latest window** (what the daily job does):
    ```bash
    gcloud logging read 'resource.labels.service_name="yip-asr" AND jsonPayload.route="/v1/readings:score"' --freshness=7d --format=json > .local-data/speech/monitor/window.json
    .venv/bin/python -m primer.speech.monitor check --logs .local-data/speech/monitor/window.json --baseline .local-data/speech/monitor/baseline.json --out .local-data/speech/monitor/decision.json
    ```
-   It prints `MONITOR_RESULT: PASS|BREACH|INSUFFICIENT_DATA` and `RETRAIN: true|false`. `decision.json` lists every reason and each feature's p-value. Fewer than 30 scored requests either side gives `INSUFFICIENT_DATA`: nothing is judged.
-3. **Re-score on the hold-out** (weekly; it runs the model on about 100 clips, a few minutes on a laptop):
+   It prints `MONITOR_RESULT: PASS|BREACH|INSUFFICIENT_DATA` and `RETRAIN: true|false`. `decision.json` splits `model_reasons` from `operational_reasons`, and gives each feature's p-value. Fewer than 30 scored requests of the baseline's model either side means the model is not judged.
+3. **Send the retraining request** for a model breach (the daily job does this too):
+   ```bash
+   .venv/bin/python -m primer.speech.monitor request --decision .local-data/speech/monitor/decision.json --state .local-data/speech/monitor/request-state.json
+   ```
+   It prints `RETRAIN_REQUEST: sent|logged|suppressed|none`. `suppressed` means a request went out within the last 7 days.
+4. **Act on a request (a person).** Re-running selection on the same candidates and data picks production again, so first change what it chooses from: add a candidate to `configs/speech_baseline.yaml`, or move to a new data revision (KAN-112) or children's speech (KAN-101). Then:
+   ```bash
+   .venv/bin/python -m primer.speech.retrain --out .local-data/speech/retrain/$(date +%Y%m%d)
+   ```
+   It re-scores the baseline, production's configuration and the candidates on the same clips production was measured on, then runs `register.py`, which **registers nothing unless the result beats production** (KAN-145). A model below the WER target is registered only if you add `--allow-below-target`. It prints `RETRAIN_RESULT:`:
+   - **registered**: a better model is on `candidate`. Deploy it as a canary yourself (`docs/runbooks/speech-deployment.md`, step 5), then promote in two steps.
+   - **rejected**: production kept, with register.py's reason.
+   - **failed**: something broke (MLflow down, train.py crashed). Nothing was registered.
+5. **Hold-out reproducibility check** (after a deploy, or when something looks off; it scores 500 clips, about 10 minutes on a laptop):
    ```bash
    .venv/bin/python -m primer.speech.monitor holdout --recognizer <served recognizer.json> --registered-wer <its asr_wer in MLflow> --out .local-data/speech/monitor/holdout.json
    ```
-4. **Retrain on a breach.** `retrain.py` reads a decision and does nothing unless it says `RETRAIN: true`:
-   ```bash
-   .venv/bin/python -m primer.speech.retrain --decision .local-data/speech/monitor/decision.json --out .local-data/speech/retrain/$(date +%Y%m%d)
-   ```
-   It emails that retraining started. It then re-runs `train.py` on the configured data for the candidates in `retrain.candidates`, and runs `register.py`, which **registers nothing unless the result beats production** (KAN-145). If it is better, `deploy.sh` deploys it as a 0% canary and smoke-tests it. A last email reports the outcome:
-   - **rejected**: production kept.
-   - **deployed**: the email holds the `promote.sh` command for a person.
-   - **failed**: something broke along the way.
-
-   The outcome is in `verdict.json` and printed as `RETRAIN_RESULT:`.
 
 ## If something goes wrong
 
-- **A false breach** (a holiday, a new book series): look at `decision.json`'s reasons. If the traffic changed for a good reason, save a new baseline (step 1). Nothing was deployed without a person promoting it.
-- **Retraining deployed a canary you do not want:** do nothing. It serves 0% traffic until promoted. Remove the tag with `gcloud run services update-traffic yip-asr --remove-tags canary --region us-central1` (a person).
-- **No emails:** check the three `PRIMER_*` settings. `send_alert` never fails the job, so it logs the alert instead.
+- **A false breach** (a holiday, a new book series): read `decision.json`'s reasons. If the traffic changed for a good reason, save a new baseline (step 1). Nothing was retrained or deployed.
+- **An operational breach**: follow the deployment runbook's "If something goes wrong". The 5xx alert in Cloud Monitoring fires on the same signal.
+- **No emails:** check the three `PRIMER_*` settings. `send_alert` never fails the job, so it logs the request instead, and prints `RETRAIN_REQUEST: logged`.
 
 ## Limits
 
-- The data source is fixed (Speechocean762) until MyST (KAN-101, KAN-112), so retraining re-selects on the same data; it cannot yet learn from new children's speech.
-- Drift is judged against the first deployed week, which is only as good as that week's traffic.
+- The data source is fixed (Speechocean762) until MyST (KAN-101, KAN-112), so a re-selection cannot yet learn from new children's speech.
+- Drift is judged against the baseline window, which is only as good as that window's traffic.
