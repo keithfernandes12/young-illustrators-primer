@@ -282,32 +282,39 @@ def test_the_scripts_parse_and_are_executable(script):
         assert path.stat().st_mode & 0o111, f"{script} must be executable"
 
 
+# The upload list is what git tracks, less any path starting with $UPLOAD_DROP.
 FAKE_GCLOUD = """#!/usr/bin/env bash
 echo "$*" >> "$FAKE_LOG"
 case "$*" in
   "run services describe"*) echo "$DESCRIBE_OUT"; exit "$DESCRIBE_CODE" ;;
+  "auth print-access-token"*) exit "${AUTH_CODE:-0}" ;;
+  "meta list-files-for-upload"*) git -C "$3" ls-files | grep -v "^${UPLOAD_DROP:-//none//}" ;;
 esac
 exit 0
 """
 
 
-def run_first(tmp_path: Path, describe_out: str, describe_code: int):
+def run_deploy(tmp_path: Path, *args: str, **env_extra: str):
+    """deploy.sh with a fake gcloud. A missing --recognizer file stops it at `resolve` if it gets there."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     fake = bin_dir / "gcloud"
     fake.write_text(FAKE_GCLOUD, encoding="utf-8")
     fake.chmod(0o755)
     log = tmp_path / "gcloud.log"
-    env = os.environ | {
-        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-        "FAKE_LOG": str(log),
-        "DESCRIBE_OUT": describe_out,
-        "DESCRIBE_CODE": str(describe_code),
-        "YIP_SHARED_PROJECT": "young-illustrators-primer",
-    }
-    missing = tmp_path / "no-such-recognizer.json"  # stops the script at the next step if it gets there
+    env = (
+        os.environ
+        | {
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "FAKE_LOG": str(log),
+            "DESCRIBE_OUT": "ERROR: Cannot find service [yip-asr]",
+            "DESCRIBE_CODE": "1",
+            "YIP_SHARED_PROJECT": "young-illustrators-primer",
+        }
+        | env_extra
+    )
     done = subprocess.run(
-        [BASH, str(INFRA / "deploy.sh"), "--first", "--recognizer", str(missing)],
+        [BASH, str(INFRA / "deploy.sh"), *args],
         cwd=ROOT,
         env=env,
         capture_output=True,
@@ -315,6 +322,18 @@ def run_first(tmp_path: Path, describe_out: str, describe_code: int):
         check=False,
     )
     return done, log.read_text(encoding="utf-8") if log.exists() else ""
+
+
+def run_first(tmp_path: Path, describe_out: str, describe_code: int):
+    missing = str(tmp_path / "no-such-recognizer.json")
+    return run_deploy(
+        tmp_path,
+        "--first",
+        "--recognizer",
+        missing,
+        DESCRIBE_OUT=describe_out,
+        DESCRIBE_CODE=str(describe_code),
+    )
 
 
 @needs_bash
@@ -339,6 +358,53 @@ def test_first_refuses_when_it_cannot_tell_whether_the_service_exists(tmp_path):
 def test_first_goes_on_when_the_service_does_not_exist(tmp_path):
     done, _ = run_first(tmp_path, "ERROR: Cannot find service [yip-asr]", 1)
     assert "refusing --first" not in done.stderr
+
+
+posix_fake = pytest.mark.skipif(os.name == "nt", reason="the fake gcloud is a POSIX script")
+
+
+@needs_bash
+@posix_fake
+def test_preflight_stops_before_any_cloud_work_when_mlflow_is_unreachable(tmp_path):
+    """7 Dec: a closed tunnel surfaced as a long traceback; now it is one line, before anything runs."""
+    env = {"MLFLOW_TRACKING_URI": "http://127.0.0.1:9"}  # the discard port: nothing listens
+    done, calls = run_deploy(tmp_path, **env)
+    assert done.returncode != 0 and "open the tunnel" in done.stderr
+    assert "list-files-for-upload" not in calls and "builds submit" not in calls
+
+
+@needs_bash
+@posix_fake
+def test_preflight_stops_when_gcloud_is_not_signed_in(tmp_path):
+    done, calls = run_deploy(tmp_path, "--recognizer", str(tmp_path / "r.json"), AUTH_CODE="1")
+    assert done.returncode != 0 and "gcloud auth login" in done.stderr
+    assert "builds submit" not in calls
+
+
+@needs_bash
+@posix_fake
+def test_preflight_stops_when_the_build_upload_would_leave_out_tracked_source(tmp_path):
+    """6 Dec: the upload dropped src/primer/data and the image crashed on its first scored clip."""
+    done, calls = run_deploy(
+        tmp_path, "--recognizer", str(tmp_path / "r.json"), UPLOAD_DROP="src/primer/data/"
+    )
+    assert done.returncode != 0 and "fix .gcloudignore" in done.stderr
+    assert "src/primer/data/bias.py" in done.stderr
+    assert "builds submit" not in calls
+
+
+@needs_bash
+@posix_fake
+def test_preflight_passes_when_every_check_holds(tmp_path):
+    done, calls = run_deploy(tmp_path, "--recognizer", str(tmp_path / "r.json"))
+    assert "step=preflight result=ok" in done.stdout
+    assert "builds submit" not in calls, "the missing recognizer stops it at resolve"
+
+
+def test_the_real_gcloudignore_keeps_the_source_the_image_needs():
+    text = (ROOT / ".gcloudignore").read_text()
+    assert "#!include:.gitignore" in text and "!src/primer/data/**" in text
+    assert ".claude/" in text.splitlines()
 
 
 def test_deploy_never_moves_traffic_or_opens_the_service():

@@ -80,6 +80,28 @@ status() { # status <step> <result> [detail]: one line to the local log, stdout 
 STEP=start
 trap 'status "$STEP" failed "see the output above"' ERR
 value() { sed -n "s/^$1: //p" "$2" | tail -n 1; }   # value <KEY> <file>: read a KEY: value line
+refuse() { echo "[yip-asr] preflight: $*" >&2; false; }
+
+# Everything an earlier deploy failed on after minutes of work (6-7 Dec 2026), checked before
+# anything is built or applied.
+STEP=preflight
+if [[ -z "$RECOGNIZER" ]]; then
+  [[ -n "${MLFLOW_TRACKING_URI:-}" ]] \
+    || refuse "set MLFLOW_TRACKING_URI to the MLflow tunnel (docs/runbooks/mlflow-server.md), or pass --recognizer FILE"
+  curl -sf --max-time 10 "$MLFLOW_TRACKING_URI/health" >/dev/null \
+    || refuse "MLflow does not answer at $MLFLOW_TRACKING_URI: open the tunnel (docs/runbooks/mlflow-server.md) and keep it open"
+fi
+gcloud auth print-access-token >/dev/null 2>&1 || refuse "gcloud is not signed in: run gcloud auth login"
+# Cloud Build uploads what gcloud's ignore rules let through, not what git tracks. Without a
+# .gcloudignore it read .gitignore's `data/*` as any `data` folder, the image had no
+# src/primer/data, and the worker crashed on its first scored clip. The image copies these paths.
+gcloud meta list-files-for-upload "$ROOT" | sort > "$RUN/upload-files.txt"
+MISSING="$(git -C "$ROOT" ls-files -- src pyproject.toml README.md infra/speech | sort | comm -23 - "$RUN/upload-files.txt")"
+if [[ -n "$MISSING" ]]; then
+  echo "$MISSING" | head -20 >&2
+  refuse "the build upload would leave out the tracked files above, which the image needs: fix .gcloudignore"
+fi
+status preflight ok "mlflow, gcloud sign-in, build upload"
 
 STEP=resolve
 if [[ -n "$RECOGNIZER" ]]; then
@@ -161,5 +183,5 @@ if [[ $FIRST -eq 1 ]]; then
   echo "[yip-asr] first revision live at $URL (private: callers need roles/run.invoker)"
 else
   echo "[yip-asr] canary $REV passed the smoke test and serves no traffic. A person promotes it:"
-  echo "  bash $SCRIPTS/promote.sh $SERVICE $REV"
+  echo "  YIP_SHARED_PROJECT=$PROJECT bash $SCRIPTS/promote.sh $SERVICE $REV"
 fi
