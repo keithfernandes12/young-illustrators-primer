@@ -14,7 +14,7 @@ CHECK constraint or created a table the models never declared passed all of it.
 
 from __future__ import annotations
 
-import re
+import ast
 from collections.abc import Callable
 from pathlib import Path
 
@@ -133,10 +133,26 @@ def test_check_constraints_in_migrations_are_named_bare() -> None:
     looks identical and only Postgres carries the doubled name, where a later `DROP CONSTRAINT`
     would then miss. Reading the source is the only check available, so it is the one here.
     """
+    # Parsed, not matched with a regex: a CHECK's SQL string contains `)`, which stopped an earlier
+    # `[^)]*` pattern before it reached `name=`, so it found nothing and the test could not fail.
+    found = 0
     for path in sorted((ROOT / "alembic" / "versions").glob("*.py")):
-        source = path.read_text(encoding="utf-8")
-        for name in re.findall(r'CheckConstraint\([^)]*name="([^"]+)"', source):
-            assert not name.startswith("ck_"), (
-                f"{path.name}: CHECK named {name!r} becomes 'ck_<table>_{name}'. Name it after the "
-                "column alone and let the convention expand it, as the models do."
-            )
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and _called(node) == "CheckConstraint"):
+                continue
+            for keyword in node.keywords:
+                if keyword.arg == "name" and isinstance(keyword.value, ast.Constant):
+                    found += 1
+                    name = keyword.value.value
+                    assert not str(name).startswith("ck_"), (
+                        f"{path.name}: CHECK named {name!r} becomes 'ck_<table>_{name}'. Name it "
+                        "after the column alone and let the convention expand it, as the models do."
+                    )
+    # A positive control: if the walk ever stops seeing the migration's CHECKs it must fail loudly.
+    assert found >= 1, "no named CheckConstraint found in alembic/versions; this test checks nothing"
+
+
+def _called(node: ast.Call) -> str:
+    function = node.func
+    return function.attr if isinstance(function, ast.Attribute) else getattr(function, "id", "")

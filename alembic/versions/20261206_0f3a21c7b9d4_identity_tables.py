@@ -3,7 +3,7 @@
 Every constraint is named, so that a later migration has something to drop by name and so that
 Postgres and SQLite produce the same schema.
 
-**A CHECK constraint is named bare here** -- `name="status"`, not `name="status"` --
+**A CHECK constraint is named bare here** -- `name="status"`, not `name="ck_parents_status"` --
 while a primary key, foreign key or index is given its full name. The difference is not a style
 choice. `op.create_table` builds its table on the metadata `alembic/env.py` passes as
 `target_metadata`, so `primer.serving.models.NAMING` is applied to whatever name it is given, and
