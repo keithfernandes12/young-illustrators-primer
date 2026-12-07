@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1010" height="498" font-family="sans-serif" font-size="11">
+<rect width="1010" height="498" fill="#ffffff"/>
+<text x="10" y="18" font-size="14" font-weight="bold">Re-run: the snapshot repos are unchanged</text>
+<text x="10" y="34" fill="#555">wall 21.8 s · serial 38.3 s · critical path quickdraw</text>
+<rect x="925" y="9" width="10" height="10" fill="#2e7d32"/>
+<text x="939" y="18" fill="#555">success</text>
+<rect x="850" y="9" width="10" height="10" fill="#9e9e9e"/>
+<text x="864" y="18" fill="#555">skipped</text>
+<line x1="230.0" y1="40" x2="230.0" y2="468" stroke="#e0e0e0"/>
+<text x="230.0" y="482" text-anchor="middle" fill="#555">0.0 s</text>
+<line x1="299.7" y1="40" x2="299.7" y2="468" stroke="#e0e0e0"/>
+<text x="299.7" y="482" text-anchor="middle" fill="#555">2.0 s</text>
+<line x1="369.3" y1="40" x2="369.3" y2="468" stroke="#e0e0e0"/>
+<text x="369.3" y="482" text-anchor="middle" fill="#555">4.0 s</text>
+<line x1="439.0" y1="40" x2="439.0" y2="468" stroke="#e0e0e0"/>
+<text x="439.0" y="482" text-anchor="middle" fill="#555">6.0 s</text>
+<line x1="508.7" y1="40" x2="508.7" y2="468" stroke="#e0e0e0"/>
+<text x="508.7" y="482" text-anchor="middle" fill="#555">8.0 s</text>
+<line x1="578.3" y1="40" x2="578.3" y2="468" stroke="#e0e0e0"/>
+<text x="578.3" y="482" text-anchor="middle" fill="#555">10.0 s</text>
+<line x1="648.0" y1="40" x2="648.0" y2="468" stroke="#e0e0e0"/>
+<text x="648.0" y="482" text-anchor="middle" fill="#555">12.0 s</text>
+<line x1="717.7" y1="40" x2="717.7" y2="468" stroke="#e0e0e0"/>
+<text x="717.7" y="482" text-anchor="middle" fill="#555">14.0 s</text>
+<line x1="787.3" y1="40" x2="787.3" y2="468" stroke="#e0e0e0"/>
+<text x="787.3" y="482" text-anchor="middle" fill="#555">16.0 s</text>
+<line x1="857.0" y1="40" x2="857.0" y2="468" stroke="#e0e0e0"/>
+<text x="857.0" y="482" text-anchor="middle" fill="#555">18.0 s</text>
+<line x1="926.7" y1="40" x2="926.7" y2="468" stroke="#e0e0e0"/>
+<text x="926.7" y="482" text-anchor="middle" fill="#555">20.0 s</text>
+<text x="224" y="56" text-anchor="end" font-weight="bold">quickdraw.ingest</text>
+<rect x="230.0" y="46" width="448.9" height="13" fill="#2e7d32"><title>quickdraw.ingest: success, 12.9 s</title></rect>
+<text x="224" y="74" text-anchor="end" font-weight="bold">quickdraw.validate</text>
+<rect x="710.7" y="64" width="31.3" height="13" fill="#2e7d32"><title>quickdraw.validate: success, 0.9 s</title></rect>
+<text x="224" y="92" text-anchor="end" font-weight="bold">quickdraw.preprocess</text>
+<rect x="748.6" y="82" width="41.3" height="13" fill="#2e7d32"><title>quickdraw.preprocess: success, 1.2 s</title></rect>
+<text x="224" y="110" text-anchor="end">african_storybook.ingest</text>
+<rect x="230.1" y="100" width="54.7" height="13" fill="#9e9e9e"><title>african_storybook.ingest: skipped, 1.6 s</title></rect>
+<text x="224" y="128" text-anchor="end">african_storybook.validate</text>
+<rect x="286.9" y="118" width="1.0" height="13" fill="#9e9e9e"><title>african_storybook.validate: skipped, 0.0 s</title></rect>
+<text x="224" y="146" text-anchor="end">african_storybook.preprocess</text>
+<rect x="323.4" y="136" width="1.0" height="13" fill="#9e9e9e"><title>african_storybook.preprocess: skipped, 0.0 s</title></rect>
+<text x="224" y="164" text-anchor="end">sight_words.ingest</text>
+<rect x="230.1" y="154" width="46.3" height="13" fill="#9e9e9e"><title>sight_words.ingest: skipped, 1.3 s</title></rect>
+<text x="224" y="182" text-anchor="end">sight_words.validate</text>
+<rect x="287.0" y="172" width="1.0" height="13" fill="#9e9e9e"><title>sight_words.validate: skipped, 0.0 s</title></rect>
+<text x="224" y="200" text-anchor="end">sight_words.preprocess</text>
+<rect x="323.5" y="190" width="1.0" height="13" fill="#9e9e9e"><title>sight_words.preprocess: skipped, 0.0 s</title></rect>
+<text x="224" y="218" text-anchor="end">clear_corpus.ingest</text>
+<rect x="230.2" y="208" width="45.5" height="13" fill="#9e9e9e"><title>clear_corpus.ingest: skipped, 1.3 s</title></rect>
+<text x="224" y="236" text-anchor="end">clear_corpus.validate</text>
+<rect x="286.9" y="226" width="1.0" height="13" fill="#9e9e9e"><title>clear_corpus.validate: skipped, 0.0 s</title></rect>
+<text x="224" y="254" text-anchor="end">clear_corpus.preprocess</text>
+<rect x="323.5" y="244" width="1.0" height="13" fill="#9e9e9e"><title>clear_corpus.preprocess: skipped, 0.0 s</title></rect>
+<text x="224" y="272" text-anchor="end">kuperman_aoa.ingest</text>
+<rect x="230.2" y="262" width="115.2" height="13" fill="#9e9e9e"><title>kuperman_aoa.ingest: skipped, 3.3 s</title></rect>
+<text x="224" y="290" text-anchor="end">kuperman_aoa.validate</text>
+<rect x="360.8" y="280" width="1.0" height="13" fill="#9e9e9e"><title>kuperman_aoa.validate: skipped, 0.0 s</title></rect>
+<text x="224" y="308" text-anchor="end">kuperman_aoa.preprocess</text>
+<rect x="399.4" y="298" width="1.0" height="13" fill="#9e9e9e"><title>kuperman_aoa.preprocess: skipped, 0.0 s</title></rect>
+<text x="224" y="326" text-anchor="end">storyweaver.ingest</text>
+<rect x="230.3" y="316" width="66.7" height="13" fill="#9e9e9e"><title>storyweaver.ingest: skipped, 1.9 s</title></rect>
+<text x="224" y="344" text-anchor="end">storyweaver.validate</text>
+<rect x="323.6" y="334" width="1.0" height="13" fill="#9e9e9e"><title>storyweaver.validate: skipped, 0.0 s</title></rect>
+<text x="224" y="362" text-anchor="end">storyweaver.preprocess</text>
+<rect x="360.9" y="352" width="1.0" height="13" fill="#9e9e9e"><title>storyweaver.preprocess: skipped, 0.0 s</title></rect>
+<text x="224" y="380" text-anchor="end">tinystories.ingest</text>
+<rect x="230.3" y="370" width="197.5" height="13" fill="#2e7d32"><title>tinystories.ingest: success, 5.7 s</title></rect>
+<text x="224" y="398" text-anchor="end">tinystories.validate</text>
+<rect x="441.4" y="388" width="24.2" height="13" fill="#2e7d32"><title>tinystories.validate: success, 0.7 s</title></rect>
+<text x="224" y="416" text-anchor="end">tinystories.preprocess</text>
+<rect x="479.1" y="406" width="39.5" height="13" fill="#2e7d32"><title>tinystories.preprocess: success, 1.1 s</title></rect>
+<text x="224" y="434" text-anchor="end">summarize</text>
+<rect x="793.0" y="424" width="25.1" height="13" fill="#2e7d32"><title>summarize: success, 0.7 s</title></rect>
+<text x="224" y="452" text-anchor="end">check_data</text>
+<rect x="793.0" y="442" width="197.0" height="13" fill="#2e7d32"><title>check_data: success, 5.7 s</title></rect>
+</svg>

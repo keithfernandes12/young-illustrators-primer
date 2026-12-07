@@ -303,7 +303,19 @@ african_storybook  ingest → validate → preprocess ─┘
 
 [`dags/primer_freeze_version.py`](dags/primer_freeze_version.py) freezes a dataset version from the UI (section 6). Every task calls a plain Python function in [`src/primer/data/orchestration.py`](src/primer/data/orchestration.py), so the logic is tested without Airflow. More: [`dags/README.md`](dags/README.md).
 
-**Flow optimization.** The sources are independent, so they run as parallel groups instead of one chain, and the run takes about as long as its slowest source rather than the sum of all of them. Measured on a real run that fetched 50,000 TinyStories: `ingest` 18 s, `validate` 6 s, `preprocess` 16 s, `summarize` 9 s, 51 s end to end. The **Gantt** view of a run (Airflow UI → run → Gantt) shows the groups overlapping and which task is the bottleneck: the picture-book image downloads when those sources change, TinyStories otherwise.
+**Flow optimization.** The Gantt charts below come from real runs of this DAG on the local Docker stack. Their numbers, the exported runs and the full write-up are in [`reports/pipeline/`](reports/pipeline/README.md), and `primer-data gantt` redraws a chart from any exported run.
+
+| Run (default parameters, all seven sources) | Wall time | All tasks added up | Critical path |
+|---|---|---|---|
+| Fresh data folder: every source ingests | 1 min 38 s | 4 min 27 s | `storyweaver`, 1 min 29 s |
+| Re-run: the snapshot repos are unchanged | 21.8 s | 38.3 s | `quickdraw`, 16.1 s |
+
+- **Parallel groups:** the source groups overlap, so a fresh run takes 1 min 38 s instead of the 4 min 27 s one chain would.
+- **The bottleneck is `storyweaver.ingest`** (1 min 15 s), streaming a 702 MB image archive from GitHub, of which 535 MB is `large/` images the pipeline discards. `african_storybook.ingest` (54 s) is next. Both wait on GitHub's download speed.
+- **Snapshot skip:** a source whose repo or file hasn't changed skips its whole group in 1 to 3 s, so a re-run takes 21.8 s, and the picture-book download is paid only when a repo changes.
+- **Tried and dropped:** fetching only the wanted images file by file. Measured back to back, it is no faster than the archive unless GitHub's CDN already has the files cached, which it won't after a new commit. The two attempts and the benchmark are in the write-up.
+
+![Gantt of a fresh run](reports/pipeline/fresh_run.svg)
 
 ## 6. Data versioning with DVC
 

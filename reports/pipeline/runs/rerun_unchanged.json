@@ -1,0 +1,257 @@
+{
+ "task_instances": [
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "tinystories.ingest",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:18:54.338633Z",
+   "start_date": "2026-12-07T23:18:54.502546Z",
+   "end_date": "2026-12-07T23:19:00.171260Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "tinystories.validate",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:19:00.449796Z",
+   "start_date": "2026-12-07T23:19:00.561979Z",
+   "end_date": "2026-12-07T23:19:01.257509Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "tinystories.preprocess",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:19:01.554296Z",
+   "start_date": "2026-12-07T23:19:01.643449Z",
+   "end_date": "2026-12-07T23:19:02.778076Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "quickdraw.ingest",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:18:54.338633Z",
+   "start_date": "2026-12-07T23:18:54.493451Z",
+   "end_date": "2026-12-07T23:19:07.381252Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "quickdraw.validate",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:19:08.274308Z",
+   "start_date": "2026-12-07T23:19:08.294062Z",
+   "end_date": "2026-12-07T23:19:09.193598Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "quickdraw.preprocess",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:19:09.361478Z",
+   "start_date": "2026-12-07T23:19:09.380948Z",
+   "end_date": "2026-12-07T23:19:10.566917Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "clear_corpus.ingest",
+   "map_index": -1,
+   "state": "skipped",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:18:54.338633Z",
+   "start_date": "2026-12-07T23:18:54.499638Z",
+   "end_date": "2026-12-07T23:18:55.807216Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "clear_corpus.validate",
+   "map_index": -1,
+   "state": "skipped",
+   "try_number": 0,
+   "queued_when": null,
+   "start_date": "2026-12-07T23:18:56.128406Z",
+   "end_date": "2026-12-07T23:18:56.128406Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "clear_corpus.preprocess",
+   "map_index": -1,
+   "state": "skipped",
+   "try_number": 0,
+   "queued_when": null,
+   "start_date": "2026-12-07T23:18:57.176555Z",
+   "end_date": "2026-12-07T23:18:57.176555Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "sight_words.ingest",
+   "map_index": -1,
+   "state": "skipped",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:18:54.338633Z",
+   "start_date": "2026-12-07T23:18:54.497076Z",
+   "end_date": "2026-12-07T23:18:55.826927Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "sight_words.validate",
+   "map_index": -1,
+   "state": "skipped",
+   "try_number": 0,
+   "queued_when": null,
+   "start_date": "2026-12-07T23:18:56.130392Z",
+   "end_date": "2026-12-07T23:18:56.130392Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "sight_words.preprocess",
+   "map_index": -1,
+   "state": "skipped",
+   "try_number": 0,
+   "queued_when": null,
+   "start_date": "2026-12-07T23:18:57.178018Z",
+   "end_date": "2026-12-07T23:18:57.178018Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "kuperman_aoa.ingest",
+   "map_index": -1,
+   "state": "skipped",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:18:54.338633Z",
+   "start_date": "2026-12-07T23:18:54.499750Z",
+   "end_date": "2026-12-07T23:18:57.806348Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "kuperman_aoa.validate",
+   "map_index": -1,
+   "state": "skipped",
+   "try_number": 0,
+   "queued_when": null,
+   "start_date": "2026-12-07T23:18:58.249313Z",
+   "end_date": "2026-12-07T23:18:58.249313Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "kuperman_aoa.preprocess",
+   "map_index": -1,
+   "state": "skipped",
+   "try_number": 0,
+   "queued_when": null,
+   "start_date": "2026-12-07T23:18:59.356495Z",
+   "end_date": "2026-12-07T23:18:59.356495Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "storyweaver.ingest",
+   "map_index": -1,
+   "state": "skipped",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:18:54.338633Z",
+   "start_date": "2026-12-07T23:18:54.501113Z",
+   "end_date": "2026-12-07T23:18:56.415143Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "storyweaver.validate",
+   "map_index": -1,
+   "state": "skipped",
+   "try_number": 0,
+   "queued_when": null,
+   "start_date": "2026-12-07T23:18:57.179224Z",
+   "end_date": "2026-12-07T23:18:57.179224Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "storyweaver.preprocess",
+   "map_index": -1,
+   "state": "skipped",
+   "try_number": 0,
+   "queued_when": null,
+   "start_date": "2026-12-07T23:18:58.252643Z",
+   "end_date": "2026-12-07T23:18:58.252643Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "african_storybook.ingest",
+   "map_index": -1,
+   "state": "skipped",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:18:54.338633Z",
+   "start_date": "2026-12-07T23:18:54.495164Z",
+   "end_date": "2026-12-07T23:18:56.065169Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "african_storybook.validate",
+   "map_index": -1,
+   "state": "skipped",
+   "try_number": 0,
+   "queued_when": null,
+   "start_date": "2026-12-07T23:18:56.125827Z",
+   "end_date": "2026-12-07T23:18:56.125827Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "african_storybook.preprocess",
+   "map_index": -1,
+   "state": "skipped",
+   "try_number": 0,
+   "queued_when": null,
+   "start_date": "2026-12-07T23:18:57.174327Z",
+   "end_date": "2026-12-07T23:18:57.174327Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "summarize",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:19:10.635570Z",
+   "start_date": "2026-12-07T23:19:10.655949Z",
+   "end_date": "2026-12-07T23:19:11.376535Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:18:53.344749+00:00",
+   "task_id": "check_data",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:19:10.635570Z",
+   "start_date": "2026-12-07T23:19:10.657003Z",
+   "end_date": "2026-12-07T23:19:16.312098Z"
+  }
+ ]
+}
