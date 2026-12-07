@@ -97,7 +97,7 @@ def _attempt(candidate: Path, *, revision: str, uri: str, service: str, region: 
                         f"--project={project}"])
     if described.returncode == 0 and described.stdout.strip():
         generation = described.stdout.strip()
-    elif "404" in described.stderr or "not found" in described.stderr.lower():
+    elif "not found: 404" in described.stderr:  # only the missing-object answer, as read_record.sh
         generation = "0"
     else:
         return Outcome("error", None, f"could not read the record's generation: {described.stderr.strip()[:300]}")
