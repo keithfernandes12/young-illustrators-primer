@@ -22,12 +22,26 @@ deployment, §8 failure analysis).
   ages 3–5 pipeline on small pretrained models (`docs/plans/story-generation-llm.md`, slice M1).
 - `configs/sources.yaml` — dataset registry. `data/` — DVC pointer files only, never data.
 - `dags/` — Airflow DAGs (`dags/README.md`); `docker-compose.yaml` and `infra/airflow/` run them.
-- `dashboards/tracker/` — Streamlit pipeline tracker. `app/`, `notebooks/` — empty.
+- `dashboards/tracker/` — Streamlit pipeline tracker. `notebooks/` — empty.
+- `app/` — the web app: three child/parent/developer surfaces, no build step, no dependencies.
+- `tools/demo/` — the demo harness: FastAPI over a seeded SQLite file with stand-ins for the
+  models, so `app/` can be walked through before any stage ships. **Not the serving API** —
+  that is S9 / KAN-136 in `src/primer/serving/` — and never deployed. `tools/demo/README.md`.
 - `docs/` — decisions, plans, procedures. See **Documents** below.
+- `alembic/` — the app database's migrations; its models are `src/primer/serving/models.py` and its
+  connection `src/primer/serving/db.py`. Schema changes ship as a migration, never as something
+  application code creates at startup (`docs/adrs/app-store-postgres-and-identity-platform.md`).
+  No parent's email address, password or password hash belongs in that schema: the identity
+  provider holds all three, and `src/primer/serving/identity.py` is the only module that may send
+  a password anywhere — an endpoint that receives one passes it straight there and keeps no copy.
+  Anything needing the provider depends on its `Identity` Protocol so that tests
+  stay hermetic; `FakeIdentity` is for tests and the demo and is never what `identity()` returns.
 - `scripts/` — repo checks (`check_docs.py`, `check_pr.py`), `audit_open_questions.py` (plan open
   questions that no slice or Jira issue owns) and `scan_duplicates.py` (advisory duplicate scan).
 - `.claude/` — agent settings, guard hooks and skills. `.githooks/` — the commit-message check.
 - New code goes under `src/primer/<area>/`. The old `src/<area>/` layout is closed.
+  `tools/` is for throwaway harnesses that are not part of the product and are not shipped;
+  anything a stage actually depends on belongs in `src/primer/`, not here.
 
 ## Commands
 
@@ -42,6 +56,9 @@ mypy src                                     # type-check
 python scripts/check_docs.py                 # docs frontmatter (also runs inside pytest)
 python .claude/skills/verify/scripts/verify.py   # everything CI runs, plus privacy lint and an advisory duplicate scan; one PASS/FAIL line
 primer-data --data-uri .local-data run <source> --batch-size 2   # pipeline, locally
+pip install -e ".[db]"                       # the Postgres driver for the app's own database
+docker compose -f infra/app/docker-compose.yml up -d             # that database, on your machine
+alembic upgrade head                         # its schema; from the repository root, never elsewhere
 pip install -e ".[dashboard]" && streamlit run dashboards/tracker/app.py
 pip install -e ".[sheet]"                    # the character sheet: drawing's torch + transformers, plus torchvision
 # Local GPU (Windows, CUDA 13.0). An extra cannot choose a torch build, so the line above installs
@@ -144,7 +161,11 @@ lost, so an agent could write to Jira or submit a PR review without checking. Sa
   only on this repo.** *Enforced.* The person who owns the work merges it once an independent agent
   review round, run in a separate session, has come back with every finding dispositioned
   (`review-pr`, then `fix-feedback`). A teammate's approval is welcome but not required
-  (`docs/adrs/owner-merges-on-agent-review.md`). The `protect-main` ruleset as written would block
+  (`docs/adrs/owner-merges-on-agent-review.md`). **A review round runs on Sonnet 5.5 with the
+  Opus-backed `advisor`, never on the model that wrote the code** (2026-12-06): as a subagent that
+  is the `pr-reviewer` agent, invoked by name with no `model` argument, since a per-invocation
+  model silently overrides the definition's; as a session, it is started with `model: "sonnet"`.
+  The point is that the reviewer is not the model already talked into the change. The `protect-main` ruleset as written would block
   this (`docs/engineering/ci.md` -> Branch protection says where it stands).
 - Agents may commit and push their own branch, open draft PRs, and comment on PRs and Jira issues.
   They ask first before creating or moving a Jira issue, submitting a PR review, or pushing a tag.
@@ -233,6 +254,8 @@ review, apply `docs/engineering/review-checklist.md`.
 | `verify` | run every CI check plus the privacy and infra gates; ends `VERIFY_RESULT: PASS/FAIL` |
 | `golden-gate` | compare golden-set metrics with the §7 targets; ends `GATE_RESULT: PASS/FAIL` |
 | `privacy-guard` | lint for child PII in logs, URLs, object names and stored audio |
+| `kids-ux` | the interaction rules for any screen a child aged 3–8 touches, and what binds the markup |
+| `web-design-guidelines` | review `app/` against the Web Interface Guidelines; reports `file:line` findings |
 | `loop-worker` | run one unattended engineering-loop iteration on a plan (for `/goal`, `/loop`, Ralph) |
 | `train-vertex` | launch and track a Vertex AI training job |
 | `deploy-cloud-run` | canary and smoke-test a Cloud Run service; a person promotes and rolls back |

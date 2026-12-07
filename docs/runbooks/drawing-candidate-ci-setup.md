@@ -199,7 +199,7 @@ and not the project.
 #### The training service account (the registration run, not CI)
 
 Step 1 puts the drawing registration run in this project. It runs as `yip-trainer`, which the
-Vertex job spec in `drawing-vertex-training.md` names as `TRAINING_SERVICE_ACCOUNT`. **A person runs
+Vertex job spec, `infra/vertex/drawing-train-tuned.yaml`, names as its `serviceAccount`. **A person runs
 the IAM grants** (`guard_cloud.py` refuses IAM writes); enabling the API and creating the account
 need a person's go-ahead too. The first two blocks below were applied on 2026-12-04.
 

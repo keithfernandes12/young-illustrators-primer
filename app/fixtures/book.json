@@ -1,0 +1,32 @@
+{
+  "_shape": "primer.serving.book.Book",
+  "_note": "narration is empty because stage 7 has no owner (KAN-43); consistency is 0.0 because Illustrator.consistency() raises on main; illustrations is empty, so the reader falls back to the child's own drawing and says so.",
+  "subject": {
+    "label": "dragon",
+    "confidence": 0.41,
+    "body_type": "creature",
+    "candidates": [{ "label": "dragon", "confidence": 0.41 }]
+  },
+  "description": "a round green creature with small wings, a spiky back and four legs, drawn in crayon",
+  "story": {
+    "title": "{name} and the Enormous Pancake",
+    "pages": [
+      "{name} can fly up, up, up!",
+      "The sky is big and blue.",
+      "{name} sees a pancake on the hill.",
+      "It is an enormous pancake!",
+      "{name} will share it with the bird.",
+      "Now {name} can nap. Good night."
+    ]
+  },
+  "illustrations": [],
+  "narration": [],
+  "reading_level": 1.4,
+  "consistency": 0.0,
+  "safety": { "flagged": false, "reasons": [] },
+  "_request_side": {
+    "_note": "these come from StoryRequest, not Book; kept here so the fixture is self-contained",
+    "target_words": ["enormous", "share"],
+    "sight_words": ["can", "up", "the", "is", "and", "now", "will"]
+  }
+}

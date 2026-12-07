@@ -1,0 +1,398 @@
+---
+title: The app database on Postgres, with Identity Platform holding the credential
+type: plan
+created: 2026-12-06
+updated: 2026-12-06
+status: active
+author: rishiparekh
+jira: [KAN-51, KAN-68]
+tags: [serving, persistence, postgres, alembic, auth, privacy, coppa]
+related: [mvp-cloud-deploy, app-store-postgres-and-identity-platform, app-database-and-bookshelf]
+---
+
+# The app database on Postgres, with Identity Platform holding the credential
+
+> Built on `docs/adrs/app-store-postgres-and-identity-platform.md`, the decision, and
+> `docs/briefs/app-database-and-bookshelf.md`, the design it decided against (PR #103, merged).
+
+## Where things stand
+
+`src/primer/serving/` holds one module, `book.py`, and no store at all. The product runs today on
+`tools/demo/store.py` (KAN-164, PR #101): a SQLite file behind a FastAPI harness, written as a
+throwaway, which nonetheless implements the whole of `app-database-and-bookshelf` relationally and
+proves the design works. `app-store-postgres-and-identity-platform` turned that into the decision —
+Postgres with Alembic migrations, Identity Platform as the only holder of a parent credential —
+and this plan is how the product gets there. The epics are KAN-51 (storage and the app database)
+and KAN-68 (parent accounts and consent); `docs/project_scoping.md` §9 is the deployment context.
+
+The demo harness keeps working throughout. It is retired onto these models in S6, not before, so
+that no slice here leaves the product unrunnable.
+
+## Sources read
+
+- `docs/adrs/app-store-postgres-and-identity-platform.md` — the decision, its options and its costs.
+- `docs/briefs/app-database-and-bookshelf.md` — §1 (fields), §3 (the store argument), §5
+  (deletion), §6 (consent), §7 (accounts and the gate), §10 (what is never stored).
+- `tools/demo/store.py` on `feat/KAN-164-demo-harness`, as the schema that already works.
+- `docs/plans/mvp-cloud-deploy.md` S1 and S13, for what the deployed environment is and is not.
+- Jira KAN-51, KAN-68, and the open PRs (#91, #92, #93, #101, #103, #104).
+- The provider's documentation for the built-in email **link** flow and for custom claims.
+
+Not read: anything inside a running Identity Platform project — none exists yet. Assumed: that the
+deployed environment is the single one S1 provisions, and that nobody wants a second GCP project.
+
+## Contract
+
+- **Target behaviour** — the product's data lives in Postgres; every schema change is a committed
+  Alembic migration; a developer gets a working database from one compose file and one command; the
+  parent's credential and address exist only with the identity provider; privilege lives in a table
+  the sign-up path cannot write.
+- **Not doing** — the bucket layout for drawings, pages and audio (brief §2; it is unchanged by the
+  store and belongs with the deletion slice); anything that changes what `build_book` is handed;
+  a second GCP project.
+- **Patterns to follow** — `tools/demo/store.py` for the schema and the state machines;
+  `infra/mlflow/docker-compose.yml` for how this repo runs a local Postgres; `primer.serving.book`
+  for module shape.
+- **Boundaries** — `primer.serving` may not import from `tools/`; nothing outside
+  `primer.serving.db` decides what "the database" means; a theme, a nickname or a label never
+  reaches a log, a URL or an object name.
+- **Test plan** — the schema's rules are tests, not comments: no credential column, no address
+  column, no privilege on a parent row, and a migration that is proved to match the models rather
+  than assumed to. Fakes replace the identity provider until S3.
+
+## Slices
+
+### S1 · Identity tables, migrations, and a database per developer
+
+*size: medium*
+
+SQLAlchemy models for `parents`, `staff`, `gates` and `gate_sessions`; the Alembic scaffold and the
+first migration; `infra/app/docker-compose.yml`; `sqlalchemy` and `alembic` as dependencies and
+`psycopg` as a `db` extra.
+
+- **Why separate** — it is the precondition for everything else here, and it is the slice where the
+  ADR's two absences become something a test enforces rather than something a document asks for.
+- **Touches** — `src/primer/serving/{models,db}.py`, `alembic/`, `alembic.ini`, `infra/app/`,
+  `pyproject.toml`, `requirements.txt`, `tests/serving/`.
+- **Acceptance** — `alembic upgrade head` creates the four tables on Postgres and reverses cleanly;
+  the migration and the models are proved to agree; adding an `email` or `password` column anywhere
+  fails the suite.
+- **Testing** — drift (remove a column from the migration → the comparison fails), the credential
+  and address bans (add such a column → the parametrised test fails), the cascade (drop
+  `ON DELETE CASCADE` → the gate outlives its parent), one head, up and down.
+- **Depends on** — nothing. **Jira** — KAN-51.
+
+### S2 · The rest of the schema
+
+*size: medium*
+
+`children`, `settings`, `consents`, `drawings`, `books`, `pages`, `deletions`, `objects`, as
+migrations, with the brief's state machines as constraints where a constraint can hold them.
+
+- **Why separate** — S1 is new design the ADR changed; this is largely transcription from a schema
+  that already runs, and mixing the two would hide which is which.
+- **Acceptance** — the demo's SQLite schema and these migrations describe the same tables.
+- **Depends on** — S1. **Jira** — KAN-51.
+
+### S3a · The identity client, its Protocol and its fake
+
+*size: medium*
+
+`primer.serving.identity`: the four Identity Toolkit calls this product makes (sign-up, sign-in,
+send the provider's verification link, read an account), an `Identity` Protocol for everything
+above to depend on, a `FakeIdentity` for tests and the demo, and the refusal-to-exception
+mapping. No endpoints, no database writes, no session.
+
+- **Why separate** — this is the half that can be built and proved before anyone touches a GCP
+  console, and splitting it is what keeps S3b from being a slice that cannot be started. It is
+  also where the owner's routing decision is cashed in, and that deserves to be reviewable on
+  its own rather than buried in endpoint code.
+- **Touches** — `src/primer/serving/identity.py`, `tests/serving/`, `.env.example`.
+- **Acceptance** — every documented provider error code becomes a type the product can act on;
+  the API key is sent in a header and appears in no URL; no exception raised here carries an
+  address, a password or a token; the factory refuses to start when the key is unset.
+- **Testing** — a recording transport stands in for the network, so the requests are checked by
+  reading what would have been sent; `HttpsTransport` is checked against a stubbed `urlopen`.
+  Nothing here reaches Google.
+- **Depends on** — nothing (it is stacked on S1 only to keep the branch order straight).
+  **Jira** — KAN-68.
+
+### S3b · Parent accounts on Identity Platform
+
+*size: large*
+
+The endpoints: sign-up, sign-in, asking for the verification link again, and the create-on-first-request
+path that gives a verified provider user a `parents` row — with the reconcile for the two states
+that path can leave behind. Also this product's own session, which is where the server-side route
+leaves a gap S1's schema does not yet fill.
+
+- **Why separate** — it is the first slice that needs a cloud resource, and S3a means the wait
+  costs nothing that is already buildable.
+- **Acceptance** — an unverified user reaches no endpoint; a provider user with no row, and a row
+  with no provider user, are both detected and named; the server learns that a verification link
+  was clicked only at the next sign-in, and says so where a parent can see it.
+- **And the acceptance that pays for Option B** — the sign-in and sign-up routes never log their
+  request body, and the password reaches nothing but the single outbound call to the provider.
+  **Enforced by a test or a `privacy_lint.py` rule, not by a comment**, because an intention is
+  not a mitigation and this is the cost the owner accepted rather than a cost that was avoided.
+  S3a has nothing to carry this: `primer.serving.identity` imports no logger at all, which is why
+  it lands here with the first route that takes a password from a request.
+- **Depends on** — S3a, the person-run steps under *Open questions*, and an answer to Question 3.
+  Option B is what sharpens that question: it leaves **two** kinds of session at rest, the
+  sign-in session and the gate session, so a plaintext `sid` is two bearer tokens rather than one.
+  **Jira** — KAN-68.
+
+### S4 · The parent gate
+
+*size: medium*
+
+The PIN, Argon2id, the backoff and lockout, the gate session and its TTL, and the server-side check
+on every parent endpoint — not only on the screen.
+
+- **Why separate** — it is the one part of authentication no identity provider does for us, and the
+  brief (§7) already works out why `auth_time` cannot carry it.
+- **Depends on** — S3b. **Jira** — KAN-68.
+
+### S5 · Staff, roles and the admin boundary
+
+*size: medium*
+
+Writing `staff`, mirroring the role into a custom claim, revoking refresh tokens when a role is
+withdrawn, the admin check in front of the model-health and app-tracking surfaces, the roles page,
+and the person-run script that creates an environment's first admin.
+
+- **Acceptance** — a staff role grants no read on any child, drawing or book, with a test that
+  fails if it does; a withdrawn role stops working without waiting for a token to expire.
+- **Needs rework before it is started** — the first line of this slice assumes the web SDK
+  route. See the 2026-12-06 decision below: with the session being this product's own cookie,
+  a custom claim and a refresh-token revocation are read by nobody. What replaces them is an
+  open question, not a detail.
+- **Depends on** — S1 and S3b. **Jira** — KAN-51.
+
+### S6 · The demo harness moves onto the models
+
+*size: medium*
+
+`tools/demo/` stops carrying its own DDL and uses these models and migrations, so there is one
+schema rather than two.
+
+- **Why last** — until S2 the models cannot hold a book, and the harness is what the product is
+  demonstrated on in the meantime.
+- **Depends on** — S2, and PR #101 merging. **Jira** — KAN-164.
+
+## Status
+
+| Slice | State | PR | Notes |
+|---|---|---|---|
+| S1 | in review | #106 | Identity tables, Alembic, compose |
+| S2 | not started | | |
+| S3a | in review | #107 | The identity client, its Protocol and its fake |
+| S3b | not started | | Blocked on the Identity Platform tenant, and on Question 3 |
+| S4 | not started | | |
+| S5 | needs rework | | Written for the web SDK route; see the 2026-12-06 decision |
+| S6 | not started | | Blocked on #101 |
+
+## Decisions
+
+**2026-12-06** — `staff` carries no email column, for the same reason `parents` carries none: the
+provider holds the address. The cost is that the roles page resolves a UID to an address through
+the provider as it renders, which is a call per row. Taken because one copy of an address is the
+whole of the ADR's argument, and a table of team addresses in a public repository's schema invites
+exactly the seed file the ADR warns about.
+
+**2026-12-06** — `staff` has no foreign key to `parents`. A teammate is not required to have a
+family account, and someone who deletes their own should not thereby lose their admin rights.
+
+**2026-12-06** — Column types stay portable (no `JSONB`, no `UUID`) so that the migration can be
+proved in CI, which installs no database service. The cost: `display_order` is a JSON array
+Postgres cannot index by content, and nothing reads it by content.
+
+**2026-12-06 (correction)** — `parents.status` is the brief's `active | deletion_requested |
+deleted`. S1 first shipped `active | suspended`, which invented a state no document asks for and
+dropped the two §5 needs: `deletion_requested` is set before the deletion walk begins, so that a
+run which stops halfway can be told apart from a live account and resumed. Caught in review
+before the migration was merged, which is the only reason it did not need a second migration to
+undo the first.
+
+**2026-12-06** — The schema guard is a pinned column list per table, not a list of forbidden
+words. A blacklist of `password`/`email` passed `contact_address` and `pwd`, both measured. The
+pinned list fails on *any* new column until someone widens it deliberately, which is the review
+that rule is worth.
+
+**2026-12-06 (owner)** — The server calls the identity provider; the browser does not. Question 1
+below, answered by the product owner. The web SDK would have put a second origin on a child's
+screen, against a CSP that `app/js/api.js` asserts in as many words, and would have had to be
+vendored by hand in a repository with no npm. The cost accepted: a password now crosses this
+process on its way to Google. It is never written down, and `tests/serving/test_identity.py`
+is where that is held to.
+
+**2026-12-06** — Two consequences of that choice, which the plan above did not have:
+
+- **S5 was written for the SDK route and no longer says anything.** Mirroring a role into a custom
+  claim and revoking refresh tokens are how you reach an *SDK* session. If the session is this
+  product's own cookie and the admin check reads the `staff` table on each request, then a claim is
+  written and read by nobody and a revocation revokes nothing. S5 is marked *needs rework*
+  rather than quietly rewritten, because what replaces it (how fast a withdrawn role must stop
+  working, and what pays for that) is a decision, not a detail.
+- **S3b needs a table S1 did not build.** A product-owned session is a row somewhere, and that
+  makes Question 3 — plaintext or hash — govern two bearer-token tables rather than one. It has
+  to be answered before S3b, not before S4.
+
+**2026-12-06 (review)** — `InvalidCredentials` carries a constant message and discards the provider's
+code. Merging `EMAIL_NOT_FOUND` and `INVALID_PASSWORD` into one *type* was not enough: an
+independent review found that `str(exc)` still told them apart, and this module invites callers to
+log an `IdentityError`. One request per candidate address and the log is the address-confirmation
+oracle the merge existed to prevent.
+
+**2026-12-06 (review)** — A 5xx is `IdentityUnavailable`, not a refusal. There is nothing about the
+call to fix, and a caller that backs off and retries on "unavailable" should do so for an outage.
+
+**2026-12-06 (review)** — `FakeIdentity` refuses a malformed address and a password under six
+characters, which the real provider refuses first. A fake that accepts what production rejects
+lets an S3b test pass on input that would never have reached an account.
+
+**2026-12-06 (owner, side conversation)** — The verification link stays the provider's, and the
+`oobCode` is POSTed **from our page to our API** rather than sent from the browser to Google. So
+`connect-src 'self'` holds for that round trip too, and the browser still reaches no origin but
+ours — which was the whole reason Option B was chosen over the SDK. The server, which already
+holds the API key, is what talks to the provider.
+
+**2026-12-06** — No JWT verification, and so no `google-auth` and no `firebase-admin`. On this
+route an ID token reaches us from Google over TLS, in the answer to a call we made; it never
+arrives from a browser claiming to hold one. Checking the issuer's signature on a token the
+issuer just handed us proves nothing TLS has not proved already. This stops being true the day a
+client presents its own token — a mobile app, say — and the module docstring says so.
+
+**2026-12-06** — The API key goes in the `x-goog-api-key` header, not in `?key=`, which is a departure
+from every example on the provider's own REST page. Google's API-key guidance asks for the header
+because a key in a URL is a key in every log and every exception that quotes a URL. Being wrong
+about this fails loudly and at once — every call returns a key error — which is why it was the
+safe way round to be wrong while no tenant exists to measure against.
+
+**2026-12-06** — `EMAIL_NOT_FOUND` and `INVALID_PASSWORD` both become one `InvalidCredentials`.
+Telling them apart is how an address list gets confirmed, and no caller in this product has a use
+for the difference.
+
+## Verified facts
+
+**2026-12-06** — SQLAlchemy 2.1.10 and Alembic 1.20.1 install on this project's Python with one new
+transitive dependency, Mako 1.4.3; MarkupSafe was already pinned. Checked by installing into the
+project venv and reading the metadata.
+
+**2026-12-06** — `docker compose version` is v5.5.1 on the owner's machine, and
+`infra/app/docker-compose.yml` brings a healthy `postgres:16` up on port 5433 without colliding
+with the Airflow stack's Postgres on 5432. Against that container,
+`alembic upgrade head`, `downgrade base` and `upgrade head` again all succeeded, and `psql \d`
+showed the named constraints, `timestamp with time zone` and the `ON DELETE CASCADE` the models
+declare. So S1's acceptance is met on Postgres and not only on SQLite, even though the suite
+itself runs on SQLite.
+
+**2026-12-06** — A CHECK constraint named in full inside a migration is named twice. `op.create_table`
+builds on the metadata `alembic/env.py` passes as `target_metadata`, so `models.NAMING` is applied to
+whatever name it is given, and of the five patterns only the CHECK one contains
+`%(constraint_name)s`. `name="ck_parents_status"` therefore reached Postgres as
+`ck_parents_ck_parents_status`, where a later `DROP CONSTRAINT` would have missed it. Measured with
+`psql`; **no test in the suite could have seen it**, because SQLite does not reflect CHECK
+constraints and the migrated database looked identical. Migrations now name a CHECK after its
+column alone, and `test_check_constraints_in_migrations_are_named_bare` reads the source, which is
+the only check available without a Postgres in CI. This is the clearest argument yet for the CI
+service that S1's open question asks about.
+
+**2026-12-06** — `ConfigParser` interpolates `%` in a value stored with `set_main_option`, so
+putting a percent-encoded password into Alembic's config raises `ValueError: invalid
+interpolation syntax` before anything connects. A Cloud SQL password is percent-encoded in its
+DSN, so this would have broken `alembic upgrade head` on deploy and nowhere else. `alembic/env.py`
+now reads the URL instead of writing it back, and a test migrates a database whose path contains
+`%25`.
+
+**2026-12-06** — `urllib` wraps only the *sending* of a request in `URLError`. Waiting for the
+answer raises `TimeoutError`, a dropped connection `http.client.RemoteDisconnected`, and a
+truncated body `http.client.IncompleteRead` — the three commonest ways a cloud service fails, all
+of them escaping a caller that catches only `URLError`. Read out of `AbstractHTTPHandler.do_open`
+in this project's venv and reproduced against a stubbed `urlopen`. `HttpsTransport` catches
+`OSError` and `HTTPException`.
+
+**2026-12-06** — `raise ... from None` suppresses the *display* of the original exception but still
+hangs it on `__context__`. An `IncompleteRead` carries the bytes it managed to read, which on
+these calls can be the start of an ID token, so suppressing the display is not enough: the
+refusal is raised after the handler exits, where `__context__` is empty. Measured — the token was
+reachable as `exc.__context__.partial` before the change and the attribute is `None` after it.
+
+**2026-12-06** — `bool("false")` is `True`. `emailVerified` is read with `is True`, not `bool(...)`,
+because it is the flag that decides whether an unverified parent reaches anything and the
+provider omits it rather than sending false. The fail-open version passed the whole suite, which
+is why there is now a parametrised test for every falsey shape.
+
+**2026-12-06** — The four REST calls, read from the provider's own reference: `accounts:signUp`
+and `accounts:signInWithPassword` (body `email`, `password`, `returnSecureToken`; answer `localId`,
+`idToken`, `refreshToken`, `expiresIn`), `accounts:sendOobCode` (body `requestType: VERIFY_EMAIL`
+and `idToken`) and `accounts:lookup` (body `idToken`; answer `users[0].emailVerified` and
+`users[0].createdAt` in milliseconds). A refusal is a 4xx whose `error.message` *is* the code.
+Documented codes: `EMAIL_EXISTS`, `OPERATION_NOT_ALLOWED`, `TOO_MANY_ATTEMPTS_TRY_LATER`,
+`EMAIL_NOT_FOUND`, `INVALID_PASSWORD`, `USER_DISABLED`, `INVALID_ID_TOKEN`, `USER_NOT_FOUND`.
+**From documentation, not measured** — there is no tenant yet. Two things the page does *not*
+say, handled anyway: `INVALID_LOGIN_CREDENTIALS`, which replaces the first two when
+email-enumeration protection is on, and the ` : detail` suffix this API has long appended to some
+codes.
+
+**2026-12-06 (correction)** — Question 4 says the provider "carries a boolean, not a timestamp".
+It carries both: `accounts:lookup` returns `createdAt`. The recommendation does not change, but
+the reason does — `lookup` with a browser API key reads only the account whose token you hold, so
+nothing a signed-out sweep can use. Enumerating unverified accounts needs a service account, which
+is a bigger decision than the sweep. S3b recording its own `created_at` stands.
+
+**2026-12-06** — The provider's built-in email flows are **links**, not numeric codes, and Google
+sends them from its own infrastructure, so no transactional mail provider is needed. Checked
+against the provider's email-link and email-action-link documentation.
+
+## Open questions
+
+1. **Decided 2026-12-06: the server does.** Kept here because the reasoning is the record.
+   *Was:* does the browser talk to the identity provider, or does `yip-api` talk to it on the browser's
+   behalf? The web SDK reaches Google origins, and the app's CSP is `connect-src 'self'` with
+   `api.js` asserting there is no other origin; there is also no npm, so the SDK would have to be
+   vendored. *Recommended:* the server calls the Identity Toolkit REST API, the browser stays
+   `'self'`, and the session is this product's own cookie. The cost: the server sees a password in
+   transit, though it never stores one. *Decides:* the product owner, before S3.
+2. **Which person-run steps unblock S3b?** Enabling Identity Platform on the dev tenant, turning on
+   the email/password provider, adding `localhost` as an authorized domain, and putting the project
+   id and web API key in the git-ignored `.env` with the names mirrored in `.env.example`. An agent
+   cannot do these, and `guard_cloud.py` would stop it trying. *Decides:* whoever holds the GCP
+   project.
+3. **Is `gate_sessions.sid` the bearer value or a hash of it?** It is stored in plaintext today,
+   copying the demo. The brief's own reasoning in §7 — a secret at rest is a credential at rest —
+   applies to a session id as readily as to a one-time code, and anyone who can read the table can
+   impersonate an open gate. *Recommended:* store a hash and compare on lookup, decided before S4
+   writes the first real session rather than after. *Decides:* the product owner. **Now due before
+   S3b**, not S4: a product-owned auth session is a second table of bearer values, and answering
+   this once covers both.
+4. **Where does the unverified-account sweep get its clock?** Brief §1 had `email_verified_at`
+   and §7 deletes an account unverified after seven days; the provider carries a boolean, not a
+   timestamp, so the sweep as written has nothing to measure. *Recommended:* S3 records when the
+   row was created and sweeps on that, since the row is made at sign-up. *Decides:* the S3 owner.
+5. **Which of S3a's provider assumptions survive contact with a real tenant?** Four, none of them
+   checkable until one exists, each cheap to settle in a single call and expensive to discover
+   later: whether `x-goog-api-key` is accepted in place of `?key=` (if not, every call fails at
+   once); whether a key created with the console's default HTTP-referrer restriction refuses a
+   server that sends no `Referer`; whether `accounts:lookup` accepts a `tenantId`, which S3a sends
+   on all four calls; and which code an expired ID token returns, since `TOKEN_EXPIRED` is mapped
+   on reasoning rather than on the page. *Recommended:* whoever finishes the console steps runs one
+   sign-up and one sign-in and writes the four answers here. *Decides:* the S3b owner.
+6. **Can `FakeIdentity` be made to fail the way the real client fails?** It cannot today: nothing
+   raises `TooManyAttempts`, `AccountDisabled`, `IdentityUnavailable` or an expired token, so an
+   S3b suite driven by the fake would have no coverage of the refusal paths that matter most —
+   lockout and outage. *Recommended:* an injection hook on the fake, added by S3b before its
+   first endpoint test. *Decides:* the S3b owner.
+7. **What enforces "`primer.serving` may not import from `tools/`"?** Nothing does, and S6 is
+   the slice that will be tempted. *Recommended:* a line in `tests/test_conventions.py`, added
+   by whoever builds S6. *Decides:* the S6 owner.
+8. **Does `staff` need a dedicated Jira issue?** S5 is filed under KAN-51 because it is part of the
+   app database, but nothing in KAN-51's description mentions staff or roles. *Recommended:* a new
+   issue, created by a person. *Decides:* the product owner.
+
+## Out of scope
+
+- The bucket layout, soft-delete settings and the deletion ledger's home: brief §2 and §5, and
+  Question 12 there, which the ADR narrowed but did not close.
+- Anything about model training, evaluation or registration: `mvp-cloud-deploy`.
+- The web app's screens: they are #101, and S5 is the only slice here that adds one.

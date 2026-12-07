@@ -25,7 +25,7 @@ Each rule below is marked:
 
 | Workflow / job | Runs on | What it checks | Blocks merge? |
 |---|---|---|---|
-| `ci.yml` / `test` | every PR, every push to `main` | `ruff check .` → `mypy src` → `pytest` (includes the hook tests, the no-GCS guard and the docs frontmatter check) | after `protect-main` requires it (framework plan, S3) |
+| `ci.yml` / `test` | every PR, every push to `main` | `pip install -e ".[dev,demo]"`, then `ruff check .` → `mypy src` → `pytest` (includes the hook tests, the no-GCS guard, the docs frontmatter check and `tests/app/`, which skips itself without the `demo` extra) | after `protect-main` requires it (framework plan, S3) |
 | `pr-rules.yml` / `pr-rules` | PR opened, edited, new commits | PR title and every commit subject match `type(scope): summary (KAN-<n>)`; PR body has a Jira key. Commits from before the format existed (up to `6240f42`, see `PRE_FORMAT_TIP` in `scripts/check_pr.py`) are not checked | same |
 | `checks-by-type.yml` / one job per file type | PRs and pushes to `main` that touch that type; everything on Mondays, on a manual run and when `checks-by-type.yml` itself changes | see [checks-by-type](#checks-by-type) below | no: warn-only (`continue-on-error`) on PRs, pushes and manual runs until its findings are fixed (principle 11); the Monday run fails on anything outside the known-red list (see below) |
 
@@ -37,17 +37,17 @@ builds).
 ## checks-by-type
 
 `ci.yml` covers Python. `checks-by-type.yml` covers the other file types in the repository, plus
-the code `ci.yml` cannot reach because it installs only `.[dev]`. A first `changes` job lists what
+the code `ci.yml` cannot reach, because its install carries none of the model extras. A first `changes` job lists what
 a push touched (`dorny/paths-filter`), and each job below runs only for its own type. A change to
 `checks-by-type.yml` itself runs every job, so a PR that edits the workflow tests what it edits.
 Every job except `changes` is warn-only on PRs, pushes and manual runs: it reports on the PR but
 does not fail the run. `changes` is not, because if it fails every other job is skipped. On the
 Monday run the same jobs do fail the run, so a scheduled failure notifies instead of passing
-silently. The one exception is a known-red list in `docker-build`: the drawing, illustration and
-story images install only `.[dev]` and fail the smoke test until KAN-106, KAN-143 and KAN-146 land,
-so they stay warn-only on Mondays too. CI changes go in their own PR (see Changing CI), so after a
-Dockerfile fix merges, a CI-only PR removes its path from the list; until then the smoke test prints
-a warning that a listed image passes.
+silently. The one exception is a known-red list in `docker-build`: an image on it stays warn-only on
+Mondays too, until the ticket that fixes it lands. The list is empty now that the drawing,
+illustration and story images install their extras (KAN-106, KAN-143, KAN-146). CI changes go in
+their own PR (see Changing CI), so after a Dockerfile fix merges, a CI-only PR removes its path from
+the list; until then the smoke test prints a warning that a listed image passes.
 
 These jobs cannot be made required one by one: a job skipped by its path filter never reports
 (principle 2), and matrix job names change with the files and extras (principle 1). They become

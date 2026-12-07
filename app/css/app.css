@@ -1,0 +1,120 @@
+/* Base styles shared by all three surfaces. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  /* The guidelines forbid disabling zoom; this only stops the double-tap delay. */
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
+  /* Set deliberately: the default grey flash fights the press states, and on the child surface
+     the button's own translate is the feedback. */
+  -webkit-tap-highlight-color: transparent;
+  /* Anchors and the skip target must not land under a sticky bar. */
+  scroll-padding-top: 72px;
+}
+
+body {
+  margin: 0;
+  /* Each surface sets its own ground; this is the studio dark they all sit in, so an
+     overscroll or a short page never flashes white. */
+  background: var(--ground);
+  color: var(--room-text);
+  font-family: var(--font-ui);
+  line-height: 1.5;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  text-wrap: balance;
+  line-height: 1.2;
+}
+
+p {
+  margin: 0;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+/* One focus treatment everywhere. Never removed: the guidelines forbid outline:none without a
+   replacement, and this UI is almost entirely icon buttons. */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  /* The lamp is the focus ring: one light source, used for attention everywhere. */
+  outline: 4px solid var(--glow);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
+}
+
+/* `hidden` has to win.
+ *
+ * The user-agent rule for [hidden] is display:none, but it loses to any author rule that sets
+ * display on a class -- `.adult-card { display: grid }` is enough. A hidden card then stays on
+ * screen and in the accessibility tree, which is how a signup form ends up showing all three of
+ * its steps at once. One rule here instead of remembering it per component. */
+[hidden] {
+  display: none !important;
+}
+
+/* Visible to screen readers, not on screen. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip-link {
+  position: absolute;
+  left: var(--space-3);
+  top: -100px;
+  z-index: 100;
+  padding: var(--space-3) var(--space-4);
+  background: var(--glow);
+  color: var(--ink);
+  font-weight: 700;
+  border-radius: var(--radius-sm);
+  /* transform, not top: the guidelines ask for compositor-friendly properties only. */
+  top: var(--space-3);
+  transform: translateY(-200%);
+  transition: transform var(--motion) var(--ease);
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+}
+
+/* A stage the team has not built yet. Shown, never faked. */
+.not-built {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border: 1px dashed currentcolor;
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+  font-family: var(--font-ui);
+  color: var(--room-text-soft);
+}
+
+/* Selection belongs to the identity too, not to the browser's default blue. */
+::selection {
+  background: var(--glow);
+  color: var(--ink);
+}
