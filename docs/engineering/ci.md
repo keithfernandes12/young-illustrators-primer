@@ -63,7 +63,7 @@ calling job and removing `continue-on-error` is enough (principle 11).
 | `config` | `*.yml`, `*.yaml`, `*.json`, `*.dvc`, `.dvc/` | yamllint with `.yamllint.yaml` (syntax fails, style is relaxed); every JSON file parses | `pip install yamllint==1.38.0`, then `git ls-files -z -- '*.yml' '*.yaml' '*.dvc' ':!:.claude/**' \| xargs -0 yamllint` (not `yamllint .`, which also walks `.venv/`) |
 | `shell` | `*.sh`, `*.bash`, `.githooks/` | `shellcheck -S warning` | `shellcheck -S warning <files>` |
 | `hadolint` | a `Dockerfile` | hadolint; warnings are printed, errors fail | `docker run --rm -i hadolint/hadolint:v2.15.1 < <Dockerfile>` |
-| `docker-build` | a `Dockerfile`; every image when `pyproject.toml`, `requirements.txt` or `.dockerignore` changes | builds the image (never pushes). Area images: `primer.<area>.train` (the ENTRYPOINT) imports and every package of the area's extra is installed, so an image built from `.[dev]` alone fails (KAN-106). Airflow: `import airflow, primer`. MLflow: `mlflow --version`. Every run reads the build cache; only runs on `main` (pushes, the Monday run, a manual run from `main`) write it | `docker build -f <Dockerfile> .` |
+| `docker-build` | a `Dockerfile`; every image when `pyproject.toml`, `requirements.txt` or `.dockerignore` changes | builds the image (never pushes). Area images: `primer.<area>.train` (the ENTRYPOINT) imports and every package of the area's extra is installed, so an image built from `.[dev]` alone fails (KAN-106). Airflow: `import airflow, primer`. MLflow: `mlflow --version`. `app/Dockerfile` (not an area image) builds with `app/` as its context and renders its nginx config (`nginx -t`); see "Build context" below. Every run reads the build cache; only runs on `main` (pushes, the Monday run, a manual run from `main`) write it | `docker build -f <Dockerfile> .` |
 | `compose` | `docker-compose*.y*ml`, `.env.example` | `docker compose config -q` for the Airflow stack (with and without the GCS override) and the nested stacks (`infra/mlflow`) | `docker compose --env-file .env.example -f docker-compose.yaml config -q` |
 | `dags` | `dags/`, `src/primer/data/`, `configs/`, `infra/airflow/`, `tests/dags/`, `pyproject.toml` | `pytest tests/dags` on Python 3.12 with `apache-airflow==3.3.2` and the package's runtime dependencies installed under Airflow's constraints file, the versions `infra/airflow/Dockerfile` gets from its base image; the dev tools come after, unconstrained. `ci.yml` skips these tests because it does not install Airflow | `pip install "apache-airflow==3.3.2" -e . --constraint https://raw.githubusercontent.com/apache/airflow/constraints-3.3.2/constraints-3.12.txt`, then `pip install "apache-airflow==3.3.2" -e ".[dev]" && airflow db migrate && pytest tests/dags` (Linux/macOS; set `AIRFLOW_HOME` to a scratch folder) |
 | `notebooks` | `*.ipynb` | committed without outputs (`nbstripout --verify`), so no child data or bucket listing lands in git | `nbstripout --verify <notebooks>` |
@@ -74,6 +74,21 @@ calling job and removing `continue-on-error` is enough (principle 11).
 
 Terraform, Kubernetes and the frontend are not in the repository yet; their jobs check the first PR
 that adds them.
+
+### Build context
+
+`docker-build` builds every Dockerfile with the repo root as its context, because the area images
+and `docker-compose.yaml` expect it (they `COPY pyproject.toml`, `README.md` and `src/`). A
+Dockerfile that is **not** an area image and copies only files beside itself needs its own
+directory as the context instead. `app/Dockerfile` is the first (KAN-202): under the root context it
+fails with `"/fonts": not found`, and prefixing its `COPY` paths with `app/` does not help, because
+the root `.dockerignore` excludes `app` to keep the Airflow build context small. Removing that line
+is the wrong fix, since every image shares the file.
+
+To add another such image: give it a context in `docker-build`'s `context:` expression, add a
+`case` branch to its smoke test (an area image's `primer.<area>.train` check does not apply), and
+keep the build command in the table's last column honest. Do not put a working image on the
+known-red list to silence it: that excuses the image permanently and hides a real break later.
 
 ## Where each rule is enforced
 
