@@ -73,6 +73,10 @@ class Unauthorized(Exception):
     """The request carries no acceptable identity. The message is for the log, never the caller."""
 
 
+class Unavailable(Exception):
+    """The check itself could not run (Google's keys could not be fetched): 503, not a verdict on the caller."""
+
+
 Verifier = Callable[[str], None]
 
 
@@ -93,6 +97,7 @@ def google_token_verifier(
     """
 
     def verify(header: str) -> None:
+        from google.auth.exceptions import GoogleAuthError, TransportError
         from google.auth.transport.requests import Request
         from google.oauth2 import id_token
 
@@ -104,8 +109,12 @@ def google_token_verifier(
             )
         except ValueError as error:  # bad signature, wrong audience, expired, malformed
             raise Unauthorized(type(error).__name__) from error
+        except TransportError as error:  # Google's public keys could not be fetched
+            raise Unavailable(type(error).__name__) from error
+        except GoogleAuthError as error:  # e.g. a wrong issuer
+            raise Unauthorized(type(error).__name__) from error
         by_id = claims.get("sub") in allowed_ids
-        by_email = bool(claims.get("email_verified")) and claims.get("email") in allowed
+        by_email = claims.get("email_verified") is True and claims.get("email") in allowed
         if not (by_id or by_email):
             raise Unauthorized("caller not allowed")
 
@@ -114,7 +123,9 @@ def google_token_verifier(
 
 @dataclass(frozen=True)
 class ModelInfo:
-    """Which model answers, for ``/readyz`` and every response: never a guess."""
+    """Which model answers, for ``/readyz`` and every response.
+
+    ``weights_sha256`` is the record's, and `resolve_baseline` has checked the file against it."""
 
     model: str
     pretrained: bool
@@ -144,11 +155,12 @@ def resolve_baseline(
 ) -> tuple[Path | None, ModelInfo]:
     """The ``baseline`` alias's weights, downloaded into ``cache_dir`` once; None for the pretrained one.
 
-    Reads only: the alias file and the model's folder. The weights are checked against their sha256
-    when they load (`model.read_candidate` / `load_candidate_weights`), so a corrupt download fails
-    the instance instead of serving other weights.
+    Reads only: the alias file and the model's folder. The weights file is hashed and compared with
+    the record's ``weights_sha256`` here, a cache hit included; a mismatch is fetched once more and
+    refused if it still differs, so stale, corrupt or swapped weights never load under the record's name.
     """
     from primer.data.storage import Store
+    from primer.drawing.model import file_sha256
     from primer.drawing.register import MODELS, read_aliases, read_record
     from primer.drawing.train import MANIFEST
 
@@ -164,12 +176,20 @@ def resolve_baseline(
     identity = record["candidate"]
     folder = cache_dir / baseline
     folder.mkdir(parents=True, exist_ok=True)
-    for name in (identity["weights"], MANIFEST):
+    def fetch(name: str) -> None:
         target = folder / name
-        if not target.is_file():
-            partial = target.with_suffix(target.suffix + ".partial")
-            store.fs.get_file(store.path(f"{MODELS}/{baseline}/{name}"), str(partial))
-            partial.replace(target)
+        partial = target.with_suffix(target.suffix + ".partial")
+        store.fs.get_file(store.path(f"{MODELS}/{baseline}/{name}"), str(partial))
+        partial.replace(target)
+
+    weights = folder / identity["weights"]
+    for name in (identity["weights"], MANIFEST):
+        if not (folder / name).is_file():
+            fetch(name)
+    if file_sha256(weights) != identity["weights_sha256"]:
+        fetch(identity["weights"])
+        if file_sha256(weights) != identity["weights_sha256"]:
+            raise ValueError(f"the weights of {baseline} do not match the sha256 in its record")
     return folder, ModelInfo(baseline, False, identity["weights_sha256"], encoder_revision)
 
 
@@ -212,7 +232,13 @@ class Worker:
         except Exception as error:  # noqa: BLE001 -- on a background thread; anything uncaught is lost
             self.state = "failed"
             self._log(
-                {"severity": "ERROR", "message": "weights failed to load", "error": type(error).__name__}
+                {
+                    "severity": "ERROR",
+                    "message": "weights failed to load",
+                    "error": type(error).__name__,
+                    # Weights, bucket and cache paths only: nothing a child drew has been read yet.
+                    "detail": str(error)[:300],
+                }
             )
             return
         self.state = "ready"
@@ -238,11 +264,18 @@ class Worker:
         *,
         headers: Mapping[str, str] | None = None,
         length: int | None = None,
+        preauthorised: bool = False,
     ) -> Response:
+        """``preauthorised``: the HTTP layer already ran `authorise` before reading the body."""
         started = self._clock()
         route = urlparse(path).path
         response, found = self._route(
-            method, route, body, headers or {}, len(body) if length is None else length
+            method,
+            route,
+            body,
+            headers or {},
+            len(body) if length is None else length,
+            preauthorised,
         )
         record: dict[str, Any] = {
             "severity": "ERROR" if response.status >= 500 else "INFO",
@@ -256,12 +289,43 @@ class Worker:
             record["characters"] = found
         if response.error_type:
             record["error"] = response.error_type
-        if route == ROUTE_ANALYSE or response.status >= 500:
+        if route != "/healthz" or response.status >= 500:
             self._log(record)
         return response
 
+    def log_refusal(self, route: str, response: Response) -> None:
+        """The log line for a request refused before its body was read."""
+        self._log(
+            {
+                "severity": "ERROR" if response.status >= 500 else "INFO",
+                "message": "request",
+                "route": route,
+                "status": response.status,
+                "error": response.error_type,
+                "model": self.info.model if self.info else None,
+            }
+        )
+
+    def authorise(self, headers: Mapping[str, str]) -> Response | None:
+        """None if the caller may proceed, else the refusal; logs the refusal."""
+        try:
+            self._verify(headers.get("authorization", ""))
+        except Unauthorized as error:
+            response = Response(401, {"error": "unauthorized"}, f"Unauthorized: {error}")
+        except Unavailable as error:
+            response = Response(503, {"error": "the caller could not be checked"}, f"Unavailable: {error}")
+        else:
+            return None
+        return response
+
     def _route(
-        self, method: str, path: str, body: bytes, headers: Mapping[str, str], length: int
+        self,
+        method: str,
+        path: str,
+        body: bytes,
+        headers: Mapping[str, str],
+        length: int,
+        preauthorised: bool = False,
     ) -> tuple[Response, int | None]:
         routes = {"/healthz": "GET", "/readyz": "GET", ROUTE_ANALYSE: "POST"}
         if path not in routes:
@@ -274,10 +338,9 @@ class Worker:
                 if self.state == "failed"
                 else Response(200, {"status": "ok"})
             ), None
-        try:
-            self._verify(headers.get("authorization", ""))
-        except Unauthorized as error:
-            return Response(401, {"error": "unauthorized"}, f"Unauthorized: {error}"), None
+        denied = None if preauthorised else self.authorise(headers)
+        if denied is not None:
+            return denied, None
         if path == "/readyz":
             if self.state != "ready" or self.info is None:
                 return Response(503, {"status": self.state}), None
@@ -332,14 +395,21 @@ def make_server(
             self.wfile.write(payload)
 
         def _discard(self, remaining: int) -> None:
-            while remaining > 0:
-                chunk = self.rfile.read(min(remaining, 64 * 1024))
-                if not chunk:
-                    return
-                remaining -= len(chunk)
+            try:
+                while remaining > 0:
+                    chunk = self.rfile.read(min(remaining, 64 * 1024))
+                    if not chunk:
+                        return
+                    remaining -= len(chunk)
+            except OSError:  # a caller that stopped sending: the answer goes out regardless
+                return
 
         def do_GET(self) -> None:
             self._send(worker.handle("GET", self.path, headers=self._headers()))
+
+        def _refuse_unread(self) -> None:
+            """Answer without reading the body, then close: nothing unauthenticated is read or held."""
+            self.close_connection = True
 
         def do_POST(self) -> None:
             try:
@@ -348,13 +418,37 @@ def make_server(
                 length = -1
             if length < 0:
                 self._send(Response(400, {"error": "Content-Length must be a byte count"}))
-            elif length > MAX_BODY_BYTES:
+                self.close_connection = True
+                return
+            if urlparse(self.path).path != ROUTE_ANALYSE:
+                self._refuse_unread()
+                self._send(worker.handle("POST", self.path, headers=self._headers()))
+                return
+            denied = worker.authorise(self._headers())
+            if denied is not None:
+                self._refuse_unread()
+                worker.log_refusal(ROUTE_ANALYSE, denied)
+                self._send(denied)
+                return
+            if length > MAX_BODY_BYTES:
                 # Refused by its declared length, so an oversized body is never held in memory.
                 self._discard(min(length, MAX_DRAIN_BYTES))
-                self._send(worker.handle("POST", self.path, headers=self._headers(), length=length))
+                self._send(
+                    worker.handle(
+                        "POST", self.path, headers=self._headers(), length=length, preauthorised=True
+                    )
+                )
                 self.close_connection = True
             else:
-                self._send(worker.handle("POST", self.path, self.rfile.read(length), headers=self._headers()))
+                self._send(
+                    worker.handle(
+                        "POST",
+                        self.path,
+                        self.rfile.read(length),
+                        headers=self._headers(),
+                        preauthorised=True,
+                    )
+                )
 
         def log_message(self, format: str, *args: Any) -> None:
             # The default writes request lines to stderr; Worker.handle logs, without content.
@@ -429,7 +523,7 @@ def main(argv: list[str] | None = None) -> int:
         "--allowed-caller",
         action="append",
         default=None,
-        help=f"an email allowed to call (default {DEFAULT_CALLER})",
+        help=f"an email allowed to call (default {DEFAULT_CALLER}; naming any caller replaces both defaults)",
     )
     parser.add_argument(
         "--allowed-caller-id",
@@ -455,8 +549,12 @@ def main(argv: list[str] | None = None) -> int:
     audience = urlparse(args.audience)
     if audience.scheme != "https" or not audience.hostname:
         parser.error("--audience must be the https address callers use")
-    allowed = tuple(args.allowed_caller or (DEFAULT_CALLER,))
-    allowed_ids = tuple(args.allowed_caller_id or (DEFAULT_CALLER_ID,))
+    if args.allowed_caller or args.allowed_caller_id:
+        # Naming any caller replaces the defaults entirely: yip-api is never admitted by the other list.
+        allowed = tuple(args.allowed_caller or ())
+        allowed_ids = tuple(args.allowed_caller_id or ())
+    else:
+        allowed, allowed_ids = (DEFAULT_CALLER,), (DEFAULT_CALLER_ID,)
 
     worker = Worker(
         load_sheet(
