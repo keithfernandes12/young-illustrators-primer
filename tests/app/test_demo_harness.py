@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from primer.serving.sessions import digest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 fastapi = pytest.importorskip("fastapi", reason="the demo harness needs the `demo` extra")
@@ -757,8 +759,8 @@ def test_the_parents_target_word_reaches_every_story(demo):
 # --- S6: one schema, not two -------------------------------------------------------------
 
 #: What the demo keeps outside the product's database: a bucket, a mailbox, the one-time code,
-#: the provider's credential and the sign-in session (until #141 lands the product's own).
-DEMO_ONLY_TABLES = {"demo_credentials", "verifications", "auth_sessions", "objects", "outbox"}
+#: and the provider's credential. The sign-in and gate sessions are the product's own tables.
+DEMO_ONLY_TABLES = {"demo_credentials", "verifications", "objects", "outbox"}
 
 
 def _tables(store) -> set[str]:
@@ -870,3 +872,14 @@ def test_opening_a_database_from_before_the_migrations_says_how_to_recover(demo,
         conn.execute("CREATE TABLE parents (uid TEXT PRIMARY KEY)")
     with pytest.raises(RuntimeError, match="--reset"):
         module.migrate(old)
+
+
+def test_the_demo_stores_a_digest_of_each_session_token_never_the_token(demo, client):
+    """The sign-in and gate sessions are the product's tables, minted by the product's code."""
+    unlock(client)
+    for table, cookie in (("auth_sessions", demo.AUTH_COOKIE), ("gate_sessions", demo.GATE_COOKIE)):
+        token = client.cookies.get(cookie)
+        assert token, cookie
+        stored = [row["sid_hash"] for row in demo.store.all(f"SELECT sid_hash FROM {table}")]
+        assert stored and token not in stored
+        assert digest(token) in stored

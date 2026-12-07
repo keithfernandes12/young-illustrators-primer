@@ -57,6 +57,7 @@ from pathlib import Path
 from typing import Any
 
 from primer.serving.models import DEFAULT_GATE_TTL_S, DEFAULT_PAGES, DEFAULT_VOICE
+from primer.serving.sessions import digest, new_session
 
 #: Where the demo keeps its database. `.local-data/` is git-ignored (.gitignore:87).
 DB_PATH = Path(".local-data/demo/primer-demo.db")
@@ -71,6 +72,11 @@ REVIEW_STATES = ("draft", "awaiting_review", "changes_requested", "approved", "a
 #: The product's own value for how long a passed gate stays open (brief section 7), imported so
 #: the demo cannot start a gate with a different one.
 GATE_TTL_S = DEFAULT_GATE_TTL_S
+
+#: How long a sign-in lasts in the demo. The product leaves the TTL to the slice that issues
+#: sessions (`AuthSession.expires_at` is required, its value is not chosen), so this is the
+#: demo's own number and not a decision for the product.
+AUTH_TTL_S = 24 * 60 * 60
 
 #: The bounds the product's CHECK constraints enforce (`ck_settings_pages`, `ck_children_age`).
 #: Checked here as well so a request outside them is a 400, not an `IntegrityError` and a 500.
@@ -163,15 +169,6 @@ CREATE TABLE IF NOT EXISTS verifications (
     attempts     INTEGER NOT NULL DEFAULT 0,
     sends        INTEGER NOT NULL DEFAULT 1,
     last_sent_at TEXT NOT NULL,
-    FOREIGN KEY (uid) REFERENCES parents (uid) ON DELETE CASCADE
-);
-
--- The sign-in session. The product keeps one too, but as a digest rather than the token
--- (Question 3, answered 2026-12-07); until that lands this stays the demo's own.
-CREATE TABLE IF NOT EXISTS auth_sessions (
-    sid        TEXT PRIMARY KEY,
-    uid        TEXT NOT NULL,
-    created_at TEXT NOT NULL,
     FOREIGN KEY (uid) REFERENCES parents (uid) ON DELETE CASCADE
 );
 
@@ -415,41 +412,55 @@ class Store:
     # -- sessions -------------------------------------------------------------------------
 
     def open_auth_session(self, uid: str) -> str:
-        sid = secrets.token_urlsafe(24)
+        """Mint a token for the cookie and store only its digest, as the product does.
+
+        `primer.serving.sessions` is the product's minting, so the demo exercises the real thing
+        and cannot hold a row the product's schema would refuse (`sid_hash`, `expires_at`).
+        """
+        minted = new_session()
         self.run(
-            "INSERT INTO auth_sessions (sid, uid, created_at) VALUES (?, ?, ?)", (sid, uid, now())
+            "INSERT INTO auth_sessions (sid_hash, uid, created_at, expires_at)"
+            " VALUES (?, ?, ?, ?)",
+            (minted.sid_hash, uid, now(), later(AUTH_TTL_S)),
         )
-        return sid
+        return minted.token
 
-    def auth_session(self, sid: str) -> dict[str, Any] | None:
-        return self.one("SELECT * FROM auth_sessions WHERE sid = ?", (sid,))
-
-    def close_auth_session(self, sid: str) -> None:
-        self.run("DELETE FROM auth_sessions WHERE sid = ?", (sid,))
-
-    def open_gate_session(self, uid: str) -> tuple[str, int]:
-        gate = self.gate(uid)
-        ttl = int(gate["gate_session_ttl_s"]) if gate else 900
-        sid = secrets.token_urlsafe(24)
-        self.run("DELETE FROM gate_sessions WHERE uid = ?", (uid,))
-        self.run(
-            "INSERT INTO gate_sessions (sid, uid, expires_at) VALUES (?, ?, ?)",
-            (sid, uid, later(ttl)),
-        )
-        return sid, ttl
-
-    def gate_session(self, sid: str) -> dict[str, Any] | None:
+    def auth_session(self, token: str) -> dict[str, Any] | None:
         """An expired session is not a session. Deleted on sight rather than left to a sweep."""
-        row = self.one("SELECT * FROM gate_sessions WHERE sid = ?", (sid,))
+        row = self.one("SELECT * FROM auth_sessions WHERE sid_hash = ?", (digest(token),))
         if row is None:
             return None
         if is_past(row["expires_at"]):
-            self.run("DELETE FROM gate_sessions WHERE sid = ?", (sid,))
+            self.close_auth_session(token)
             return None
         return row
 
-    def close_gate_session(self, sid: str) -> None:
-        self.run("DELETE FROM gate_sessions WHERE sid = ?", (sid,))
+    def close_auth_session(self, token: str) -> None:
+        self.run("DELETE FROM auth_sessions WHERE sid_hash = ?", (digest(token),))
+
+    def open_gate_session(self, uid: str) -> tuple[str, int]:
+        gate = self.gate(uid)
+        ttl = int(gate["gate_session_ttl_s"]) if gate else GATE_TTL_S
+        minted = new_session()
+        self.run("DELETE FROM gate_sessions WHERE uid = ?", (uid,))
+        self.run(
+            "INSERT INTO gate_sessions (sid_hash, uid, expires_at) VALUES (?, ?, ?)",
+            (minted.sid_hash, uid, later(ttl)),
+        )
+        return minted.token, ttl
+
+    def gate_session(self, token: str) -> dict[str, Any] | None:
+        """An expired session is not a session. Deleted on sight rather than left to a sweep."""
+        row = self.one("SELECT * FROM gate_sessions WHERE sid_hash = ?", (digest(token),))
+        if row is None:
+            return None
+        if is_past(row["expires_at"]):
+            self.close_gate_session(token)
+            return None
+        return row
+
+    def close_gate_session(self, token: str) -> None:
+        self.run("DELETE FROM gate_sessions WHERE sid_hash = ?", (digest(token),))
 
     # -- the parent gate ------------------------------------------------------------------
 

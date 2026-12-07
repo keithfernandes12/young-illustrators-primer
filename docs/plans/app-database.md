@@ -269,7 +269,7 @@ in `auth_sessions` and `gate_sessions` today, which contradicts decision 3, and 
 | S3b | in review (storage half) | #141 | The session tables are in review; the endpoints are still blocked on the Identity Platform tenant |
 | S4 | not started | | |
 | S5 | not started | | Reworked 2026-12-06: the admin check reads `staff` per request |
-| S6 | in review | #142 | The demo's database is built by the real migrations; its own stand-ins are `demo_credentials`, `verifications`, `auth_sessions`, `objects`, `outbox`. Merge after #141, which renames `auth_sessions.sid` and `gate_sessions.sid` to `sid_hash` |
+| S6 | in review | #142 | The demo's database is built by the real migrations; its own stand-ins are `demo_credentials`, `verifications`, `objects`, `outbox`. Sign-in and gate sessions are the product's tables, minted through `primer.serving.sessions` (#141) |
 | S7 | not started | | The grants migration and its two-role compose test. Needs the 2026-12-07 identity decision, which is in #131 |
 
 ## Decisions
