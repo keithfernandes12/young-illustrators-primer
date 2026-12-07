@@ -92,6 +92,27 @@ def test_a_snapshot_without_the_weights_is_refused(tmp_path, snapshot):
         artifact.package(recognizer_bytes(), tmp_path, fake_download(snapshot, []))
 
 
+def test_an_interrupted_copy_leaves_nothing_and_a_retry_builds_the_package(tmp_path, snapshot, monkeypatch):
+    real_copy = shutil.copyfile
+
+    def copy_then_fail(source, target):
+        if Path(source).name == "model.safetensors":
+            Path(target).write_bytes(b"\x00" * 8)  # a partial write, then the copy dies
+            raise OSError("disk full")
+        return real_copy(source, target)
+
+    out = tmp_path / "out"
+    monkeypatch.setattr(artifact.shutil, "copyfile", copy_then_fail)
+    with pytest.raises(OSError, match="disk full"):
+        artifact.package(recognizer_bytes(), out, fake_download(snapshot, []))
+    assert list(out.iterdir()) == [], "no package and no staging folder after a failed copy"
+
+    monkeypatch.setattr(artifact.shutil, "copyfile", real_copy)
+    folder = artifact.package(recognizer_bytes(), out, fake_download(snapshot, []))
+    assert artifact.verify(folder)["files"]["weights/model.safetensors"]["bytes"] == 64
+    assert [p.name for p in out.iterdir()] == [folder.name]
+
+
 def test_a_package_is_never_overwritten(tmp_path, snapshot):
     artifact.package(recognizer_bytes(), tmp_path, fake_download(snapshot, []))
     with pytest.raises(FileExistsError):

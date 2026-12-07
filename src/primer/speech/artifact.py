@@ -28,6 +28,7 @@ import json
 import re
 import shutil
 import sys
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -91,8 +92,23 @@ def package(config_bytes: bytes, out_root: Path, download: Downloader = hub_down
     missing = [name for name in REQUIRED if not (snapshot / name).is_file()]
     if missing:
         raise FileNotFoundError(f"{config.checkpoint}@{config.revision} lacks {missing}")
+    # Built and verified in a sibling folder, then renamed into place, so an interrupted copy never
+    # leaves a half-written package under the final name for the next run to trip over.
+    out_root.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=f".{folder.name}.", suffix=".partial", dir=out_root))
+    try:
+        _write(staging, snapshot, config, config_bytes)
+        verify(staging)
+        staging.rename(folder)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return folder
+
+
+def _write(folder: Path, snapshot: Path, config: RecognizerConfig, config_bytes: bytes) -> None:
     weights = folder / WEIGHTS
-    weights.mkdir(parents=True)
+    weights.mkdir()
     files: dict[str, dict[str, Any]] = {}
     for name in FILES:
         source = snapshot / name
@@ -108,7 +124,6 @@ def package(config_bytes: bytes, out_root: Path, download: Downloader = hub_down
         "files": files,
     }
     (folder / MANIFEST).write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    return folder
 
 
 def verify(folder: Path) -> dict[str, Any]:
