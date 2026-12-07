@@ -78,9 +78,10 @@ on personal billing until their credits are spent.
   existed): Cloud SQL instance `yip-app`; service account `yip-api`; its bindings for
   `roles/cloudsql.instanceUser` and `roles/cloudsql.client`; secret `primer-identity-api-key`.
   Recreating any of them is a destroy-and-replace of a live resource, which this slice's own
-  acceptance forbids. See `app-database`'s Verified facts for what each one is, and for the
-  measured tier — this slice is also the place where a wrongly sized instance gets corrected,
-  while it is still empty.
+  acceptance forbids. The instance is **`yip-db`** (`db-f1-micro`, ZONAL, 10 GB, with
+  `cloudsql.iam_authentication=on`); an earlier, far larger instance was created by the console's
+  default edition and deleted the same day, so Terraform must not import or recreate `yip-app`.
+  See `app-database`'s Verified facts for the rest, and for why the name differs.
 - **Depends on** — nothing. **Jira** — KAN-165. Keith owns it (decided 2026-12-04, recorded in
   `docs/runbooks/drawing-candidate-ci-setup.md` step 1), and it imports those resources rather
   than recreating them.

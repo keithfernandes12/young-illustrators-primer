@@ -218,6 +218,21 @@ together. Each is recorded with what it costs, because none of them is free.
    rather than the flag — so `SHOW max_connections` is read **from the instance once it exists**,
    and the cap is derived from that number rather than from this paragraph.
 
+   **Derived 2026-12-07, from the measured 25** (see Verified facts): `pool_size` **2**,
+   `max_overflow` **0**, `max_instances` **8**. Worst case is 8 × 2 = 16 connections held by the
+   service, inside an application budget of about 20 once Postgres's reserved superuser
+   connections and Cloud SQL's own agents are subtracted. The remainder is not slack: it is what
+   the migration job, a developer's `psql`, and anything else that connects have to fit into — so
+   a slice that adds a second connecting service revisits this arithmetic rather than assuming
+   room. `max_overflow` is 0 on purpose: an overflow connection is the pool quietly exceeding the
+   cap this decision exists to enforce, and a request that waits is better than an instance that
+   cannot connect at all. Also set `pool_recycle` under an hour: an IAM credential is an OAuth
+   token valid for one hour, and while the connector refreshes it for *new* connections, a pool
+   that holds one open indefinitely is the shape in which that expiry is discovered in production.
+   **Not measured:** how a `db-f1-micro` behaves under the real page load. It is a shared-core
+   machine, which Google does not recommend for production workloads; it is right for a course
+   demonstration, and S10 is where that gets revisited if the demo ever becomes a product.
+
    **Why the revision.** The owner chose IAM database authentication over a password, and that
    choice decides the connector too. IAM logins use an OAuth 2.0 access token as the password, and
    it is valid for one hour; something has to fetch it and refresh it before it expires. Google's
@@ -335,23 +350,28 @@ for the difference.
 ## Verified facts
 
 **2026-12-07** — What exists in the GCP console, made by hand because S1's Terraform does not
-exist yet (owner, choice A): Cloud SQL instance `yip-app` in `us-central1` with
+exist yet (owner, choice A): Cloud SQL instance **`yip-db`** in `us-central1` with
 `cloudsql.iam_authentication=on`; service account `yip-api` holding `roles/cloudsql.instanceUser`
-and `roles/cloudsql.client`; Identity Platform on, with the email/password provider on and
-email-link sign-in off; secret `primer-identity-api-key`. The `postgres` password is in the
-owner's password manager and no machine reads it (`where-secrets-live`).
+and `roles/cloudsql.client`, and existing as a database user of type `cloud_iam_service_account`;
+Identity Platform on, with the email/password provider on and email-link sign-in off; secret
+`primer-identity-api-key`. The `postgres` password is in the owner's password manager and no
+machine reads it (`where-secrets-live`).
 
-**2026-12-07** — `yip-app` is **`db-perf-optimized-N-4`, REGIONAL, 100 GB**, and
-`SHOW max_connections` reports **600**. Both measured, not assumed — and together they say the
-instance is not the shared-core machine this plan assumed. The console's current creation flow
-offers the Enterprise Plus editions first; a shared-core tier appears only under the Enterprise
-edition, which is why the plan's `db-f1-micro` was not on offer. **The cost is the finding**: a
-4-vCPU Enterprise Plus instance with regional (high-availability) replication is in a different
-price class from the one this project sized for, and it bills whether or not anything connects.
-The sizing question this plan asked — derive `max_instances` from `max_connections` — is answered
-in the sense that 600 leaves `max_instances` 10 × `pool_size` 3 = 30 with room to spare, and is
-*not* answered in the sense that it should be, because the right fix is a smaller instance rather
-than a larger pool. Replacing it is cheap while it is empty and expensive once it holds data.
+**2026-12-07 (and the instance it replaced)** — The first instance, `yip-app`, was created as
+**`db-perf-optimized-N-4`, REGIONAL, 100 GB**, reporting `max_connections` **600**. Nobody chose
+that: the console's creation flow offers the Enterprise Plus editions first, and a shared-core
+tier appears only under the Enterprise edition, so the plan's `db-f1-micro` was never on offer.
+It was found by asking for the tier rather than trusting the connection count, and the count is
+what gave it away — 600 is not a shared-core number. It was replaced the same day, while empty,
+and deleted. Kept here because the trap is reusable: **a `max_connections` that looks generous is
+evidence about the machine, not about the workload.** Note also that Cloud SQL holds a deleted
+instance's name for about a week, which is why the replacement is `yip-db` and not `yip-app`.
+
+**2026-12-07** — `yip-db` is **`db-f1-micro`, ZONAL, 10 GB**, and `SHOW max_connections` reports
+**25**. Both measured by the owner on the live instance. This is the number decision 2 was waiting
+for, and it is small enough to be a real constraint rather than a formality: Postgres keeps
+`superuser_reserved_connections` (3 by default) for superusers, and Cloud SQL's own agents hold a
+few more, so the application's budget is roughly **20**, not 25.
 
 **2026-12-06** — SQLAlchemy 2.1.10 and Alembic 1.20.1 install on this project's Python with one new
 transitive dependency, Mako 1.4.3; MarkupSafe was already pinned. Checked by installing into the
