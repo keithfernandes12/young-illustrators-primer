@@ -336,13 +336,18 @@ in it is the drift job's to catch.
    true`), or the best available under the same rule without its success filter. It is **proposed**
    only if all of these hold:
    - it is a different configuration;
-   - its inclusion is at least **0.15** higher;
+   - its inclusion is at least **0.15** higher (11 of 75 words), and that gain is not noise: in a
+     paired bootstrap over the requests, its lower bound is above zero;
    - its success rate is no lower;
-   - it passes the safety filters.
+   - it passes the safety filters;
+   - there were at least 20 requests and 60 target words to measure.
 
-   0.15 is about two standard deviations of the difference between two configurations' inclusion over
-   these words, so one or two words of luck cannot win (review F6; the reasoning is in
-   `story_monitor.yaml`). Otherwise production stays ("retrain rejected").
+   The noise test is over **requests**, not words, because a request's 2-3 words share one story and
+   succeed or fail together (review F16). Its level is 5% split over the configurations the candidate
+   was picked from (1.7% each for the grid's 4 points), so a configuration no better than production is
+   proposed at most about 5% of the time, however much a request's words move together. 0.15 is the
+   smallest gain worth a person's review, not the noise bound. The reasoning and the simulation behind
+   these numbers are in `story_monitor.yaml`. Otherwise production stays ("retrain rejected").
 4. **Propose, then a person decides.** A proposal is emailed ("approval needed") with both
    configurations' numbers. `story-deploy.yml` deploys the candidate as a 0% canary and smoke-tests it.
    Then it **waits for a reviewer's approval** on the `yip-story` environment, the same gate as every

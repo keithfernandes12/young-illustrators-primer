@@ -6,10 +6,13 @@ import json
 import re
 from pathlib import Path
 
+import numpy as np
 import yaml
 from story_fakes import GOOD_PAGES, ScriptedBackend, story_json
 
+from primer.story.grid import load_config
 from primer.story.interface import StoryRequest
+from primer.story.retrain import compare
 from primer.story.telemetry import request_record
 from primer.story.writer import LLMStoryWriter
 
@@ -57,15 +60,41 @@ def test_alerts_route_to_the_channel_apply_sh_fills_in():
         assert policy["displayName"].startswith("yip-story: ")
 
 
-def test_a_retrain_gain_must_exceed_twice_the_sampling_noise():
-    """PR #104 review F6: one word of noise must never propose a candidate. The bound is the one
-    story_monitor.yaml states: two SDs of the difference of two binomial rates over >= 2 words a request,
-    at production's own inclusion."""
+def _null_trial(rng, retrain: dict, p: float, concentration: float, others: int) -> tuple[bool, bool]:
+    """One retrain where no configuration is better than production. Each request's inclusion is drawn
+    from a Beta around production's rate (a small concentration means a request's words move together),
+    then its words from a binomial. Returns (old rule proposes, compare() proposes) for the best of
+    `others` configurations."""
+    wanted = np.array([2, 3] * (retrain["max_requests"] // 2))
+
+    def run(params: dict) -> dict:
+        found = rng.binomial(wanted, rng.beta(p * concentration, (1 - p) * concentration, size=wanted.size))
+        return {"params": params, "words": [[f"r{i}", int(w), int(f)] for i, (w, f) in enumerate(zip(wanted, found))],
+                "metrics": {"target_word_inclusion": found.sum() / wanted.sum(), "success_rate": 0.5}}
+
+    prod = run({"model": "m", "temperature": 0.7, "max_new_tokens": 512})
+    best = max((run({"model": "m", "temperature": float(t), "max_new_tokens": 512}) for t in range(others)),
+               key=lambda r: r["metrics"]["target_word_inclusion"])
+    gain = best["metrics"]["target_word_inclusion"] - prod["metrics"]["target_word_inclusion"]
+    rule = {"max_raw_safety_flag_rate": 1.0, "max_returned_safety_violation_rate": 1.0}
+    settings = {**retrain, "noise": {**retrain["noise"], "draws": 2000}}  # fewer draws keep the test fast
+    return gain >= retrain["min_improvement"], compare(best, prod, rule, settings, others)[0] == "propose"
+
+
+def test_a_no_better_configuration_is_rarely_proposed_even_when_words_cluster_by_request():
+    """PR #104 review F16: the noise test must hold at the request level, not assume words are independent.
+    A small version of the simulation story_monitor.yaml cites, on its own numbers: with a request's words
+    moving together (concentration 0.3), the best of the grid's 3 other points is proposed over an equal
+    production at most at noise.alpha (plus Monte Carlo slack). The old rule, gain >= min_improvement
+    alone, fails the same check, which is what makes this test able to catch a regression."""
     configs = Path(__file__).parents[2] / "src/primer/story/configs"
     retrain = yaml.safe_load((configs / "story_monitor.yaml").read_text())["retrain"]
     p = yaml.safe_load((configs / "story_serve.yaml").read_text())["production_metrics"]["target_word_inclusion"]
-    words = retrain["min_target_words"]  # compare() refuses to propose on fewer
-    assert words <= 2 * retrain["max_requests"]  # reachable: every request asks for >= 2 words
-    noise = (2 * p * (1 - p) / words) ** 0.5
-    assert retrain["min_improvement"] >= 2 * noise
-    assert retrain["min_improvement"] * words >= 5  # several words, not one
+    others = len(load_config(configs / retrain["grid_config"]).points()) - 1
+    rng = np.random.default_rng(7)
+    trials = [_null_trial(rng, retrain, p, 0.3, others) for _ in range(600)]
+    old, new = (sum(t[k] for t in trials) / len(trials) for k in (0, 1))
+    slack = 3 * (retrain["noise"]["alpha"] * 0.95 / len(trials)) ** 0.5  # 3 SEs of a rate near alpha
+    assert new <= retrain["noise"]["alpha"] + slack, (old, new)
+    assert old > retrain["noise"]["alpha"] + slack, (old, new)
+    assert retrain["min_improvement"] * retrain["min_target_words"] >= 5  # several words, not one
