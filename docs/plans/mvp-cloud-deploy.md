@@ -75,8 +75,11 @@ on personal billing until their credits are spent.
   `yip-models`, Artifact Registry `yip`, the service accounts, the Workload Identity pool); a
   person runs `apply`.
 - **What this slice must import, not create** (made by hand on 2026-12-07, before this slice
-  existed): Cloud SQL instance `yip-db`; service account `yip-api`; its bindings for
-  `roles/cloudsql.instanceUser` and `roles/cloudsql.client`; secret `primer-identity-api-key`.
+  existed): Cloud SQL instance `yip-db`; service accounts `yip-api` **and `yip-migrate`**, each
+  with bindings for `roles/cloudsql.instanceUser` and `roles/cloudsql.client`; secret
+  `primer-identity-api-key`. The two service accounts are not interchangeable — `yip-migrate`
+  holds DDL and `yip-api` holds DML (`app-database`, 2026-12-07) — so importing one and
+  recreating the other quietly undoes the separation.
   Recreating any of them is a destroy-and-replace of a live resource, which this slice's own
   acceptance forbids. The instance is **`yip-db`** (`db-f1-micro`, ZONAL, 10 GB, with
   `cloudsql.iam_authentication=on`); an earlier, far larger instance was created by the console's

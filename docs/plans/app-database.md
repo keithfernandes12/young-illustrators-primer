@@ -226,7 +226,8 @@ together. Each is recorded with what it costs, because none of them is free.
    connections and Cloud SQL's own agents are subtracted. The remainder is not slack: it is what
    the migration job, a developer's `psql`, and anything else that connects have to fit into — so
    a slice that adds a second connecting service revisits this arithmetic rather than assuming
-   room. `max_overflow` is 0 on purpose: an overflow connection is the pool quietly exceeding the
+   room. One of the four is now spent: the migration job connects as `yip-migrate` (see the
+   2026-12-07 decision), short-lived and single-connection, leaving three. `max_overflow` is 0 on purpose: an overflow connection is the pool quietly exceeding the
    cap this decision exists to enforce, and a request that waits is better than an instance that
    cannot connect at all. Also set `pool_recycle` under an hour: an IAM credential is an OAuth
    token valid for one hour, and while the connector refreshes it for *new* connections, a pool
@@ -234,6 +235,30 @@ together. Each is recorded with what it costs, because none of them is free.
    **Not measured:** how a `db-f1-micro` behaves under the real page load. It is a shared-core
    machine, which Google does not recommend for production workloads; it is right for a course
    demonstration, and S10 is where that gets revisited if the demo ever becomes a product.
+
+**2026-12-07 (owner)** — **The migrations run as their own identity, `yip-migrate`.** It holds
+DDL; `yip-api` is reduced to DML. Answers Question 9, raised by the #131 review.
+
+The reason is the one this plan applies everywhere else: the request-serving identity should not
+be able to drop a table. `yip-api` was granted `ALL PRIVILEGES` by hand while the instance was
+being set up, which made the service that answers a child's page request also the service that
+could delete the book it is reading.
+
+Three obligations come with it, and each is a thing that breaks loudly if skipped.
+
+- **`ALTER DEFAULT PRIVILEGES FOR ROLE "yip-migrate@…"`**, so that every table a later migration
+  creates is usable by `yip-api` without a hand-written grant. Skip it and the *migration*
+  succeeds while the first request after it fails on a table that exists — a failure that points
+  at the wrong place. The default privileges are set once, by a person, at the same prompt as
+  the grants.
+- **One more connection**, out of the four left after `max_instances` 8 × `pool_size` 2 inside a
+  budget of about 20. The migration job is short-lived and single-connection, so the figure is 1
+  rather than a pool; the remaining three stay as headroom for a developer's `psql` and for
+  whatever connects next.
+- **A second identity for S1 to import**, alongside `yip-api`, and its two Cloud SQL roles.
+
+What this does **not** buy: protection from a compromised `yip-api` writing nonsense into rows it
+is allowed to write. It removes the catastrophic verbs, not the ordinary ones.
 
 **2026-12-07 (owner)** — Decision 2 above is revised: **the Python Connector with IAM database
 authentication**, where it first said the built-in socket with a password. The owner chose IAM
@@ -518,8 +543,9 @@ against the provider's email-link and email-action-link documentation.
    to create and for S1 to import; `ALTER DEFAULT PRIVILEGES` in the migration so each new table
    is usable by `yip-api` without a manual grant — forget it and the first request *after* a
    successful migration fails, which is a confusing place to find out; and one more connection out
-   of the four left after `max_instances` 8 × `pool_size` 2. *Decides:* the product owner, because
-   it changes grants that already exist in the console. Raised by the #131 review (F8).
+   of the four left after `max_instances` 8 × `pool_size` 2. **Decided 2026-12-07 by the product
+   owner: yes, a separate `yip-migrate`.** See the Decisions entry of that date for what it
+   obliges. Raised by the #131 review (F8).
 
 ## Out of scope
 
