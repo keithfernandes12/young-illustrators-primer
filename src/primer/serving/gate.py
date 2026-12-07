@@ -38,6 +38,7 @@ together rather than half of it here.
 from __future__ import annotations
 
 import datetime as dt
+import math
 from collections.abc import Callable
 
 import sqlalchemy as sa
@@ -45,11 +46,13 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from primer.serving import sessions
-from primer.serving.accounts import AUTH_COOKIE, fail
-from primer.serving.models import AuthSession, Gate, GateSession
+from primer.serving.accounts import session_of, signed_in
+from primer.serving.answers import fail, read_json
+from primer.serving.models import DEFAULT_GATE_TTL_S, Gate, GateSession
 
 #: The gate's own cookie, separate from the sign-in one: they have different lifetimes and a
 #: child surface drops this one without signing the parent out.
@@ -70,6 +73,11 @@ MAX_LOCK_S = 300
 #: not qualify, long enough to sign in and find the setting.
 RECENT_SIGN_IN = dt.timedelta(minutes=10)
 
+#: How many times a guess re-reads the counter after another request moved it first. Each retry
+#: is a guess that is still charged exactly once; running out means a burst, which is answered
+#: as a lock.
+CLAIM_TRIES = 3
+
 #: Argon2id with the library's own defaults, which it keeps current; naming parameters here would
 #: pin them to what was sensible on the day this was written.
 HASHER = PasswordHasher()
@@ -78,15 +86,14 @@ HASHER = PasswordHasher()
 class Pin(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    pin: str = Field(min_length=PIN_LENGTH, max_length=PIN_LENGTH, pattern=r"^\d{4}$")
+    # `[0-9]`, not `\d`: `\d` accepts Arabic-Indic and other Unicode digits, which hash to
+    # different bytes than the same-looking PIN typed on another keyboard.
+    pin: str = Field(min_length=PIN_LENGTH, max_length=PIN_LENGTH, pattern=r"^[0-9]{4}$")
 
 
-def _pin(raw: object) -> Pin | JSONResponse:
-    try:
-        return Pin.model_validate(raw)
-    except ValidationError:
-        # Not Pydantic's report: it quotes the input, and the input is the PIN.
-        return fail(400, "bad_pin", "A PIN is four digits.")
+async def _pin(request: Request) -> Pin | JSONResponse:
+    # Not Pydantic's report: it quotes the input, and the input is the PIN.
+    return await read_json(request, Pin, refusal=("bad_pin", "A PIN is four digits."))
 
 
 def register(
@@ -96,7 +103,12 @@ def register(
     now: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC),
     secure_cookie: bool = True,
 ) -> None:
-    """Add the gate routes to `app`."""
+    """Add the gate routes to `app`.
+
+    The handlers read their body on the event loop and do the rest in a worker thread: Argon2 is
+    tens of milliseconds and 64 MiB, and a synchronous database call is a stall, and neither
+    should sit in front of a child's drawing request.
+    """
     from primer.serving import db as db_module
 
     make_engine = engine or db_module.engine
@@ -107,18 +119,14 @@ def register(
             held["engine"] = make_engine()
         return held["engine"]
 
-    @app.put("/v1/gate/pin")
-    async def set_pin(request: Request) -> Response:
-        """Set or replace the PIN. Requires a recent password sign-in, never an open gate."""
-        body = _pin(await request.json())
-        if isinstance(body, JSONResponse):
-            return body
+    def set_pin_now(request: Request, body: Pin) -> Response:
         moment = now()
-        uid = _recently_signed_in(request, database(), moment)
-        if uid is None:
+        row = session_of(request, database(), moment)
+        if row is None or not _recent(row.created_at, moment):
             return fail(403, "sign_in_again", "Sign in again to change the PIN.")
+        uid = str(row.uid)
         with database().begin() as connection:
-            connection.execute(
+            changed = connection.execute(
                 sa.update(Gate)
                 .where(Gate.uid == uid)
                 .values(
@@ -130,52 +138,85 @@ def register(
                     failed_attempts=0,
                     locked_until=None,
                 )
-            )
+            ).rowcount
+            if changed == 0:
+                return fail(409, "no_gate", "Sign in again to change the PIN.")
+            # A PIN change usually means the old PIN leaked: a gate it opened dies with it.
+            connection.execute(sa.delete(GateSession).where(GateSession.uid == uid))
         return Response(status_code=204)
 
-    @app.post("/v1/gate:check")
-    async def check(request: Request) -> Response:
-        """Check the PIN and open the gate."""
-        body = _pin(await request.json())
+    @app.put("/v1/gate/pin")
+    async def set_pin(request: Request) -> Response:
+        """Set or replace the PIN. Requires a recent password sign-in, never an open gate."""
+        body = await _pin(request)
         if isinstance(body, JSONResponse):
             return body
+        return await run_in_threadpool(set_pin_now, request, body)
+
+    def charge(uid: str, moment: dt.datetime) -> tuple[str | None, JSONResponse | None]:
+        """Take one attempt from the counter, *before* the guess is checked.
+
+        Returns the stored hash to check against, or the answer to send instead. The charge is a
+        compare-and-swap on the count that was read, so two requests that read the same count
+        cannot both pass: the second finds the row moved, re-reads, and is charged on top. The
+        earlier version read the count, ran Argon2 outside any transaction and then wrote
+        `count + 1`, so concurrent guesses were all checked and the counter went up by one, and a
+        lock another request had just written was overwritten.
+        """
+        for _ in range(CLAIM_TRIES):
+            with database().begin() as connection:
+                row = connection.execute(
+                    sa.select(Gate.pin_hash, Gate.failed_attempts, Gate.locked_until).where(
+                        Gate.uid == uid
+                    )
+                ).one_or_none()
+                if row is None or row.pin_hash is None:
+                    return None, fail(409, "no_pin", "Set a PIN first.")
+                if _locked(row.locked_until, moment):
+                    return None, _locked_answer(row.locked_until, moment)
+                seen = row.failed_attempts or 0
+                taken = connection.execute(
+                    sa.update(Gate)
+                    .where(
+                        Gate.uid == uid,
+                        Gate.failed_attempts == seen,
+                        sa.or_(Gate.locked_until.is_(None), Gate.locked_until <= moment),
+                    )
+                    .values(failed_attempts=seen + 1, locked_until=_lock(seen + 1, moment))
+                ).rowcount
+            if taken:
+                return str(row.pin_hash), None
+        return None, fail(429, "gate_locked", "Too many tries. Wait a moment and try again.")
+
+    def check_now(request: Request, body: Pin) -> Response:
         moment = now()
-        uid = _signed_in(request, database(), moment)
+        uid = signed_in(request, database(), moment)
         if uid is None:
             return fail(401, "not_signed_in", "Sign in to continue.")
 
-        with database().begin() as connection:
-            row = connection.execute(
-                sa.select(Gate.pin_hash, Gate.failed_attempts, Gate.locked_until).where(
-                    Gate.uid == uid
-                )
-            ).one_or_none()
-        if row is None or row.pin_hash is None:
-            return fail(409, "no_pin", "Set a PIN first.")
-        if _locked(row.locked_until, moment):
-            return fail(429, "gate_locked", "Too many tries. Wait a moment and try again.")
+        pin_hash, refusal = charge(uid, moment)
+        if refusal is not None or pin_hash is None:
+            return refusal or fail(409, "no_pin", "Set a PIN first.")
 
         try:
-            HASHER.verify(row.pin_hash, body.pin)
+            HASHER.verify(pin_hash, body.pin)
         except (VerifyMismatchError, InvalidHashError):
-            attempts = (row.failed_attempts or 0) + 1
-            with database().begin() as connection:
-                connection.execute(
-                    sa.update(Gate)
-                    .where(Gate.uid == uid)
-                    .values(failed_attempts=attempts, locked_until=_lock(attempts, moment))
-                )
-            # The count is not returned. It tells whoever is guessing how close the lock is, and
-            # the parent already knows how many times they have tried.
+            # Already charged above. The count is not returned: it tells whoever is guessing how
+            # close the lock is, and the parent already knows how many times they have tried.
             return fail(401, "bad_pin", "That is not the PIN.")
 
         ttl = _ttl(database(), uid)
         session = sessions.new_session()
         with database().begin() as connection:
+            values: dict[str, object] = {"failed_attempts": 0, "locked_until": None}
+            if HASHER.check_needs_rehash(pin_hash):
+                values["pin_hash"] = HASHER.hash(body.pin)
+            connection.execute(sa.update(Gate).where(Gate.uid == uid).values(**values))
+            # Bound the table: this parent's gates that have already lapsed are dead weight.
             connection.execute(
-                sa.update(Gate)
-                .where(Gate.uid == uid)
-                .values(failed_attempts=0, locked_until=None)
+                sa.delete(GateSession).where(
+                    GateSession.uid == uid, GateSession.expires_at <= moment
+                )
             )
             connection.execute(
                 sa.insert(GateSession).values(
@@ -194,6 +235,14 @@ def register(
         )
         return answer
 
+    @app.post("/v1/gate:check")
+    async def check(request: Request) -> Response:
+        """Check the PIN and open the gate."""
+        body = await _pin(request)
+        if isinstance(body, JSONResponse):
+            return body
+        return await run_in_threadpool(check_now, request, body)
+
     @app.delete("/v1/gate")
     def close(request: Request) -> Response:
         """Close the gate. Called when a child surface opens, and on the way out.
@@ -210,7 +259,9 @@ def register(
                     )
                 )
         answer = Response(status_code=204)
-        answer.delete_cookie(GATE_COOKIE, path="/")
+        answer.delete_cookie(
+            GATE_COOKIE, path="/", httponly=True, secure=secure_cookie, samesite="strict"
+        )
         return answer
 
 
@@ -229,8 +280,8 @@ def open_for(request: Request, engine: sa.Engine, moment: dt.datetime) -> str | 
     token = request.cookies.get(GATE_COOKIE)
     if not token:
         return None
-    signed_in = _signed_in(request, engine, moment)
-    if signed_in is None:
+    parent = signed_in(request, engine, moment)
+    if parent is None:
         return None
     with engine.begin() as connection:
         row = connection.execute(
@@ -238,21 +289,22 @@ def open_for(request: Request, engine: sa.Engine, moment: dt.datetime) -> str | 
                 GateSession.sid_hash == sessions.digest(token)
             )
         ).one_or_none()
-    if row is None or str(row.uid) != signed_in:
+    if row is None or str(row.uid) != parent:
         return None
     if _expired(row.expires_at, moment):
         return None
-    return signed_in
+    return parent
 
 
 def _ttl(engine: sa.Engine, uid: str) -> dt.timedelta:
     """How long this parent's gate stays open. A column, because brief §1 makes it the control a
-    parent or a future policy will want to shorten."""
+    parent or a future policy will want to shorten. Only a missing value takes the default: a
+    stored 0 is a parent who wants no gate time, not an unset field."""
     with engine.begin() as connection:
         seconds = connection.execute(
             sa.select(Gate.gate_session_ttl_s).where(Gate.uid == uid)
         ).scalar_one_or_none()
-    return dt.timedelta(seconds=int(seconds or 900))
+    return dt.timedelta(seconds=DEFAULT_GATE_TTL_S if seconds is None else int(seconds))
 
 
 def _lock(attempts: int, moment: dt.datetime) -> dt.datetime | None:
@@ -262,59 +314,42 @@ def _lock(attempts: int, moment: dt.datetime) -> dt.datetime | None:
     return moment + dt.timedelta(seconds=min(2 ** (attempts - FREE_ATTEMPTS), MAX_LOCK_S))
 
 
-def _locked(locked_until: dt.datetime | None, moment: dt.datetime) -> bool:
+def _locked(locked_until: dt.datetime | str | None, moment: dt.datetime) -> bool:
     return locked_until is not None and not _expired(locked_until, moment)
 
 
-def _expired(when: dt.datetime | str | None, moment: dt.datetime) -> bool:
-    """Whether `when` has passed. SQLite hands back a string where Postgres hands back a datetime,
-    and a naive value is read as UTC rather than guessed at."""
-    if when is None:
-        return True
+def _locked_answer(locked_until: dt.datetime | str | None, moment: dt.datetime) -> JSONResponse:
+    """429, with how long to wait: a screen can tell a child the gate is closed for a few seconds
+    instead of leaving a parent to guess."""
+    answer = fail(429, "gate_locked", "Too many tries. Wait a moment and try again.")
+    if locked_until is not None:
+        when = _aware(locked_until)
+        answer.headers["Retry-After"] = str(max(1, math.ceil((when - moment).total_seconds())))
+    return answer
+
+
+def _aware(when: dt.datetime | str) -> dt.datetime:
+    """SQLite hands back a string where Postgres hands back a datetime, and a naive value is read
+    as UTC rather than guessed at."""
     if isinstance(when, str):
         when = dt.datetime.fromisoformat(when)
     if when.tzinfo is None:
         when = when.replace(tzinfo=dt.UTC)
-    return when <= moment
+    return when
 
 
-def _signed_in(request: Request, engine: sa.Engine, moment: dt.datetime) -> str | None:
-    token = request.cookies.get(AUTH_COOKIE)
-    if not token:
-        return None
-    with engine.begin() as connection:
-        row = connection.execute(
-            sa.select(AuthSession.uid, AuthSession.expires_at).where(
-                AuthSession.sid_hash == sessions.digest(token)
-            )
-        ).one_or_none()
-    if row is None or _expired(row.expires_at, moment):
-        return None
-    return str(row.uid)
+def _expired(when: dt.datetime | str | None, moment: dt.datetime) -> bool:
+    """Whether `when` has passed."""
+    if when is None:
+        return True
+    return _aware(when) <= moment
 
 
-def _recently_signed_in(request: Request, engine: sa.Engine, moment: dt.datetime) -> str | None:
-    """Signed in, and signed in *recently* — the stronger credential the PIN's recovery path needs.
+def _recent(created: dt.datetime | str, moment: dt.datetime) -> bool:
+    """Whether a sign-in at `created` is recent enough to change the PIN -- the stronger
+    credential the PIN's recovery path needs.
 
     Read from `auth_sessions.created_at` rather than from a provider token's `auth_time`: this
     product holds no provider token, and the row it does hold knows when the password was typed.
     """
-    token = request.cookies.get(AUTH_COOKIE)
-    if not token:
-        return None
-    with engine.begin() as connection:
-        row = connection.execute(
-            sa.select(AuthSession.uid, AuthSession.created_at, AuthSession.expires_at).where(
-                AuthSession.sid_hash == sessions.digest(token)
-            )
-        ).one_or_none()
-    if row is None or _expired(row.expires_at, moment):
-        return None
-    created = row.created_at
-    if isinstance(created, str):
-        created = dt.datetime.fromisoformat(created)
-    if created.tzinfo is None:
-        created = created.replace(tzinfo=dt.UTC)
-    if moment - created > RECENT_SIGN_IN:
-        return None
-    return str(row.uid)
+    return moment - _aware(created) <= RECENT_SIGN_IN

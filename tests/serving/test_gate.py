@@ -91,10 +91,13 @@ def test_setting_a_pin_needs_a_recent_sign_in(signed_in: TestClient, clock: list
 
 
 def test_a_pin_must_be_four_digits(signed_in: TestClient) -> None:
-    for bad in ("123", "12345", "abcd", "12 4", ""):
+    # The last is four Arabic-Indic digits: `\d` matched them, and they hash differently from
+    # the same-looking ASCII PIN, so a PIN set on one keyboard would fail on another.
+    for bad in ("123", "12345", "abcd", "12 4", "", "\u0662\u0664\u0666\u0668"):
         answer = signed_in.put("/v1/gate/pin", json={"pin": bad})
         assert answer.status_code == 400, bad
-        assert bad not in answer.text or bad == ""
+        if bad:
+            assert bad not in answer.text
 
 
 def test_a_stranger_cannot_set_a_pin(client: TestClient) -> None:
@@ -243,7 +246,7 @@ def test_an_expired_gate_is_closed(gated: TestClient, engine: sa.Engine, clock: 
     gated.post("/v1/gate:check", json={"pin": PIN})
     token = gated.cookies[gate.GATE_COOKIE]
     request = _request(gated, gate.GATE_COOKIE, token, auth=gated.cookies[accounts.AUTH_COOKIE])
-    assert gate.open_for(request, engine, WHEN) is not None
+    assert gate.open_for(request, engine, WHEN) == _uid(engine)
     assert gate.open_for(request, engine, WHEN + dt.timedelta(seconds=901)) is None
 
 
@@ -287,3 +290,227 @@ def _request(client: TestClient | None, name: str | None, value: str | None, aut
         jar.append(f"{accounts.AUTH_COOKIE}={client.cookies[accounts.AUTH_COOKIE]}")
     headers = Headers({"cookie": "; ".join(jar)}) if jar else Headers({})
     return Request({"type": "http", "headers": headers.raw, "method": "GET", "path": "/"})
+
+
+# --- review round 1 (G1-G13) ----------------------------------------------------------------
+
+
+class _Hasher:
+    """The real hasher with chosen methods replaced. `PasswordHasher` refuses attribute
+    assignment, so a test swaps the module's whole `HASHER` instead."""
+
+    def __init__(self, **replaced: object) -> None:
+        self._real = gate.HASHER
+        self._replaced = replaced
+
+    def __getattr__(self, name: str) -> object:
+        return self._replaced.get(name, getattr(self._real, name))
+
+
+def _uid(engine: sa.Engine) -> str:
+    with engine.begin() as connection:
+        return str(connection.execute(sa.select(Gate.uid)).scalar_one())
+
+
+def _gate_row(engine: sa.Engine):  # type: ignore[no-untyped-def]
+    with engine.begin() as connection:
+        return connection.execute(sa.select(Gate.failed_attempts, Gate.locked_until)).one()
+
+
+def _count(engine: sa.Engine, table: type) -> int:
+    with engine.begin() as connection:
+        return int(connection.execute(sa.select(sa.func.count()).select_from(table)).scalar_one())
+
+
+def test_a_lock_another_request_wrote_survives_a_failed_guess(
+    gated: TestClient, engine: sa.Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """G1: the lost update. A guess is checked while a parallel request (another Cloud Run
+    instance) writes a count of ten and a five-minute lock. The miss used to write `count + 1`
+    and a recomputed lock over the top, erasing both."""
+    locked = WHEN + dt.timedelta(seconds=gate.MAX_LOCK_S)
+    real = gate.HASHER.verify
+
+    def rival_then_miss(hashed: str, pin: str) -> bool:
+        with engine.begin() as connection:
+            connection.execute(sa.update(Gate).values(failed_attempts=10, locked_until=locked))
+        return real(hashed, pin)
+
+    monkeypatch.setattr(gate, "HASHER", _Hasher(verify=rival_then_miss))
+    answer = gated.post("/v1/gate:check", json={"pin": "0000"})
+    assert answer.status_code == 401
+    attempts, until = _gate_row(engine)
+    assert attempts == 10, "the rival's count was overwritten"
+    assert until is not None, "the rival's lock was erased"
+
+
+def test_a_guess_that_loses_the_race_is_charged_on_top_not_instead(
+    gated: TestClient, engine: sa.Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """G1: two guesses read the same count. The second must find the row moved and be charged
+    after the first, so two guesses cost two attempts and not one."""
+    real = gate._locked
+    state = {"rival": True}
+
+    def rival_between_read_and_claim(*args: object) -> bool:
+        if state["rival"]:
+            state["rival"] = False
+            with engine.begin() as connection:
+                connection.execute(sa.update(Gate).values(failed_attempts=Gate.failed_attempts + 1))
+        return real(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(gate, "_locked", rival_between_read_and_claim)
+    assert gated.post("/v1/gate:check", json={"pin": "0000"}).status_code == 401
+    assert _gate_row(engine).failed_attempts == 2
+
+
+def test_a_guess_during_a_lock_changes_nothing_and_says_how_long(
+    gated: TestClient, engine: sa.Engine
+) -> None:
+    for _ in range(3):
+        gated.post("/v1/gate:check", json={"pin": "0000"})
+    before = _gate_row(engine)
+    answer = gated.post("/v1/gate:check", json={"pin": "0000"})
+    assert answer.status_code == 429
+    assert int(answer.headers["retry-after"]) >= 1
+    assert _gate_row(engine) == before
+
+
+def test_a_good_guess_is_charged_first_and_then_cleared(
+    gated: TestClient, engine: sa.Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The charge precedes the check, so a check that crashes still cost an attempt."""
+
+    def boom(hashed: str, pin: str) -> bool:
+        raise RuntimeError("verifier down")
+
+    monkeypatch.setattr(gate, "HASHER", _Hasher(verify=boom))
+    with pytest.raises(RuntimeError):
+        gated.post("/v1/gate:check", json={"pin": PIN})
+    assert _gate_row(engine).failed_attempts == 1
+
+
+def test_changing_the_pin_closes_every_open_gate(gated: TestClient, engine: sa.Engine) -> None:
+    """G3: a changed PIN usually means the old one leaked."""
+    gated.post("/v1/gate:check", json={"pin": PIN})
+    assert _count(engine, GateSession) == 1
+    assert gated.put("/v1/gate/pin", json={"pin": "1357"}).status_code == 204
+    assert _count(engine, GateSession) == 0
+
+
+def test_the_per_parent_ttl_is_read(gated: TestClient, engine: sa.Engine) -> None:
+    """G4: the column is the control the brief promises; hard-coding 900 used to pass."""
+    with engine.begin() as connection:
+        connection.execute(sa.update(Gate).values(gate_session_ttl_s=60))
+    answer = gated.post("/v1/gate:check", json={"pin": PIN})
+    assert answer.json()["ttl_s"] == 60
+    assert "max-age=60" in answer.headers["set-cookie"].lower()
+    request = _request(gated, gate.GATE_COOKIE, gated.cookies[gate.GATE_COOKIE])
+    assert gate.open_for(request, engine, WHEN + dt.timedelta(seconds=59)) is not None
+    assert gate.open_for(request, engine, WHEN + dt.timedelta(seconds=61)) is None
+
+
+def test_a_ttl_of_zero_is_not_replaced_by_the_default(gated: TestClient, engine: sa.Engine) -> None:
+    with engine.begin() as connection:
+        connection.execute(sa.update(Gate).values(gate_session_ttl_s=0))
+    assert gated.post("/v1/gate:check", json={"pin": PIN}).json()["ttl_s"] == 0
+
+
+def test_the_production_cookies_are_secure_and_http_only(
+    engine: sa.Engine, provider: FakeIdentity
+) -> None:
+    """G5: every fixture passes `secure_cookie=False`; this one leaves the defaults alone."""
+    app = FastAPI()
+    accounts.register(app, provider=lambda: provider, engine=lambda: engine, now=lambda: WHEN)
+    gate.register(app, engine=lambda: engine, now=lambda: WHEN)
+    with TestClient(app, base_url="https://testserver") as client:
+        client.post("/v1/accounts", json={"email": EMAIL, "password": PASSWORD})
+        for uid in list(provider._uids.values()):
+            provider.verify(uid)
+        signed = client.post("/v1/sessions", json={"email": EMAIL, "password": PASSWORD})
+        assert client.put("/v1/gate/pin", json={"pin": PIN}).status_code == 204
+        opened = client.post("/v1/gate:check", json={"pin": PIN})
+    for answer in (signed, opened):
+        header = answer.headers["set-cookie"].lower()
+        assert "secure" in header
+        assert "httponly" in header
+        assert "samesite=strict" in header
+
+
+def test_signing_out_closes_the_gate(gated: TestClient, engine: sa.Engine) -> None:
+    """G7: otherwise a password alone, inside the TTL, walks through the door the PIN guards."""
+    gated.post("/v1/gate:check", json={"pin": PIN})
+    gated.delete("/v1/sessions")
+    assert _count(engine, GateSession) == 0
+
+
+def test_signing_in_again_closes_an_earlier_gate(
+    gated: TestClient, engine: sa.Engine
+) -> None:
+    gated.post("/v1/gate:check", json={"pin": PIN})
+    old_gate = gated.cookies[gate.GATE_COOKIE]
+    gated.post("/v1/sessions", json={"email": EMAIL, "password": PASSWORD})
+    request = _request(gated, gate.GATE_COOKIE, old_gate)
+    assert gate.open_for(request, engine, WHEN) is None
+    assert _count(engine, GateSession) == 0
+
+
+def test_a_parent_mid_erasure_cannot_set_a_pin_or_open_a_gate(
+    gated: TestClient, engine: sa.Engine
+) -> None:
+    from primer.serving.models import Parent
+
+    with engine.begin() as connection:
+        connection.execute(sa.update(Parent).values(status="deletion_requested"))
+    assert gated.post("/v1/gate:check", json={"pin": PIN}).status_code == 401
+    assert gated.put("/v1/gate/pin", json={"pin": PIN}).status_code == 403
+
+
+def test_lapsed_gates_are_swept_when_a_new_one_opens(
+    gated: TestClient, engine: sa.Engine, clock: list[dt.datetime]
+) -> None:
+    """G8: one row per successful check, never deleted, was a table that only grew."""
+    for _ in range(3):
+        gated.post("/v1/gate:check", json={"pin": PIN})
+        clock[0] += dt.timedelta(seconds=1000)
+    assert _count(engine, GateSession) == 1
+
+
+@pytest.mark.parametrize("path", ["/v1/gate/pin", "/v1/gate:check"])
+def test_a_malformed_body_is_a_400_and_not_quoted(signed_in: TestClient, path: str) -> None:
+    """G9."""
+    send = signed_in.put if path.endswith("pin") else signed_in.post
+    answer = send(path, content=b"{nope", headers={"content-type": "application/json"})
+    assert answer.status_code == 400
+    assert "nope" not in answer.text
+
+
+@pytest.mark.parametrize("path", ["/v1/gate/pin", "/v1/gate:check"])
+def test_a_text_plain_body_is_refused(signed_in: TestClient, path: str) -> None:
+    send = signed_in.put if path.endswith("pin") else signed_in.post
+    answer = send(path, content=b'{"pin": "2468"}', headers={"content-type": "text/plain"})
+    assert answer.status_code == 415
+
+
+def test_a_stale_hash_is_upgraded_on_a_good_check(
+    gated: TestClient, engine: sa.Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """G10: the docstring says the library keeps parameters current; that only holds if a hash
+    made under older ones is rewritten when its owner proves the PIN."""
+    with engine.begin() as connection:
+        before = connection.execute(sa.select(Gate.pin_hash)).scalar_one()
+    monkeypatch.setattr(gate, "HASHER", _Hasher(check_needs_rehash=lambda hashed: True))
+    assert gated.post("/v1/gate:check", json={"pin": PIN}).status_code == 200
+    with engine.begin() as connection:
+        after = connection.execute(sa.select(Gate.pin_hash)).scalar_one()
+    assert after != before
+    gate.HASHER.verify(after, PIN)
+
+
+def test_setting_a_pin_with_no_gate_row_is_not_a_silent_204(
+    signed_in: TestClient, engine: sa.Engine
+) -> None:
+    """G12: an UPDATE that matched nothing used to answer 204."""
+    with engine.begin() as connection:
+        connection.execute(sa.delete(Gate))
+    assert signed_in.put("/v1/gate/pin", json={"pin": PIN}).status_code == 409
