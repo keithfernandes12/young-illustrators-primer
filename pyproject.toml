@@ -38,6 +38,16 @@ dev = ["pytest>=8.0", "ruff>=0.6", "mypy>=1.10"]
 # Not pinned in requirements.txt, for the reason `dashboard` and `illustration` are not --
 # `tests/test_requirements.py` pins the dependencies, dev and dvc sets, which CI installs.
 db = ["psycopg[binary]>=3.1"]
+
+# `tools/demo/`, the harness that runs app/ without any model. Not a runtime dependency of
+# anything shipped, but ci.yml's test job installs it: `tests/app/test_demo_harness.py` skips
+# itself when it is absent, and those tests are what hold the consent, gate and deletion rules in
+# place. These three are **deliberately outside requirements.txt**, which is compiled from
+# `dependencies + dev + dvc`. So that job resolves part of its own toolchain fresh on every run,
+# and a FastAPI release can redden an unrelated pull request. That is the trade accepted for a
+# throwaway harness; if it ever costs an afternoon, add `--extra demo` to the regeneration
+# command in requirements.txt's header and recompile, rather than pinning by hand there.
+demo = ["fastapi>=0.110", "uvicorn>=0.29", "httpx>=0.27"]
 # The diffusion stack for illustration/model.py. Gigabytes with CUDA wheels, so ci.yml's test job does
 # not install it (the tests use a fake pipeline); checks-by-type.yml installs it on CPU torch.
 illustration = [
@@ -50,7 +60,9 @@ illustration = [
 # The drawing recogniser's weights. Deliberately not in `dependencies`: ci.yml's test job never
 # installs torch, and `tests/drawing/` runs against a fake encoder there; checks-by-type.yml
 # installs this extra on CPU torch and runs the tests with it. requirements.txt does not pin these --
-# tests/test_requirements.py covers the dependencies, dev and dvc sets (ci.yml installs the first two).
+# tests/test_requirements.py covers the dependencies, dev and dvc sets, which is what the lock is
+# compiled from. That is no longer the same set as any one CI job installs: ci.yml's test job takes
+# `dependencies + dev + demo`, and it resolves from pyproject.toml rather than from the lock.
 # 5.x is the `transformers` API the encoder was written and run against: it returns a
 # `BaseModelOutputWithPooling` from `get_text_features`, where the model card's 4.x example shows a
 # bare tensor. `model.pooled` handles both, but only the 5.x path has been exercised.
