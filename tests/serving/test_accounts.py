@@ -28,6 +28,7 @@ from primer.serving.identity import (
     IdentityNotConfigured,
     IdentityUnavailable,
     InvalidCredentials,
+    InvalidEmail,
     SignUpNotAllowed,
     TooManyAttempts,
     UnknownIdentityError,
@@ -478,6 +479,8 @@ def test_a_malformed_body_is_a_400_and_is_not_quoted(
     ("error", "status", "code"),
     [
         (EmailAlreadyRegistered(SENTINEL), 409, "email_taken"),
+        (InvalidEmail(SENTINEL), 400, "bad_email"),
+        (WeakPassword(SENTINEL), 400, "weak_password"),
         (SignUpNotAllowed(SENTINEL), 403, "signup_closed"),
         (IdentityUnavailable(SENTINEL), 503, "unavailable"),
         (IdentityNotConfigured(SENTINEL), 503, "unavailable"),
@@ -684,3 +687,66 @@ def test_an_integrity_failure_that_is_not_the_race_surfaces(
     monkeypatch.setattr(accounts, "POLICY_VERSION", None)
     with pytest.raises(sa.exc.IntegrityError), engine.begin() as connection:
         accounts._ensure_parent(connection, "uid-1", WHEN)
+
+
+# --- review round 2 ---------------------------------------------------------------------
+
+
+def test_the_session_lasts_fourteen_days_and_the_cookie_says_so(
+    client: TestClient, engine: sa.Engine, provider: FakeIdentity
+) -> None:
+    """The decision the PR body names, pinned where it reaches the browser and the table: the
+    old test compared the constant to itself, which would pass at fourteen years."""
+    _sign_up(client)
+    _verify(provider)
+    answer = client.post("/v1/sessions", json={"email": EMAIL, "password": PASSWORD})
+    assert "max-age=1209600" in answer.headers["set-cookie"].lower()
+    with engine.begin() as connection:
+        created, expires = connection.execute(
+            sa.text("SELECT created_at, expires_at FROM auth_sessions")
+        ).one()
+    assert dt.datetime.fromisoformat(str(expires)) - dt.datetime.fromisoformat(str(created)) == (
+        dt.timedelta(days=14)
+    )
+
+
+def test_an_erased_parent_is_not_given_rows_back_by_signing_in(
+    client: TestClient, engine: sa.Engine, provider: FakeIdentity
+) -> None:
+    """The refusal used to run after `_ensure_parent` and then commit what it had written."""
+    _sign_up(client)
+    _verify(provider)
+    _set_status(engine, "deleted")
+    with engine.begin() as connection:
+        connection.execute(sa.text("DELETE FROM gates"))
+    answer = client.post("/v1/sessions", json={"email": EMAIL, "password": PASSWORD})
+    assert answer.status_code == 403
+    assert answer.headers["cache-control"] == "no-store"
+    with engine.begin() as connection:
+        assert connection.execute(sa.text("SELECT count(*) FROM gates")).scalar_one() == 0
+        assert connection.execute(sa.text("SELECT count(*) FROM auth_sessions")).scalar_one() == 0
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    ["application/json; charset=utf-8", "Application/JSON", "application/json;charset=UTF-8"],
+)
+def test_the_json_content_type_is_matched_by_its_media_type(
+    client: TestClient, content_type: str
+) -> None:
+    raw = json.dumps({"email": EMAIL, "password": PASSWORD})
+    answer = client.post("/v1/accounts", content=raw, headers={"content-type": content_type})
+    assert answer.status_code == 201
+
+
+def test_signing_out_clears_the_cookie_with_its_attributes_and_is_not_cacheable(
+    client: TestClient, provider: FakeIdentity
+) -> None:
+    _sign_up(client)
+    _verify(provider)
+    client.post("/v1/sessions", json={"email": EMAIL, "password": PASSWORD})
+    answer = client.delete("/v1/sessions")
+    header = answer.headers["set-cookie"].lower()
+    assert "httponly" in header
+    assert "samesite=strict" in header
+    assert answer.headers["cache-control"] == "no-store"

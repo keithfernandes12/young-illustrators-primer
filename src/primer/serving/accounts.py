@@ -196,18 +196,22 @@ def register(
         session = sessions.new_session()
         moment = now()
         with database().begin() as connection:
-            # The create-on-first-request path: a verified provider user with no row of ours gets
-            # one. It is how an account made before this product's tables existed still works.
-            _ensure_parent(connection, account.uid, moment)
             status = connection.execute(
                 sa.select(Parent.status).where(Parent.uid == account.uid)
-            ).scalar_one()
-            if status != "active":
-                # Mid-erasure or erased: no session, and none left over from before.
+            ).scalar_one_or_none()
+            if status is not None and status != "active":
+                # Mid-erasure or erased: no session, none left over from before, and -- because
+                # this is checked *before* `_ensure_parent` -- no row written back for a parent
+                # whose rows are being removed. The delete below is all this transaction commits.
                 connection.execute(
                     sa.delete(AuthSession).where(AuthSession.uid == account.uid)
                 )
-                return fail(*REFUSALS[AccountDisabled])
+                connection.execute(sa.delete(GateSession).where(GateSession.uid == account.uid))
+                request.state.error = "ParentNotActive"
+                return _private(fail(*REFUSALS[AccountDisabled]))
+            # The create-on-first-request path: a verified provider user with no row of ours gets
+            # one. It is how an account made before this product's tables existed still works.
+            _ensure_parent(connection, account.uid, moment)
             # A password sign-in is a new start: a gate the PIN opened earlier must not carry
             # over, or a password alone would walk through the one door the PIN exists for.
             connection.execute(sa.delete(GateSession).where(GateSession.uid == account.uid))
