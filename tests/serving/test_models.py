@@ -31,6 +31,7 @@ from primer.serving.models import (
     Parent,
     Settings,
     Staff,
+    latest_consent,
 )
 
 #: Any fixed instant. These tests are about shape and constraints, never about elapsed time.
@@ -417,6 +418,37 @@ def test_the_request_path_can_find_the_latest_record_in_one_index(migrated: str)
     indexes = {index["name"] for index in sa.inspect(engine).get_indexes("consents")}
     engine.dispose()
     assert "ix_consents_child_id_scope_occurred_at" in indexes
+
+
+@pytest.mark.parametrize("withdrawal_first", [True, False])
+def test_a_grant_and_a_withdrawal_at_the_same_time_resolve_to_withdrawn(
+    seeded: sa.Engine, withdrawal_first: bool
+) -> None:
+    """The tie rule in `latest_consent`: equal `occurred_at` means withdrawn, whichever was
+    written first and whatever the random `consent_id`s sort to. Both write orders, and ids chosen
+    so that the withdrawal sorts both before and after the grant, so no accident of insertion or id
+    order can make this pass."""
+    grant = CONSENT_ROW | {"consent_id": "k-b", "state": "granted"}
+    withdrawal = CONSENT_ROW | {"consent_id": "k-a" if withdrawal_first else "k-c", "state": "withdrawn"}
+    with seeded.begin() as connection:
+        for row in ([withdrawal, grant] if withdrawal_first else [grant, withdrawal]):
+            _write(connection, "consents", row)
+    with Session(seeded) as session:
+        winner = session.scalars(latest_consent("c1", "core_processing")).one()
+    assert winner.state == "withdrawn"
+
+
+def test_a_later_grant_beats_an_earlier_withdrawal(seeded: sa.Engine) -> None:
+    """The tie rule is only a tie rule: it must not make a withdrawal permanent."""
+    with seeded.begin() as connection:
+        _write(connection, "consents", CONSENT_ROW | {"consent_id": "k-1", "state": "withdrawn"})
+        _write(
+            connection,
+            "consents",
+            CONSENT_ROW | {"consent_id": "k-2", "state": "granted", "occurred_at": "2026-12-06 00:00:01"},
+        )
+    with Session(seeded) as session:
+        assert session.scalars(latest_consent("c1", "core_processing")).one().state == "granted"
 
 
 def _child(child_id: str, uid: str) -> Child:

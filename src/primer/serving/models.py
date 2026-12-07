@@ -57,7 +57,10 @@ from sqlalchemy import (
     Index,
     Integer,
     MetaData,
+    Select,
     String,
+    case,
+    select,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import JSON
@@ -372,4 +375,29 @@ class Consent(Base):
         CheckConstraint(_in("state", CONSENT_RECORD_STATES), name="state"),
         #: The request path asks one question: what is the latest record for this child and scope.
         Index("ix_consents_child_id_scope_occurred_at", "child_id", "scope", "occurred_at"),
+    )
+
+
+def latest_consent(child_id: str, scope: str) -> Select[Consent]:
+    """The one question the request path asks: what is the current record for this child and scope.
+
+    **Precedence when two records share an `occurred_at`: a withdrawal wins.** A grant and a
+    withdrawal can carry the same timestamp (the column has no sub-second guarantee on every
+    backend, and two writes can land in one tick), and `consent_id` is random, so without a rule
+    the winner would be whichever row the planner returned first. Consent is the thing we must be
+    able to show was given *before* processing, so the tie fails closed: if we cannot prove the
+    grant is newer, we treat the scope as withdrawn. The cost is that a parent who withdrew and
+    re-granted inside one tick must grant again, which is cheap and visible; the opposite error
+    processes a child's data without consent. `consent_id` is the last key only so the order is
+    total -- records tied on time *and* state say the same thing, so it never changes the answer.
+
+    The query is `LIMIT 1` over this order, served by `ix_consents_child_id_scope_occurred_at`.
+    Not a person's call to change quietly: see the S2a decision in `docs/plans/app-database.md`.
+    """
+    withdrawn_first = case((Consent.state == "withdrawn", 0), else_=1)
+    return (
+        select(Consent)
+        .where(Consent.child_id == child_id, Consent.scope == scope)
+        .order_by(Consent.occurred_at.desc(), withdrawn_first, Consent.consent_id)
+        .limit(1)
     )
