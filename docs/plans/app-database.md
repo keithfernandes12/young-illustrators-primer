@@ -132,6 +132,7 @@ CHECK constraints where a constraint can hold it.
   what makes that matter: `tools/demo/store.py`
   writes `INSERT INTO settings (child_id)` and leans on its own DDL defaults, which these
   migrations deliberately do not have, so the port must name every column or go through the ORM.
+  **Closed by S6 (#142)** except `books.safety`: the demo still writes `{"flagged": false, "reasons": []}` where the model defaults to `{}`, which the demo's reader relies on.
 - **Depends on** — S2a. **Jira** — KAN-51.
 
 ### S3a · The identity client, its Protocol and its fake
@@ -268,7 +269,7 @@ in `auth_sessions` and `gate_sessions` today, which contradicts decision 3, and 
 | S3b | in review (storage half) | #141 | The session tables are in review; the endpoints are still blocked on the Identity Platform tenant |
 | S4 | not started | | |
 | S5 | not started | | Reworked 2026-12-06: the admin check reads `staff` per request |
-| S6 | not started | | Its blocker, #101 (the web app and demo harness), merged 2026-12-07 |
+| S6 | in review | #142 | The demo's database is built by the real migrations; its own stand-ins are `demo_credentials`, `verifications`, `objects`, `outbox`. Sign-in and gate sessions are the product's tables, minted through `primer.serving.sessions` (#141) |
 | S7 | not started | | The grants migration and its two-role compose test. Needs the 2026-12-07 identity decision, which is in #131 |
 
 ## Decisions

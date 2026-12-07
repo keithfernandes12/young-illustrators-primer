@@ -173,6 +173,8 @@ RETAINED_TABLES = ("consents", "deletions")
 #: to catch. Every opt-in here is off, which is the brief's position and not a convenience.
 DEFAULT_PAGES = 6
 DEFAULT_VOICE = "warm"
+#: How long a passed gate stays open, in seconds (brief section 7).
+DEFAULT_GATE_TTL_S = 900
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -261,7 +263,7 @@ class Gate(Base):
     locked_until: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: How long a passed gate stays open. A column rather than a constant because it is the control
     #: a parent, or a later policy, will want to shorten.
-    gate_session_ttl_s: Mapped[int] = mapped_column(Integer, nullable=False, default=900)
+    gate_session_ttl_s: Mapped[int] = mapped_column(Integer, nullable=False, default=DEFAULT_GATE_TTL_S)
 
 
 class AuthSession(Base):
