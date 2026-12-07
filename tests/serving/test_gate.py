@@ -514,3 +514,43 @@ def test_setting_a_pin_with_no_gate_row_is_not_a_silent_204(
     with engine.begin() as connection:
         connection.execute(sa.delete(Gate))
     assert signed_in.put("/v1/gate/pin", json={"pin": PIN}).status_code == 409
+
+
+def test_the_pin_check_never_runs_on_the_event_loop(
+    gated: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """G2: Argon2 is 64 MiB and tens of milliseconds; on the loop it stalls every request."""
+    import asyncio
+
+    seen: list[bool] = []
+    real = gate.HASHER.verify
+
+    def watching(hashed: str, pin: str) -> bool:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            seen.append(False)
+        else:
+            seen.append(True)
+        return real(hashed, pin)
+
+    monkeypatch.setattr(gate, "HASHER", _Hasher(verify=watching))
+    assert gated.post("/v1/gate:check", json={"pin": PIN}).status_code == 200
+    assert seen == [False]
+
+
+def test_a_burst_that_keeps_losing_the_race_is_busy_not_locked(
+    gated: TestClient, engine: sa.Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Contention is not a lockout: it must not say "too many tries", and it must not charge."""
+    real = gate._locked
+
+    def always_a_rival(*args: object) -> bool:
+        with engine.begin() as connection:
+            connection.execute(sa.update(Gate).values(failed_attempts=Gate.failed_attempts + 1))
+        return real(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(gate, "_locked", always_a_rival)
+    answer = gated.post("/v1/gate:check", json={"pin": PIN})
+    assert answer.status_code == 429
+    assert answer.json()["error"] == "gate_busy"

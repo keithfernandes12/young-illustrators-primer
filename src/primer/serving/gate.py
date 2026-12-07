@@ -74,8 +74,9 @@ MAX_LOCK_S = 300
 RECENT_SIGN_IN = dt.timedelta(minutes=10)
 
 #: How many times a guess re-reads the counter after another request moved it first. Each retry
-#: is a guess that is still charged exactly once; running out means a burst, which is answered
-#: as a lock.
+#: is a guess that is still charged exactly once; running out means a burst of simultaneous
+#: guesses, answered as `gate_busy` and not as `gate_locked`: it is contention, not a lockout, and
+#: a parent double-tapping must not be told they have been locked out.
 CLAIM_TRIES = 3
 
 #: Argon2id with the library's own defaults, which it keeps current; naming parameters here would
@@ -186,7 +187,7 @@ def register(
                 ).rowcount
             if taken:
                 return str(row.pin_hash), None
-        return None, fail(429, "gate_locked", "Too many tries. Wait a moment and try again.")
+        return None, fail(429, "gate_busy", "That was a lot at once. Try again in a moment.")
 
     def check_now(request: Request, body: Pin) -> Response:
         moment = now()
