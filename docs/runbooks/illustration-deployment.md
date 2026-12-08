@@ -348,6 +348,35 @@ authorize before issuing a short-lived image URL. Never place `gs://` in a brows
 Do not add a second consistency log record in serving: #111 writes it once in the callback.
 No automatic generation retry is supplied: a timed-out call may already have stored a page.
 
+### Switching on pictures in real books (`serving/pictures.py`, mvp-cloud-deploy S9g)
+
+`yip-api` calls the worker one page per request while a parent reviews a book, behind the gate;
+the child's reader only shows pictures stored for an approved book (owner, 2026-12-08). The code
+ships **off**. Every step below is a person's: each is a bucket, an IAM grant or a traffic move.
+
+1. **A pages bucket, separate from the drawings bucket** (owner, 2026-12-08). Not `yip-models`,
+   which is where the worker writes today: a child-derived picture must not sit in a model bucket
+   outside the user-content deletion path. Create it in `us-central1` with public access
+   prevention enforced, as `gs://yip-user-content` is.
+2. **Point the worker at it:** `ILLUSTRATION_OUTPUT_URI=gs://<pages bucket>/pages/` on
+   `yip-illustrate`. `yip-api` refuses any page stored in another bucket (`stored_name`).
+3. **Grants.** `yip-illustrate@` reads `gs://yip-user-content` (the drawing it conditions on) and
+   writes the pages bucket; `yip-api@` reads the pages bucket. `yip-api@` already holds
+   `run.invoker` on the worker.
+4. **The GPU route.** The CPU revision `00001-6sw` took about 600 s a page, past `yip-api`'s 300 s
+   timeout, so every page would answer 504. Route `yip-illustrate` to a verified GPU revision
+   first, within the remaining test budget.
+5. **Set on `yip-api`** with `--update-env-vars`, then move its traffic and check
+   `status.traffic`: `ILLUSTRATION_WORKER_URL` (the service URL, or a tag URL plus
+   `ILLUSTRATION_WORKER_AUDIENCE` set to the service URL), `ILLUSTRATION_CONFIG_SHA256` (the
+   worker's config hash, `24a20f3f…` today), `ILLUSTRATIONS_BUCKET` (step 1). `DRAWINGS_BUCKET`
+   is already set. `ILLUSTRATION_TIMEOUT_S` defaults to 240.
+
+**Check it:** make a book from a drawing, open the parent's review queue, and watch each page get
+its picture. Approve, then read the book from the child's side: the pictures are there, and
+nothing new is drawn. A page whose picture failed shows the child's own drawing instead. Until
+step 5, the review screen says once that pictures are not switched on, and nothing else changes.
+
 ## Retraining requirement
 
 Illustration is pretrained. Monitoring can detect aggregate quality decay or changed input shape,

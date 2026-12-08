@@ -66,6 +66,7 @@ from primer.serving.models import (
     Page,
     Settings,
 )
+from primer.serving.pictures import page_ref
 from primer.story.client import story_writer_from
 from primer.story.interface import FakeStoryWriter, StoryRequest, StoryWriter
 
@@ -631,7 +632,24 @@ def register(
             ).scalars()
         )
 
-    def book_view(row: Any, pages: list[str], *, with_feedback: bool) -> dict[str, object]:
+    def pictures_of(connection: Any, book_id: str) -> list[dict[str, object]]:
+        """The pages that have a picture, as same-origin URLs (`pictures.py`), in page order."""
+        return [
+            {"page_index": row.idx, "image_ref": page_ref(book_id, row.idx), "alt_text": row.alt_text}
+            for row in connection.execute(
+                sa.select(Page.idx, Page.alt_text)
+                .where(Page.book_id == book_id, Page.illustration_object.is_not(None))
+                .order_by(Page.idx)
+            )
+        ]
+
+    def book_view(
+        row: Any,
+        pages: list[str],
+        *,
+        with_feedback: bool,
+        pictures: list[dict[str, object]] | None = None,
+    ) -> dict[str, object]:
         """The shape `app/js` reads, which is the harness's `book_view`.
 
         `story.title` and `story.pages` are what `kid.js` renders, and `pages` there are plain
@@ -647,8 +665,9 @@ def register(
             "subject": row.subject,
             "description": row.description,
             "story": {"title": row.title, "pages": pages},
-            # Neither is built yet. Present and empty, because `api.js` reads the keys.
-            "illustrations": [],
+            # Made one page at a time while the parent reviews (`pictures.py`). Present even when
+            # empty, because `api.js` reads the key. Narration is not built.
+            "illustrations": pictures or [],
             "narration": [],
             "reading_level": row.reading_level,
             "consistency": row.consistency,
@@ -681,7 +700,8 @@ def register(
             if row.review_state != "approved" and not gate_open:
                 return fail(403, "gate_closed", "A grown-up is still reading this one.")
             pages = pages_of(connection, book_id)
-        return JSONResponse(book_view(row, pages, with_feedback=gate_open))
+            pictures = pictures_of(connection, book_id)
+        return JSONResponse(book_view(row, pages, with_feedback=gate_open, pictures=pictures))
 
     @app.get("/v1/books/{book_id}")
     async def read_book(book_id: str, request: Request) -> Response:
@@ -786,7 +806,12 @@ def register(
             ).all()
             items = []
             for row in rows:
-                view = book_view(row, pages_of(connection, row.book_id), with_feedback=True)
+                view = book_view(
+                    row,
+                    pages_of(connection, row.book_id),
+                    with_feedback=True,
+                    pictures=pictures_of(connection, row.book_id),
+                )
                 view["child"] = {
                     "child_id": row.child_id,
                     "nickname": row.child_nickname,

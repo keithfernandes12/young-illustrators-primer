@@ -36,9 +36,9 @@ export class ApiError extends Error {
   }
 }
 
-async function call(path, { method = "GET", body } = {}) {
+async function call(path, { method = "GET", body, limitMs = LIMIT_MS } = {}) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), LIMIT_MS);
+  const timer = setTimeout(() => controller.abort(), limitMs);
   let response;
   try {
     response = await fetch(BASE + path, {
@@ -153,6 +153,16 @@ export const buildBook = (childId, request) =>
 /* --- the review gate -------------------------------------------------------------------- */
 
 export const reviews = () => call("/reviews");
+
+/* One page's picture, made while the parent reviews (`serving/pictures.py`). Answers
+ * `{page_index, image_ref, alt_text}`; a page already drawn answers at once. The server waits up
+ * to 240 s for the illustrator, so this waits a little longer than that rather than the usual
+ * limit, which would abandon a page the server is still paying for. Parent screen only: the
+ * route needs the gate, and a child's screen never asks for a picture. */
+const PICTURE_LIMIT_MS = 250_000;
+
+export const illustratePage = (bookId, pageIndex) =>
+  call(`/books/${bookId}/pages/${pageIndex}:illustrate`, { method: "POST", limitMs: PICTURE_LIMIT_MS });
 
 export const approveBook = (bookId) => call(`/books/${bookId}:approve`, { method: "POST" });
 
