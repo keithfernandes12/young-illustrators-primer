@@ -18,11 +18,22 @@ Three routes in this slice:
   The embedding, keypoints, crops and masks are the private sheet and never leave the server. Off
   (503) unless ``DRAWING_WORKER_URL`` is set.
 
-**Not yet** (later S9 slices and app-database S2b/S3b/S4): sessions, consent, Postgres, the book job
-flow (``POST /v1/books`` 202 + polling), media. Until sessions and consent exist, nothing here can
-tell whose drawing it is or whether a parent agreed. So **this service deploys private** (no public
-invoker; `infra/serving/service.yaml`), and only synthetic or consented drawings reach it (KAN-94).
-``child_id`` is required, as the app sends it, but cannot be checked yet.
+**The service is public, and the session is the boundary** (2026-12-08). It serves `app/` from
+this origin, so a browser reaches it, and a browser cannot present a Google identity token --
+Cloud Run's invoker check therefore cannot be what protects it. ``/v1/drawings`` and
+``/v1/books:dryRun`` both require a signed-in parent for that reason, and the gating landed before
+the public binding did. **If either route is ever opened again, this service must go private with
+it** (`infra/serving/service.yaml`, `mvp-cloud-deploy`).
+
+**Not yet**: consent, the book job flow (``POST /v1/books`` 202 + polling), and media. Sessions and
+Postgres arrived with app-database S3b and the Cloud SQL connector. ``child_id`` is required, as
+the app sends it, and is still not checked against the signed-in parent's children -- a session
+says *a* parent is here, not that this child is theirs. Only synthetic or consented drawings should
+reach the drawing worker (KAN-94).
+
+**Media is the next gap and two stages want it.** Narration must stream from this origin, because
+the CSP is ``media-src 'self'`` (`primer._webheaders`), and the illustrator needs the same route to
+serve image bytes without a ``gs://`` URL reaching the page.
 
 **Never logged** (`AGENTS.md` here): request or response bodies, the drawing, labels, descriptions,
 the prompt, the story, ``child_id`` or any query string. The one log line per request is method,
