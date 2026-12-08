@@ -57,6 +57,7 @@ from primer.safety.interface import FakeSafetyClassifier
 from primer.serving.accounts import register as register_accounts
 from primer.serving.answers import fail
 from primer.serving.book import Book, build_book
+from primer.serving.gate import register as register_gate
 from primer.speech.interface import FakeSpeechSynthesizer
 from primer.story.interface import FakeStoryWriter, StoryRequest, StoryWriter
 from primer.story.writer import StoryGenerationError
@@ -199,6 +200,7 @@ def create_app(
     log: Log = _stdout_log,
     clock: Callable[[], float] = time.perf_counter,
     accounts: Callable[[FastAPI], None] | None = register_accounts,
+    parent_gate: Callable[[FastAPI], None] | None = register_gate,
 ) -> FastAPI:
     """The app. ``recognizer`` builds the drawing recogniser (default: from ``DRAWING_WORKER_URL``).
 
@@ -334,6 +336,8 @@ def create_app(
     # request that needs one rather than the startup probe for every route.
     if accounts is not None:
         accounts(app)
+    if parent_gate is not None:
+        parent_gate(app)
 
     return app
 

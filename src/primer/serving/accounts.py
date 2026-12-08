@@ -35,12 +35,12 @@ from collections.abc import Callable
 import sqlalchemy as sa
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from primer.serving import identity as identity_module
 from primer.serving import sessions
-from primer.serving.answers import fail
+from primer.serving.answers import fail, read_json
 from primer.serving.identity import (
     AccountDisabled,
     EmailAlreadyRegistered,
@@ -53,7 +53,7 @@ from primer.serving.identity import (
     TooManyAttempts,
     WeakPassword,
 )
-from primer.serving.models import DEFAULT_GATE_TTL_S, AuthSession, Gate, Parent
+from primer.serving.models import DEFAULT_GATE_TTL_S, AuthSession, Gate, GateSession, Parent
 
 #: The cookie the browser carries. Named for what it is; `app/js/api.js` never reads it, because it
 #: cannot: HttpOnly is the point.
@@ -111,23 +111,12 @@ class Sign(BaseModel):
 
 
 async def _body(request: Request) -> Sign | JSONResponse:
-    """The request's `Sign`, or the refusal to send.
-
-    Only `application/json` is read. A cross-origin HTML form can post `text/plain` without a
-    preflight, and the cookie this route sets would then sign the victim's browser in as the
-    attacker; refusing every other type forces a preflight, which this app does not answer.
-
-    The body is parsed *inside* the `try`: malformed JSON and bytes that are not UTF-8 are a
-    client's mistake and answer 400, not a 500. Pydantic's report is deliberately not shown: it
-    quotes the input, and the input is a password.
-    """
-    media = request.headers.get("content-type", "").split(";")[0].strip().lower()
-    if media != "application/json":
-        return fail(415, "bad_type", "Send application/json.")
-    try:
-        return Sign.model_validate_json(await request.body())
-    except ValidationError:
-        return fail(400, "bad_body", "Send an email address and a password of six or more.")
+    """The request's `Sign`, or the refusal to send (see `answers.read_json`)."""
+    return await read_json(
+        request,
+        Sign,
+        refusal=("bad_body", "Send an email address and a password of six or more."),
+    )
 
 
 def _private(answer: Response) -> Response:
@@ -217,11 +206,15 @@ def register(
                 connection.execute(
                     sa.delete(AuthSession).where(AuthSession.uid == account.uid)
                 )
+                connection.execute(sa.delete(GateSession).where(GateSession.uid == account.uid))
                 request.state.error = "ParentNotActive"
                 return _private(fail(*REFUSALS[AccountDisabled]))
             # The create-on-first-request path: a verified provider user with no row of ours gets
             # one. It is how an account made before this product's tables existed still works.
             _ensure_parent(connection, account.uid, moment)
+            # A password sign-in is a new start: a gate the PIN opened earlier must not carry
+            # over, or a password alone would walk through the one door the PIN exists for.
+            connection.execute(sa.delete(GateSession).where(GateSession.uid == account.uid))
             connection.execute(
                 sa.insert(AuthSession).values(
                     sid_hash=session.sid_hash,
@@ -264,11 +257,17 @@ def register(
         token = request.cookies.get(AUTH_COOKIE)
         if token:
             with database().begin() as connection:
+                uid = connection.execute(
+                    sa.select(AuthSession.uid).where(AuthSession.sid_hash == sessions.digest(token))
+                ).scalar_one_or_none()
                 connection.execute(
                     sa.delete(AuthSession).where(
                         AuthSession.sid_hash == sessions.digest(token)
                     )
                 )
+                if uid is not None:
+                    # Signing out closes the gate too: the gate is a step above the session.
+                    connection.execute(sa.delete(GateSession).where(GateSession.uid == uid))
         answer = Response(status_code=204)
         # The attributes the cookie was set with, so a browser that matches on them still clears it.
         answer.delete_cookie(
@@ -289,7 +288,7 @@ def register(
         `verified` is `True` because sign-in refuses an unverified account: a session existing is
         the answer, and `app/js` reads the field.
         """
-        parent = _signed_in(request, database(), now())
+        parent = signed_in(request, database(), now())
         if parent is None:
             return _private(fail(401, "not_signed_in", "Sign in to continue."))
         return _private(JSONResponse({"uid": parent, "verified": True, "gate_open": False}))
@@ -302,8 +301,11 @@ def register(
 POLICY_VERSION = "v1"
 
 
-def _signed_in(request: Request, engine: sa.Engine, moment: dt.datetime) -> str | None:
-    """The uid behind the cookie, or None.
+def session_of(request: Request, engine: sa.Engine, moment: dt.datetime) -> sa.Row[str, dt.datetime, dt.datetime] | None:
+    """The live session behind the cookie (`uid`, `created_at`), or None.
+
+    Public because the gate needs the same answer: a second copy of "is this session still good"
+    drifts the first time one of them learns a new rule (an expiry, a status).
 
     Expiry is checked here rather than by a sweep: a row that outlives its `expires_at` must not
     sign anybody in while it waits to be deleted. So is the parent's status: a parent whose
@@ -314,7 +316,7 @@ def _signed_in(request: Request, engine: sa.Engine, moment: dt.datetime) -> str 
         return None
     with engine.begin() as connection:
         row = connection.execute(
-            sa.select(AuthSession.uid, AuthSession.expires_at)
+            sa.select(AuthSession.uid, AuthSession.created_at, AuthSession.expires_at)
             .join(Parent, Parent.uid == AuthSession.uid)
             .where(AuthSession.sid_hash == sessions.digest(token), Parent.status == "active")
         ).one_or_none()
@@ -327,7 +329,13 @@ def _signed_in(request: Request, engine: sa.Engine, moment: dt.datetime) -> str 
         expires = expires.replace(tzinfo=dt.UTC)
     if expires <= moment:
         return None
-    return str(row.uid)
+    return row
+
+
+def signed_in(request: Request, engine: sa.Engine, moment: dt.datetime) -> str | None:
+    """The uid behind the cookie, or None."""
+    row = session_of(request, engine, moment)
+    return None if row is None else str(row.uid)
 
 
 def _ensure_parent(connection: sa.Connection, uid: str, moment: dt.datetime) -> None:
