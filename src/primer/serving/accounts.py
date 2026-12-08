@@ -165,8 +165,16 @@ def register(
             # The account exists and the row exists; only the mail failed. Saying "account made,
             # ask for the link again" is more use than a 500 that hides which half happened.
             request.state.error = type(error).__name__
-            return JSONResponse({"verification_sent": False}, status_code=201)
-        return JSONResponse({"verification_sent": True}, status_code=201)
+            return JSONResponse(
+                {"verification_sent": False, "verification": "link"}, status_code=201
+            )
+        # `verification` says which instrument this server uses, because the two differ and the
+        # page cannot guess: Identity Platform emails a link, and the demo harness issues a
+        # six-digit code. Without it `app/js/account.js` showed a code box to a parent who was
+        # sent a link, and the box had nothing to submit to.
+        return JSONResponse(
+            {"verification_sent": True, "verification": "link"}, status_code=201
+        )
 
     @app.post("/v1/accounts")
     async def sign_up(request: Request) -> Response:

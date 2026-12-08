@@ -449,6 +449,17 @@ class Store:
         )
         return minted.token, ttl
 
+    def set_pin(self, uid: str, pin: str) -> None:
+        """Set or replace the gate PIN, and clear the backoff with it.
+
+        A parent who has just proved the session is not the attacker the backoff is counting.
+        """
+        self.run(
+            "UPDATE gates SET pin_hash = ?, pin_set_at = ?, failed_attempts = 0,"
+            " locked_until = NULL WHERE uid = ?",
+            (hash_secret(pin), now(), uid),
+        )
+
     def gate_session(self, token: str) -> dict[str, Any] | None:
         """An expired session is not a session. Deleted on sight rather than left to a sweep."""
         row = self.one("SELECT * FROM gate_sessions WHERE sid_hash = ?", (digest(token),))
