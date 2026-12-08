@@ -1831,7 +1831,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 
 | Slice | State | PR | Notes |
 |---|---|---|---|
-| S7c-1 | in progress | branch `feat/KAN-42-lora-training` | real bounded UNet attention LoRA, licensed public pages pinned to v1.1, shared book splits, adapter export and MLflow. Local real-model proof pending; no quality or registry approval. KAN-42 |
+| S7c-1 | in review | [#160](https://github.com/keithfernandes12/young-illustrators-primer/pull/160) | real bounded UNet attention LoRA, licensed public pages pinned to v1.1, shared book splits, adapter export and MLflow. Ten real steps completed in 83.518 s; unselected and quality-unvalidated. KAN-42 |
 | S7c-2 | not started | | paired generated-page evaluation and checksummed candidate loading. KAN-42 |
 | S7c-3 | not started | | drift-triggered training/validation workflow; no automatic production promotion. KAN-42 |
 | S1 | not started | | person-only apply. KAN-165 |
