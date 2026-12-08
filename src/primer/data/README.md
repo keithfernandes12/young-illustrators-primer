@@ -100,7 +100,9 @@ strata pooled, and the Amateur Drawings figures by size, capture, page shape and
 
 - **Versioned.** `--version <tag>` reads a frozen version, and the committed report uses one
   (`v1.1`). The freeze DAG writes each new version's report to `metadata/reports/bias/<tag>/`;
-  commit it to `reports/bias/` with the DVC pointers.
+  commit it to `reports/bias/` with the DVC pointers. The pipeline DAG's `bias_report` task also
+  writes one for every run that passes `check_data`, of the live data, to
+  `metadata/reports/bias/runs/<run_id>/`.
 - **The country cap** is the one drawing training applies, read from `max_country_share` in
   `src/primer/drawing/configs/drawing_train_candidate.yaml`, so the two can't drift apart. A test
   fails if the committed report's static text and the generator's disagree.

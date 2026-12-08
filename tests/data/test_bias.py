@@ -434,6 +434,20 @@ def test_the_freeze_flow_writes_the_versions_bias_report_to_the_bucket(store):
     assert "dataset version **`v-test`**" in md and result["report"].endswith("v-test/bias_report.md")
     written = json.loads(store.read_bytes("metadata/reports/bias/v-test/bias_report.json"))
     assert written["version"] == "v-test"
+    assert result["tag"] == "v-test"
+
+
+def test_the_pipeline_run_writes_a_report_of_the_current_data_under_its_run_id(store):
+    from primer.data import orchestration
+
+    _write_datasets(store, FIVE)
+    result = orchestration.bias_report("manual__2026-12-08T01:02:03+00:00", store)
+    prefix = "metadata/reports/bias/runs/manual__2026-12-08T01_02_03_00_00"
+    assert result["report"].endswith(f"{prefix}/bias_report.md")
+    md = store.read_bytes(f"{prefix}/bias_report.md").decode("utf-8")
+    assert "not a frozen version" in md and "## 1." in md
+    written = json.loads(store.read_bytes(f"{prefix}/bias_report.json"))
+    assert written["version"] is None and written["drawings"]["rows"] == 13
 
 
 def test_the_committed_reports_static_text_is_what_the_generator_writes():

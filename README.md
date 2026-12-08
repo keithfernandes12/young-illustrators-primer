@@ -184,8 +184,9 @@ flowchart LR
     end
     Sources --> I
     P --> S[summarize<br/>run report]
-    P --> D[(DVC versions<br/>data-v1.1)]
-    D --> B[bias report<br/>per frozen version]
+    P --> C[check_data] --> B[bias report<br/>every run]
+    B -.->|freeze_tag| D[(DVC versions<br/>data-v1.1)]
+    D --> BV[bias report<br/>per frozen version]
     S --> T[tracker dashboard]
 ```
 
@@ -289,7 +290,7 @@ drawings_v11 = read_dataset("drawings", version="v1.1")  # exactly as frozen in 
 
 ## 5. Orchestration with Airflow
 
-[`dags/primer_data_pipeline.py`](dags/primer_data_pipeline.py) runs one task group per source, all in **parallel**, then `summarize` and `check_data`:
+[`dags/primer_data_pipeline.py`](dags/primer_data_pipeline.py) runs one task group per source, all in **parallel**, then `summarize`, `check_data` and `bias_report`, and can freeze the result as a version:
 
 ```
 tinystories        ingest → validate → preprocess ─┐
@@ -299,16 +300,21 @@ sight_words        ingest → validate → preprocess ─┼──→ summarize,
 kuperman_aoa       ingest → validate → preprocess ─┤
 storyweaver        ingest → validate → preprocess ─┤
 african_storybook  ingest → validate → preprocess ─┘
+
+check_data → bias_report ─┐
+              summarize ─┴→ freeze_requested → freeze_version   (only with a freeze_tag)
 ```
 
 - **Skips:** a source with nothing new skips its ingest and the rest of its group.
 - **Failures:** a failed validation fails that source; `summarize` still writes the report (each source's outcome and row counts in `metadata/reports/`) and then **fails the run**, naming the failed sources.
 - **Data check:** `check_data` profiles, validates and drift-checks every dataset (section 4); schema errors fail the run.
+- **Bias report:** once the data checks pass, `bias_report` slices the data for bias (section 8) and writes the run's report to `metadata/reports/bias/runs/<run_id>/`.
+- **Freeze:** with a `freeze_tag`, a clean run (every source succeeded, data checks passed) triggers `primer_freeze_version`, which records the version and its reproducible bias report (section 6). Without one, `freeze_version` is skipped.
 - **Retries:** only downloads retry (3×, exponential backoff); validation never retries, because the data won't change.
 - **Safety:** `max_active_runs=1` (incremental positions can't race), `schedule=None` and `catchup=False` (no surprise backfills), new DAGs start paused.
-- **Trigger parameters:** `sources`, `tinystories_batch_size`, `quickdraw_categories`.
+- **Trigger parameters:** `sources`, `tinystories_batch_size`, `quickdraw_categories`, `freeze_tag`, `freeze_message`.
 
-[`dags/primer_freeze_version.py`](dags/primer_freeze_version.py) freezes a dataset version from the UI (section 6). Every task calls a plain Python function in [`src/primer/data/orchestration.py`](src/primer/data/orchestration.py), so the logic is tested without Airflow. More: [`dags/README.md`](dags/README.md).
+[`dags/primer_freeze_version.py`](dags/primer_freeze_version.py) freezes a dataset version, from the UI or from the pipeline's `freeze_tag` (section 6). Every task calls a plain Python function in [`src/primer/data/orchestration.py`](src/primer/data/orchestration.py), so the logic is tested without Airflow. More: [`dags/README.md`](dags/README.md).
 
 **Flow optimization.** The Gantt charts below come from real runs of this DAG on the local Docker stack. Their numbers, the exported runs and the full write-up are in [`reports/pipeline/`](reports/pipeline/README.md), and `primer-data gantt` redraws a chart from any exported run.
 
