@@ -20,8 +20,9 @@ against something unexpected — but on a developer's machine with compose up it
 `alembic upgrade head` can report success for a database they did not mean. The tests are held away
 from it by an autouse fixture (`tests/serving/conftest.py`) rather than by trusting the name.
 
-**A half-configured instance is an error, not a fallback.** `PRIMER_CLOUD_SQL_INSTANCE` without
-`PRIMER_CLOUD_SQL_IAM_USER` raises rather than quietly connecting to the laptop. Both would fail in
+**A half-configured instance is an error, not a fallback, in both directions.**
+`PRIMER_CLOUD_SQL_INSTANCE` without `PRIMER_CLOUD_SQL_IAM_USER`, or a user or database named with no
+instance, raises rather than quietly connecting to the laptop. Both would fail in
 a deployed revision — nothing listens on `localhost:5433` there either — so what this buys is the
 message: "the instance is set and the user is not" sends the next person to the deployment, while
 "connection refused to localhost:5433" sends them to the network. Note **when** it is found: the
@@ -181,6 +182,16 @@ def _build(
     source = os.environ if environ is None else environ
     instance = cloud_sql_instance(source)
     if instance is None:
+        # The reverse half-configuration: a user or database named for a connector that was never
+        # asked for. Quietly taking the URL path would send a deployed revision to `psycopg`, which
+        # its image does not install, and the message would blame the driver, not the manifest.
+        named = [name for name in (IAM_USER_ENV, DATABASE_ENV) if (source.get(name) or "").strip()]
+        if named:
+            raise RuntimeError(
+                f"{', '.join(named)} is set but {INSTANCE_ENV} is not, so there is no instance to "
+                "reach through the connector. Set the instance, or unset these to use "
+                f"{ENV_VAR}."
+            )
         return create_engine(database_url(), pool_pre_ping=True)
 
     user = (source.get(IAM_USER_ENV) or "").strip()

@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 import pytest
 
 from primer.serving import db
+
+
+def db_root() -> Path:
+    return Path(__file__).resolve().parents[2]
 
 
 def test_the_environment_wins_over_the_local_default(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -30,12 +35,6 @@ def test_the_local_default_is_the_port_the_compose_file_publishes() -> None:
     compose = (db_root() / "infra" / "app" / "docker-compose.yml").read_text(encoding="utf-8")
     assert "5433:5432" in compose
     assert ":5433/" in db.LOCAL_URL
-
-
-def db_root():
-    from pathlib import Path
-
-    return Path(__file__).resolve().parents[2]
 
 
 def test_an_engine_is_made_for_the_url_it_is_given_without_connecting() -> None:
@@ -292,3 +291,115 @@ def test_reset_drops_the_shared_engine(asked: _Asked) -> None:
     db.reset()
     assert first.disposed == 1, "reset must dispose the engine it drops, not only forget it"
     assert db.engine() is not first
+
+
+# --- the deployed path as production runs it: a bare `engine()` reading `os.environ` ---------
+
+
+class _FakeConnector:
+    """Stands in for `Connector()`, so that `_connector()` and its Google import never run."""
+
+    def connect(self, *args, **kwargs):
+        raise AssertionError("nothing connects in this test")
+
+
+def test_a_bare_call_reads_the_process_environment_for_the_connector(
+    asked: _Asked,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every other connector test injects `environ=`, which skips `os.environ` and the cache.
+
+    Misspell `INSTANCE_ENV`, or make the bare path ignore the environment, and those stay green
+    while the deployed revision quietly connects to localhost. This is the path it runs.
+    """
+    monkeypatch.setattr(db, "_connector", _FakeConnector)
+    monkeypatch.setenv(db.INSTANCE_ENV, INSTANCE)
+    monkeypatch.setenv(db.IAM_USER_ENV, IAM_USER)
+    made = db.engine()
+    assert asked.url == "postgresql+pg8000://"
+    assert made is db.engine()
+
+
+def test_a_bare_call_with_only_the_instance_refuses_every_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Twice, because a failed build is not cached: the second request must be refused as well."""
+    monkeypatch.setenv(db.INSTANCE_ENV, INSTANCE)
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match=db.IAM_USER_ENV):
+            db.engine()
+
+
+def test_a_failed_build_is_not_cached(asked: _Asked, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Once the user is supplied the next bare call succeeds, rather than replaying the failure."""
+    monkeypatch.setattr(db, "_connector", _FakeConnector)
+    monkeypatch.setenv(db.INSTANCE_ENV, INSTANCE)
+    with pytest.raises(RuntimeError):
+        db.engine()
+    monkeypatch.setenv(db.IAM_USER_ENV, IAM_USER)
+    db.engine()
+    assert asked.url == "postgresql+pg8000://"
+
+
+@pytest.mark.parametrize("name", ["PRIMER_CLOUD_SQL_IAM_USER", "PRIMER_CLOUD_SQL_DATABASE"])
+def test_a_user_or_database_without_an_instance_refuses(name: str) -> None:
+    """The reverse half-configuration must not fall through to a URL the image cannot speak."""
+    with pytest.raises(RuntimeError, match=db.INSTANCE_ENV):
+        db.engine(environ={name: "x"})
+
+
+# --- the manifest and the module agree ---------------------------------------------------------
+
+
+def test_the_manifest_sets_what_the_module_reads() -> None:
+    """A misspelt variable in `service.yaml` is invisible to every other test and to `/healthz`."""
+    import yaml
+
+    text = (db_root() / "infra" / "serving" / "service.yaml").read_text(encoding="utf-8")
+    pod = yaml.safe_load(text)["spec"]["template"]["spec"]
+    env = {item["name"]: item.get("value") for c in pod["containers"] for item in c["env"]}
+    for name in (db.INSTANCE_ENV, db.IAM_USER_ENV, db.DATABASE_ENV):
+        assert env.get(name), f"service.yaml does not set {name}"
+    # IAM's user is the service account's address without `.gserviceaccount.com`.
+    account = pod["serviceAccountName"].removesuffix(".gserviceaccount.com")
+    assert env[db.IAM_USER_ENV] == account
+    assert env[db.INSTANCE_ENV].count(":") == 2
+
+
+# --- both registrations reach the shared engine through a request -----------------------------
+
+
+def test_both_registrations_share_one_engine_through_a_request(
+    migrated: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Send a request through each registration and count the builds, instead of grepping source.
+
+    A caller that kept a factory of its own, or called `_build` directly, would bypass the cache
+    and build twice; here the builds are counted at the one place that makes an engine.
+    """
+    import sqlalchemy as sa
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from primer.serving import accounts, gate
+    from primer.serving.identity import FakeIdentity
+
+    builds: list[sa.Engine] = []
+
+    def build(url, connect, environ):
+        made = sa.create_engine(migrated)
+        builds.append(made)
+        return made
+
+    monkeypatch.setattr(db, "_build", build)
+    app = FastAPI()
+    accounts.register(app, provider=FakeIdentity, secure_cookie=False)
+    gate.register(app, secure_cookie=False)
+    body = {"email": "a@example.com", "password": "correct horse 9"}
+    with TestClient(app) as client:
+        assert client.post("/v1/accounts", json=body).status_code == 201
+        # The gate reads the session through `database()` before it can refuse a caller.
+        assert client.post("/v1/gate:check", json={"pin": "1234"}).status_code == 401
+    assert len(builds) == 1
+    for made in builds:
+        made.dispose()
