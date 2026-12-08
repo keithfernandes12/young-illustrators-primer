@@ -1,0 +1,35 @@
+{
+  "displayName": "yip-story: p95 latency over 180 s",
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "p95 time per story (retries included) is over 180 s for 15 minutes. The deployed 1.5B measured a 69.9 s median and 109.8 s maximum on Cloud Run (DEPLOY.md, \"Model choice\"), so this is well beyond normal three-attempt requests. Check instance CPU and whether retries rose (the retries tile).\n\nRunbook: src/primer/story/DEPLOY.md, \"Monitoring\"."
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "p95 story latency > 180 s for 15 min",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/story_latency\" AND resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"yip-story\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "900s",
+            "perSeriesAligner": "ALIGN_DELTA",
+            "crossSeriesReducer": "REDUCE_PERCENTILE_95"
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 180,
+        "duration": "900s",
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "1800s"
+  },
+  "notificationChannels": [
+    "${CHANNEL}"
+  ]
+}

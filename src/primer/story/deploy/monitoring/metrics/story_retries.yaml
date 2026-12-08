@@ -1,0 +1,16 @@
+# Retries per request (attempts - 1): 0 means the first reply passed all three checks.
+description: yip-story retries per request
+filter: >-
+  resource.type="cloud_run_revision" AND resource.labels.service_name="yip-story"
+  AND jsonPayload.event="story_request"
+  AND jsonPayload.retries>=0
+valueExtractor: EXTRACT(jsonPayload.retries)
+metricDescriptor:
+  metricKind: DELTA
+  valueType: DISTRIBUTION
+  unit: "1"
+bucketOptions:
+  linearBuckets:
+    numFiniteBuckets: 4
+    width: 1
+    offset: 0

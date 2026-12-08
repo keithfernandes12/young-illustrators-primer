@@ -46,8 +46,14 @@ None measured yet. The planned slices are subject category, and skin-tone and or
   then.
 - **Shapes are kept, and details drift.** In the baseline, a single round window became three windows,
   and cloud ellipses became coloured orbs. The scribble model follows outlines, not what they mean.
-- **Not usable from `build_book` yet.** `consistency()` raises until the stage 6 ConsistencyScorer is wired in, and
-  `build_book` calls it on every book. Use `illustrate()` directly until then.
+- **`consistency()` scores against approved references only.** It is the stage 6 `ConsistencyScorer`
+  (KAN-105), wired in. A book with no parent-approved `reference_image_ref` scores 0.0 with no verdict,
+  which today is every real book, since nothing renders references yet (KAN-38/KAN-64). KAN-104
+  calibrated a threshold of 0.6883, which the registered `scorer.json` carries
+  (`consistency/results/2026-12-06/`); the team's approval of it as the release gate is still
+  pending (KAN-48, `consistency/CARD.md`). A
+  deployment gets pass/fail only when `PRIMER_CONSISTENCY_SCORER` points at that file; without it,
+  the baseline scorer has no threshold, so books get a score but no verdict.
 - **Faint and unusual drawings.** The stroke threshold is set relative to the paper, so pencil, yellow
   crayon, transparent canvas exports and dim photos keep their strokes. The paper level is the median
   brightness, so a vignetted phone photo keeps only its ink. Three control images are refused rather

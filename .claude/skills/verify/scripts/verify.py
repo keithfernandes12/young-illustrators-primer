@@ -8,7 +8,7 @@ Runs, in order, and stops at nothing (every check reports):
   2. mypy src                (CI)
   3. pytest                  (CI; --quick runs only tests near changed files, then full pytest is still
                               required before the PR is marked ready)
-  4. privacy lint on src/ and app/
+  4. privacy lint on src/, app/ and tools/
   5. terraform fmt -check and validate, only when infra/ contains *.tf files
   6. npm run lint / test / build in app/, only when app/package.json exists
   7. advisory: scripts/scan_duplicates.py (cross-slice-coherence S5). It prints `WARN  duplicates`
@@ -93,7 +93,11 @@ def main(argv: list[str] | None = None) -> int:
     tests = changed_tests() if args.quick else []
     checks.append(("pytest", [py, "-m", "pytest", "-q", *tests], ROOT))
     if not args.no_privacy and PRIVACY.exists():
-        targets = [t for t in ("src", "app") if (ROOT / t).is_dir()]
+        # `tools/` is in the list because the demo harness handles a child's drawing, a
+        # nickname and a parent's address. Code that is never deployed still gets read,
+        # copied and demoed from, and a print that carries an address is the same mistake
+        # wherever it lives.
+        targets = [t for t in ("src", "app", "tools") if (ROOT / t).is_dir()]
         checks.append(("privacy", [py, str(PRIVACY), *targets], ROOT))
     # File presence decides whether a gate is REQUIRED; a missing executable is then a failed
     # prerequisite, not a reason to skip. Silently dropping a required check let verify report PASS

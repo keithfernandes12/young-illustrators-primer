@@ -11,8 +11,8 @@ split, S6d-2b the first candidate's and S6k the tuned candidate's (below).
 | Stage | drawing |
 | Purpose | recognise what a child drew |
 | Base model | `google/siglip2-base-patch16-224` @ `75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2` (Apache-2.0) |
-| Method | zero-shot: sigmoid image–text scores over the 345 Quick, Draw! categories |
-| Data version | _not pinned_ — zero-shot, nothing trained |
+| Method | fine-tuned vision tower (SigLIP sigmoid loss, country-capped sampling); scores are sigmoid image–text scores over the 345 Quick, Draw! categories. The zero-shot base is the baseline |
+| Data version | `v1.1` (hashed 80/10/10 split, `data.py`) |
 | Owner | _unassigned_ |
 
 ## Why this base model

@@ -49,8 +49,19 @@ independent.
 
 ## 3. Review independently
 
-Review from the diff and the sources, not from the author's summary. Where possible, give the diff to
-a fresh subagent that did not write the code. Check:
+Review from the diff and the sources, not from the author's summary. Give the diff to a fresh
+reviewer that did not write the code: the **`pr-reviewer` agent**
+(`.claude/agents/pr-reviewer.md`), which runs on Sonnet 5.5 and has the Opus-backed `advisor` tool.
+Two models disagreeing is the point — the author's own model is the one already talked into the
+code.
+
+**Invoke it by name and do not pass a `model`.** A per-invocation `model` overrides the
+definition's, so passing one silently puts the review back on whatever you were going to use
+anyway. `Agent(subagent_type: "pr-reviewer", prompt: …)` and nothing else.
+
+Where a review round is a *session* rather than a subagent (`AGENTS.md` -> Stacks: a stack is
+reviewed in a session the person creates), the same pairing applies: start it with `model: "sonnet"`,
+or set an existing one with `set_session_model`. Check:
 
 - **Correctness and acceptance** — does the change do what the Jira issue and plan say?
 - **Proof table** — every changed production file maps to a test, or to a stated reason. Behaviour

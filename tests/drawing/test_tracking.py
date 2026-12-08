@@ -156,6 +156,14 @@ def test_where_comes_from_the_environment(monkeypatch):
     assert tracking.run_tags(accuracy_file(), owner="member-1", kind="accuracy")["where"] == "vertex"
 
 
+def test_a_record_that_says_where_it_ran_wins_over_the_environment(monkeypatch):
+    monkeypatch.setenv("YIP_WHERE", "local")
+
+    tags = tracking.run_tags({**accuracy_file(), "where": "vertex"}, owner="member-1", kind="accuracy")
+
+    assert tags["where"] == "vertex"
+
+
 def test_a_val_run_is_not_gate_eligible():
     tags = tracking.run_tags(accuracy_file(gate_eligible=False), owner="member-1", kind="accuracy")
 

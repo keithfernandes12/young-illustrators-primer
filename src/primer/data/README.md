@@ -74,7 +74,7 @@ primer-data test-alert              # send a test alert email
 primer-data bias-report             # slice the datasets for bias -> reports/bias/ (reads data only)
 ```
 
-The same stages run on a schedule in **Airflow**, one parallel task group per source: see
+The same stages run in **Airflow**, one parallel task group per source, triggered by hand for now (`schedule=None`): see
 [`dags/README.md`](../../../dags/README.md). The DAG tasks call `orchestration.py`.
 
 Sources with a pipeline: `tinystories`, `quickdraw`, `clear_corpus`, `sight_words`, `kuperman_aoa`, `storyweaver`, `african_storybook`, `amateur_drawings`. All but `amateur_drawings` also run in Airflow; its first ingest is a ~48 GB download, so it runs once by hand from the CLI (see Source notes).
@@ -96,8 +96,9 @@ Sources with a pipeline: `tinystories`, `quickdraw`, `clear_corpus`, `sight_word
 reads data, so it is safe to run against the bucket. The slices, findings and mitigations
 (capped country weights, per-source gender-swap augmentation, genre × era split keys with small
 strata pooled) are in `bias.py`, and every verdict in the report is derived from the numbers.
-Regenerate the report by hand when new data lands. Applying the mitigations to the training data
-is KAN-80; tying the report to a frozen dataset version is KAN-81.
+Regenerate the report by hand when new data lands. Of the mitigations, only the country cap is
+applied so far, in drawing training (at 25%; see `src/primer/drawing/CARD.md`). Using the rest in
+the training loaders is KAN-80; tying the report to a frozen dataset version is KAN-81.
 
 ## Versions
 
@@ -149,6 +150,10 @@ Every processed record keeps its `license` and `attribution`.
    dataset that had rows and now has none, a dataset with no schema, or a dataset that could not be
    read. The one exception is the top of a numeric range: growing sources (more Quick, Draw!
    categories, a longer book upstream) legitimately exceed what was seen, so that is a warning.
+   The schemas are inferred from the shared bucket's full datasets, so on any other data root the
+   two checks only that whole dataset can meet are warnings as well: the minimum row count, and the
+   null limit of a column only some sources fill (titles, ages of acquisition). A first local run
+   of a few sources passes; a column every row must fill is still an error everywhere.
 3. **Drift.** The new profile is compared with the previous one. Rows falling by over 5%, nulls up
    by over 5 points, a numeric mean moving by over half a standard deviation (or at all, for a
    column that was constant), mean text length changing by over 30%, category shares moving by

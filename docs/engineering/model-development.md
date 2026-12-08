@@ -2,7 +2,7 @@
 title: How six people build six models at once
 type: engineering
 created: 2026-11-12
-updated: 2026-11-14
+updated: 2026-12-05
 status: active
 author: rishiparekh
 jira: [KAN-93]
@@ -22,7 +22,7 @@ evaluation gate can read all six.
 | Stage | Area | Trains? |
 |---|---|---|
 | 1 · Drawing recognition | `src/primer/drawing/` | fine-tune |
-| 2 · Story generation | `src/primer/story/` | LoRA |
+| 2 · Story generation | `src/primer/story/` | LoRA (planned; zero-shot today) |
 | 4 · Safety gate | `src/primer/safety/` | threshold tuning, optional fine-tune |
 | 5 · Illustration | `src/primer/illustration/` | pretrained (style LoRA is a stretch goal) |
 | 6 · Character consistency | `src/primer/illustration/` — `Illustrator.consistency()` | pretrained |
@@ -61,9 +61,12 @@ Until the fourth lands, nobody can run a real training job, however finished the
 
 ## 2. The contract every area implements
 
-This layout exists in every area already: `interface.py` is real, the rest are stubs that raise
-`NotImplementedError`, and `primer.serving.book.build_book` composes all six on fakes.
-`src/primer/readability/` is the worked example to copy from — not a layout to create.
+This layout exists in every area already: `interface.py` is real, and `primer.serving.book.build_book`
+composes all six on fakes. The other modules started as stubs that raise `NotImplementedError`:
+drawing and speech have filled in all but one (for drawing, only `register.py`'s command line still
+raises; its registry code is real), story about half, illustration its model and
+registry, and readability and safety none yet. `src/primer/drawing/` is the
+most complete area to copy from — not a layout to create.
 
 ```
 src/primer/<area>/
@@ -201,8 +204,9 @@ which already implements country, gender-swap, era, genre and picture-book origi
 | 6 Consistency | `clip_consistency` again — it is the key IP-Adapter has to move | subject category, dominant colour | IP-Adapter conditioning strength; how many reference images | 1× L4 — scoring it means generating pages |
 | 8 ASR | word error rate | speaker age, accent | added noise, speed perturbation | CPU/T4 |
 
-Stage 8 cannot complete steps 1–4 today: MyST is registered in `configs/sources.yaml` with no pipeline
-and access is by request. Treat that as the first thing that member does.
+Stage 8 evaluates on Speechocean762 instead (KAN-101): MyST is registered in `configs/sources.yaml`
+with no pipeline, and access is by request. Speechocean762 is read from Hugging Face directly, not
+through the data pipeline or DVC, and its revision is not pinned yet (KAN-112).
 
 Stages 1 and 5 now share a dataset, which changes who talks to whom. `character_drawings` (PR #10)
 holds child-style raster art with a bounding box, 17 COCO joints and a segmentation polygon per
@@ -346,7 +350,7 @@ Shared files have one named owner and change only by PR with that owner reviewin
 | Train and select the best model | `<area>/train.py`, candidates compared in MLflow | MLflow |
 | Model validation on a hold-out | `<area>/evaluate.py`, book-level and speaker-level splits | existing split rules |
 | Bias detection by slicing | `<area>/slices.py` + `primer.data.bias` | Fairlearn |
-| Code that checks bias and reports | `primer-data bias-report` extended per model | Fairlearn |
+| Code that checks bias and reports | `<area>/bias_report.py` (drawing today) | Fairlearn |
 | Push to Artifact / Model Registry | `<area>/register.py` | Artifact Registry + MLflow |
 | Hyperparameter tuning | `<area>/configs/*.yaml`, search space in git | Optuna |
 | Experiment tracking | every run, tagged as in section 2 | MLflow |
@@ -357,6 +361,11 @@ Shared files have one named owner and change only by PR with that owner reviewin
 | Notifications | email, per the existing decision | Actions + Cloud Monitoring |
 | Rollback | registry alias + previous revision | `deploy-cloud-run` |
 | Docker format | one Dockerfile per area | the same image local and on Vertex |
+
+This table is the convention each area follows, not a status report; each area's `CARD.md` says
+where it stands. Not on `main` yet, whatever the table's Tool column says: Optuna (drawing tunes
+with the grid in `sweep.py`), SHAP or LIME (drawing's `sensitivity.py` is ablation), a workflow
+that triggers training, and a notification on a gate failure.
 
 ## 6. GCP layout: what is shared, what is personal
 
@@ -382,6 +391,9 @@ everyday commands, because the project id is also the repository name.
 
 - Vertex AI custom training jobs, or Cloud Run GPU jobs, burning that member's own credits.
 - Nothing else. No second copy of the data, no second registry, no second tracking server.
+- Two exceptions, decided by the project owner on 2026-12-04, run in the shared project instead: the
+  drawing CI eval job (`yip-eval`) and the drawing model's registered Vertex run. See
+  `docs/runbooks/drawing-candidate-ci-setup.md`, step 1.
 
 **Every grant above is person-only.** Agents cannot make them: `gcloud projects
 add-iam-policy-binding` and service-account key creation are denied in `.claude/settings.json`,
@@ -424,7 +436,8 @@ rather than the run. Cloud Run with `min-instances=0`. Cloud Build's free daily 
 a member may train on their own machine; any run that is *registered* must be reproducible from the
 area's container on Vertex AI, with the same frozen data version and the run logged to the shared
 MLflow. So the thing credits pay for is the registration, not the laptop experiment that motivated it —
-and each member spends their own credits in their own `YIP_COMPUTE_PROJECT`. Local GPU work runs from
+and each member spends their own credits in their own `YIP_COMPUTE_PROJECT`, except the drawing
+model's registered run, which the owner put in the shared project (section 6). Local GPU work runs from
 Git Bash as well as WSL; `model-containers-on-windows.md` has the recipe.
 
 A rough split per member: about $40 held back for the shared deploy and demo window, leaving about $60
@@ -458,13 +471,13 @@ Cloud Storage, Cloud Build, Cloud Monitoring and the budget alerts.
 
 - **Every PR** — ruff, mypy, pytest, the privacy lint, and the golden gate against *fakes*. Fast, no
   GPU, no credentials. This is what proves the contract holds, not what proves the model is good.
-- **On demand, manually dispatched** — the golden gate against the registered models, and, on a model
-  PR, that area's training job on the member's compute project, then validation, then bias checks, then
+- **On demand, manually dispatched (not built yet)** — the golden gate against the registered models,
+  and, on a model PR, that area's training job on the member's compute project, then validation, then bias checks, then
   the gate. Training does not run on every push: it would exhaust the credits in a week.
 - **Nightly — parked, deliberately.** The nightly gate workflow was left out because its metrics step
   is not `continue-on-error`, so one bad night fails the whole job instead of warning. The unpark
   condition is recorded in `docs/plans/autonomous-loops.md`.
-- **On a gate failure** — email, and the registry alias does not move.
+- **On a gate failure** — email (not built yet), and the registry alias does not move.
 
 ## 10. Decisions still needed
 

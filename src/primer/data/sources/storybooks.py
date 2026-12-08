@@ -119,6 +119,7 @@ def align_images(n_pages: int, images: list[str]) -> tuple[str, list[str | None]
 
 class Storybooks(Source):
     dataset = "storybook_pages"
+    also_writes = ("stories_text",)
     snapshot = True
 
     def __init__(self, config, store, latest_commit: LatestCommit | None = None,
