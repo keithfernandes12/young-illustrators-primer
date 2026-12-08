@@ -186,18 +186,39 @@ def test_fake_metrics_do_not_read_as_a_pass(scenarios, tmp_path):
     assert "GATE_RESULT: PASS" not in output
 
 
-def test_a_selection_with_no_real_threshold_is_inconclusive(scenarios, tmp_path):
-    """`--only illustration` compares nothing: clip_consistency has a null threshold."""
-    metrics = run(scenarios, FakeComponents())
+def _gate_only(group: str, metrics: dict, thresholds: Path, tmp_path: Path) -> subprocess.CompletedProcess:
     path = tmp_path / "metrics.json"
     path.write_text(json.dumps({k: v for k, v in metrics.items() if k != "fake_models"}), encoding="utf-8")
-    result = subprocess.run(
+    return subprocess.run(
         [sys.executable, "-I", str(CHECK_GATE), "--metrics", str(path),
-         "--thresholds", str(THRESHOLDS), "--only", "illustration"],
+         "--thresholds", str(thresholds), "--only", group],
         capture_output=True, text=True, check=False,
     )
+
+
+def test_a_selection_with_no_real_threshold_is_inconclusive(scenarios, tmp_path):
+    """A group whose only key has a null threshold compares nothing, so it cannot pass."""
+    thresholds = json.loads(THRESHOLDS.read_text(encoding="utf-8"))
+    for metric in thresholds["metrics"]:
+        if metric["key"] == "clip_consistency":
+            metric["value"] = None
+    nulled = tmp_path / "thresholds.json"
+    nulled.write_text(json.dumps(thresholds), encoding="utf-8")
+    result = _gate_only("illustration", run(scenarios, FakeComponents()), nulled, tmp_path)
     assert "GATE_RESULT: INCONCLUSIVE" in result.stdout, result.stdout
     assert result.returncode != 0
+
+
+def test_clip_consistency_is_gated_at_the_registered_scorer_threshold(scenarios, tmp_path):
+    """KAN-48: the gate holds the registered scorer.json threshold, so the illustration group compares."""
+    scorer = REPO_ROOT / "src/primer/illustration/consistency/results/2026-12-06/scorer.json"
+    registered = json.loads(scorer.read_text(encoding="utf-8"))["threshold"]
+    thresholds = json.loads(THRESHOLDS.read_text(encoding="utf-8"))
+    gate_value = next(m["value"] for m in thresholds["metrics"] if m["key"] == "clip_consistency")
+    assert gate_value == registered
+    result = _gate_only("illustration", run(scenarios, FakeComponents()), THRESHOLDS, tmp_path)
+    assert "PASS  clip_consistency" in result.stdout, result.stdout
+    assert "GATE_RESULT: PASS" in result.stdout, result.stdout
 
 
 # --------------------------------------------------------------------- boundaries

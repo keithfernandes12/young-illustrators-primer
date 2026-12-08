@@ -184,9 +184,10 @@ Use synthetic sketches until generated-image safety is wired under KAN-94.
    ```
    Require PASS on the final source. Reconcile with current `main` and record the commit.
 
-2. Produce a real-model evaluation. The current illustration evaluator is still a stub and the
-   `clip_consistency` release threshold is unset. The owner must implement the evaluator and choose
-   the threshold before a release can be called quality-validated. Log `illustration.yaml` and
+2. Produce a real-model evaluation. The current illustration evaluator is still a stub. The
+   `clip_consistency` release threshold is ≥ 0.6883 (KAN-48), a page-pair placeholder that is re-set
+   from generated books. The owner must implement the evaluator before a release can be called
+   quality-validated. Log `illustration.yaml` and
    `clip_consistency` to shared MLflow, with tags `stage=illustration`, `selected=true`,
    `evaluation_kind=real`, and `model_config_sha256` equal to the exact file SHA256.
    Registration checks these fields, the numerical score, and both pinned model revisions.
