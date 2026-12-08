@@ -1579,7 +1579,7 @@ install it, and the tests use a recording fake pipeline.
 - **Acceptance** — the tests in `tests/illustration/` pass with no weights or network; `python -m
   primer.illustration.smoke` produces one 512×512 page from a synthetic sketch with the cached weights.
 - **Not in this slice** — IP-Adapter on `characters` (pages return `identity=None`), the style LoRA,
-  reposing, the consistency score (`consistency()` raises), GCS output, the GPU container, the first
+  reposing, the consistency score (`consistency()` raised then; KAN-105 wired it on 2026-12-06), GCS output, the GPU container, the first
   storybook reference image (open with KAN-38), and the generated-image safety check (KAN-94).
 - **Depends on** — nothing. **Jira** — KAN-42.
 
@@ -1651,11 +1651,11 @@ weights are exactly the registered ones.
 
 *size: medium*
 
-Build the image into Artifact Registry `yip`, have a person create the first revision (private, L4,
+Build the image into Artifact Registry `yip`, have a person create the first revision (private, L4 as planned; L4 quota was denied, so staging ran on one RTX PRO 6000,
 `--concurrency 1`, `--min-instances 0`, `--max-instances` under the quota, startup probe on `/readyz`,
 the FUSE mount from S7b-2), then canary later revisions with `deploy_canary.sh`. `smoke_test.sh`
 gains a page request for `yip-illustrate` against a synthetic sketch in the drawings bucket. Measure
-load time, p50/p95 per page and cost per page on the L4, and record them under Verified facts.
+load time, p50/p95 per page and cost per page on the GPU actually used, and record them under Verified facts.
 
 - **Acceptance** — one canary, smoke PASS, promotion and rollback, each run once and recorded.
 - **Depends on** — S7b-2, the cloud prerequisites (Open questions, 2026-12-05), KAN-94 before any real
@@ -1675,10 +1675,10 @@ including its approval policy and single monitoring record, without copying the 
 caller may set a canonical token audience separately from the tagged canary URL. No fallback score
 or retry is supplied. Hermetic tests exercise `build_book` through the adapter and verify the exact
 reference/page/character handoff; this proves composition, not real-model quality. KAN-136 still
-owns persistent jobs, authorization and the browser media route, and KAN-105 must land before its
-real consistency callback is used.
+owns persistent jobs, authorization and the browser media route. KAN-105's callback is merged
+(#110, #111); a book is judged only once a parent-approved reference exists, which nothing produces yet.
 
-- **Depends on** — S7b-3, S9, KAN-105. **Jira** — KAN-42 with KAN-136.
+- **Depends on** — S7b-3, S9 (KAN-105 merged 2026-12-06). **Jira** — KAN-42 with KAN-136.
 
 ### S8 · Narration v0
 
@@ -3454,6 +3454,14 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   inference was sent. Recorded spend against the $5 total is about $3.97 of compute (the $3.46
   above, `00009-kol` 360 s ≈ $0.32, `00001-6sw` 360 s more ≈ $0.04, build `a3347d40` ≈ $0.15),
   storage and logs excluded and not invoice-checked. Details in the runbook's "Live state".
+- **2026-12-07 — S7b-4 gateway image built and run locally, no cloud.** `infra/serving/Dockerfile`
+  built for `linux/amd64` from a clean `git archive` of `38f26af` (Docker 29.8.1, emulated on an
+  Apple M-series Mac) and ran with `--network none`: `/healthz` 200, `/v1/books:dryRun` 200,
+  `/v1/illustrations:check` 503 when unconfigured, google-auth importable, no torch, uid 10001. With
+  `ILLUSTRATION_*` set: a malformed hash and a `PRIMER_CONSISTENCY_SCORER` without torch each stop
+  startup; with no identity to mint a token from, the check answers 500, logged as
+  `DefaultCredentialsError`. No image was pushed. The synthetic sketch
+  `gs://yip-models/illustration-staging/input/baseline-house.png` exists (5,304 bytes, listed only).
 
 ## Open questions
 
@@ -3823,6 +3831,10 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 - **2026-12-05 — The frontend's single 90-second `buildBook` call cannot hold a whole illustrated
   book.** `app/js/api.js` (PR #94) waits at most 90 s for one call. A page took 39.8–44.2 s on M4;
   the L4 figure is unmeasured, and §7 targets 20 s for the first page and 120 s for the book.
+  *Update 2026-12-07:* those M4 figures are a laptop's, not the cloud's. On the staging RTX PRO 6000
+  (L4 quota was denied) a cold single page took 7.43 s, and a six-page sample took 15.0 s (p50
+  1.062 s, slowest 8.228 s, n=6). The whole book with story, safety and narration is still unmeasured,
+  so the question stands, on those numbers rather than the M4's.
   *Options:* `yip-api` returns the book's text at once and pages as each finishes (status polling or
   streaming, which is what KAN-50 and S9's "status" endpoint describe); or a few-step sampler
   (LCM/Turbo) first. *Recommended:* the first, with the second as the latency work. *Decides:* the

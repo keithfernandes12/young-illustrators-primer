@@ -23,7 +23,8 @@ const BASE = "/v1";
 
 /* A child watching a spinner has no way to tell "slow" from "never". Every call here resolves
  * or rejects within a bounded time, so the UI always reaches a screen with a way out of it.
- * Generous, because the real path is a GPU queue: illustration alone measures 39-44s a page. */
+ * Generous, because the real path is a GPU queue. Illustration was 39-44 s a page on an M4 laptop;
+ * on the staging RTX PRO 6000 a cold page took 7.4 s and six pages 15.0 s (illustration-deployment runbook). */
 const LIMIT_MS = 90_000;
 
 /** Thrown with the server's machine-readable code, so a caller can switch on `no_consent`

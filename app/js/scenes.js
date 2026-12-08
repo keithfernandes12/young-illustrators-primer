@@ -1,7 +1,7 @@
 /* Page scenery.
  *
- * The illustration stage does not exist yet (KAN-42: `evaluate.py` is a stub, 39–44s a page on
- * a laptop), so the reader used to show the child's unprocessed drawing six times over. A blind
+ * The gateway does not call the illustration worker for books yet (KAN-42/KAN-136; `evaluate.py`
+ * is a stub), so the reader used to show the child's unprocessed drawing six times over. A blind
  * review called that the weakest thing about the whole app, and it was right: the flow asks a
  * child to draw and then never pays it off.
  *

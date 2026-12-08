@@ -174,8 +174,8 @@ aspirations:
   `safety.flagged` is set, show the refusal state and suppress the story text, the illustrations
   and the narration, even when `Book.story` has pages in it. Design that state: calm, blameless,
   never implying the child did something wrong.
-- **Narration has no owner** (KAN-43) and consistency is not measured. `SketchIllustrator`'s
-  `consistency` raises (`src/primer/illustration/model.py:224`), but `FakeIllustrator`'s
+- **Narration has no owner** (KAN-43) and consistency is not measured for real books: `IllustratorModel`'s
+  `consistency` (KAN-105) leaves a book with no parent-approved reference unjudged at 0.0, but `FakeIllustrator`'s
   (`interface.py:120`) returns a score and `build_book` calls it (`serving/book.py:143`), so
   `Book.consistency` is populated on the only path `app/` can run today and still means nothing.
   Anything depending on these is a labelled stand-in or is left out. Do not draw a progress bar

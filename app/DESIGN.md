@@ -183,7 +183,7 @@ them.
 ## What is deliberately absent
 
 Narration audio (stage 7 has no owner, KAN-43), the 5–8 reader (`story` builds only
-`learn_to_read`), character consistency across pages (`Illustrator.consistency()` raises on `main`),
+`learn_to_read`), character consistency across pages (scored by KAN-105, but no book has a parent-approved reference yet),
 and sign-in (parent accounts are S9/S13 work). Each is marked in the UI where a user would look for
 it, rather than faked.
 

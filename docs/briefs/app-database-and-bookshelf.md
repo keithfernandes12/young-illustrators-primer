@@ -268,7 +268,12 @@ These are findings, not decisions. Each one changes the schema.
    `api.js:26–27` caps a call at 90 s and says illustration alone measures 39–44 s **a page**; the
    parent's default is 6 pages (`api.js:98`) and `parent.html:43` offers 4–10. That is roughly
    **four to four and a half minutes of GPU time for a default book**, against a 90-second client
-   limit. **Consequence:** asynchrony is not the review gate's fault and must not be charged to it
+   limit. *(Correction, 2026-12-07, KAN-42: the 39–44 s is an Apple M4 laptop's, not GPU time. On
+   the staging RTX PRO 6000 a cold page took 7.43 s and six pages 15.0 s, per
+   `docs/runbooks/illustration-deployment.md`. The whole book, with story, safety and narration, is
+   unmeasured, so the conclusion that a book cannot be awaited in one call still needs measuring
+   rather than following from this figure. The later references to finding 8 rest on the same number.)*
+   **Consequence:** asynchrony is not the review gate's fault and must not be charged to it
    in §8's trade-off. What the gate actually adds is a *second* wait of unbounded human length.
    (A smaller disagreement in the same place: `presets.py:27–36` caps the only built age mode at
    **6** pages, while the parent UI offers up to 10. Out of scope here, worth a line in Question

@@ -1,6 +1,6 @@
 {
   "_shape": "primer.serving.book.Book",
-  "_note": "narration is empty because stage 7 has no owner (KAN-43); consistency is 0.0 because Illustrator.consistency() raises on main; illustrations is empty, so the reader falls back to the child's own drawing and says so.",
+  "_note": "narration is empty because stage 7 has no owner (KAN-43); consistency is 0.0 because this book has no parent-approved reference to score against; illustrations is empty, so the reader falls back to the child's own drawing and says so.",
   "subject": {
     "label": "dragon",
     "confidence": 0.41,

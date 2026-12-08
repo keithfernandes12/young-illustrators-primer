@@ -36,7 +36,7 @@ RTX PRO 6000 GPUs on Cloud Run).
 |---|---|---|---|
 | `yip-api` | Cloud Run service | CPU, 1 vCPU / 1 GiB | FastAPI gateway, auth, parent settings, enqueues jobs to Pub/Sub |
 | `yip-story` | Cloud Run service | `nvidia-l4`, 8 vCPU / 32 GiB | Story LLM (LoRA) + readability/safety gate |
-| `yip-illustrate` | Cloud Run service or worker pool | `nvidia-l4` | SD + ControlNet-Scribble (+ IP-Adapter); pull from Pub/Sub, write pages to GCS |
+| `yip-illustrate` | Cloud Run service or worker pool | `nvidia-rtx-pro-6000` (L4 quota denied) | SD + ControlNet-Scribble (+ IP-Adapter); pull from Pub/Sub, write pages to GCS |
 | `yip-tts` | Cloud Run service | CPU first, L4 only if latency needs it | Kokoro / Piper with word timestamps |
 | `yip-web` | Cloud Run service or Firebase Hosting | CPU | Child reader + parent dashboard |
 

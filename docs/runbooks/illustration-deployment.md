@@ -324,11 +324,15 @@ presenting the course's automatic production redeployment requirement.
 
 `PageClient` refreshes an IAM token for each page and verifies the selected model hash and returned
 page. The gateway must enqueue book jobs and return an accepted/job status response promptly, then
-poll or stream page readiness. Current frontend's 90-second whole-book wait cannot be assumed to
-fit local six-page generation. Measure the L4 before setting a final timeout. Serve generated PNGs
+poll or stream page readiness. Set the frontend's timeout from the RTX PRO 6000 staging numbers
+above (7.43 s cold single page; six-page sample 15.0 s, p50 1.062 s, slowest 8.228 s, n=6), not from
+the 39–44 s per page measured on an Apple M4 laptop, and not from an L4, whose quota was denied. A six-page
+sample is not a full-book p95 with story, safety and narration, so the job/status flow is still
+needed. Serve generated PNGs
 through a parent-authorized gateway route, or issue short-lived URLs after authorization; `gs://`
 references cannot be used directly by a browser. This PR supplies the page client, not the gateway
-job/database implementation owned by KAN-136. KAN-105 consistency handling is still required.
+job/database implementation owned by KAN-136. KAN-105's consistency callback is merged (#110, #111);
+see the handoff below for what a judged book still lacks.
 
 ## Gateway integration handoff
 
@@ -353,6 +357,23 @@ It answers with the stored page's `gs://` reference and the config hash; refusal
 retried. It is the bounded end-to-end check of `yip-api@`'s identity reaching the worker. Every call
 can start paid GPU time, so no smoke test or deploy script calls it. `tests/serving/test_illustration_check.py`
 covers it hermetically (token minting and HTTPS replaced); that is not deployed verification.
+A token that cannot be minted (no attached identity) answers 500 `server_error`, logged as its type.
+
+Use the existing synthetic sketch, `ILLUSTRATION_CHECK_DRAWING_REF=gs://yip-models/illustration-staging/input/baseline-house.png`
+(5,304 bytes, created 2026-12-06; listed 2026-12-07, not downloaded). Never a child's drawing.
+
+**Access the check needs, and nothing wider:**
+
+| Who | Needs | State |
+|---|---|---|
+| `yip-api@` (gateway) | `roles/run.invoker` on `yip-illustrate` only. It reads no object for the check: the worker reads the sketch, and the gateway passes back the page reference without opening it. | granted; read back 2026-12-07 |
+| `yip-illustrate@` (worker) | object read on `yip-models/models/illustration/` and `illustration-staging/input/`; object create on `illustration-staging/pages/`; bucket metadata/list for the FUSE model mount (`infra/illustration/bootstrap-runtime.sh`) | worked in the 2026-12-06 `00009-kol` smoke; current policy not read back (below) |
+| the person verifying the check | object read on the one returned `illustration-staging/pages/` object, to open the PNG | a person's own access |
+
+`yip-api@` needs no `yip-models` access until it scores judged books (pages and approved references)
+or serves page media; both wait on KAN-136 and the approval step. Agent sessions cannot read bucket
+IAM: the guard hook refuses `gcloud storage buckets get-iam-policy` ("changes the bucket; a person
+runs it"), so a person confirms the worker's bindings before the check.
 
 The product book route is not wired: `RemoteIllustrator` needs a durable `gs://` upload, and the
 gateway has no upload bucket yet (mvp-cloud-deploy S9b, KAN-136).
@@ -366,8 +387,11 @@ the approved-reference policy and monitoring record. **What is still missing for
 nothing in the gateway produces a parent-approved `reference_image_ref` (`Character.approve` has no
 caller), so every book is unjudged (0.0, no verdict) and loads no embedder. Once approval exists, the
 book consumer also needs `PRIMER_CONSISTENCY_SCORER`, the scorer's pinned CLIP/DINO weights and the
-`consistency` extra (the `yip-api` image installs only `serving`), and read access to the stored
-pages. Do not replace the score with a made-up one to mark a book complete.
+`consistency` extra, and read access to the stored pages and references. The `yip-api` image installs
+only `serving` (checked 2026-12-07 in a local `linux/amd64` build: no torch), so `book_consistency`
+refuses to start when `PRIMER_CONSISTENCY_SCORER` is set without torch and transformers, rather
+than failing on the first approved book. Do not replace the score with a made-up one to mark a
+book complete.
 
 Cloud Run requires the canonical service URL as the ID-token audience even when the request uses
 a traffic-tag URL ([service authentication](https://docs.cloud.google.com/run/docs/authenticating/service-to-service)).
