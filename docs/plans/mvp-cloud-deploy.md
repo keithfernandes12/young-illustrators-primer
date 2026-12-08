@@ -2081,6 +2081,39 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   `torch==2.14.1` from the cu130 index), so Artifact Registry stores the 3 GB layer once. S7a was
   measured on torch 2.15.0 on MPS; S7b-3 measures the served numbers on this image and the L4.
 
+**2026-12-08 (owner)** — **The gateway serves `app/` itself, and the Cloud Run service becomes
+public.** Asked as an open question — how does the web app authenticate to the API — and
+answered by reading the code, which had already decided it three times over:
+
+- `app/js/api.js` fetches `/v1/...` **relative** and sends `credentials: "same-origin"`;
+- the session cookie is `SameSite=Strict`, so it is **never sent cross-origin**;
+- there is no CORS middleware anywhere in `serving/`.
+
+A separately hosted front end could not sign in at all without changing all three. `app/Dockerfile`
+said the same and said it first: *"NOT DEPLOYABLE ON ITS OWN ... the policy and caching rules
+below are the ones `yip-api` will serve the same files under ... it becomes usable when something
+answers `/v1`, which is plan slice S9."*
+
+**The consequence, which is the decision's real content:** a browser cannot present a Google
+identity token, so Cloud Run's invoker check stops being the security boundary and the session
+cookie becomes it. That contradicts `infra/serving/service.yaml`'s standing warning, and the
+warning was dealt with rather than overruled — it existed because `/v1/drawings` and
+`/v1/books:dryRun` read no session, and both now require one.
+
+**The order is the safety property, not the tidiness:** gate the routes, then publish, then serve
+the app. Reversed, `/v1/drawings` forwards a child's drawing to a paid GPU worker for anyone who
+has the URL. The gating is the first commit of that PR for the same reason.
+
+**Rejected: Firebase Hosting with a rewrite to Cloud Run.** It gives the browser one origin too,
+and would let the gateway stay IAM-private because the rewrite is server-side. It was turned down
+for a one-day course demo as another hosting product to set up, deploy and explain. It is the
+better answer if this ever needs to stay private, and it is written here so the option is not
+rediscovered from scratch.
+
+**What this costs:** `/v1/books:dryRun` is now database-dependent, where it used to run on Fakes
+with no infrastructure at all — which is how the image was smoke-tested locally. A real loss,
+accepted because a publicly reachable endpoint that generates text must know who is asking.
+
 ## Verified facts
 
 - **2026-11-13** — Local baseline on an Apple M4 (16 GB, MPS, fp16), SD 1.5 rev `451f4fe` +
