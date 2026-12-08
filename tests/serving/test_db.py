@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from primer.serving import db
@@ -44,3 +46,207 @@ def test_an_engine_is_made_for_the_url_it_is_given_without_connecting() -> None:
     # been closed at the other end, and the first request after a quiet night should not find out.
     assert engine.pool._pre_ping is True
     engine.dispose()
+
+
+# --- the deployed path: the Cloud SQL connector, with IAM authentication ------------------
+
+INSTANCE = "young-illustrators-primer:us-central1:yip-db"
+IAM_USER = "yip-api@young-illustrators-primer.iam"
+
+
+class _Opener:
+    """Stands in for `Connector().connect`, recording what it was asked for."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[tuple, dict]] = []
+
+    def __call__(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+        raise AssertionError("the creator must not run until something connects")
+
+
+def _deployed(**extra: str) -> dict[str, str]:
+    return {db.INSTANCE_ENV: INSTANCE, db.IAM_USER_ENV: IAM_USER, **extra}
+
+
+def test_a_configured_instance_takes_the_connector_path() -> None:
+    """`postgresql+pg8000` with no host in the URL: the connection comes from the creator."""
+    made = db.engine(connect=_Opener(), environ=_deployed())
+    assert made.url.drivername == "postgresql+pg8000"
+    assert made.url.host is None
+    made.dispose()
+
+
+def test_the_pool_is_the_size_the_decision_names() -> None:
+    """25 connections on a db-f1-micro, about 20 for the application: see decision 2's arithmetic.
+
+    Asserted here because the numbers are a decision, not a default — raise them and the sizing
+    stops being true while every docstring still claims it.
+    """
+    made = db.engine(connect=_Opener(), environ=_deployed())
+    assert made.pool.size() == db.POOL_SIZE == 2
+    assert made.pool._max_overflow == db.MAX_OVERFLOW == 0
+    assert made.pool._recycle == db.POOL_RECYCLE_S
+    assert db.POOL_RECYCLE_S < 3600, "an IAM token lasts an hour; a pooled connection must not"
+    made.dispose()
+
+
+def test_the_creator_asks_for_iam_authentication() -> None:
+    """The property the whole decision rests on: no password is read, because the token is one."""
+    opener = _Opener()
+    made = db.engine(connect=opener, environ=_deployed())
+    with pytest.raises(AssertionError):
+        made.connect()
+    (args, kwargs) = opener.calls[0]
+    assert args == (INSTANCE, "pg8000")
+    assert kwargs == {"user": IAM_USER, "db": db.DEFAULT_DATABASE, "enable_iam_auth": True}
+    made.dispose()
+
+
+def test_the_database_can_be_named() -> None:
+    opener = _Opener()
+    made = db.engine(connect=opener, environ=_deployed(**{db.DATABASE_ENV: "other"}))
+    with pytest.raises(AssertionError):
+        made.connect()
+    assert opener.calls[0][1]["db"] == "other"
+    made.dispose()
+
+
+def test_an_instance_without_a_user_refuses_rather_than_falling_back() -> None:
+    """The failure this prevents is silent: a deployed revision aimed at `localhost`, looking
+    healthy because `/healthz` touches no database, until the first real request."""
+    with pytest.raises(RuntimeError, match=db.IAM_USER_ENV):
+        db.engine(environ={db.INSTANCE_ENV: INSTANCE})
+
+
+def test_an_explicit_url_wins_over_a_configured_instance() -> None:
+    """`alembic/env.py` and every test name a database, and naming one must mean that one."""
+    made = db.engine("sqlite+pysqlite:///:memory:", environ=_deployed())
+    assert made.url.drivername == "sqlite+pysqlite"
+    made.dispose()
+
+
+def test_no_instance_means_the_url_path() -> None:
+    made = db.engine(environ={})
+    assert made.url.drivername.startswith("postgresql+psycopg")
+    made.dispose()
+
+
+def test_an_empty_instance_is_treated_as_unset() -> None:
+    assert db.cloud_sql_instance({db.INSTANCE_ENV: "   "}) is None
+
+
+def test_importing_the_module_needs_no_google_package() -> None:
+    """The connector is imported inside `_connector`, so `primer.serving.db` stays importable in
+    CI and in the drawing and illustration images, which never install it."""
+    import ast
+    from pathlib import Path
+
+    tree = ast.parse(Path(db.__file__).read_text(encoding="utf-8"))
+    top_level = {
+        name.name.split(".")[0]
+        for node in tree.body
+        if isinstance(node, ast.Import)
+        for name in node.names
+    } | {
+        (node.module or "").split(".")[0] for node in tree.body if isinstance(node, ast.ImportFrom)
+    }
+    assert "google" not in top_level
+
+
+# --- one engine per process, which is what makes the pool arithmetic true -------------------
+
+
+def test_a_bare_call_gives_the_same_engine_every_time() -> None:
+    """`accounts.register` and `gate.register` each call this, each memoising in its own closure.
+
+    Two engines would mean two pools, and decision 2's budget counts one: `pool_size` 2 across
+    `max_instances` 4 and two revisions reaches 16 of about 20, and a second pool makes it 32.
+    Revert the cache and this fails, which is the only place that arithmetic is checked.
+    """
+    assert db.engine() is db.engine()
+
+
+def test_both_registrations_fall_back_to_this_module() -> None:
+    """The two callers reach the cache only because neither keeps a factory of its own.
+
+    Asserted on the default rather than through a request, because reaching the engine the way a
+    handler does would need a live database. What this cannot see is a caller that passes its own
+    `engine=`; `register`'s own tests do that deliberately, and a *deployed* one would be the bug.
+    """
+    import inspect
+
+    from primer.serving import accounts, gate
+
+    for register in (accounts.register, gate.register):
+        assert inspect.signature(register).parameters["engine"].default is None
+        # Loose on purpose: the point is that the fallback is *this* module's `engine`, not the
+        # exact expression, so reformatting the line does not fail the test.
+        assert "db_module.engine" in inspect.getsource(register)
+
+
+def test_a_named_url_is_never_the_shared_engine() -> None:
+    """A caller that names a database means that database -- Alembic and every test rely on it."""
+    named = db.engine("sqlite+pysqlite:///:memory:")
+    assert named is not db.engine()
+    named.dispose()
+
+
+def test_an_injected_connector_is_never_the_shared_engine() -> None:
+    """Otherwise a test's fake opener would be cached into the next test's engine."""
+    made = db.engine(connect=_Opener(), environ=_deployed())
+    assert made is not db.engine()
+    made.dispose()
+
+
+def test_two_first_requests_at_once_still_build_one_engine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The shape a cold instance actually meets, and the one a single-threaded test cannot see.
+
+    Both callers reach `engine()` from `run_in_threadpool`, so the first requests after a cold
+    start race. Without the lock each thread sees `_shared is None`, each builds, and each
+    closure keeps its own engine for the life of the process -- the two-pool bug, back again and
+    only under load. The build is slowed here so the race is certain rather than lucky.
+    """
+    import threading
+
+    real = db._build
+    builds: list[object] = []
+
+    def slow_build(url, connect, environ):
+        made = real(url, connect, environ)
+        builds.append(made)
+        time.sleep(0.05)
+        return made
+
+    monkeypatch.setattr(db, "_build", slow_build)
+
+    threads_n = 8
+    # A timeout, so that a barrier that never fills fails the run instead of hanging CI.
+    start = threading.Barrier(threads_n, timeout=30)
+    got: list[object] = []
+    seen = threading.Lock()
+
+    def ask() -> None:
+        start.wait()
+        made = db.engine()
+        with seen:
+            got.append(made)
+
+    threads = [threading.Thread(target=ask) for _ in range(threads_n)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+        assert not thread.is_alive()
+
+    assert len(builds) == 1, f"built {len(builds)} engines for {threads_n} concurrent callers"
+    assert len(got) == threads_n
+    assert all(made is got[0] for made in got)
+
+
+def test_reset_drops_the_shared_engine() -> None:
+    first = db.engine()
+    db.reset()
+    assert db.engine() is not first

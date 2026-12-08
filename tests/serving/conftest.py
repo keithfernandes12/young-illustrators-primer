@@ -32,6 +32,22 @@ def _no_ambient_database(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_shared_engine() -> Iterator[None]:
+    """No test inherits, or leaves behind, the process-wide engine that `db.engine()` caches.
+
+    A bare `db.engine()` keeps one engine per process on purpose (`primer.serving.db`). Without
+    this it would outlive the environment of the test that built it and hand the next test a
+    connection to a database it never named -- the same accident `_no_ambient_database` prevents
+    for the URL, arriving by a different road.
+    """
+    from primer.serving import db
+
+    db.reset()
+    yield
+    db.reset()
+
+
+@pytest.fixture(autouse=True)
 def _no_ambient_identity(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test here picks up a real Identity Platform key, or a tenant, from the environment.
 

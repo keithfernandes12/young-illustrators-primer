@@ -45,6 +45,30 @@ spec:
             # Optional: refuse an analysis from any other model than the promoted baseline.
             - name: DRAWING_EXPECTED_MODEL
               value: ""
+            # The app database, reached through the Cloud SQL Python Connector with IAM
+            # authentication (app-database, decision 2 of 2026-12-07). No password and no secret:
+            # the service account above *is* the database user, which is why the user below is
+            # its address with '.gserviceaccount.com' removed.
+            #
+            # Setting the instance without the user makes `primer.serving.db` refuse, naming the
+            # variable that is missing, rather than fall back to a laptop's database. It refuses
+            # on the first request that touches the database, NOT at startup: the engine is built
+            # lazily and /healthz touches none, so the startup probe passes either way.
+            #
+            # Deliberately NOT here: a Cloud SQL volume mount or the `cloudsql-instances`
+            # annotation. Those are for the built-in socket, and the connector opens its own
+            # authenticated connection; adding them would run two paths at once. The connector
+            # reaches the instance over its public IP, which `yip-db` has, so no VPC connector
+            # and no Serverless VPC Access are needed either (Verified facts, 2026-12-07).
+            #
+            # All three values read back from the live instance on 2026-12-07, not copied from a
+            # plan: `gcloud sql instances describe yip-db` and `gcloud sql users list`.
+            - name: PRIMER_CLOUD_SQL_INSTANCE
+              value: "young-illustrators-primer:us-central1:yip-db"
+            - name: PRIMER_CLOUD_SQL_IAM_USER
+              value: "yip-api@young-illustrators-primer.iam"
+            - name: PRIMER_CLOUD_SQL_DATABASE
+              value: "primer"
           startupProbe:
             httpGet:
               path: /healthz
