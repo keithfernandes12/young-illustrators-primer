@@ -1,9 +1,10 @@
 """Helpers the standard-library HTTP workers share: hashing, JSON log lines, the background load,
 and a JSON reply.
 
-The speech worker uses these. The illustration and drawing workers still carry their own copies of
-the same four bodies (``scripts/scan_duplicates.py`` names them), and can switch to these without
-changing behaviour.
+The speech worker uses these. The illustration and drawing workers still carry their own copies
+(``scripts/scan_duplicates.py`` names them), and can switch to these without changing behaviour.
+Not every copy is in a worker: illustration's file hash is in ``illustration/artifact.py``, and
+drawing has no file-hash helper, so it copies only the other three.
 """
 
 from __future__ import annotations
