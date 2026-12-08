@@ -641,6 +641,48 @@ def test_the_gate_is_on_by_default():
     assert app_module.create_app.__kwdefaults__["session"] is app_module.signed_in_parent
 
 
+def test_the_default_gate_reads_the_real_session(migrated, monkeypatch):
+    """The default check against a real (SQLite) database, because it is the boundary once public.
+
+    The assertion above only shows which function is the default. Mutating `signed_in_parent` to
+    return a uid always, or to raise, left every other test green (review of #167, F6). Here no
+    `session=` is passed anywhere: a caller with no cookie is refused, and the one a real sign-in
+    produced reaches the route.
+    """
+    from primer.serving import accounts
+    from primer.serving.identity import FakeIdentity
+
+    monkeypatch.setenv("PRIMER_DATABASE_URL", migrated)
+    provider = FakeIdentity()
+    real = TestClient(
+        app_module.create_app(
+            recognizer=lambda: None,
+            accounts=lambda app: accounts.register(
+                app, provider=lambda: provider, secure_cookie=False
+            ),
+        )
+    )
+    credentials = {"email": "parent@example.test", "password": "correct horse"}
+
+    assert real.post("/v1/books:dryRun", json=FIXTURE).status_code == 401
+
+    assert real.post("/v1/accounts", json=credentials).status_code == 201
+    for uid in list(provider._uids.values()):
+        provider.verify(uid)
+    assert real.post("/v1/sessions", json=credentials).status_code == 200
+    assert real.post("/v1/books:dryRun", json=FIXTURE).status_code == 200
+
+    real.cookies.clear()
+    assert real.post("/v1/books:dryRun", json=FIXTURE).status_code == 401
+
+
+def test_a_forged_cookie_does_not_pass_the_default_gate(migrated, monkeypatch):
+    monkeypatch.setenv("PRIMER_DATABASE_URL", migrated)
+    real = TestClient(app_module.create_app(recognizer=lambda: None))
+    real.cookies.set("yip_session", "not-a-token-anyone-issued")
+    assert real.post("/v1/books:dryRun", json=FIXTURE).status_code == 401
+
+
 def test_healthz_needs_no_session():
     """Cloud Run's own probe is unauthenticated, so the liveness route must stay open."""
     assert signed_out().get("/healthz").status_code == 200

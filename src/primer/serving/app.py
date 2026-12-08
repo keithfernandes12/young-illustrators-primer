@@ -244,16 +244,41 @@ def remote_recognizer_from(environ: Mapping[str, str]) -> DrawingRecognizer | No
 # ------------------------------------------------------------------------------------- app
 
 
-#: Where `app/` lives in the image. `infra/serving/Dockerfile` copies it to `/work/app`, and this
-#: file sits at `/work/src/primer/serving/app.py`, so three parents up is `/work`. Serving the web
-#: app from the gateway is what gives the browser one origin: `app/js/api.js` fetches `/v1/...`
-#: relative, and the session cookie is `SameSite=Strict`, so a separately hosted front end could
-#: not authenticate at all (`mvp-cloud-deploy`, decision of 2026-12-08).
-APP_ROOT: Final[Path | None] = (
-    (Path(__file__).resolve().parents[3] / "app")
-    if (Path(__file__).resolve().parents[3] / "app" / "index.html").is_file()
-    else None
-)
+#: Names where `app/` lives. The image sets it (`infra/serving/Dockerfile`) because `pip install`
+#: puts this module in site-packages, where no number of `parents` reaches the copy of `app/`.
+APP_ROOT_VARIABLE: Final[str] = "PRIMER_APP_ROOT"
+
+
+def app_root_from(environ: Mapping[str, str], here: Path | None = None) -> Path | None:
+    """Where the web app is, or None when this process is not meant to serve it.
+
+    **Set, it must be right.** `PRIMER_APP_ROOT` naming a directory with no `index.html` raises, so
+    the revision never passes its startup probe, rather than serving an API whose `/` is a 404 --
+    the failure this replaced: the image's non-editable install put this file in site-packages, the
+    old `parents[3]` guess landed nowhere, and the mount was skipped without a word (review of #167,
+    F2).
+
+    **Unset, it is the source tree**, where `app/` is three directories above this file, and None
+    if that has no `index.html` either (tests, an image that does not copy `app/`).
+    """
+    named = environ.get(APP_ROOT_VARIABLE)
+    if named:
+        root = Path(named)
+        if not (root / "index.html").is_file():
+            raise RuntimeError(
+                f"{APP_ROOT_VARIABLE}={named!r} has no index.html, so the web app would not be "
+                "served; fix the path or unset the variable"
+            )
+        return root
+    guess = (here or Path(__file__)).resolve().parents[3] / "app"
+    return guess if (guess / "index.html").is_file() else None
+
+
+#: Serving the web app from the gateway is what gives the browser one origin: `app/js/api.js`
+#: fetches `/v1/...` relative, and the session cookie is `SameSite=Strict`, so a separately hosted
+#: front end could not authenticate at all (`mvp-cloud-deploy`, decision of 2026-12-08). Resolved
+#: at import, so a wrong `PRIMER_APP_ROOT` fails the startup probe.
+APP_ROOT: Final[Path | None] = app_root_from(os.environ)
 
 
 def signed_in_parent(request: Request) -> str | None:
@@ -345,7 +370,7 @@ def create_app(
         # Signed in first, before the body is even parsed. The service is reachable from a browser,
         # so Cloud Run's IAM is no longer the boundary and this is (KAN-136). A dry run costs CPU
         # and, when `STORY_WORKER_URL` is set, GPU time on `yip-story`.
-        if session(request) is None:
+        if await run_in_threadpool(session, request) is None:
             return fail(401, "not_signed_in", "Sign in to continue.")
         try:
             body = DryRunRequest.model_validate_json(await request.body())
@@ -396,7 +421,7 @@ def create_app(
         # whether the recogniser is switched on. This route forwards a child's drawing to a paid
         # GPU worker, and it is the route every "never add allUsers" warning in this repository was
         # written about.
-        if session(request) is None:
+        if await run_in_threadpool(session, request) is None:
             return fail(401, "not_signed_in", "Sign in to continue.")
         recognizer = drawing_recognizer
         if recognizer is None:
@@ -474,7 +499,12 @@ def create_app(
         privacy rule, and a JSON error page is as good a place to start a leak as an HTML one.
         """
         response = await call_next(request)
-        response.headers.update(SECURITY_HEADERS)
+        if request.url.path.startswith("/v1/"):
+            # Every API answer carries or describes a parent's session, a child's drawing or a
+            # story, and `accounts._private` already says so; a route that chose a value keeps it.
+            response.headers.setdefault("Cache-Control", "no-store")
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
         return response
 
     if accounts is not None:

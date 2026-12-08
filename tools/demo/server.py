@@ -64,10 +64,6 @@ PACE = float(os.environ.get("PRIMER_DEMO_PACE", "1"))
 AUTH_COOKIE = "yip_auth"
 GATE_COOKIE = "yip_gate"
 
-#: The same policy nginx serves in production (`app/nginx.conf.template`). Repeated here so a page
-#: that works in the demo works once deployed: an inline script added during the demo would
-#: otherwise pass locally and fail in Cloud Run.
-
 
 app = FastAPI(title="Young Illustrator's Primer — demo harness", docs_url=None, redoc_url=None)
 

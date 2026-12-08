@@ -19,6 +19,8 @@ why it is pinned rather than generated. That is the same arrangement as the toke
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Final
 
 #: Self-only, with one exception: a child's drawing arrives as a canvas `data:` URL, so images
@@ -45,10 +47,10 @@ PERMISSIONS_POLICY: Final[str] = (
 CACHE_CONTROL: Final[str] = "no-cache"
 
 #: Everything a server of `app/` sets, as one mapping, so a caller cannot apply three of the five.
-SECURITY_HEADERS: Final[dict[str, str]] = {
+SECURITY_HEADERS: Final[Mapping[str, str]] = MappingProxyType({
     "Content-Security-Policy": CSP,
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Permissions-Policy": PERMISSIONS_POLICY,
     "Cache-Control": CACHE_CONTROL,
-}
+})
