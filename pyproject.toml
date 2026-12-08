@@ -57,7 +57,17 @@ demo = ["fastapi>=0.110", "uvicorn>=0.29", "httpx>=0.27"]
 # `infra/serving/Dockerfile` installs. The same FastAPI and uvicorn floors as `demo`, so ci.yml's
 # test job, which installs `demo`, runs `tests/serving/test_app.py` too. Not in requirements.txt,
 # for `demo`'s reason.
-serving = ["fastapi>=0.110", "uvicorn>=0.29"]
+#
+# The connector and its driver are here and not in `db`, because they are what the *deployed*
+# gateway needs: `db` is psycopg over TCP for a developer's compose database, and this is IAM
+# authentication against Cloud SQL (`app-database`, decision 2). Until this line existed the
+# image installed no Postgres driver of any kind, so every merged route that touches the database
+# could not have run in it. The `pg8000` extra brings the driver Google documents for IAM.
+serving = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "cloud-sql-python-connector[pg8000]>=1.9",
+]
 # The diffusion stack for illustration/model.py. Gigabytes with CUDA wheels, so ci.yml's test job does
 # not install it (the tests use a fake pipeline); checks-by-type.yml installs it on CPU torch.
 illustration = [
