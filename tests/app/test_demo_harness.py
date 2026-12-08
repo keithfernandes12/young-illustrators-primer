@@ -13,11 +13,14 @@ foreign key, so a row cascade leaves the pictures behind and the UI cannot tell.
 from __future__ import annotations
 
 import base64
+import sqlite3
 import sys
 import time
 from pathlib import Path
 
 import pytest
+
+from primer.serving.sessions import digest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -686,8 +689,6 @@ def test_a_book_being_rewritten_stays_in_the_parents_queue(demo, client):
     for status, review_state, expected in [
         ("ready", "awaiting_review", True),
         ("building", "changes_requested", True),
-        ("refused", "changes_requested", False),
-        ("failed", "awaiting_review", False),
         ("ready", "approved", False),
     ]:
         demo.store.run(
@@ -697,6 +698,21 @@ def test_a_book_being_rewritten_stays_in_the_parents_queue(demo, client):
         assert (book_id in queued()) is expected, (
             f"{status} + {review_state} should {'' if expected else 'not '}be in the queue"
         )
+
+    # The two remaining probes this test used to run -- `refused` + `changes_requested` and
+    # `failed` + `awaiting_review` -- are no longer states a row can hold. Since the demo moved
+    # onto the product's schema (S6), `ck_books_review_needs_ready` refuses them outright: brief
+    # §8 says a refused or failed book never enters review, and that is now the database's rule
+    # rather than something `reviews_for` has to remember to filter.
+    #
+    # Asserting the refusal is strictly stronger than asserting the query hides it. If the CHECK
+    # is ever relaxed, this fails and the filter's defence is needed again.
+    for status, review_state in [("refused", "changes_requested"), ("failed", "awaiting_review")]:
+        with pytest.raises(sqlite3.IntegrityError, match="review_needs_ready"):
+            demo.store.run(
+                "UPDATE books SET status = ?, review_state = ? WHERE book_id = ?",
+                (status, review_state, book_id),
+            )
 
 
 def test_the_parents_target_word_reaches_every_story(demo):
@@ -738,3 +754,132 @@ def test_the_parents_target_word_reaches_every_story(demo):
             assert missing == [], (
                 f"{pages} pages, {kind}: {len(missing)} of 60 stories dropped the target word"
             )
+
+
+# --- S6: one schema, not two -------------------------------------------------------------
+
+#: What the demo keeps outside the product's database: a bucket, a mailbox, the one-time code,
+#: and the provider's credential. The sign-in and gate sessions are the product's own tables.
+DEMO_ONLY_TABLES = {"demo_credentials", "verifications", "objects", "outbox"}
+
+
+def _tables(store) -> set[str]:
+    return {
+        row["name"]
+        for row in store.all(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        )
+    }
+
+
+def _columns(store, table: str) -> set[str]:
+    return {row["name"] for row in store.all(f"PRAGMA table_info({table})")}
+
+
+def test_the_demo_defines_no_table_the_product_owns(demo):
+    """The point of S6, as a test rather than a promise.
+
+    Read from the opened database, not from the text of `SCHEMA`: a table made by any other
+    statement, spelled any other way, is still a table. What the demo may define is what the
+    product does not keep in its database at all; every other table must be one the migrations
+    made, and every table the models declare must exist.
+    """
+    from primer.serving.models import Base
+
+    tables = _tables(demo.store)
+    assert tables == set(Base.metadata.tables) | {"alembic_version"} | DEMO_ONLY_TABLES
+
+
+def test_the_demo_cannot_store_a_parents_address_or_password(demo):
+    """The ban the product's schema enforces, checked on the demo's own database.
+
+    The stand-in lives in `demo_credentials`, whose name says what it is. Asking the opened
+    database, not the models, is what catches a later `ALTER TABLE parents ADD COLUMN email`.
+    """
+    forbidden = {"email", "password_hash", "email_verified_at"}
+    assert _columns(demo.store, "parents") & forbidden == set()
+    assert _columns(demo.store, "gates") & forbidden == set()
+
+
+def test_the_demo_schema_is_applied_by_the_real_migrations(demo):
+    """The tables exist because the migrations ran, and ran to the head.
+
+    A demo built with `create_all` would pass every test above while a migration that disagreed
+    with the models shipped broken. This is the cheap second check that the migrations produce a
+    schema the product can actually use.
+    """
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    config = Config()
+    config.set_main_option("script_location", str(REPO_ROOT / "alembic"))
+    head = ScriptDirectory.from_config(config).get_current_head()
+    version = demo.store.one("SELECT version_num FROM alembic_version")
+    assert version is not None
+    assert version["version_num"] == head
+    assert {"parents", "children", "books", "pages", "drawings", "consents"} <= _tables(
+        demo.store
+    )
+
+
+def test_deleting_a_parent_erases_the_credential_and_the_code(demo):
+    """The email and password hash live in `demo_credentials`; nothing else removes them.
+
+    `delete_parent` deletes one `parents` row and relies on the cascade, so this is the test that
+    the cascade is there.
+    """
+    store = demo.store
+    uid = store.create_parent("gone@example.com", "pw-1234", "v1")
+    store.put_code(uid, "123456", 600)
+    store.delete_parent(uid)
+    assert store.one("SELECT 1 FROM demo_credentials WHERE uid = ?", (uid,)) is None
+    assert store.one("SELECT 1 FROM verifications WHERE uid = ?", (uid,)) is None
+    assert store.parent_by_email("gone@example.com") is None
+
+
+def test_a_page_count_outside_the_products_bounds_is_a_400_not_a_500(demo, client):
+    child_id = a_child(client)
+    for pages in (0, 25, 40, -1):
+        response = client.put(f"/v1/children/{child_id}/settings", json={"pages": pages})
+        assert response.status_code == 400, pages
+        assert response.json()["error"] == "bad_value"
+        # Refused before anything is written, not after a partial write.
+        assert demo.store.settings(child_id)["pages"] == 6
+    for pages in (1, 24):
+        assert client.put(f"/v1/children/{child_id}/settings", json={"pages": pages}).status_code == 200
+
+
+def test_an_age_outside_the_products_bounds_is_a_400_not_a_500(demo, client):
+    unlock(client)
+    for age in (-1, 19, 40):
+        response = client.post("/v1/children", json={"nickname": "Tester", "age": age})
+        assert response.status_code == 400, age
+        assert response.json()["error"] == "bad_value"
+        assert demo.store.all("SELECT child_id FROM children") == [], "a refused child was written"
+    assert client.post("/v1/children", json={"nickname": "T", "age": 18}).status_code == 201
+
+
+def test_opening_a_database_from_before_the_migrations_says_how_to_recover(demo, tmp_path):
+    """A file made by main's `Store` has the tables but no `alembic_version`.
+
+    The first migration would die with "table parents already exists"; the demo says what to do
+    instead.
+    """
+    from tools.demo import store as module
+
+    old = tmp_path / "old.db"
+    with sqlite3.connect(old) as conn:
+        conn.execute("CREATE TABLE parents (uid TEXT PRIMARY KEY)")
+    with pytest.raises(RuntimeError, match="--reset"):
+        module.migrate(old)
+
+
+def test_the_demo_stores_a_digest_of_each_session_token_never_the_token(demo, client):
+    """The sign-in and gate sessions are the product's tables, minted by the product's code."""
+    unlock(client)
+    for table, cookie in (("auth_sessions", demo.AUTH_COOKIE), ("gate_sessions", demo.GATE_COOKIE)):
+        token = client.cookies.get(cookie)
+        assert token, cookie
+        stored = [row["sid_hash"] for row in demo.store.all(f"SELECT sid_hash FROM {table}")]
+        assert stored and token not in stored
+        assert digest(token) in stored

@@ -2,7 +2,7 @@
 title: MVP on Google Cloud — models v0, serving, deploy, gates and monitoring
 type: plan
 created: 2026-11-07
-updated: 2026-12-06
+updated: 2026-12-07
 status: active
 author: rishiparekh
 tags: [mvp, gcp, serving, models, deploy, loops]
@@ -13,9 +13,10 @@ related: [app-store-postgres-and-identity-platform, ai-coding-framework, ci-hard
 
 ## Where things stand
 
-On 2026-11-07 `main` has the data pipeline (`src/primer/data/`, seven sources, Airflow 3.3 DAGs in
+This paragraph is the starting point, as of 2026-11-07; what has landed since is in **Status** at the
+end. On 2026-11-07 `main` had the data pipeline (`src/primer/data/`, seven sources, Airflow 3.3 DAGs in
 Docker Compose, DVC pointers) and the AI coding framework. Every model area
-(`src/primer/{drawing,story,readability,illustration,speech,safety,serving}/`) and `app/` is empty.
+(`src/primer/{drawing,story,readability,illustration,speech,safety,serving}/`) and `app/` was empty.
 The MVP (`docs/project_scoping.md` §10, due 2026-11-15) needs an end-to-end cloud deployment, the
 safety and readability gate, parent settings, a CI eval gate and monitoring. This plan is the
 backlog that people and `loop-worker` iterations pull from, one slice per PR. Every slice is a
@@ -49,6 +50,73 @@ deliberately small v0: the bar is "end-to-end and measured", not "best model".
 - **Test plan** — unit tests per area with fake models; `golden-gate` on the golden split for model
   quality; `deploy-cloud-run` smoke test for the deployed path.
 
+## What must be running to build one book
+
+`build_book` (`src/primer/serving/book.py`) takes **six** stages, and the question "what do we need
+running to show a child drawing and a story coming back?" had no single answer until this section.
+The facts were spread across S3, S4, S5, S7b, S8, S9a, the drawing worker's runbook and the open
+speech and story pull requests, which is how a demonstration discovers a gap on the morning.
+
+Read as of 2026-12-07, from the tree rather than from the slices that promised it.
+
+| Stage | Implementation | Service | Client for `yip-api` | What `yip-api` uses today |
+|---|---|---|---|---|
+| Drawing recogniser | real (SigLIP 2, tuned candidate) | `yip-drawing`, a member's GPU behind a tunnel (owner, 2026-12-07) | `drawing/client.py` | the real one, when `DRAWING_WORKER_URL` is set |
+| Illustrator | real (SD 1.5 + ControlNet) | `yip-illustrate` on Cloud Run (no GPU route is live: a CPU demo revision serves; a one-page GPU canary smoke passed, per the README and the deployment runbook) | `illustration/client.py` | **the Fake** — the client exists and nothing calls it |
+| Story writer | real, demo-grade (`story_serve.yaml`: best available, **not gate-passing**) | `yip-story` on Cloud Run (`story/serve.py`; tooling in #104, live revision deployed by hand) | **none** | the Fake |
+| Safety classifier | **none** — `safety/model.py` is an 18-line stub that raises `NotImplementedError` | — | **none** | the Fake |
+| Readability scorer | **none** — `readability/model.py` is the same stub | — | **none** | the Fake |
+| Speech synthesiser | **none** — S8 not started; the owner chose Piper or Kokoro on CPU Cloud Run (2026-12-07) | `yip-tts`, named and not built | **none** | the Fake |
+
+**The headline is the fourth and fifth rows.** A book reaches a child today only because Fakes stand
+in for the two gates that would refuse it: nothing scores a story's reading level and nothing checks
+it for safety. `/v1/books:dryRun` is honest about running on Fakes; what is easy to miss is that two
+of those Fakes have no real counterpart anywhere, so there is no switch to flip later.
+
+**Four of six stages have no client**, so even where a model exists, `yip-api` cannot call it. The
+illustrator is the sharpest case: the client is written, tested and merged, and the gateway still
+injects `FakeIllustrator`.
+
+### The calling convention, which is decided and was not written down
+
+`src/primer/illustration/client.py` settled it when it reached a private Cloud Run service, and the
+drawing client imports its `authenticated_transport` and `identity_token`. A new client does the
+same rather than inventing its own transport (moving them to a shared module is a follow-up):
+
+- **A Google-signed identity token per call**, for the service's **canonical audience** — the
+  service origin, not the tagged URL a revision may be reached at.
+- **Redirects refused** (`_NoRedirect`): a redirect that forwarded the token to another origin
+  would hand that origin a credential.
+- **The caller is `yip-api`'s service account**, holding `run.invoker` on the worker, which holds
+  no `allUsers` invoker of its own.
+- **Bytes stay out of the browser's reach**: when the payload is bytes (an image), a worker returns an object reference, and `yip-api`
+  serves the bytes through its own authenticated media route. A `gs://` URL never reaches an
+  `img.src`.
+
+Three names exist for the same role — `drawing/worker.py`, `illustration/worker.py`,
+`story/serve.py`. Not worth a rename on its own; worth knowing before a fourth invents a fourth.
+
+### What this makes buildable, in order
+
+- **S9c · A story client.** First, because it is the only one that can be. `yip-story` is deployed
+  and has no caller; a story needs only text, and `dry_run_book` already takes an injected writer.
+  Its model is demo-grade and says so in `story_serve.yaml`, which is a reason to wire it and see,
+  rather than a reason to wait. **In review in [#147](https://github.com/keithfernandes12/young-illustrators-primer/pull/147), not on `main`.**
+- **S9b · Wire the illustrator.** *Not buildable yet, and this section said otherwise when it was
+  written on 2026-12-07.* `RemoteIllustrator` refuses anything but a durable `gs://` handle — it is
+  an asynchronous worker and in-memory bytes must not cross the boundary — while the gateway has no
+  bucket code at all and `gs://yip-user-content` does not exist. So the illustrator waits on a
+  person creating a bucket and on `/v1/drawings` uploading to it, which is a slice of its own
+  rather than a step in this one. The correction is kept rather than tidied away: the map's whole
+  purpose is to stop work starting on something that cannot finish, and it nearly failed at that
+  on its first use.
+- **S9d · Safety and readability.** Not a client slice: there is nothing to call. These are
+  `mvp-cloud-deploy` S3 and S4, still "not started", and they are the two that decide whether a
+  story reaches a child. In-process is likely right for both — they are small models beside a
+  diffusion worker — which makes them cheaper than they look.
+- **S9e · Narration.** S8, decided and unstarted. Blocked in practice: `src/primer/speech/` has
+  eleven distinct files in flight across #113–#115 (nine new, two modified).
+
 ## Slices
 
 ### S1 · GCP foundation in Terraform
@@ -72,8 +140,36 @@ on personal billing until their credits are spent.
 
 - **Acceptance** — `terraform -chdir=infra validate` and `plan` are clean, and `plan` shows no
   destroy or replace for any resource imported from what people created by hand (the bucket
-  `yip-models`, Artifact Registry `yip`, the service accounts, the Workload Identity pool); a
-  person runs `apply`.
+  `yip-models`, Artifact Registry `yip`, the service accounts that already exist — `yip-migrate`
+  does not — and the Workload Identity pool); a
+  person runs `apply`; and `yip-api`'s service account holds neither
+  `roles/iam.serviceAccountUser` nor `roles/iam.serviceAccountTokenCreator` on `yip-migrate`,
+  because an identity that can impersonate the DDL role is the DDL role.
+- **What this slice must import, not create** (made by hand on 2026-12-07, before this slice
+  existed): Cloud SQL instance `yip-db`; service account `yip-api` with bindings for
+  `roles/cloudsql.instanceUser` and `roles/cloudsql.client`, and its database user inside the
+  instance; secret `primer-identity-api-key`.
+- **`yip-migrate` is made by hand first, then imported like the rest.** It does not exist yet;
+  `docs/runbooks/app-database-identities.md` steps 1–2 create the service account, its two Cloud
+  SQL role bindings and its database user. This slice imports them afterwards. Creating it here
+  *and* there is the collision the #131 review found (F30), so whichever of the two runs second
+  must import rather than create. If this slice runs first, the runbook's steps 1–2 are skipped
+  and it starts at step 3. The two accounts are not interchangeable:
+  `yip-migrate` holds DDL and `yip-api` holds DML (`app-database`, 2026-12-07). **`yip-api` must
+  not hold `roles/iam.serviceAccountUser` or `roles/iam.serviceAccountTokenCreator` on
+  `yip-migrate`**, or it can impersonate its way back to DDL; this slice is where that becomes
+  visible in a `plan` rather than a promise.
+  Recreating any of the imported resources is a destroy-and-replace of a live resource, which
+  this slice's own acceptance forbids. The instance is **`yip-db`** (`db-f1-micro`, ZONAL, 10 GB,
+  with `cloudsql.iam_authentication=on`); an earlier, far larger instance was created by the
+  console's default edition and deleted the same day, so Terraform must not import or recreate
+  `yip-app`. See `app-database`'s Verified facts for the rest, and for why the name differs.
+- **Also this slice's, because no other slice claims them** (#131 review, F16): both database
+  users as Terraform resources. The one-time revoke-and-regrant that reduces `yip-api` to DML is
+  **`docs/runbooks/app-database-identities.md`**, a person-only step — it runs as `postgres`,
+  whose password `where-secrets-live` keeps out of every machine's reach. S10 owns the migration
+  job itself: the Cloud Run Job that runs `alembic upgrade head` as `yip-migrate` to completion
+  before traffic shifts.
 - **Depends on** — nothing. **Jira** — KAN-165. Keith owns it (decided 2026-12-04, recorded in
   `docs/runbooks/drawing-candidate-ci-setup.md` step 1), and it imports those resources rather
   than recreating them.
@@ -98,7 +194,7 @@ pipeline with whatever components exist and writes the metrics JSON read by `gol
 model on handcrafted features) trained on the CLEAR corpus version already in the pipeline, on Vertex AI.
 
 - **Acceptance** — golden metrics `readability_rmse` < `fk_baseline_rmse` and `reading_level_within1` reported.
-- **Depends on** — S2. **Jira** — to create.
+- **Depends on** — S2. **Jira** — KAN-40.
 
 ### S4 · Safety gate v0
 
@@ -108,7 +204,7 @@ model on handcrafted features) trained on the CLEAR corpus version already in th
 image prompts; a book that fails is regenerated, never shown.
 
 - **Acceptance** — `safety_violations_golden == 0`; an injected unsafe page is caught in a unit test.
-- **Depends on** — S2. **Jira** — to create.
+- **Depends on** — S2. **Jira** — KAN-41.
 
 ### S5 · Story generation v0
 
@@ -1399,6 +1495,73 @@ winner, for a person to launch. It also meets the course guidelines' §8.1 (Dock
 - **Blocked by, for the launch only.** Push to Artifact Registry `yip`, and the launcher's
   `roles/aiplatform.user` (the project owner); then a person's launch.
 
+### S6m · The drawing recogniser as a private worker, served from a member's GPU
+
+*Added 2026-12-07 at the KAN-38 owner's request,* after the app-deployment write-up found that every
+stage but this one had a serving story. `build_book` calls `recognizer.analyse(drawing)` in-process
+(`src/primer/serving/book.py`), the deployed `yip-api` is a 1 vCPU / 512 MiB placeholder with no
+model, and nothing turned the recogniser into something `yip-api` could call.
+
+**Decisions (the KAN-38 owner, 2026-12-07).**
+- **A private worker of its own,** not in-process in `yip-api` and not inside `yip-illustrate`.
+  The API stays small and scales on traffic.
+- **The label path and the character sheet both,** so it returns the whole `Analysis`: the label,
+  the description the writer uses, and the character embeddings the illustrator uses.
+- **Served from the member's laptop GPU, for now.** First choice was a Cloud Run GPU service that
+  scales to zero. Two quota facts ruled it out: the project's RTX PRO 6000 quota is one GPU
+  (1000 milli-GPU), which `yip-illustrate` uses, and L4 quota for Cloud Run was denied. A tunnel
+  (Cloudflare Tunnel or ngrok) gives the laptop a public HTTPS address with no open port. The same
+  worker runs on Cloud Run if quota is granted (with `--host 0.0.0.0` and its `--audience`; the
+  runbook has the flags).
+  - **It serves only while the laptop is on.**
+  - **Drawings reach a personal machine,** so use synthetic or consented ones only (KAN-94).
+
+**What (built in #134).**
+- **`src/primer/drawing/worker.py`:** `GET /healthz`, `GET /readyz` and `POST /v1/drawings:analyse`,
+  on `illustration/worker.py`'s standard-library pattern.
+  - **Input and output:** the drawing's bytes are the body (`DrawingRecognizer.analyse` takes
+    bytes, and they never go in a URL), and the `Analysis` comes back as JSON.
+  - **The caller check:** a laptop has no Cloud Run invoker check, so the worker verifies a
+    Google-signed identity token itself (the audience, plus an allowed caller defaulting to
+    `yip-api`'s account). Everyone else gets 401. It listens on loopback, for the tunnel.
+  - **Privacy:** one log line per request, with no drawing, label, description or reference. Crops
+    and masks go under content-hash names.
+- **`src/primer/drawing/client.py`:** `RemoteRecognizer`, a `DrawingRecognizer`, so `build_book` is
+  unchanged. It reuses the identity token and no-redirect transport in `src/primer/_http.py`.
+- **`src/primer/drawing/wire.py`:** the `Analysis` to and from JSON, one module for both sides.
+- **Weights:** at load the worker resolves `baseline` through
+  `gs://yip-models/models/drawing/aliases.json` (S6h). It downloads the weights once, compares their
+  sha256 with the model's record (a cached file too; a mismatch is refetched once, then refused), and
+  reports which model answers. `--weights-folder` takes a local folder instead.
+  **The KAN-38 owner promoted the tuned S6k candidate on 2026-12-07:** `baseline` is
+  `0254249274d310d4` (test top-5 0.9440), with `previous-baseline` the pretrained model. So the
+  worker serves the tuned model through the alias. The promotion's checks passed: the verdict was for
+  the challenger's weights, and against the stored baseline's exact reports.
+- **`docs/runbooks/drawing-worker-setup.md`:** tunnel, worker, outside check, hand-off to `yip-api`,
+  and the Cloud Run steps for later.
+
+**Not doing.** Wiring `RemoteRecognizer` into `yip-api` (S9 / KAN-136); the uploads bucket
+(`gs://yip-user-content`, the app-database work); real children's drawings before KAN-94; a serving
+image for Cloud Run (a follow-up once quota exists).
+
+**Blocked by.** Nothing for the code. For serving: a person runs the tunnel and the worker, and gives
+`yip-api`'s owner the address.
+
+**Proof.**
+- **Hermetic tests** (`tests/drawing/test_drawing_worker.py`, run `pytest` for the count):
+  - the routes and their auth (401 without the gateway's token, on `/readyz` and the analyse route);
+  - no drawing, label or reference in any log line;
+  - the wire round trip;
+  - the client's request and its model pinning;
+  - the real HTTP server on localhost;
+  - the token verifier;
+  - alias resolution and the content-hash artifacts.
+- **A measured run on the member's RTX 4060** (2026-12-07): the real character sheet behind
+  `Worker.handle`, on 30 held-out kiddraw drawings:
+  - **through the live `baseline` alias** (pretrained): 30 of 30 answered, each with a character
+    and a description, 0.65 s mean and 0.85 s p95, 2.02 GiB peak VRAM, 42 s to load;
+  - **from the tuned S6k weights:** 30 of 30, 0.61 s mean and 0.72 s p95, 2.78 GiB, 11 s to load.
+
 ### S7a · Illustration model, pretrained baseline
 
 *size: small*
@@ -1524,7 +1687,11 @@ real consistency callback is used.
 `src/primer/speech/`: Piper or Kokoro on CPU with word timestamps for read-along highlighting.
 
 - **Acceptance** — a page of text returns audio plus word timings; runs on a CPU Cloud Run instance.
-- **Depends on** — nothing. **Jira** — to create.
+- **Owner's decision, 2026-12-06** — this slice is built, and it is what narrates a book. The
+  browser's `speechSynthesis` in `app/` is a stand-in that does not survive the first real book.
+  Narration is stored under the `store_narration` consent scope; the child's own recorded voice is
+  not stored at all, and the two must not be run together in the schema or in `speech/`.
+- **Depends on** — nothing. **Jira** — KAN-43.
 
 ### S9 · Serving API
 
@@ -1537,7 +1704,44 @@ real consistency callback is used.
 `ai-coding-framework`.
 
 - **Acceptance** — the dry-run endpoint returns a complete fake book in tests; `privacy-guard` passes.
-- **Depends on** — S5, S8 (fakes are fine for S6, S7a, S7b). **Jira** — to create.
+- **Depends on** — S5, S8 (fakes are fine for S6, S7a, S7b). **Jira** — KAN-136 (the KAN-136 owner,
+  2026-12-07: S9 is KAN-136, split into sub-slices under it).
+
+#### S9a · The gateway: `/healthz`, `/v1/books:dryRun`, and drawings through the drawing worker
+
+*size: medium.* KAN-136's own acceptance, plus the drawing route (the KAN-136 owner, 2026-12-07).
+Stacked on S6m (#134), whose `RemoteRecognizer` it calls.
+
+- **What.** `src/primer/serving/app.py` (FastAPI):
+  - `GET /healthz`;
+  - `POST /v1/books:dryRun`, which is `build_book` on the six areas' Fakes with the smoke fixture's
+    shape (`StoryGenerationError` is a 502 with a fixed message, KAN-121);
+  - `POST /v1/drawings?child_id=` (`{image: <data URL>}`, `app/js/api.js`'s shape), which goes to
+    the drawing worker through `RemoteRecognizer` when `DRAWING_WORKER_URL` is set, and answers 503
+    otherwise. It returns `{drawing_id, description, characters: [{label, confidence, body_type,
+    candidates}]}`, never the embedding, keypoints, crop or mask. `drawing_id` is a content hash and
+    is not persisted.
+
+  Also:
+  - `src/primer/serving/AGENTS.md`: what is never logged. One JSON line per request: method, route
+    template, status, latency. The uvicorn access log is off.
+  - A `serving` extra (FastAPI, uvicorn).
+  - `infra/serving/Dockerfile`: CPU, non-root, one worker, `--no-access-log`. It sits under
+    `infra/`, because `checks-by-type` smoke-tests `src/primer/<area>/Dockerfile` by importing
+    `primer.<area>.train`.
+  - `infra/serving/service.yaml`, and a `SMOKE_URL` override in `smoke_test.sh` so the smoke test
+    can run against a local container.
+- **Decided (the KAN-136 owner, 2026-12-07).**
+  - **`yip-api` deploys private until sessions and consent exist** (app-database S3b/S4). No public
+    invoker: with no consent check yet, a public `/v1/drawings` would let anyone send images to the
+    drawing worker, which runs on a member's laptop.
+  - **`child_id` is required but not checked;** only synthetic or consented drawings (KAN-94).
+  - **A `serving` extra, not `demo`.**
+- **Not doing.** Sessions, consent, Postgres, the book job flow (`POST /v1/books` 202 + polling),
+  media and signed URLs, the illustration worker, Pub/Sub. Each is a later S9 sub-slice, or
+  app-database S2b/S3b/S4.
+- **Acceptance.** Tests on the Fakes; `smoke_test.sh` passes against a local container; the image
+  builds in `checks-by-type`.
 
 ### S10 · Build and canary deploy
 
@@ -1548,6 +1752,16 @@ Dockerfiles, Cloud Build, and the `deploy-cloud-run` scripts wired for `yip-api`
 
 - **Acceptance** — a canary at 10%, a passing smoke test, promotion, and a rollback have each been run
   once on staging and recorded under Verified facts.
+- **And the migration job** (#131 review, F16), because no other slice owns it: a Cloud Run Job
+  that runs `alembic upgrade head` as **`yip-migrate`**, to completion, *before* traffic shifts —
+  the ordering the connection arithmetic in `app-database` assumes. Its environment sets
+  `PRIMER_DML_ROLE` to `yip-api`'s database-user name; without it the migration refuses to run,
+  by design. Acceptance checks the privilege rather than the revision:
+  `has_table_privilege('<dml role>', '<a real table>', 'INSERT')` is true after the job, since
+  Alembic records a revision as applied whether or not it granted anything.
+- **And the first canary answers a question the sizing rests on**: whether Cloud Run applies
+  `max-instances` per revision or per service. Record it in Verified facts
+  (`app-database` decision 2 assumes per revision, and says it is unverified).
 - **Depends on** — S1, S9. **Jira** — to create.
 
 ### S11 · CI eval gate (own PR, `.github/` rules apply)
@@ -1593,7 +1807,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S2 | merged | [#11](https://github.com/keithfernandes12/young-illustrators-primer/pull/11) | golden set + runner + gate done on fakes; real-model evaluation still open. Unblocks S3–S6, S11 |
 | S3 | not started | | |
 | S4 | not started | | |
-| S5 | not started | | detailed in `story-generation-llm` (S1–S6). KAN-39 |
+| S5 | in progress | [#36](https://github.com/keithfernandes12/young-illustrators-primer/pull/36) | detailed in `story-generation-llm`. Its M1 merged 2026-11-16 as `c4b4f97`: the ages 3–5 pipeline on zero-shot Qwen2.5-0.5B / 1.5B-Instruct, nothing selected (best target-word inclusion 0.20 against 0.95). `story-generation-llm` S1–S6 not started. KAN-39 |
 | S5b | not started | | Vertex GPU job; detailed in `story-generation-llm` (S7–S9). KAN-39 |
 | S6a | merged | [#18](https://github.com/keithfernandes12/young-illustrators-primer/pull/18) | zero-shot SigLIP 2 baseline; its `drawing_top5_acc` is measured in S6c |
 | S6b | merged | [#19](https://github.com/keithfernandes12/young-illustrators-primer/pull/19) | `render_strokes` + config + PNG; numpy only, so CI covers it. KAN-87 |
@@ -1618,19 +1832,20 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S6i | merged | [#82](https://github.com/keithfernandes12/young-illustrators-primer/pull/82) | merged 2026-12-04 as `f38a15b`. verdict on the real candidate: PROMOTE (top-5 0.9249 vs 0.5436, bias bar passes; MLflow `555654bd`). `primer.drawing.compare`: test top-5 + stability + bias bar against the baseline, one verdict file, comparison plots, MLflow. KAN-38 |
 | S6j | not started | | CI workflow running S6i as a Cloud Run L4 job (about $0.35–0.47 a run, idle under $1 a month); promotes on a strictly higher top-5 and a passing bias bar, after owner approval. Blocked by S6h, S6i, CI credentials, GPU quota, the drawing container. KAN-38 |
 | S6k-1 | merged | [#88](https://github.com/keithfernandes12/young-illustrators-primer/pull/88) | merged 2026-12-06 UTC as `e2e761d`. `primer.drawing.sweep`: learning rate × weight decay grid (9 trials at 1,000 steps), 2 seed replicates, selection on 5,000 `val` drawings, main effects, `sweep` tracking kind. KAN-38 |
-| S6k-2 | in review | [#89](https://github.com/keithfernandes12/young-illustrators-primer/pull/89) | builds on [#88](https://github.com/keithfernandes12/young-illustrators-primer/pull/88) (merged). sweep run (`06948932`): at 1,000 steps learning rate is the setting (8.9 `val` points against a 0.96-point seed range), no clear weight-decay effect detected in this grid (0.09); winner lr 3e-5 / wd 0.1, at the grid's edge. Retrained at 2,000 steps: **`drawing_top5_acc` 0.9440** on `test` (S6d-2b 0.9249: +1.9 points, one seed each, most plausibly the learning rate with step count; no clear weight-decay effect was detected at these budgets), bias bar passes (only SA named), PROMOTE **against the zero-shot baseline**; S6i was not run against S6d-2b, so the bias bar against it is not checked; kiddraw 0.5713 (S6d-2b 0.5679); `yoga` concentration 36% (S6d-2b 31%), reported. KAN-38 |
+| S6k-2 | merged | [#89](https://github.com/keithfernandes12/young-illustrators-primer/pull/89) | merged 2026-12-06 UTC as `4ff5d9c`. builds on [#88](https://github.com/keithfernandes12/young-illustrators-primer/pull/88) (merged). sweep run (`06948932`): at 1,000 steps learning rate is the setting (8.9 `val` points against a 0.96-point seed range), no clear weight-decay effect detected in this grid (0.09); winner lr 3e-5 / wd 0.1, at the grid's edge. Retrained at 2,000 steps: **`drawing_top5_acc` 0.9440** on `test` (S6d-2b 0.9249: +1.9 points, one seed each, most plausibly the learning rate with step count; no clear weight-decay effect was detected at these budgets), bias bar passes (only SA named), PROMOTE **against the zero-shot baseline**; S6i was not run against S6d-2b, so the bias bar against it is not checked; kiddraw 0.5713 (S6d-2b 0.5679); `yoga` concentration 36% (S6d-2b 31%), reported. KAN-38 |
 | S6l | in progress | branch `feat/KAN-38-drawing-image` | the real drawing image (torch 2.14.1+cu130), `cloud_train` (train, stamp `where`, upload; log later), the tuned config, a one-L4 Vertex job spec and its runbook. Image `16a1be2` (10.7 GB) trains in a container on the local GPU: 300 steps, val top-5 0.5527 to 0.8320, as S6d-1 on the laptop. The launch is a person's, blocked on the launcher's `roles/aiplatform.user` and on the shared-project setup landing. KAN-38 |
+| S6m | in review | [#134](https://github.com/keithfernandes12/young-illustrators-primer/pull/134) | the drawing worker (`/v1/drawings:analyse`, its own Google-token check, weights through the `baseline` alias) and `RemoteRecognizer`; served from the member's GPU through a tunnel, after RTX PRO 6000 quota (1, used by `yip-illustrate`) and L4 quota (denied) ruled out Cloud Run (owner, 2026-12-07). Measured on the RTX 4060: 0.6 s a drawing, 2.0–2.8 GiB. Runbook `drawing-worker-setup.md`. KAN-38 |
 | S7a | merged | [#13](https://github.com/keithfernandes12/young-illustrators-primer/pull/13) | merged 2026-11-14 as `741d798`. pretrained SD 1.5 + ControlNet-Scribble, one page, local output; synthetic inputs only until KAN-94 |
 | S7b-1 | merged | [#95](https://github.com/keithfernandes12/young-illustrators-primer/pull/95) | merged as `77347e7`; worker, routes and CUDA image; synthetic RTX smoke recorded below |
 | S7b-2 | merged; release acceptance open | [#96](https://github.com/keithfernandes12/young-illustrators-primer/pull/96) | merged as `7ff601c`; immutable package mirrored and checked; quality-approved registry publication awaits real evaluation |
 | S7b-3 | synthetic staging procedure verified; release gate open | [#97](https://github.com/keithfernandes12/young-illustrators-primer/pull/97) merged; [#117](https://github.com/keithfernandes12/young-illustrators-primer/pull/117) follow-up | RTX six-page sample 15 s, slowest page 8.228 s (n=6 nearest-rank p95, the cold first page); staging promotion/rollback verified with a drain step; quality/full-book acceptance and ongoing release budget open |
-| S7b-4 | adapter in review; integration open | [#119](https://github.com/keithfernandes12/young-illustrators-primer/pull/119) | RemoteIllustrator and canonical token audience tested; KAN-136 jobs/media, caller IAM and KAN-105 remain dependencies |
+| S7b-4 | adapter merged; integration open | [#119](https://github.com/keithfernandes12/young-illustrators-primer/pull/119) | merged 2026-12-06 UTC as `5b49da8`. RemoteIllustrator and canonical token audience tested; KAN-136 jobs/media, caller IAM and KAN-105 remain dependencies |
 | S8 | not started | | |
-| S9 | not started | | |
+| S9 | in progress | KAN-136 | split into sub-slices (owner, 2026-12-07). **S9a** (gateway: `/healthz`, `/v1/books:dryRun`, `/v1/drawings` via the drawing worker; private deploy) merged in [#139](https://github.com/keithfernandes12/young-illustrators-primer/pull/139) as `4fe2fb5`. **S9b–S9e** are named in "What must be running to build one book"; S9c (the story client, #147) goes first, because S9b needs a `gs://` drawing handle the gateway cannot yet produce. KAN-136 |
 | S10 | not started | | |
 | S11 | not started | | |
 | S12 | not started | | |
-| S13 | in review | KAN-163, KAN-164 | The web app and its demo harness (PR #101). Built without S9: `app/js/api.js` calls `/v1/...` and `tools/demo/` answers it over SQLite with mock models, so the surfaces exist before the API does. Any work on `app/` goes through the `kids-ux` and `web-design-guidelines` skills. |
+| S13 | merged | [#101](https://github.com/keithfernandes12/young-illustrators-primer/pull/101) | merged 2026-12-07 UTC as `968b0bc`. KAN-163, KAN-164. The web app and its demo harness. Built without S9: `app/js/api.js` calls `/v1/...` and `tools/demo/` answers it over SQLite with mock models, so the surfaces exist before the API does. Any work on `app/` goes through the `kids-ux` and `web-design-guidelines` skills. |
 | S14 | not started | | |
 
 ## Decisions
@@ -1641,9 +1856,12 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   instance instead of a Firestore database, and its **region** inherits the one-way-door
   status the Firestore location had; S9 reads and writes tables. The schema and the first
   migration are S-db13 in `app-database-and-bookshelf`, which comes before S-db3. The
-  connection path from Cloud Run (the Python Connector, an Auth Proxy sidecar, or a capped
-  `max_instances`) is **not yet decided** and belongs to S-db13 — a shared-core instance has
-  a low connection cap and scale-out is the ordinary way to exhaust it.
+  connection path from Cloud Run was decided by the owner on 2026-12-06 and revised on
+  2026-12-07: the **Python Connector with IAM database authentication**, with a capped
+  `max_instances` and a small pool, because a shared-core instance has a low connection cap and
+  scale-out is the ordinary way to exhaust it. The application stores no database password. The
+  region is **`us-central1`**. Both are recorded in full in `app-database`'s Decisions, which owns
+  them.
 
 - **2026-11-14** — S6a takes **`google/siglip2-base-patch16-224`**, pinned at revision
   `75de2d55…`, as the recogniser's tower. The brief rates SigLIP 2 highest of the Apache-2.0

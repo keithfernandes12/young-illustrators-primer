@@ -20,6 +20,12 @@
       "reason": "hand-written tags and slice names that KAN-131 moves into the shared helper"
     },
     {
+      "fingerprint": "tag-set | src/primer/story/latency.py | 7 of the 7 required tags by hand",
+      "count": 1,
+      "tracked": "KAN-131",
+      "reason": "the Cloud Run latency run's tags, written like grid.py's; KAN-131 moves both into the shared helper (drawing's run_tags reads a drawing result record, not a story run)"
+    },
+    {
       "fingerprint": "tag-set | src/primer/story/grid.py | 7 of the 7 required tags by hand",
       "count": 2,
       "tracked": "KAN-131",

@@ -262,8 +262,9 @@ Use synthetic sketches until generated-image safety is wired under KAN-94.
    request is smoke evidence, not a latency percentile or quality evaluation. The worker writes
    request latency/status and aggregate sketch quality without prompt text or input references.
    `infra/illustration/latency-metric.yaml` defines the log distribution; `error-alert.json` defines
-   a 2% error-ratio condition. Both need owner installation; the alert remains disabled until a
-   notification channel is attached. Calibrate quality/drift limits with approved data before use.
+   a 2% error-ratio condition. The owner installed both, the alert with an email channel (see the
+   status above). The committed `error-alert.json` stays a template, disabled and with no channel, so
+   a fresh install from it must attach a channel and enable it. Calibrate quality/drift limits with approved data before use.
    The worker logs one "page quality" record per page. Export a window of them with
    `gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="yip-illustrate" AND jsonPayload.message="page quality"' --project young-illustrators-primer --freshness 7d --format json > window.json`;
    `monitor` reads that export as it is, or a file of plain rows.

@@ -1,0 +1,400 @@
+"""`yip-api`: the FastAPI gateway in front of `build_book` (mvp-cloud-deploy S9a, KAN-136).
+
+    uvicorn primer.serving.app:app --host 0.0.0.0 --port 8080 --no-access-log
+
+Three routes in this slice:
+
+- ``GET /healthz`` -- liveness, for Cloud Run and `smoke_test.sh`.
+- ``POST /v1/books:dryRun`` -- `build_book` on the six areas' Fakes: the whole path, with no weights,
+  no network and no child data. The body is `tests/fixtures/smoke_book_request.json`'s shape. It
+  proves the gateway composes a book, and it is what `deploy-cloud-run`'s smoke test calls.
+  **Exception:** with ``STORY_WORKER_URL`` set the story comes from `yip-story` (a network call and
+  a model), and the answer's ``writer`` field says ``remote``. That story is about the prompt, not
+  the drawing: the worker has no field for the drawing's subject or description (KAN-136
+  follow-up).
+- ``POST /v1/drawings?child_id=`` -- the child's drawing (``{"image": <data URL>}``, `app/js/api.js`)
+  to the drawing worker (S6m) through `RemoteRecognizer`. It returns the public projection of the
+  analysis: ``{drawing_id, description, characters: [{label, confidence, body_type, candidates}]}``.
+  The embedding, keypoints, crops and masks are the private sheet and never leave the server. Off
+  (503) unless ``DRAWING_WORKER_URL`` is set.
+
+**Not yet** (later S9 slices and app-database S2b/S3b/S4): sessions, consent, Postgres, the book job
+flow (``POST /v1/books`` 202 + polling), media. Until sessions and consent exist, nothing here can
+tell whose drawing it is or whether a parent agreed. So **this service deploys private** (no public
+invoker; `infra/serving/service.yaml`), and only synthetic or consented drawings reach it (KAN-94).
+``child_id`` is required, as the app sends it, but cannot be checked yet.
+
+**Never logged** (`AGENTS.md` here): request or response bodies, the drawing, labels, descriptions,
+the prompt, the story, ``child_id`` or any query string. The one log line per request is method,
+route template, status, latency and, on failure, the exception's type, as JSON on stdout.
+uvicorn's access log, which prints the query string, is off.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import json
+import os
+import time
+import urllib.error
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import asdict
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
+
+from primer.drawing.interface import Character, DrawingAnalysis, DrawingRecognizer, FakeDrawingRecognizer
+
+# `_stdout_log` is the drawing worker's one-line JSON logger, borrowed (a private name) so a third
+# copy does not appear. A shared logger module is a follow-up, not a reason to depend on the worker.
+from primer.drawing.worker import MAX_BODY_BYTES as WORKER_MAX_BODY_BYTES
+from primer.drawing.worker import _stdout_log
+from primer.illustration.interface import FakeIllustrator
+from primer.readability.interface import FakeReadabilityScorer
+from primer.safety.interface import FakeSafetyClassifier
+from primer.serving.accounts import register as register_accounts
+from primer.serving.answers import fail
+from primer.serving.book import Book, build_book
+from primer.serving.gate import register as register_gate
+from primer.speech.interface import FakeSpeechSynthesizer
+from primer.story.client import (
+    StoryGenerationFailed,
+    StoryRefused,
+    StoryUnavailable,
+    StoryUnsupported,
+    story_writer_from,
+)
+from primer.story.interface import FakeStoryWriter, StoryRequest, StoryWriter
+from primer.story.writer import StoryGenerationError
+
+#: The drawing worker's own cap on raw bytes, imported so the rule lives in one place (the worker
+#: module is standard-library only). Base64 in a data URL adds a third, so the request body is
+#: capped a little above that.
+MAX_DRAWING_BYTES = WORKER_MAX_BODY_BYTES
+MAX_BODY_BYTES = 21 * 1024 * 1024
+DRY_RUN_DRAWING_REF = "fixture://dry-run"
+
+Log = Callable[[dict[str, Any]], None]
+
+
+# ------------------------------------------------------------------------------- dry run
+
+
+class _Child(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    age: int = Field(ge=2, le=12)
+
+
+class _Drawing(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    expected_label: str = Field(default="cat", min_length=1, max_length=64)
+
+
+class _Story(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    prompt: str = Field(min_length=1, max_length=500)
+    target_words: list[str] = Field(default_factory=list, max_length=20)
+
+
+class _Options(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    style: str = Field(default="crayon", max_length=32)
+    pages: int = Field(default=3, ge=1, le=12)
+
+
+class DryRunRequest(BaseModel):
+    """`tests/fixtures/smoke_book_request.json`'s shape; extra fields are ignored."""
+
+    model_config = ConfigDict(extra="ignore")
+    request_id: str = Field(default="", max_length=64)
+    child: _Child
+    drawing: _Drawing = Field(default_factory=_Drawing)
+    story: _Story
+    options: _Options = Field(default_factory=_Options)
+
+
+def character_view(character: Character) -> dict[str, Any]:
+    """What a parent and the shelf may see of a character: never the embedding, keypoints, crop or mask."""
+    return {
+        "label": character.label,
+        "confidence": character.confidence,
+        "body_type": str(character.body_type),
+        "candidates": [asdict(candidate) for candidate in character.candidates],
+    }
+
+
+def analysis_view(analysis: DrawingAnalysis) -> dict[str, Any]:
+    return {
+        "description": analysis.description,
+        "characters": [character_view(c) for c in analysis.characters],
+    }
+
+
+def book_view(book: Book) -> dict[str, Any]:
+    return {
+        "complete": book.complete,
+        "pages": book.pages,
+        "subject": character_view(book.subject),
+        "description": book.description,
+        "story": {"title": book.story.title, "pages": list(book.story.pages)},
+        "illustrations": [asdict(i) for i in book.illustrations],
+        "narration": [asdict(a) for a in book.narration],
+        "reading_level": book.reading_level,
+        "consistency": book.consistency,
+        "safety": asdict(book.safety),
+    }
+
+
+def dry_run_book(body: DryRunRequest, writer: StoryWriter | None = None) -> Book:
+    """`build_book` on the areas' Fakes, except the writer when one is configured.
+
+    The composition is the point, and it does not change: the same six stages in the same order.
+    What changed on 2026-12-07 is that `STORY_WORKER_URL` can put the real `yip-story` in the
+    writer's place (`mvp-cloud-deploy` S9c), because a story needs only text — no bucket and no
+    durable reference, which is what still blocks the illustrator.
+
+    The other five stay Fakes, and two of them have no real counterpart at all: `primer.safety`
+    and `primer.readability` are stubs. A dry run is therefore never evidence that a story is
+    safe or at the right reading level.
+    """
+    return build_book(
+        request=StoryRequest(
+            prompt=body.story.prompt, age=body.child.age, target_words=tuple(body.story.target_words)
+        ),
+        drawing=b"dry-run",
+        drawing_ref=DRY_RUN_DRAWING_REF,
+        recognizer=FakeDrawingRecognizer(label=body.drawing.expected_label),
+        writer=writer or FakeStoryWriter(pages=body.options.pages),
+        scorer=FakeReadabilityScorer(),
+        classifier=FakeSafetyClassifier(),
+        illustrator=FakeIllustrator(),
+        synthesizer=FakeSpeechSynthesizer(),
+        style=body.options.style,
+    )
+
+
+# ------------------------------------------------------------------------------- drawings
+
+
+def decode_data_url(value: str) -> bytes | None:
+    """The bytes of a ``data:image/...;base64,`` URL, or None if it is not one."""
+    if not value.startswith("data:image/") or ";base64," not in value:
+        return None
+    try:
+        data = base64.b64decode(value.split(",", 1)[1], validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    return data or None
+
+
+def drawing_id_for(image: bytes) -> str:
+    """A content hash: it names the drawing without saying anything about the child.
+
+    Not persisted in this slice (no database yet); app-database S2b gives drawings real ids.
+    """
+    return hashlib.sha256(image).hexdigest()[:32]
+
+
+def remote_recognizer_from(environ: Mapping[str, str]) -> DrawingRecognizer | None:
+    """`RemoteRecognizer` for ``DRAWING_WORKER_URL``, or None when it is unset (the route is off)."""
+    url = environ.get("DRAWING_WORKER_URL", "").strip()
+    if not url:
+        return None
+    from primer.drawing.client import RemoteRecognizer
+
+    return RemoteRecognizer(url, expected_model=environ.get("DRAWING_EXPECTED_MODEL") or None)
+
+
+# ------------------------------------------------------------------------------------- app
+
+
+def create_app(
+    *,
+    recognizer: Callable[[], DrawingRecognizer | None] | None = None,
+    dry_run_writer: Callable[[], StoryWriter | None] = lambda: story_writer_from(os.environ),
+    log: Log = _stdout_log,
+    clock: Callable[[], float] = time.perf_counter,
+    accounts: Callable[[FastAPI], None] | None = register_accounts,
+    parent_gate: Callable[[FastAPI], None] | None = register_gate,
+) -> FastAPI:
+    """The app. ``recognizer`` builds the drawing recogniser (default: from ``DRAWING_WORKER_URL``).
+
+    The recogniser is built here, once, not on the first request: a malformed ``DRAWING_WORKER_URL``
+    then fails the import, so the revision never passes its startup probe, instead of every drawing
+    answering 500 (review of #139, F1).
+    """
+    make_recognizer = recognizer or (lambda: remote_recognizer_from(os.environ))
+    drawing_recognizer = make_recognizer()
+    # Built once, for the reason the recogniser is: a malformed `STORY_WORKER_URL` then fails the
+    # revision's startup probe instead of answering every dry run with a 500 (review of #139, F1).
+    story_writer = dry_run_writer()
+    app = FastAPI(title="yip-api", docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def request_log(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        started = clock()
+        # A route may name why it failed (`request.state.error`): the exception's type, never its
+        # text, so a person can tell a TLS or DNS fault from a sleeping worker (F10).
+        try:
+            response = await call_next(request)
+        except ClientDisconnect:
+            # The caller hung up mid-upload: nobody is left to answer, and it is not a server fault, so
+            # it is logged as 499 (the usual code for it) and not as a 500 that would trip an alert.
+            request.state.error = "ClientDisconnect"
+            response = Response(status_code=499)
+        except Exception as error:  # noqa: BLE001 - the last line of defence; see below
+            # Anything a route did not handle (a google.auth credentials error, say) would otherwise
+            # reach uvicorn, which answers in plain text and logs the traceback with the exception's
+            # text, which can hold a child's data. Here it is the app's error shape and one log line
+            # that names only the type (F1).
+            request.state.error = type(error).__name__
+            response = fail(500, "server_error", "Something went wrong. Try again soon.")
+        route = request.scope.get("route")
+        record: dict[str, Any] = {
+            "message": "request",
+            "method": request.method,
+            # The route template, never the path or query: either can carry an id.
+            "route": getattr(route, "path", "unmatched"),
+            "status": response.status_code,
+            "latency_ms": round((clock() - started) * 1000),
+        }
+        error_type = getattr(request.state, "error", None)
+        if error_type:
+            record["error"] = error_type
+        log(record)
+        return response
+
+    @app.get("/healthz")
+    def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.post("/v1/books:dryRun")
+    async def books_dry_run(request: Request) -> JSONResponse:
+        try:
+            body = DryRunRequest.model_validate_json(await request.body())
+        except ValidationError:
+            return fail(400, "bad_request", "That request is not a dry-run book request.")
+        try:
+            # A remote writer blocks on a network call for up to 75 s; off the event loop, as
+            # `/v1/drawings` does, so `/healthz` and other requests are not stalled behind it.
+            book = await run_in_threadpool(dry_run_book, body, story_writer)
+        except (StoryGenerationError, StoryGenerationFailed) as error:
+            request.state.error = type(error).__name__
+            # KAN-121: no attempt passed the writer's checks. Generic outward; the report stays inside.
+            return fail(502, "story_failed", "No story could be written for that request.")
+        except StoryRefused as error:
+            request.state.error = type(error).__name__
+            # The worker's own guard said no before generating. A product state, not a fault. The
+            # category stays in `error.category` and is not logged or returned (the response is
+            # generic, the log line is the exception's type); the triggering words never travel.
+            return fail(422, "story_refused", "That request cannot be made into a story.")
+        except StoryUnsupported as error:
+            request.state.error = type(error).__name__
+            # The worker's range (age 3-5, 10 target words) is narrower than the product's, which
+            # this gateway's model states. Not clamped (that changes what was asked) and not the
+            # caller's error: the writer cannot serve it, and a retry cannot succeed, so 422.
+            return fail(422, "story_unsupported", "We cannot write a story for that age or length yet.")
+        except StoryUnavailable as error:
+            # The class name of the cause too, when there is one: a closed vocabulary of exception
+            # types, never a message, so a credentials fault reads differently from a sleeping worker.
+            request.state.error = type(error).__name__ + (f":{error.reason}" if error.reason else "")
+            return fail(503, "story_unavailable", "The story service is not answering just now.")
+        return JSONResponse(
+            {
+                "request_id": body.request_id,
+                "dry_run": True,
+                # Which writer produced it. `story_serve.yaml` labels the served model "best
+                # available, demo only, not gate-passing", and `serve.py` puts that label on every
+                # answer so no response reads as a gated model. The label itself is serving
+                # metadata and stays out of `Story`; this flag is the gateway's equivalent, so a
+                # caller can still tell a real generation from the Fake.
+                "writer": "remote" if story_writer is not None else "fake",
+                "book": book_view(book),
+            }
+        )
+
+    @app.post("/v1/drawings")
+    async def drawings(request: Request, child_id: str = "") -> JSONResponse:
+        recognizer = drawing_recognizer
+        if recognizer is None:
+            return fail(503, "recogniser_unavailable", "Drawing recognition is not switched on.")
+        if not child_id:
+            return fail(400, "no_child", "Say which child this drawing is for.")
+        try:
+            declared = int(request.headers.get("content-length") or 0)
+        except ValueError:
+            declared = 0
+        if declared > MAX_BODY_BYTES:
+            return fail(413, "too_large", "That drawing is too large.")
+        # Read in pieces and stop at the cap: a chunked upload declares no length, and `request.body()`
+        # would buffer all of it before the check (review of #139, follow-up).
+        pieces: list[bytes] = []
+        read = 0
+        async for piece in request.stream():
+            read += len(piece)
+            if read > MAX_BODY_BYTES:
+                return fail(413, "too_large", "That drawing is too large.")
+            pieces.append(piece)
+        raw = b"".join(pieces)
+        try:
+            body = json.loads(raw or b"{}")
+            image = decode_data_url(str(body.get("image", ""))) if isinstance(body, dict) else None
+        except ValueError:
+            image = None
+        if image is None:
+            return fail(400, "bad_image", "That drawing did not arrive properly.")
+        if len(image) > MAX_DRAWING_BYTES:
+            # Over the worker's own cap: the same answer the worker's 413 gets below.
+            return fail(413, "too_large", "That drawing is too large.")
+        try:
+            # The call blocks on the network; in the thread pool, a slow worker stalls only this request.
+            analysis = await run_in_threadpool(recognizer.analyse, image)
+        except urllib.error.HTTPError as error:
+            request.state.error = f"HTTPError {error.code}"
+            # The worker answered but refused. What that means for the caller depends on why:
+            # - 422: the bytes are not an image it can read (or too large to decode safely). That is
+            #   the upload's fault, the same as a bad data URL here, so the app can ask for it again.
+            # - 413: over the worker's size cap, which this route's own cap matches; the upload's too.
+            # - 503: the worker is still loading its models; try again later.
+            # - anything else, a 401 above all: this service's identity or audience is wrong, which
+            #   retrying will not fix.
+            if error.code == 422:
+                return fail(400, "bad_image", "That drawing did not arrive properly.")
+            if error.code == 413:
+                return fail(413, "too_large", "That drawing is too large.")
+            if error.code == 503:
+                return fail(503, "recogniser_unavailable", "Drawing recognition is resting. Try again soon.")
+            return fail(502, "recogniser_error", "The drawing could not be recognised.")
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            # The worker is down, asleep or unreachable (it runs on a member's laptop). Retry later.
+            # URLError also covers DNS and TLS faults that retrying will not fix; the logged type
+            # (and the wrapped reason's type) lets a person tell those from a sleeping laptop.
+            reason = getattr(error, "reason", None)
+            request.state.error = type(error).__name__ + (
+                f"({type(reason).__name__})" if isinstance(reason, BaseException) else ""
+            )
+            return fail(503, "recogniser_unavailable", "Drawing recognition is resting. Try again soon.")
+        except ValueError as error:
+            request.state.error = type(error).__name__
+            return fail(502, "recogniser_error", "The drawing could not be recognised.")
+        return JSONResponse({"drawing_id": drawing_id_for(image), **analysis_view(analysis)})
+
+    # The account routes live in their own module: they are the only ones that handle a password,
+    # and keeping that file small enough to read in one sitting is worth an import. `accounts`
+    # builds its provider and engine lazily, so a missing environment variable fails the first
+    # request that needs one rather than the startup probe for every route.
+    if accounts is not None:
+        accounts(app)
+    if parent_gate is not None:
+        parent_gate(app)
+
+    return app
+
+
+app = create_app()

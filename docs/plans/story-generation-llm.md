@@ -2,6 +2,7 @@
 title: Story generation LLM — candidate bake-off, QLoRA fine-tune and constrained output
 type: plan
 created: 2026-11-14
+updated: 2026-12-06
 status: draft
 author: DiyaKaswa11
 jira: [KAN-39, KAN-92]
@@ -806,7 +807,7 @@ TinyStories ratio (3:1, 10:1, 30:1, all drawn from the step-2 pool) and the LoRA
 | Slice | State | PR | Notes |
 |---|---|---|---|
 | S0 | merged | [#28](https://github.com/keithfernandes12/young-illustrators-primer/pull/28) | this plan; level decided by Keith (option B, with conditions); other four defaults revisable in review; Keith's review fixes; all in Decisions |
-| M1 | in review | [#36](https://github.com/keithfernandes12/young-illustrators-primer/pull/36) | small pretrained models on the Mac, ages 3–5; built and measured. Reduced grid (4 configurations × 20 requests) re-run 2026-11-15 on the post-fix requests: **nothing selected**, best inclusion 0.20 against 0.95 (Verified facts) |
+| M1 | merged | [#36](https://github.com/keithfernandes12/young-illustrators-primer/pull/36) | merged 2026-11-16 UTC as `c4b4f97`. small pretrained models on the Mac, ages 3–5; built and measured. Reduced grid (4 configurations × 20 requests) re-run 2026-11-15 on the post-fix requests: **nothing selected**, best inclusion 0.20 against 0.95 (Verified facts) |
 | S1 | not started | | KAN-92's scope, built by Diya on KAN-39; M1 delivers the types and the 3–5 preset |
 | S2 | not started | | KAN-127. Expect the 0–1 level floor to fail (3.8% of val books, Verified facts). pure-hash split, one pair per book, cross-source dedupe, shared `fk_grade` (review F1–F5); helper moves to `src/primer/data` with KAN-120 |
 | S2b | not started | | runs on the hash-sampled pool, not 1.8M rows |
@@ -818,6 +819,8 @@ TinyStories ratio (3:1, 10:1, 30:1, all drawn from the step-2 pool) and the LoRA
 | S8a | not started | | before training, per model-development §3 |
 | S8b | not started | | |
 | S9 | not started | | |
+| Deploy | in review | [#104](https://github.com/keithfernandes12/young-illustrators-primer/pull/104), branch `feat/KAN-39-story-deploy` | course Model Deployment: `yip-story` on Cloud Run CPU, 1.5B t0.7 as "best available, demo only, not gate-passing"; deploy scripts, monitoring, drift and CPU retraining, email (`src/primer/story/DEPLOY.md`; Decisions 2026-12-05 and 2026-12-06). Live by hand as `yip-story-00001-hvw`. KAN-39 |
+| Deploy CI | not opened | branch `ci/KAN-39-story-workflows`, merges after #104 | the story workflows; promotion waits for a person's approval on the `yip-story` environment; the `story_drift` test job (review F1, F2, F7) |
 
 ## Decisions
 
@@ -1014,6 +1017,51 @@ corrects. The base model is not decided here: S6 decides it, from logged runs.
     `test_checks_and_prompts.py`). The inflected miss in the re-run's hand check counts as a miss.
   - **For Grow Vocabulary (5–8) only:** simple inflections (-s, -ed, -ing) are to be reconsidered,
     and only together with the gate, so the two never disagree. Not built in M1.
+
+- **2026-12-05** — **Deploy 1.5B at temperature 0.7 as "best available, demo only, not
+  gate-passing", on Cloud Run CPU (Diya, for the course Model Deployment submission; KAN-39).**
+  - Why this configuration: no configuration passed `selection@1`, and the 1.5B t0.7 row is the best by
+    the primary metric (target-word inclusion 0.20 against the 0.95 gate). The label is carried by
+    `configs/story_serve.yaml`, `/health`, `CARD.md`, `DEPLOY.md` and the PR.
+  - Why CPU, and the latency rule: no GPU quota (open question 5), and the rule set in advance was "use
+    0.5B instead if 1.5B takes over ~60 s a story on Cloud Run CPU". Measured locally on 4 CPU threads
+    of an M4 (`latency.py`, 5 validation requests, serving settings, up to 3 attempts): 1.5B 35.5 s a
+    story (max 45.9), 14.8 s an attempt; 0.5B 16.5 s (max 21.2), 5.5 s. 1.5B returned 2 of 5 stories,
+    0.5B none. A Cloud Run vCPU is slower than an M4 core, so the service gets 8 vCPU, and the choice
+    is confirmed on the deployed revision with `latency.py --url` (DEPLOY.md, "Model choice"). Both
+    models are baked into the image, so falling back to 0.5B is `STORY_MODEL`, not a rebuild.
+  - Retraining on CPU means re-running the zero-shot grid on the latest data; QLoRA needs a CUDA GPU
+    and stays S7 (`story_monitor.yaml`, `retrain.py`).
+- **2026-12-06** — **Keep 1.5B on Cloud Run CPU, overriding the 60 s threshold set on 2026-12-05
+  (Diya).**
+  - Measured: on the deployed revision `yip-story-00001-hvw` (8 vCPU), `latency.py --url` over 5
+    validation requests gave a per-story median of 69.9 s (mean 75.7 s, max 109.8 s), with 2 of 5
+    stories returned. That is over the threshold, which was set before measuring.
+  - Why keep it: success rate. 0.5B returned a story for 0-10% of requests in the grid (0.05 at
+    t0.3, 0.10 at t0.7; 0 of 5 in the local latency run), against 20% for 1.5B, so a 0.5B demo
+    would almost always fail. The 600 s request timeout covers the measured maximum.
+  - Cost: about 70 s typical, and up to ~110 s when all three attempts run. Recorded in `DEPLOY.md`
+    ("Model choice") and `CARD.md` ("Deployment").
+- **2026-12-06** — **After Keith's review of PR #104: a person approves every promotion, and the CI
+  changes go in their own PR (Diya).**
+  - **Split (F1).** PR #104 keeps the story code, the deploy scripts and the docs. The two workflows,
+    the `ci.md` section, a CI job for `tests/story_drift` (F7), and the `.claude`/`AGENTS.md` guard
+    changes go in a CI-only PR that merges after it. Merging #104 runs no workflow.
+  - **Approval (F2, F4).** The workflow builds, deploys a 0% canary and smoke-tests unattended, then
+    waits for a reviewer (Diya or Keith) on the `yip-story` GitHub environment before promoting.
+    Retraining never promotes by itself: a better candidate is a *proposal*, emailed, canaried and
+    promoted only on the same approval. `gh workflow run` and the dispatch API are guarded for agents.
+  - **Account (F5).** The workflows act as `yip-story-deployer`, usable from `main` only, with
+    `run.developer` on the `yip-story` service alone. The grants the first `setup_ci.sh` gave `yip-ci`
+    are removed.
+  - **Noise (F6).** Retraining uses all 30 validation requests, and a candidate must beat production's
+    inclusion by 0.15, about 2 SDs of the difference. It was 10 requests and 0.02, below one word.
+    *Superseded 2026-12-07 (#104-F16):* that SD treated target words as independent. A proposal now
+    also needs a paired bootstrap over requests (5%, split over the configurations compared) to put
+    the gain's lower bound above zero; 0.15 is the effect-size floor (`story_monitor.yaml`).
+  - **Logging (F8).** The Cloud Run latency run is committed, and `latency --log` sends it to the shared
+    MLflow (a person runs it through the IAP tunnel). A retrain's MLflow store is a workflow artifact,
+    because runners cannot reach the IAP-only server.
 
 ## Verified facts
 

@@ -1,0 +1,350 @@
+name: story-monitor
+
+# yip-story drift, decay and retraining (src/primer/story/drift.py, retrain.py; DEPLOY.md, "Drift and
+# retraining"). Daily:
+#   drift    -- read the window's story_request log lines, compare them with the validation requests
+#               production was measured on (Evidently) and with production's metrics (decay);
+#   retrain  -- if a threshold in story_monitor.yaml is crossed: rebuild the validation requests from the
+#               latest data version and re-run the story grid on CPU (QLoRA needs a GPU: not here);
+#   propose  -- only if the candidate beat production on those same requests: email the proposal, then
+#               story-deploy.yml deploys it as a 0% canary and smoke-tests it. **Promotion waits for a
+#               person** on the `yip-story` environment, as for every deploy: nothing here promotes by
+#               itself, and nothing on CPU passes the release gate (PR #104 review F4). Only after the
+#               approved promotion is the new choice recorded.
+#
+# A person may start it by hand (force_retrain). Agents must not; guard_bash.py refuses the direct forms
+# (`gh workflow run`, the dispatch API), but it is not a sandbox (PR #121 review F6, KAN-213).
+
+on:
+  schedule:
+    - cron: "23 7 * * *"
+  workflow_dispatch:
+    inputs:
+      force_retrain:
+        description: "retrain even if no threshold is crossed"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# `shell: bash` runs every step with -eo pipefail; the default for run steps has no pipefail, so a
+# crash piped through tee or grep would pass unnoticed.
+defaults:
+  run:
+    shell: bash
+
+# Concurrency is per job, not per run (PR #121 review F4): a run whose redeploy waits for approval
+# (up to 30 days) must not hold back the next day's drift check. Drift and retrain have separate
+# groups, because GitHub cancels a pending job when a newer one joins its group, and a day's drift
+# check must not cancel a queued retrain.
+
+env:
+  YIP_SHARED_PROJECT: ${{ vars.YIP_SHARED_PROJECT || 'young-illustrators-primer' }}
+  DATA_URI: gs://young-illustrators-primer-data
+  RECORD: gs://yip-models/models/story/production.json
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+  # Email through primer.data.alerts (notify.py). Unset secrets turn email off; the alert is logged.
+  PRIMER_ALERT_EMAILS: ${{ secrets.PRIMER_ALERT_EMAILS }}
+  PRIMER_SMTP_USER: ${{ secrets.PRIMER_SMTP_USER }}
+  PRIMER_SMTP_PASSWORD: ${{ secrets.PRIMER_SMTP_PASSWORD }}
+
+jobs:
+  drift:
+    concurrency:
+      group: yip-story-monitor-drift
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      retrain: ${{ steps.decide.outputs.retrain }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      # Its own environment: evidently needs pandas<3, which the lock does not allow (pyproject.toml).
+      - run: pip install -e ".[story-drift]"
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_STORY_MONITOR_SA }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Read the window's request log lines
+        run: |
+          mkdir -p work
+          days=$(python -c "import yaml; print(yaml.safe_load(open('src/primer/story/configs/story_monitor.yaml'))['window_days'])")
+          gcloud logging read \
+            'resource.type="cloud_run_revision" AND resource.labels.service_name="yip-story" AND jsonPayload.event="story_request"' \
+            --project "$YIP_SHARED_PROJECT" --freshness "${days}d" --limit 10000 --format json > work/recent.json
+          echo "requests in window: $(python -c "import json; print(len(json.load(open('work/recent.json'))))")"
+
+      - name: Production record and its reference requests
+        id: reference
+        run: |
+          # Not found is right until the first promotion; any other failure stops the job, or the
+          # reference would silently be story_serve.yaml's (PR #121 review F10).
+          bash src/primer/story/deploy/read_record.sh "$RECORD" "$YIP_SHARED_PROJECT" work/production.json
+          version=$(python - <<'PY'
+          import json, os, yaml
+          record = json.load(open("work/production.json")) if os.path.exists("work/production.json") else {}
+          serve = yaml.safe_load(open("src/primer/story/configs/story_serve.yaml"))
+          print(record.get("measured_on", {}).get("data_version") or serve["production_metrics"]["data_version"])
+          PY
+          )
+          echo "production data version: $version"
+          python -m primer.story.data --data-uri "$DATA_URI" --version "$version" --out work/reference_requests.jsonl
+
+      - name: Drift and decay
+        id: decide
+        env:
+          FORCE: ${{ inputs.force_retrain }}
+        run: |
+          args=(--logs work/recent.json --requests work/reference_requests.jsonl --out work/drift)
+          [[ -f work/production.json ]] && args+=(--production work/production.json)
+          python -m primer.story.drift "${args[@]}" | tee work/drift.log
+          retrain=$(grep -oE 'RETRAIN: (true|false)' work/drift.log | cut -d' ' -f2)
+          [[ "$retrain" == "true" || "$retrain" == "false" ]] || { echo "drift.py printed no RETRAIN line"; exit 1; }
+          if [[ "$FORCE" == "true" ]]; then retrain=true; echo "forced by a manual run"; fi
+          echo "retrain=$retrain" >> "$GITHUB_OUTPUT"
+          { echo "### yip-story drift: retrain=$retrain"; echo '```json'; cat work/drift/decision.json; echo '```'; } \
+            >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Email — retraining triggered
+        if: steps.decide.outputs.retrain == 'true'
+        run: python -m primer.story.notify triggered --decision work/drift/decision.json --run-url "$RUN_URL"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: story-drift
+          path: |
+            work/drift/
+            work/drift.log
+          if-no-files-found: ignore
+
+  retrain:
+    needs: drift
+    if: needs.drift.outputs.retrain == 'true'
+    concurrency:
+      group: yip-story-monitor-retrain
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    # The 6 h job limit, less a margin. The configured grid (30 requests x 4 configurations, ~120
+    # stories) is estimated at ~3 h on this runner, not measured; a timeout is emailed below.
+    timeout-minutes: 340
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      decision: ${{ steps.verdict.outputs.decision }}
+      label: ${{ steps.verdict.outputs.label }}
+      model: ${{ steps.verdict.outputs.model }}
+      temperature: ${{ steps.verdict.outputs.temperature }}
+      max_new_tokens: ${{ steps.verdict.outputs.max_new_tokens }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0   # the data-v* tags name the data versions
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - run: |
+          # Held to the story images' pins, so the grid selects on the versions that are tested and
+          # served (PR #121 review T4; src/primer/story/constraints.txt).
+          pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.15.0"
+          pip install -c src/primer/story/constraints.txt -e ".[story]"
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_STORY_MONITOR_SA }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Validation requests from the latest data version
+        id: data
+        run: |
+          mkdir -p work
+          version=$(git tag -l 'data-v*' --sort=-v:refname | head -1 | sed 's/^data-//')
+          [[ -n "$version" ]] || { echo "no data-v* tag found"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          python -m primer.story.data --data-uri "$DATA_URI" --version "$version" --out work/latest_requests.jsonl
+          # A failed read must not make the candidate compare with a choice that no longer serves (F10).
+          bash src/primer/story/deploy/read_record.sh "$RECORD" "$YIP_SHARED_PROJECT" work/production.json
+
+      - name: Re-run the story grid on CPU and compare with production
+        env:
+          VERSION: ${{ steps.data.outputs.version }}
+        run: |
+          args=(--requests work/latest_requests.jsonl --data-version "$VERSION" --owner github-actions --out work/retrain)
+          [[ -f work/production.json ]] && args+=(--production work/production.json)
+          python -m primer.story.retrain "${args[@]}"
+
+      - name: Verdict
+        id: verdict
+        run: |
+          v=work/retrain/verdict.json
+          for key in decision; do echo "$key=$(jq -r ".$key" $v)" >> "$GITHUB_OUTPUT"; done
+          for key in model temperature max_new_tokens; do echo "$key=$(jq -r ".candidate.$key" $v)" >> "$GITHUB_OUTPUT"; done
+          label=""; [[ -f work/retrain/candidate_record.json ]] && label="$(jq -r .label work/retrain/candidate_record.json)"
+          echo "label=$label" >> "$GITHUB_OUTPUT"
+          { echo "### yip-story retrain: $(jq -r .decision $v)"; echo '```json'; cat $v; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Email — retrain rejected
+        if: steps.verdict.outputs.decision == 'keep'
+        run: python -m primer.story.notify rejected --verdict work/retrain/verdict.json --run-url "$RUN_URL"
+
+      - name: Email — retrain proposal, approval needed
+        if: steps.verdict.outputs.decision == 'propose'
+        run: python -m primer.story.notify proposed --verdict work/retrain/verdict.json --run-url "$RUN_URL"
+
+      # A crash or a timeout leaves no verdict, so nothing downstream would email. Production is unchanged.
+      # Reaching timeout-minutes cancels the job, and failure() is false then, so cancelled() is needed
+      # for the timeout to be emailed (Keith's review of 080dd69). No --verdict: a job stopped mid-write
+      # can leave a truncated verdict.json, and parsing it would crash the one email this step sends.
+      - name: Email — retrain failed
+        if: failure() || cancelled()
+        run: |
+          python -m primer.story.notify rejected --run-url "$RUN_URL" \
+            --why "the retrain job failed or timed out before deciding; production kept. See the run log."
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: story-retrain
+          path: |
+            work/retrain/verdict.json
+            work/retrain/candidate_record.json
+            work/retrain/grid/
+            work/retrain/mlflow.db
+            work/retrain/mlartifacts/
+          if-no-files-found: ignore
+          # The grid's MLflow runs (mlflow.db and their artifacts) are the logged comparison (review F8):
+          # a runner cannot reach the shared server, which is IAP-only (docs/runbooks/mlflow-server.md).
+          retention-days: 90
+
+  redeploy:
+    # Canary and smoke test, then the same approval as every deploy before any promotion.
+    needs: retrain
+    if: needs.retrain.outputs.decision == 'propose'
+    permissions:
+      contents: read
+      id-token: write
+      actions: read   # story-deploy's promote reads the environment's protection rules
+    uses: ./.github/workflows/story-deploy.yml
+    with:
+      story_model: ${{ needs.retrain.outputs.model }}
+      story_temperature: ${{ needs.retrain.outputs.temperature }}
+      story_max_new_tokens: ${{ needs.retrain.outputs.max_new_tokens }}
+      story_label: ${{ needs.retrain.outputs.label }}
+      reason: retrain
+    secrets: inherit
+
+  record:
+    # The new choice becomes the production record only after its canary passed and a person approved
+    # its promotion, so a later push deploy keeps serving it (deploy.sh reads the record).
+    # Promotion and this write are separate jobs, so runs can finish out of order (PR #121 review,
+    # Adit). record.py writes only if the promoted revision still serves 100%, and only if the record's
+    # GCS generation is unchanged since it looked (--if-generation-match). Otherwise it writes nothing,
+    # and notify-redeploy emails why and turns the run red.
+    #
+    # No shared concurrency group with `promote` (considered and rejected): a job waiting for approval
+    # would hold the group for up to 30 days and stall every other deploy's promotion and record, which
+    # is review F4 again. A newer pending job also cancels an older pending one in its group, so a
+    # record job could be cancelled. And a group per job cannot make promote-then-record one step
+    # anyway. The two checks above are what keep the record ordered.
+    needs: [retrain, redeploy]
+    if: needs.redeploy.outputs.result == 'deployed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      outcome: ${{ steps.write.outputs.outcome }}
+      serving: ${{ steps.write.outputs.serving }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - run: pip install --no-deps -e .   # record.py needs only the standard library and gcloud
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: story-retrain
+          path: work/retrain
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_STORY_MONITOR_SA }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      - name: Write the record, only for the serving revision and only over the record it read
+        id: write
+        env:
+          REVISION: ${{ needs.redeploy.outputs.revision }}
+        run: |
+          set +e
+          python -m primer.story.record --candidate work/retrain/candidate_record.json \
+            --revision "$REVISION" --uri "$RECORD" --project "$YIP_SHARED_PROJECT" | tee work/record.log
+          code=${PIPESTATUS[0]}
+          set -e
+          case "$code" in
+            0) outcome=written ;;
+            3) outcome=stale ;;
+            4) outcome=conflict ;;
+            *) outcome=error ;;
+          esac
+          serving=$(sed -n 's/^RECORD_SERVING=//p' work/record.log)
+          { echo "outcome=$outcome"; echo "serving=$serving"; } >> "$GITHUB_OUTPUT"
+          # stale and conflict wrote nothing on purpose: notify-redeploy emails them and fails the run.
+          # Any other failure fails here, and is emailed as "deployed but NOT recorded".
+          [[ "$outcome" != error ]]
+
+  notify-redeploy:
+    # One email for the proposal's outcome: deployed (approved, promoted and recorded) or rejected (the
+    # canary failed its smoke test, nobody approved it, or recording failed); production is then unchanged.
+    needs: [retrain, redeploy, record]
+    if: always() && needs.retrain.outputs.decision == 'propose'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - run: pip install --no-deps -e .   # notify.py needs only the standard library and primer.data.alerts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: story-retrain
+          path: work/retrain
+      - name: Email — new model deployed, or retrain rejected
+        env:
+          RESULT: ${{ needs.redeploy.outputs.result }}
+          RECORDED: ${{ needs.record.result }}
+          OUTCOME: ${{ needs.record.outputs.outcome }}
+          SERVING: ${{ needs.record.outputs.serving }}
+          REVISION: ${{ needs.redeploy.outputs.revision }}
+        run: |
+          if [[ "$RESULT" == "deployed" && ( "$OUTCOME" == "stale" || "$OUTCOME" == "conflict" ) ]]; then
+            # Refused on purpose (record.py): a newer deploy serves, or another run wrote the record.
+            python -m primer.story.notify record-skipped --revision "$REVISION" --serving "$SERVING" \
+              --why "$OUTCOME" --verdict work/retrain/verdict.json --record "$RECORD" \
+              --project "$YIP_SHARED_PROJECT" --run-url "$RUN_URL"
+            exit 1   # the run shows red, so a person checks the record
+          elif [[ "$RESULT" == "deployed" && "$RECORDED" == "success" ]]; then
+            python -m primer.story.notify deployed --revision "$REVISION" --reason retrain \
+              --verdict work/retrain/verdict.json --run-url "$RUN_URL"
+          elif [[ "$RESULT" == "deployed" ]]; then
+            # Promoted but not recorded: it serves now, and the next push deploy would revert it.
+            # The email gives `primer.story.record` with this revision, record and project (#104-F17).
+            python -m primer.story.notify unrecorded --revision "$REVISION" \
+              --verdict work/retrain/verdict.json --record "$RECORD" --project "$YIP_SHARED_PROJECT" \
+              --run-url "$RUN_URL"
+            exit 1   # and the run shows red, so it is not missed
+          else
+            python -m primer.story.notify rejected --verdict work/retrain/verdict.json --run-url "$RUN_URL" \
+              --why "the candidate beat production but was not promoted: smoke test failed, not approved, or its canary was replaced by a newer deploy (deploy: ${RESULT:-not run}, record: $RECORDED); production kept"
+          fi

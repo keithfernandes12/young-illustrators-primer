@@ -1,0 +1,35 @@
+{
+  "displayName": "yip-story: safety guardrail tripping",
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "More than 3 requests in an hour had an attempt the avoid-list guardrail flagged. No flagged story is returned (the writer retries), but the model is repeatedly trying to write unsafe content for 3-5 year olds. `safety_categories` in the log lines names the category (never the word).\n\nRunbook: src/primer/story/DEPLOY.md, \"Monitoring\"."
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "requests with safety_flagged=true > 3 in 1 h",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/story_requests\" AND resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"yip-story\" AND metric.label.safety_flagged=\"true\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "3600s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM"
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 3,
+        "duration": "0s",
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "1800s"
+  },
+  "notificationChannels": [
+    "${CHANNEL}"
+  ]
+}

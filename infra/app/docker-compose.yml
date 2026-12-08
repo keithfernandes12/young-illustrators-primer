@@ -2,7 +2,10 @@
 #
 #   pip install -e ".[db]"                                 # the driver; .[dev] does not bring it
 #   docker compose -f infra/app/docker-compose.yml up -d
-#   alembic upgrade head                                   # from the repository root, see below
+#   PRIMER_NO_DML_ROLE=1 alembic upgrade head              # from the repository root, see below
+#
+# `PRIMER_NO_DML_ROLE=1` says this database has no request-serving role. The grants migration
+# refuses to run on Postgres without either that or `PRIMER_DML_ROLE`, and so does a downgrade.
 #
 # `alembic.ini` sets `prepend_sys_path = src`, which resolves against the working directory rather
 # than against the file, so running the migration from elsewhere would use whichever `primer` is

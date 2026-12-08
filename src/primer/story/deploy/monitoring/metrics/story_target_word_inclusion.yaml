@@ -1,0 +1,17 @@
+# Share of the requested target words on the returned story's pages; 0 when no story was returned
+# (the same rule as evaluate.py). Requests with no target words have no value and are not counted.
+description: yip-story target-word inclusion per request (0-1)
+filter: >-
+  resource.type="cloud_run_revision" AND resource.labels.service_name="yip-story"
+  AND jsonPayload.event="story_request"
+  AND jsonPayload.target_word_inclusion>=0
+valueExtractor: EXTRACT(jsonPayload.target_word_inclusion)
+metricDescriptor:
+  metricKind: DELTA
+  valueType: DISTRIBUTION
+  unit: "1"
+bucketOptions:
+  linearBuckets:
+    numFiniteBuckets: 10
+    width: 0.1
+    offset: 0

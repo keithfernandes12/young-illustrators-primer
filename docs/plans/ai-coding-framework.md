@@ -103,8 +103,11 @@ as required status checks to `protect-main`.
 - Pin ruff to a range (e.g. `ruff>=0.17,<0.18`): `ruff>=0.6` installs the newest release, whose
   default rule set has grown, so a new ruff release can turn CI red on unchanged code.
 - When `app/` adds a Node toolchain: split the `AGENTS.md` commands section into Python and web.
-- When GCP access exists: a secrets ADR (Secret Manager for shared secrets; agents read dev secrets
-  only; no service-account key files) and alert routing (Cloud Monitoring email, not Slack).
+- Alert routing (Cloud Monitoring email, not Slack). The secrets ADR this line also asked for was
+  written on 2026-12-07 as `docs/adrs/where-secrets-live.md`, which covers Secret Manager for what
+  machines read and prefers an IAM grant to any shared secret. It does **not** yet say that agents
+  read development secrets only, or ban service-account key files; those belong in the ADR when a
+  deployed environment makes them real.
 
 ## Status
 

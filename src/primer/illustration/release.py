@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import urlparse
 from urllib.request import Request
 
-from primer.illustration.client import authenticated_transport
+from primer._http import authenticated_transport
 from primer.illustration.model import ModelVersion
 
 
