@@ -96,7 +96,7 @@ def _kuperman(store):
     return KupermanAoA(_config("kuperman_aoa", min_rated=3), store, download=lambda url: payload)
 
 
-# The quick runs README.md (step 3) and dags/README.md suggest, and the datasets they fill.
+# The quick runs docs/data-pipeline.md (section 2, step 3) and dags/README.md suggest, and the datasets they fill.
 QUICK_RUNS = {
     "readme": (("clear_corpus", "sight_words", "kuperman_aoa", "tinystories"),
                ("readability", "word_lists", "stories_text")),
