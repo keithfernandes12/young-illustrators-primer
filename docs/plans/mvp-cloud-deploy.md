@@ -110,6 +110,25 @@ Three names exist for the same role — `drawing/worker.py`, `illustration/worke
   rather than a step in this one. The correction is kept rather than tidied away: the map's whole
   purpose is to stop work starting on something that cannot finish, and it nearly failed at that
   on its first use.
+
+  > **Correction, 2026-12-08: the bucket exists now, and this note is half wrong.**
+  > `gcloud storage buckets describe gs://yip-user-content` returns it: `US-CENTRAL1`, with
+  > `public_access_prevention: enforced`, so it cannot be made world-readable even by accident.
+  > The sentence above says it does not exist, and that is the half to stop believing.
+  >
+  > **The other half still holds, and is now the whole blocker: there is no code.** Nothing under
+  > `src/primer/serving/` can write to a bucket — no `storage.Client`, no upload call, nothing but
+  > `app.py`'s docstring describing the intent. So S9b waits on an upload path on `/v1/drawings`
+  > and a media route to serve the bytes back, and no longer on anybody provisioning anything.
+  >
+  > Corrected here rather than rewritten above, for the reason the original note gives: this entry
+  > exists to stop work starting on something that cannot finish, and it is only worth that if it
+  > is kept true. It was wrong for one day.
+  >
+  > **The media route is the shared piece.** Narration needs it too — the CSP is
+  > `media-src 'self'` and `img-src 'self' data:`, so bytes must come from our own origin and a
+  > `gs://` URL must never reach the page. One route unblocks two stages, and neither half of it
+  > needs a model.
 - **S9d · Safety and readability.** Not a client slice: there is nothing to call. These are
   `mvp-cloud-deploy` S3 and S4, still "not started", and they are the two that decide whether a
   story reaches a child. In-process is likely right for both — they are small models beside a
