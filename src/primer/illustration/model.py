@@ -9,8 +9,9 @@ does not install; ``checks-by-type.yml``'s ``model-extras`` job does.
 This is the pretrained baseline (KAN-42, plan slice S7a): Stable Diffusion 1.5 conditioned on the
 child's sketch through ControlNet-Scribble, one image per page, written to a local folder or a
 ``gs://`` prefix. ``worker.py`` serves it over HTTP for Cloud Run (S7b). ``consistency()`` scores a
-finished book with the stage 6 scorer (KAN-105). Not here yet: IP-Adapter on the characters, the
-style LoRA and reposing -- see `docs/plans/mvp-cloud-deploy.md`.
+finished book with the stage 6 scorer (KAN-105). Versioned LoRA candidates load only when their
+config binds the adapter bytes. IP-Adapter on characters and reposing remain outside this path;
+see `docs/plans/mvp-cloud-deploy.md`.
 
 Generated images are not safety-checked here. Diffusers' built-in checker is turned off because it
 replaces a flagged image with a black one and reports nothing upward; the check belongs in serving,

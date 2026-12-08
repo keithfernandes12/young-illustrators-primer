@@ -3490,6 +3490,18 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   the remote Illustrator contract and canonical audience with an explicit Stage 6 callback;
   persistent gateway jobs/media and actual caller IAM remain KAN-136's integration work.
 
+- **2026-12-08 — S7c local workflow verified, release held:** `ba683d8` consumed an explicitly
+  synthetic drift trigger (not observed production drift), trained ten real steps on licensed
+  public v1.1 pages, evaluated four renders and packaged candidate `926e0a320ae1d139`.
+  Training reproduced adapter SHA256 `613adbae…25b8` and losses exactly (shared MLflow
+  `7b46b82a4ca94c899239bb542e1eea25`); corrected shared-control reconstruction measured 0.8209
+  baseline / 0.8213 candidate (`0a954007ac7f4c55901682b6af0a89e9`). No meaningful quality gain
+  is established. The workflow completed with release HOLD/unselected/undeployed. Packaged MPS
+  inference at `18d3c9c` generated a synthetic PNG in 55.3 s after 7.1 s load
+  (`89390b32ef5c492a9a817eafe7fb3b4c`). Local CUDA training image at `18d3c9c` built and
+  imported torch 2.14.1+cu130, torchvision 0.29.1+cu130, diffusers 0.43.0 and PEFT 0.22.0;
+  CUDA execution was unavailable on the Mac. No cloud job, real email, alias or traffic change.
+
 ## Open questions
 
 - **Where do S6h's comparison aliases live, and who hosts and bills `yip-eval`?** *Open, 2026-12-03,

@@ -24,7 +24,20 @@ LoRA. The pinned CLIP B/32 scorer measured mean reference similarity 0.8155 base
 candidate (shared MLflow run `581477e59acd49e5aefcb28dd23f68b1`). This two-page reconstruction
 diagnostic is **not** character/book consistency or an independent sketch benchmark, and emits no
 gated `clip_consistency` metric. It cannot select/register/deploy a model. Approved generated-book
-evaluation and candidate inference packaging remain S7c-2 work.
+evaluation remains open; candidate packaging evidence follows below.
+
+The complete local workflow at `ba683d8` subsequently used the shared training/evaluation
+RGB→resize→L control path. It reproduced the exact adapter hash and denoising losses above
+(training run `7b46b82a4ca94c899239bb542e1eea25`), then measured 0.8209 baseline and 0.8213
+candidate reference similarity (evaluation run `0a954007ac7f4c55901682b6af0a89e9`). The initial
+`8207b2d` comparison used L→resize and remains a separate historical diagnostic. Neither tiny
+comparison establishes improved illustration quality.
+
+Candidate package `926e0a320ae1d139` binds the adapter in its config hash and has a distinct
+`illustration-lora-model` manifest kind: old workers refuse it rather than ignore the adapter.
+A synthetic packaged inference at `18d3c9c` passed on MPS: 7.1 s load, 55.3 s generation,
+shared MLflow run `89390b32ef5c492a9a817eafe7fb3b4c`. It is not deployed or registered.
+The complete workflow writes `release.json` with `status: HOLD`, `selected: false`, `deployed: false`.
 
 | Field | Value |
 |---|---|

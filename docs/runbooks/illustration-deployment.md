@@ -2,7 +2,7 @@
 title: Deploy and verify the private illustration worker
 type: runbook
 created: 2026-12-05
-updated: 2026-12-07
+updated: 2026-12-08
 status: active
 author: Adit-Vakil
 jira: [KAN-42, KAN-94, KAN-105]
@@ -391,12 +391,62 @@ the current ADR; a person launches the job. Do not demonstrate a fake run as com
    Expect `gate_eligible: false`: reference-derived public-page reconstruction is not the approved
    book benchmark and must not be passed to `register.py` as a real release evaluation.
 
-The CUDA build recipe is `docker build --platform linux/amd64 --target training
--f src/primer/illustration/Dockerfile -t illustration-training .` from the repository root. Run the
+The CUDA build recipe is `docker build --platform linux/amd64 --target training -f src/primer/illustration/Dockerfile -t illustration-training .` from the repository root. Run the
 same commands in that image with `--gpus all` and `/data` mounted; manifest `file://` references must
-name container-visible paths. The local proof used MPS, not this CUDA target. Build/execution of the
-training target and person-run Vertex reproduction remain unverified; default CI builds the serving
-target. Do not claim a registered cloud training run based on the laptop proof.
+name container-visible paths. The local proof used MPS, not this CUDA target. The training target
+built successfully and passed container import checks at `18d3c9c` (image manifest
+`sha256:b03a6645d5401d52fac9d7a306e0a841b0fc683f17d478472aa1bcae3b044ff1`). The amd64 container
+imported torch 2.14.1+cu130 / torchvision 0.29.1+cu130, diffusers 0.43.0 and PEFT 0.22.0; CUDA build
+13.0, CUDA available false on this Mac. This does not verify NVIDIA execution or person-run Vertex
+reproduction. Default CI builds the serving target. Do not claim cloud training from laptop proof.
+
+### Immutable candidate and drift workflow
+
+Create a versioned candidate from an already verified base package and completed adapter:
+```bash
+python -m primer.illustration.candidate --base /data/base-package \
+  --adapter /data/lora-run --out /data/candidates
+```
+It copies pinned snapshots, adapter metadata and safetensors, binds adapter SHA256 into a new
+config identity, and checks the resulting manifest. A LoRA package's distinct manifest kind is
+intentionally incompatible with old workers that would ignore the adapter. Baseline packages keep
+their original kind and identity. Nothing is uploaded or registered by this command.
+
+For a local synthetic smoke, select that package explicitly and log the evidence:
+```bash
+python -m primer.illustration.smoke --config /data/candidates/ID/config.yaml \
+  --weights-dir /data/candidates/ID --drawing-ref file:///data/synthetic-house.png \
+  --out /data/candidate-smoke --mlflow --owner YOUR_OWNER
+```
+Expect the new model config SHA and adapter SHA in the output, a decoded PNG, and an unselected
+MLflow smoke run. Actual package `926e0a320ae1d139` passed MPS inference at `18d3c9c` (7.1 s load,
+55.3 s generation), run `89390b32ef5c492a9a817eafe7fb3b4c`; this is not a deployed LoRA endpoint.
+
+`monitor --notify` emails numeric aggregate breaches through the team's existing `primer.data.alerts`
+settings. Delivery success is recorded explicitly; configuration and real delivery remain to verify.
+Do not include raw drawings, captions, storage references or per-user rows in the alert input.
+An approved monitor policy is a prerequisite; a demonstration trigger is not evidence of live drift.
+Consume a `BREACH` report through the local bounded workflow:
+```bash
+python -m primer.illustration.retrain --request /data/monitor-report.json \
+  --manifest /data/pages.json --data-version v1.1 --base /data/base-package \
+  --train-config /data/bounded-training.yaml --out /data/retraining-run \
+  --owner YOUR_OWNER --device cuda
+```
+It runs actual training, paired diagnostics, and immutable packaging in sequence. Failed commands
+stop later steps. Its 30-minute deadline kills the owned process group, including the optimizer
+child. This process-tree guarantee requires POSIX: Windows users run it inside the Linux training
+container. The output starts and ends on release HOLD; reconstruction diagnostics cannot authorize
+registration or deployment. No scheduler, cloud training job, alias update or production deploy is
+enabled. A cloud job and production promotion remain person-only actions under the existing ADR.
+
+On 2026-12-08, a full local run at `ba683d8` consumed a **synthetic trigger**, not production drift.
+It reproduced the ten-step adapter hash exactly, generated four comparison PNGs, packaged the
+candidate and wrote `workflow_completed: true`, `status: HOLD`, `selected: false`, `deployed: false`.
+Training run `7b46b82a4ca94c899239bb542e1eea25`; evaluation run
+`0a954007ac7f4c55901682b6af0a89e9`. Corrected shared-control reference similarity was 0.8209
+baseline / 0.8213 candidate: no meaningful quality improvement is established. Approved generated-
+book evaluation and actual person-run cloud reproduction/release remain dependencies.
 
 ## Fresh-environment video, 5–10 minutes
 
