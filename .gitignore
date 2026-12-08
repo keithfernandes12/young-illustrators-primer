@@ -58,7 +58,11 @@ wandb/
 # Airflow
 airflow.db
 airflow-webserver.pid
-logs/
+# logs/ is kept in git (empty, for the course's folder layout); what Airflow writes there is not.
+# A folder ignored outright can't have an exception, so the root one ignores its contents instead.
+/logs/*
+!/logs/.gitkeep
+*/**/logs/
 
 # Terraform
 infra/**/.terraform/
