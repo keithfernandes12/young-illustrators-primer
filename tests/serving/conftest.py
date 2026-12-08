@@ -29,6 +29,31 @@ def _no_ambient_database(monkeypatch: pytest.MonkeyPatch) -> None:
     migrate, and could truncate, a real one on the machine running the suite.
     """
     monkeypatch.delenv("PRIMER_DATABASE_URL", raising=False)
+    # The connector's three variables too: with an instance exported in the shell a bare `engine()`
+    # would take the connector path, and with the user as well it would build a real `Connector`
+    # on the developer's own Google credentials.
+    for name in (
+        "PRIMER_CLOUD_SQL_INSTANCE",
+        "PRIMER_CLOUD_SQL_IAM_USER",
+        "PRIMER_CLOUD_SQL_DATABASE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_shared_engine() -> Iterator[None]:
+    """No test inherits, or leaves behind, the process-wide engine that `db.engine()` caches.
+
+    A bare `db.engine()` keeps one engine per process on purpose (`primer.serving.db`). Without
+    this it would outlive the environment of the test that built it and hand the next test a
+    connection to a database it never named -- the same accident `_no_ambient_database` prevents
+    for the URL, arriving by a different road.
+    """
+    from primer.serving import db
+
+    db.reset()
+    yield
+    db.reset()
 
 
 @pytest.fixture(autouse=True)
