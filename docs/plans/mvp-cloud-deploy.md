@@ -62,7 +62,7 @@ Read as of 2026-12-07, from the tree rather than from the slices that promised i
 | Stage | Implementation | Service | Client for `yip-api` | What `yip-api` uses today |
 |---|---|---|---|---|
 | Drawing recogniser | real (SigLIP 2, tuned candidate) | `yip-drawing`, a member's GPU behind a tunnel (owner, 2026-12-07) | `drawing/client.py` | the real one, when `DRAWING_WORKER_URL` is set |
-| Illustrator | real (SD 1.5 + ControlNet) | `yip-illustrate` on Cloud Run (no GPU route is live: a CPU demo revision serves; a one-page GPU canary smoke passed, per the README and the deployment runbook) | `illustration/client.py` | **the Fake** — the client exists and nothing calls it |
+| Illustrator | real (SD 1.5 + ControlNet) | `yip-illustrate` on Cloud Run (no GPU route is live: a CPU demo revision serves; a one-page GPU canary smoke passed, per the README and the deployment runbook) | `illustration/client.py` | **the Fake** for books; `POST /v1/illustrations:check` calls the real worker for one synthetic page, off unless configured (KAN-42) |
 | Story writer | real, demo-grade (`story_serve.yaml`: best available, **not gate-passing**) | `yip-story` on Cloud Run (`story/serve.py`; tooling in #104, live revision deployed by hand) | **none** | the Fake |
 | Safety classifier | **none** — `safety/model.py` is an 18-line stub that raises `NotImplementedError` | — | **none** | the Fake |
 | Readability scorer | **none** — `readability/model.py` is the same stub | — | **none** | the Fake |
@@ -74,8 +74,8 @@ it for safety. `/v1/books:dryRun` is honest about running on Fakes; what is easy
 of those Fakes have no real counterpart anywhere, so there is no switch to flip later.
 
 **Four of six stages have no client**, so even where a model exists, `yip-api` cannot call it. The
-illustrator is the sharpest case: the client is written, tested and merged, and the gateway still
-injects `FakeIllustrator`.
+illustrator is the sharpest case: the client is written, tested and merged, and the book path still
+injects `FakeIllustrator`; only the one-page check (`serving/illustration.py`) calls the worker.
 
 ### The calling convention, which is decided and was not written down
 
@@ -1652,7 +1652,7 @@ install it, and the tests use a recording fake pipeline.
 - **Acceptance** — the tests in `tests/illustration/` pass with no weights or network; `python -m
   primer.illustration.smoke` produces one 512×512 page from a synthetic sketch with the cached weights.
 - **Not in this slice** — IP-Adapter on `characters` (pages return `identity=None`), the style LoRA,
-  reposing, the consistency score (`consistency()` raises), GCS output, the GPU container, the first
+  reposing, the consistency score (`consistency()` raised then; KAN-105 wired it on 2026-12-06), GCS output, the GPU container, the first
   storybook reference image (open with KAN-38), and the generated-image safety check (KAN-94).
 - **Depends on** — nothing. **Jira** — KAN-42.
 
@@ -1724,11 +1724,11 @@ weights are exactly the registered ones.
 
 *size: medium*
 
-Build the image into Artifact Registry `yip`, have a person create the first revision (private, L4,
+Build the image into Artifact Registry `yip`, have a person create the first revision (private, L4 as planned; L4 quota was denied, so staging ran on one RTX PRO 6000,
 `--concurrency 1`, `--min-instances 0`, `--max-instances` under the quota, startup probe on `/readyz`,
 the FUSE mount from S7b-2), then canary later revisions with `deploy_canary.sh`. `smoke_test.sh`
 gains a page request for `yip-illustrate` against a synthetic sketch in the drawings bucket. Measure
-load time, p50/p95 per page and cost per page on the L4, and record them under Verified facts.
+load time, p50/p95 per page and cost per page on the GPU actually used, and record them under Verified facts.
 
 - **Acceptance** — one canary, smoke PASS, promotion and rollback, each run once and recorded.
 - **Depends on** — S7b-2, the cloud prerequisites (Open questions, 2026-12-05), KAN-94 before any real
@@ -1748,10 +1748,10 @@ including its approval policy and single monitoring record, without copying the 
 caller may set a canonical token audience separately from the tagged canary URL. No fallback score
 or retry is supplied. Hermetic tests exercise `build_book` through the adapter and verify the exact
 reference/page/character handoff; this proves composition, not real-model quality. KAN-136 still
-owns persistent jobs, authorization and the browser media route, and KAN-105 must land before its
-real consistency callback is used.
+owns persistent jobs, authorization and the browser media route. KAN-105's callback is merged
+(#110, #111); a book is judged only once a parent-approved reference exists, which nothing produces yet.
 
-- **Depends on** — S7b-3, S9, KAN-105. **Jira** — KAN-42 with KAN-136.
+- **Depends on** — S7b-3, S9 (KAN-105 merged 2026-12-06). **Jira** — KAN-42 with KAN-136.
 
 ### S8 · Narration v0
 
@@ -1912,7 +1912,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S7b-1 | merged | [#95](https://github.com/keithfernandes12/young-illustrators-primer/pull/95) | merged as `77347e7`; worker, routes and CUDA image; synthetic RTX smoke recorded below |
 | S7b-2 | merged; release acceptance open | [#96](https://github.com/keithfernandes12/young-illustrators-primer/pull/96) | merged as `7ff601c`; immutable package mirrored and checked; quality-approved registry publication awaits real evaluation |
 | S7b-3 | synthetic staging procedure verified; release gate open | [#97](https://github.com/keithfernandes12/young-illustrators-primer/pull/97) merged; [#117](https://github.com/keithfernandes12/young-illustrators-primer/pull/117) follow-up | RTX six-page sample 15 s, slowest page 8.228 s (n=6 nearest-rank p95, the cold first page); staging promotion/rollback verified with a drain step; quality/full-book acceptance and ongoing release budget open |
-| S7b-4 | adapter merged; integration open | [#119](https://github.com/keithfernandes12/young-illustrators-primer/pull/119) | merged 2026-12-06 UTC as `5b49da8`. RemoteIllustrator and canonical token audience tested; `yip-api@` holds `run.invoker` (read back 2026-12-07); the real gateway image serves `yip-api` since 2026-12-08, but `app.py` uses `FakeIllustrator`; KAN-136 jobs/media, a GPU route and KAN-105 remain dependencies |
+| S7b-4 | adapter merged; gateway check in review | [#119](https://github.com/keithfernandes12/young-illustrators-primer/pull/119) | merged 2026-12-06 UTC as `5b49da8`. RemoteIllustrator and canonical token audience tested; `yip-api@` holds `run.invoker` (read back 2026-12-07), and the real gateway serves as revision `00003-j4r`; its deployed image predates #150. The gateway builds `RemoteIllustrator` from `ILLUSTRATION_*` settings and `POST /v1/illustrations:check` runs one synthetic page through `build_book` (KAN-42 draft PR, hermetic tests only; not run against the deployed gateway). The product book route still uses `FakeIllustrator`; KAN-136 durable uploads (#170), jobs/media, a GPU route and a parent-approved reference (consistency is unjudged without one) remain dependencies |
 | S8 | not started | | |
 | S9 | in progress | KAN-136 | split into sub-slices (owner, 2026-12-07). **S9a** (gateway: `/healthz`, `/v1/books:dryRun`, `/v1/drawings` via the drawing worker; private deploy) merged in [#139](https://github.com/keithfernandes12/young-illustrators-primer/pull/139) as `4fe2fb5`. **S9b–S9e** are named in "What must be running to build one book"; S9c (the story client, #147) goes first, because S9b needs a `gs://` drawing handle the gateway cannot yet produce. KAN-136 |
 | S10 | not started | | |
@@ -3705,6 +3705,15 @@ change with a kids-ux dimension, not to 404 it by leaving it out of the image.
   inference was sent. Recorded spend against the $5 total is about $3.97 of compute (the $3.46
   above, `00009-kol` 360 s ≈ $0.32, `00001-6sw` 360 s more ≈ $0.04, build `a3347d40` ≈ $0.15),
   storage and logs excluded and not invoice-checked. Details in the runbook's "Live state".
+- **2026-12-07 — S7b-4 gateway image built and run locally, no cloud.** `infra/serving/Dockerfile`
+  built for `linux/amd64` from a clean `git archive` of `38f26af` (Docker 29.8.1, emulated on an
+  Apple M-series Mac) and ran with `--network none`: `/healthz` 200, `/v1/books:dryRun` 200,
+  `/v1/illustrations:check` 503 when unconfigured, google-auth importable, no torch, uid 10001. With
+  `ILLUSTRATION_*` set: a malformed hash and a `PRIMER_CONSISTENCY_SCORER` without torch each stop
+  startup; with no identity to mint a token from, the check answers 500, logged as
+  `DefaultCredentialsError`. No image was pushed. The synthetic sketch
+  `gs://yip-models/illustration-staging/input/baseline-house.png` exists (5,304 bytes, listed only).
+
   (Superseded for the gateway image on 2026-12-08: `yip-api` now serves the real gateway image as
   `yip-api-00003-j4r`; see that day's KAN-136 entry. The `FakeIllustrator` point still holds.)
 
@@ -4188,6 +4197,10 @@ S4, and fixed in the same slice.
 - **2026-12-05 — The frontend's single 90-second `buildBook` call cannot hold a whole illustrated
   book.** `app/js/api.js` (PR #94) waits at most 90 s for one call. A page took 39.8–44.2 s on M4;
   the L4 figure is unmeasured, and §7 targets 20 s for the first page and 120 s for the book.
+  *Update 2026-12-07:* those M4 figures are a laptop's, not the cloud's. On the staging RTX PRO 6000
+  (L4 quota was denied) the first page after readiness took 7.43 s, and a six-page sample took 15.0 s (p50
+  1.062 s, slowest 8.228 s, n=6). The whole book with story, safety and narration is still unmeasured,
+  so the question stands, on those numbers rather than the M4's.
   *Options:* `yip-api` returns the book's text at once and pages as each finishes (status polling or
   streaming, which is what KAN-50 and S9's "status" endpoint describe); or a few-step sampler
   (LCM/Turbo) first. *Recommended:* the first, with the second as the latency work. *Decides:* the

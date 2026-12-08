@@ -60,14 +60,14 @@ Monitoring. Nothing was sent to the worker, and nothing was changed.
 | Ordinary traffic | 100% to `yip-illustrate-00001-6sw`, the CPU demo (4 vCPU, 16 GiB, `--allow-cpu`, 900 s timeout). Not a GPU endpoint. |
 | GPU revision | `yip-illustrate-00009-kol`, ready, 0% traffic, **no tag**: image `sha256:b7949ef…`, one `nvidia-rtx-pro-6000`, 20 vCPU, 80 GiB, no CPU throttling, concurrency 1, service and revision max 1, min 0, 300 s timeout, config `24a20f3f…`. |
 | Authentication | `roles/run.invoker` has one member, `serviceAccount:yip-api@…`, and no `allUsers`. Ingress is `all`, so authentication is the only boundary; the logs show unauthenticated `GET /` requests getting 403. |
-| Gateway | On 2026-12-07 `yip-api` ran as `yip-api@…` but served the placeholder image `us-docker.pkg.dev/cloudrun/container/hello`, with no environment. **Changed 2026-12-08:** a real gateway image (`main` at `c456d43`) now serves 100% as revision `yip-api-00003-j4r`, with the Cloud SQL variables and `PRIMER_IDENTITY_API_KEY` (KAN-136, `docs/runbooks/serving-deployment.md` on `main`). Still true: `src/primer/serving/app.py` on `main` passes `FakeIllustrator`, and nothing constructs `RemoteIllustrator`. |
+| Gateway | On 2026-12-07 `yip-api` ran as `yip-api@…` but served the placeholder image `us-docker.pkg.dev/cloudrun/container/hello`, with no environment. **Changed 2026-12-08:** a real gateway image (`main` at `c456d43`) now serves 100% as revision `yip-api-00003-j4r`, with the Cloud SQL variables and `PRIMER_IDENTITY_API_KEY` (KAN-136, `docs/runbooks/serving-deployment.md` on `main`). Still true: `src/primer/serving/app.py` on `main` passes `FakeIllustrator`, while #150 adds `RemoteIllustrator` only for the operator check, not the product book route. |
 | Gateway token | The operator account cannot impersonate `yip-api@` (its policy grants only `serviceAccountUser`), so a workstation cannot mint a token for the gateway identity. |
 | Last worker request | 2026-12-06 23:02 UTC, the `00009-kol` smoke. None has come from the gateway. |
 
 So the invoker grant is in place, but there is no gateway-to-worker call to test, and no GPU route
-for one to reach. Before an end-to-end check: construct `RemoteIllustrator` in the book consumer
-(KAN-136, below) and give the GPU revision a tag. (The real gateway image is deployed as of
-2026-12-08, so that step is done.) Then make one synthetic page request as `yip-api@`.
+for one to reach. Before an end-to-end check: merge and redeploy the gateway with #150 (the live image predates the check), give the
+GPU revision a tag, and set the `ILLUSTRATION_*` settings (below). Then make one synthetic page
+request through `POST /v1/illustrations:check`. The check needs no book consumer (KAN-136).
 
 **Spend against the $5 total, from billed instance seconds:** the $3.464 recorded above, plus
 `00009-kol` 360 s at the RTX rate (about $0.32), 360 more seconds on `00001-6sw` (about $0.04) and
@@ -325,41 +325,113 @@ presenting the course's automatic production redeployment requirement.
 
 `PageClient` refreshes an IAM token for each page and verifies the selected model hash and returned
 page. The gateway must enqueue book jobs and return an accepted/job status response promptly, then
-poll or stream page readiness. Current frontend's 90-second whole-book wait cannot be assumed to
-fit local six-page generation. Measure the L4 before setting a final timeout. Serve generated PNGs
+poll or stream page readiness. Set the frontend's timeout from the RTX PRO 6000 staging numbers
+above (7.43 s for the first page after readiness; six-page sample 15.0 s, p50 1.062 s, slowest 8.228 s, n=6), not from
+the 39–44 s per page measured on an Apple M4 laptop, and not from an L4, whose quota was denied. A six-page
+sample is not a full-book p95 with story, safety and narration, so the job/status flow is still
+needed. Serve generated PNGs
 through a parent-authorized gateway route, or issue short-lived URLs after authorization; `gs://`
 references cannot be used directly by a browser. This PR supplies the page client, not the gateway
-job/database implementation owned by KAN-136. KAN-105 consistency handling is still required.
+job/database implementation owned by KAN-136. KAN-105's consistency callback is merged (#110, #111);
+see the handoff below for what a judged book still lacks.
 
 ## Gateway integration handoff
 
-After KAN-105/#110 and its monitoring follow-up #111 land, the asynchronous book consumer can use:
+KAN-105 (#110) and its monitoring follow-up (#111) are merged. `src/primer/serving/illustration.py`
+builds the adapter from deployment settings, never from a request:
 
-```python
-import os
-from primer.illustration.client import PageClient, RemoteIllustrator
-from primer.illustration.model import IllustratorModel
+| Setting | Value |
+|---|---|
+| `ILLUSTRATION_WORKER_URL` | the origin requests go to: a verified GPU route, a tag URL for a canary |
+| `ILLUSTRATION_WORKER_AUDIENCE` | the canonical service URL, required when the request URL is a tag |
+| `ILLUSTRATION_CONFIG_SHA256` | the selected config, e.g. `24a20f3ffe0e7e26881952b3e4bb2fe0d2f761058997eb1cb78cb749859cedc5` |
+| `ILLUSTRATION_TIMEOUT_S` | per page, default 240, under `yip-api`'s 300 s request timeout |
+| `ILLUSTRATION_CHECK_DRAWING_REF` | the synthetic `gs://` sketch for the one-page check |
+| `ILLUSTRATION_CHECK_CALLERS` | who may call the check: emails or numeric account ids, comma-separated |
+| `ILLUSTRATION_CHECK_AUDIENCE` | the `aud` the caller's token carries: `yip-api`'s URL for a service account, gcloud's OAuth client id for a person (read it from your own token) |
+| `ILLUSTRATION_CHECK_MAX_CALLS` | worker calls per `yip-api` instance, default 1, at most 3 |
 
-# These are explicitly selected deployment settings, not browser-controlled request parameters.
-service_url = "https://yip-illustrate-gcrq5dtgma-uc.a.run.app"
-request_url = os.environ["ILLUSTRATION_WORKER_URL"]  # a currently verified GPU route, selected by the deployer
-config_sha = "24a20f3ffe0e7e26881952b3e4bb2fe0d2f761058997eb1cb78cb749859cedc5"
-book_scorer = IllustratorModel("/tmp/unused-illustration-output")
-illustrator = RemoteIllustrator(
-    PageClient(request_url, config_sha, audience=service_url),
-    consistency=book_scorer.consistency,
-)
-# Supply illustrator to build_book from the background job consumer, not a browser request.
-```
+`remote_illustrator_from` returns `RemoteIllustrator(PageClient(...), consistency=...)` with KAN-105's
+scoring-only `IllustratorModel(...).consistency`. A malformed setting fails `yip-api`'s startup probe.
+
+**The one-page check.** With the worker settings and all three `ILLUSTRATION_CHECK_*` safeguards set, `POST /v1/illustrations:check` on `yip-api` runs one page
+through `build_book`: the real illustrator, the other stages Fakes, the deployer's synthetic sketch.
+It answers with the stored page's `gs://` reference and the config hash; refusals are fixed answers
+(401/403 → 502 `illustrator_denied`, 429/503 → 503, timeout → 504, an untrusted page → 502), never
+retried. It is the bounded end-to-end check of `yip-api@`'s identity reaching the worker. Every call
+can start paid GPU time, so no smoke test or deploy script calls it. `tests/serving/test_illustration_check.py`
+covers it hermetically (token minting and HTTPS replaced); that is not deployed verification.
+A token that cannot be minted (no attached identity) answers 500 `server_error`, logged as its type.
+The check's book is synthetic, so it is scored by `not_scored` (0.0, no record), never KAN-105's
+callback: it adds no "book consistency" line and no row to the drift monitor.
+
+**Latency is first page after readiness, not scale from zero.** 7.43 s was measured after `/readyz`
+passed; instance start plus weight hashing is unmeasured, and the worker's startup probe allows
+240 s for it, as long as the check's default 240 s timeout. So before calling the check, warm the
+worker with an authenticated `GET /readyz` on the tagged URL. Call the check once and do not retry a
+504: the worker (concurrency 1) still generates, stores and bills a page the gateway gave up on.
+
+**Gateway access, verified 2026-12-08.** `invoker-iam-disabled: true` makes the gateway publicly reachable despite having no `allUsers` binding. The configured Google-token verifier is the operator check's authorization boundary; browser sessions do not authorize it. The disabled route intentionally returns 503 without authentication, reveals no drawing and performs no worker call.
+
+**What protects the check, and how far each layer reaches:**
+
+| Layer | Stops | Scope |
+|---|---|---|
+| Off by default | any call: the route answers 503 | settings must remain empty; never apply the incomplete template directly |
+| Named callers | everyone not in `ILLUSTRATION_CHECK_CALLERS` (403, before anything is spent) | verified in the app from the `Authorization: Bearer` token (signature, issuer, expiry, audience; the drawing worker's `google_token_verifier`). Required because `yip-api` is public. A token sent in `X-Serverless-Authorization` is refused: Cloud Run strips its signature |
+| One at a time | a second call while a page is in flight (429 `check_busy`) | **one `yip-api` instance**, in memory |
+| Call budget | calls after `ILLUSTRATION_CHECK_MAX_CALLS` (429 `check_spent`); a timed-out call counts | **one `yip-api` instance**, in memory; a new instance (after scale-down or a redeploy) starts a fresh budget |
+| Worker limits | more than one page generating at once | `yip-illustrate` concurrency 1, max 1 instance. Not a count: extra requests queue and each one generates |
+
+The in-memory layers are **not a global spend limit**, even with maximum one instance: restarts and scale-down replenish the budget. One operator makes one request and promptly removes the tags and settings. A persistent global counter is a follow-up; no automated retry is permitted.
+
+**Enabling it for one check** (a person; Keith or the deployer, after the budget decision):
+
+1. Confirm the worker's bucket bindings (below) and tag the GPU revision with no traffic:
+   `gcloud run services update-traffic yip-illustrate --project young-illustrators-primer --region us-central1 --set-tags check=yip-illustrate-00009-kol`.
+2. Deploy a `yip-api` revision that serves no traffic, with one instance at most and the settings:
+   `gcloud run deploy yip-api --project young-illustrators-primer --region us-central1 --image IMAGE_BY_DIGEST --no-traffic --tag check --max-instances 1 --update-env-vars ILLUSTRATION_WORKER_URL=https://check---yip-illustrate-gcrq5dtgma-uc.a.run.app,ILLUSTRATION_WORKER_AUDIENCE=https://yip-illustrate-gcrq5dtgma-uc.a.run.app,ILLUSTRATION_CONFIG_SHA256=24a20f3ffe0e7e26881952b3e4bb2fe0d2f761058997eb1cb78cb749859cedc5,ILLUSTRATION_CHECK_DRAWING_REF=gs://yip-models/illustration-staging/input/baseline-house.png,ILLUSTRATION_CHECK_CALLERS=OPERATOR_EMAIL,ILLUSTRATION_CHECK_AUDIENCE=OPERATOR_TOKEN_AUD,ILLUSTRATION_CHECK_MAX_CALLS=1`.
+   `OPERATOR_TOKEN_AUD` is the `aud` claim of the token the operator will send (decode
+   `gcloud auth print-identity-token` locally); `--max-instances` is a revision setting that later
+   revisions inherit, so restore the template's value (4) in step 5.
+3. Warm the worker: `curl -fsS -H "Authorization: Bearer $(gcloud auth print-identity-token)" https://check---yip-illustrate-gcrq5dtgma-uc.a.run.app/readyz`.
+4. Call the check **once**: `curl -sS -X POST -H "Authorization: Bearer $(gcloud auth print-identity-token)" https://check---yip-api-gcrq5dtgma-uc.a.run.app/v1/illustrations:check`.
+   Expect 200 with one `illustrations[0].image_ref` under `illustration-staging/pages/`; open that PNG.
+   Do not retry a 504 or a 5xx; record the answer instead.
+5. Switch it off: remove both `check` tags. Following `serving-deployment.md`, deploy a fresh **no-traffic** gateway revision preserving the identity secret and database settings, remove all eight `ILLUSTRATION_*` settings, and restore maximum instances to 4. Never apply `infra/serving/service.yaml` directly: it omits the deployed identity secret and would break sign-in. Leave normal traffic on its previously verified revision; do not use `--to-latest`. Record the result and spend under **Live state**.
+
+Use the existing synthetic sketch, `ILLUSTRATION_CHECK_DRAWING_REF=gs://yip-models/illustration-staging/input/baseline-house.png`
+(5,304 bytes, created 2026-12-06; listed 2026-12-07, not downloaded). Never a child's drawing.
+
+**Access the check needs, and nothing wider:**
+
+| Who | Needs | State |
+|---|---|---|
+| `yip-api@` (gateway) | `roles/run.invoker` on `yip-illustrate` only. It reads no object for the check: the worker reads the sketch, and the gateway passes back the page reference without opening it. | granted; read back 2026-12-07 |
+| `yip-illustrate@` (worker) | object read on `yip-models/models/illustration/` and `illustration-staging/input/`; object create on `illustration-staging/pages/`; bucket metadata/list for the FUSE model mount (`infra/illustration/bootstrap-runtime.sh`) | worked in the 2026-12-06 `00009-kol` smoke; scoped bindings read back 2026-12-08 |
+| the person verifying the check | object read on the one returned `illustration-staging/pages/` object, to open the PNG | a person's own access |
+
+`yip-api@` needs no `yip-models` access until it scores judged books (pages and approved references)
+or serves page media; both wait on KAN-136 and the approval step. The current worker bucket policy was read back on 2026-12-08 without changing IAM.
+
+The product book route still needs durable upload wiring. `gs://yip-user-content` now exists; Rishi's upload and asynchronous book PRs remain separate from this synthetic check.
 
 The bounded test's GPU tag is no longer configured. Recreate and verify a GPU canary with the
 approved image and budget before setting `ILLUSTRATION_WORKER_URL`; the current normal URL targets
 CPU and is not the final integration setting.
 
 The scoring-only model does not render or load diffusion weights; its `consistency` method owns
-the approved-reference policy and monitoring record. Configure `PRIMER_CONSISTENCY_SCORER` and
-cache its pinned CLIP/DINO weights on this **book consumer**, not on the page-only worker. Until
-KAN-105 lands, main's method raises; do not replace it with a made-up score to mark a book complete.
+the approved-reference policy and monitoring record. **What is still missing for a judged book:**
+nothing in the gateway produces a parent-approved `reference_image_ref` (`Character.approve` has no
+caller), so every book is unjudged (0.0, no verdict) and loads no embedder. Once approval exists, the
+book consumer also needs `PRIMER_CONSISTENCY_SCORER`, the scorer's pinned CLIP/DINO weights and the
+`consistency` extra, and read access to the stored pages and references. The `yip-api` image installs
+only `serving` (checked 2026-12-07 in a local `linux/amd64` build: no torch). `book_consistency`
+refuses to start when `PRIMER_CONSISTENCY_SCORER` is set without torch and transformers. That guard
+covers only the explicit case: with the variable unset, the CLIP B/32 baseline scorer needs torch
+too, so an image without it still fails on its first approved book. Whoever adds the approval step
+adds the extra. Do not replace the score with a made-up one to mark a
+book complete.
 
 Cloud Run requires the canonical service URL as the ID-token audience even when the request uses
 a traffic-tag URL ([service authentication](https://docs.cloud.google.com/run/docs/authenticating/service-to-service)).

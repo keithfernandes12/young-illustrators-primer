@@ -33,6 +33,7 @@ from `consistency/CARD.md`), but `evaluate.py` is still a stub, so no gated numb
 |---|---|---|
 | Seconds per page | 39.3–44.2 | Apple M4, MPS, fp16, 25 steps, four runs (2026-11-13 to 2026-11-15; the last is `smoke.py` with the style-first prompt, 40.0 s) |
 | Load from cache | 3.4–5.9 s | same |
+| Seconds per page, cloud | 7.43 s first page after readiness (scale from zero unmeasured); 6.54 s current source; six-page sample p50 1.062 s, slowest 8.228 s (n=6) | staging Cloud Run, one RTX PRO 6000 (L4 quota denied), synthetic sketch, 2026-12-06; `docs/runbooks/illustration-deployment.md`. Not a full-book p95 |
 | Edge recall against the sketch | 0.993, against 0.619 for the sketch rotated 180° | baseline run, 2026-11-13 |
 
 ## Slices
@@ -65,5 +66,6 @@ None measured yet. The planned slices are subject category, and skin-tone and or
   and correcting the light is KAN-119; until then this is one more reason inputs stay synthetic.
 - **No character identity across pages.** IP-Adapter on `characters` is follow-up work; pages return
   `identity=None`, so `clip_consistency` cannot be scored against a character yet.
-- **Too slow for the latency target on a laptop.** About 4–5 minutes for a 6-page book, against the
-  120 s `p95_full_book_s` target. S7b needs the L4 or a few-step sampler.
+- **Too slow for the latency target on a laptop, not on the staging GPU.** On an Apple M4 a 6-page book
+  takes about 4–5 minutes, against the 120 s `p95_full_book_s` target. On the staging RTX PRO 6000 six
+  pages took 15.0 s; the full book with the other stages is not yet measured.

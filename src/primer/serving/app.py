@@ -2,7 +2,7 @@
 
     uvicorn primer.serving.app:app --host 0.0.0.0 --port 8080 --no-access-log
 
-Three routes in this slice:
+Four routes in this module (the account and parent-gate routes are in `accounts.py` and `gate.py`):
 
 - ``GET /healthz`` -- liveness, for Cloud Run and `smoke_test.sh`.
 - ``POST /v1/books:dryRun`` -- `build_book` on the six areas' Fakes: the whole path, with no weights,
@@ -17,8 +17,13 @@ Three routes in this slice:
   analysis: ``{drawing_id, description, characters: [{label, confidence, body_type, candidates}]}``.
   The embedding, keypoints, crops and masks are the private sheet and never leave the server. Off
   (503) unless ``DRAWING_WORKER_URL`` is set.
+- ``POST /v1/illustrations:check`` -- one page through `build_book` with the real illustrator and the
+  other stages Fakes, conditioned on the deployer's synthetic ``ILLUSTRATION_CHECK_DRAWING_REF``
+  (`serving/illustration.py`). It proves this service's identity reaches the private worker, and it
+  can start paid GPU time, so nothing calls it automatically. Off (503) unless configured.
 
-**The service is public, and the session is the boundary** (2026-12-08). It serves `app/` from
+**The service is public, and the session is the boundary for parent routes; the operator illustration
+check uses a separate verified Google token** (2026-12-08). It serves `app/` from
 this origin, so a browser reaches it, and a browser cannot present a Google identity token --
 Cloud Run's invoker check therefore cannot be what protects it. ``/v1/drawings`` and
 ``/v1/books:dryRun`` both require a signed-in parent for that reason, and the gating landed before
@@ -69,7 +74,7 @@ from primer.drawing.interface import Character, DrawingAnalysis, DrawingRecogniz
 # `_stdout_log` is the drawing worker's one-line JSON logger, borrowed (a private name) so a third
 # copy does not appear. A shared logger module is a follow-up, not a reason to depend on the worker.
 from primer.drawing.worker import MAX_BODY_BYTES as WORKER_MAX_BODY_BYTES
-from primer.drawing.worker import _stdout_log
+from primer.drawing.worker import Unauthorized, Unavailable, _stdout_log
 from primer.illustration.interface import FakeIllustrator
 from primer.readability.interface import FakeReadabilityScorer
 from primer.safety.interface import SafetyClassifier
@@ -78,6 +83,14 @@ from primer.serving.accounts import register as register_accounts
 from primer.serving.answers import fail
 from primer.serving.book import STYLES, Book, build_book
 from primer.serving.gate import register as register_gate
+from primer.serving.illustration import (
+    CheckRefused,
+    IllustrationCheck,
+    check_book,
+    failure_for,
+    illustration_check_from,
+    remote_illustrator_from,
+)
 from primer.speech.interface import FakeSpeechSynthesizer
 from primer.story.client import (
     StoryGenerationFailed,
@@ -305,6 +318,7 @@ def create_app(
     dry_run_writer: Callable[[], StoryWriter | None] = lambda: story_writer_from(os.environ),
     log: Log = _stdout_log,
     clock: Callable[[], float] = time.perf_counter,
+    illustration_check: Callable[[], IllustrationCheck | None] | None = None,
     accounts: Callable[[FastAPI], None] | None = register_accounts,
     parent_gate: Callable[[FastAPI], None] | None = register_gate,
     session: Callable[[Request], str | None] = signed_in_parent,
@@ -327,6 +341,12 @@ def create_app(
     # Built once, for the reason the recogniser is: a malformed `STORY_WORKER_URL` then fails the
     # revision's startup probe instead of answering every dry run with a 500 (review of #139, F1).
     story_writer = dry_run_writer()
+    # Built once for the same reason: a malformed ILLUSTRATION_* setting fails the startup probe.
+    check = (
+        illustration_check()
+        if illustration_check is not None
+        else illustration_check_from(os.environ, remote_illustrator_from(os.environ))
+    )
     # Built here, not per request: a malformed policy.yaml must fail the revision's startup probe,
     # as a bad writer configuration does, and not the first child's request (KAN-41).
     safety_classifier = SafetyClassifierModel()
@@ -491,6 +511,45 @@ def create_app(
             request.state.error = type(error).__name__
             return fail(502, "recogniser_error", "The drawing could not be recognised.")
         return JSONResponse({"drawing_id": drawing_id_for(image), **analysis_view(analysis)})
+
+    @app.post("/v1/illustrations:check")
+    async def illustrations_check(request: Request) -> JSONResponse:
+        if check is None:
+            # Public readiness only: no caller configuration, data or worker call exists here.
+            return fail(503, "illustrator_unavailable", "The illustration check is not switched on.")
+        # The public gateway requires an independently verified, explicitly named operator.
+        try:
+            await run_in_threadpool(check.verify, request.headers.get("authorization", ""))
+        except Unauthorized as error:
+            request.state.error = type(error).__name__
+            return fail(403, "not_allowed", "This caller may not run the illustration check.")
+        except Unavailable as error:
+            request.state.error = type(error).__name__
+            return fail(503, "illustrator_unavailable", "The caller could not be checked. Try again soon.")
+        try:
+            check.gate.enter()
+        except CheckRefused as error:
+            request.state.error = f"CheckRefused {error.reason}"
+            return fail(429, "check_" + error.reason, "The illustration check is not available again yet.")
+        try:
+            book = await run_in_threadpool(check_book, check)
+        except Exception as error:
+            failure = failure_for(error)
+            if failure is None:
+                raise
+            request.state.error = failure.logged
+            return fail(failure.status, failure.error, failure.message)
+        finally:
+            check.gate.leave()
+        # The stored page's gs:// reference goes to this private caller only, to read the PNG back.
+        # A browser never gets one: the media route (KAN-136) serves pages after authorisation.
+        return JSONResponse(
+            {
+                "complete": book.complete,
+                "illustrations": [asdict(i) for i in book.illustrations],
+                "model_config_sha256": check.illustrator.client.config_sha256,
+            }
+        )
 
     # The account routes live in their own module: they are the only ones that handle a password,
     # and keeping that file small enough to read in one sitting is worth an import. `accounts`

@@ -65,15 +65,27 @@ class PageClient:
         )
         with self.transport(request, timeout=self.timeout) as response:
             result = json.load(response)
-        if result.get("model", {}).get("config_sha256") != self.config_sha256:
+        # Every malformed answer is a ValueError, so a caller can tell "the worker sent something
+        # we cannot trust" from a fault of its own. A part of the body that is not an object reads
+        # as empty, so the value checks below refuse it.
+        body = result if isinstance(result, dict) else {}
+        model = body.get("model")
+        model = model if isinstance(model, dict) else {}
+        if model.get("config_sha256") != self.config_sha256:
             raise ValueError("worker returned a different model version")
-        page = result["illustration"]
-        uri = urlparse(page.get("image_ref", ""))
+        page = body.get("illustration")
+        page = page if isinstance(page, dict) else {}
+        uri = urlparse(str(page.get("image_ref", "")))
         if uri.scheme != "gs" or not uri.netloc or not uri.path.strip("/"):
             raise ValueError("worker returned an invalid stored-page reference")
         if page.get("page_index") != page_index or page.get("conditioned_on_sketch") is not True:
             raise ValueError("worker returned an unconditioned or mismatched page")
-        return Illustration(**page)
+        try:
+            return Illustration(**page)
+        except TypeError:
+            # A field this client does not know: refused rather than dropped, so a worker contract
+            # change is noticed here instead of silently losing what the new field meant.
+            raise ValueError("worker returned a page with unknown fields") from None
 
 
 class RemoteIllustrator:

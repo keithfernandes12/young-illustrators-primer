@@ -43,7 +43,7 @@
       "target": 20.0,
       "gate": "fail",
       "source": "src/primer/illustration/CARD.md, the slowest of four runs (SD 1.5 + ControlNet-Scribble, Apple M4, MPS, fp16, 25 steps)",
-      "caveat": "39-44 s per page means about 4-5 minutes for a six-page book, against a 120 s p95 target. evaluate.py is a stub, so no gated number exists. Edge recall against the sketch is 0.993."
+      "caveat": "A laptop figure, not the cloud: 39-44 s per page on an M4 is about 4-5 minutes for a six-page book. On the staging RTX PRO 6000 (docs/runbooks/illustration-deployment.md) the first page after readiness took 7.43 s (scale from zero unmeasured) and six pages 15.0 s; the full book is unmeasured. evaluate.py is a stub, so no gated number exists. Edge recall against the sketch is 0.993."
     },
     {
       "id": "consistency",
@@ -57,7 +57,7 @@
       "target": null,
       "gate": "none",
       "source": "docs/plans/character-consistency.md; scorer merged in PR #24",
-      "caveat": "The CLIP scorer runs, but no threshold has been proposed (KAN-104) and Illustrator.consistency() raises on main, so build_book cannot call it."
+      "caveat": "IllustratorModel.consistency() scores books on main (KAN-105, PR #110) and 0.6883 comes from the KAN-104 calibration (PR #120) and is proposed as the gate in KAN-48 (PR #129, in review), but the gateway still runs FakeIllustrator and no book has a parent-approved reference, so no real book is judged."
     },
     {
       "id": "speech",

@@ -112,6 +112,6 @@ data. `Permissions-Policy` denies the microphone outright until read-aloud is ac
 ## What is deliberately missing
 
 Narration audio (stage 7, KAN-43, unowned), the 5–8 reader (`story` builds only `learn_to_read`),
-character consistency across pages (`Illustrator.consistency()` raises on `main`), painted
+character consistency across pages (scored by KAN-105 on `main`, but no book has a parent-approved reference to score against), painted
 illustrations (the reader shows the child's own drawing and says so), and sign-in. Each is marked
 in the UI where a user would look for it, rather than faked.

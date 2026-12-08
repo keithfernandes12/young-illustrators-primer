@@ -20,16 +20,16 @@
 # True when it was written, because no route in app.py read the session cookie. Now /v1/drawings
 # and /v1/books:dryRun both require a signed-in parent, and that landed *before* this line changed.
 # If anyone makes those routes open again, this comment is wrong and the service must go private
-# with them.
+# with them. The separate /v1/illustrations:check route requires a verified Google token
+# naming an explicitly configured operator; a parent session never authorizes GPU checks.
 #
 # Why public at all: the gateway serves `app/` itself, so a browser reaches it. A browser cannot
 # present a Google identity token, so Cloud Run's invoker check cannot be the boundary; the
 # session cookie is. `app/js/api.js` fetches /v1/... relative and the cookie is SameSite=Strict,
 # so a separately hosted front end could not authenticate at all.
 #
-# `services replace` grants no invoker, so the binding is a person's step, after this is deployed:
-#   gcloud run services add-iam-policy-binding yip-api --region=$YIP_REGION \
-#     --member=allUsers --role=roles/run.invoker
+# Live access on 2026-12-08 uses invoker-iam-disabled, not an allUsers binding.
+# Do not change that mechanism as part of this worker check; follow serving-deployment.md.
 #
 # TWO GATES, DECIDED SEPARATELY. The text this replaced said "private until sessions AND consent
 # exist"; sessions exist now, consent does not.
@@ -75,6 +75,32 @@ spec:
               value: ""
             # Optional: refuse an analysis from any other model than the promoted baseline.
             - name: DRAWING_EXPECTED_MODEL
+              value: ""
+            # POST /v1/illustrations:check (src/primer/serving/illustration.py). Empty = off (503).
+            # Every call can start paid GPU time on yip-illustrate; set these only for an approved,
+            # bounded check, with a verified GPU route (docs/runbooks/illustration-deployment.md).
+            - name: ILLUSTRATION_WORKER_URL
+              value: ""
+            # The worker's canonical service URL; required when ILLUSTRATION_WORKER_URL is a tag URL.
+            - name: ILLUSTRATION_WORKER_AUDIENCE
+              value: ""
+            - name: ILLUSTRATION_TIMEOUT_S
+              value: ""
+            - name: ILLUSTRATION_CONFIG_SHA256
+              value: ""
+            # A synthetic sketch only, never a child's drawing (KAN-94).
+            - name: ILLUSTRATION_CHECK_DRAWING_REF
+              value: ""
+            # Who may call the check (emails or numeric account ids), verified in the app on top of
+            # Cloud Run IAM, which on this project admits every Owner and Editor.
+            - name: ILLUSTRATION_CHECK_CALLERS
+              value: ""
+            # This service's own canonical URL: the audience the caller's token must carry.
+            - name: ILLUSTRATION_CHECK_AUDIENCE
+              value: ""
+            # Worker calls per yip-api instance (default 1, at most 3). In memory, so not global:
+            # deploy the check revision with --max-instances 1 and remove these settings afterwards.
+            - name: ILLUSTRATION_CHECK_MAX_CALLS
               value: ""
             # The app database, reached through the Cloud SQL Python Connector with IAM
             # authentication (app-database, decision 2 of 2026-12-07). No password and no secret:
