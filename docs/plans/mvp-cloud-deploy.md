@@ -1680,6 +1680,34 @@ real consistency callback is used.
 
 - **Depends on** — S7b-3, S9, KAN-105. **Jira** — KAN-42 with KAN-136.
 
+### S7c · Real style-LoRA training and evaluation
+
+Promoted from the earlier out-of-scope baseline work by the KAN-42 owner's explicit request on
+2026-12-06. Train the SD 1.5 UNet's LoRA attention weights, with the VAE, text encoder, base UNet
+weights and ControlNet frozen. The noise-prediction objective includes frozen ControlNet residuals,
+so training preserves the page worker's sketch-conditioning path. This is actual optimization,
+not sampler/configuration tuning. No agent cloud training job is authorized by this slice.
+
+- **S7c-1:** bounded local trainer, licensed content-hashed input manifest, shared book-level split,
+  optimizer/gradient checks, actual adapter export and MLflow provenance. Both step and process-wall
+  caps are required. A small run proves wiring; it cannot certify a released model.
+- **S7c-2:** paired baseline/candidate evaluation on disjoint held-out books using identical noise
+  and prompts, the registered pinned consistency embedder, per-source slices and explicit policy
+  checks. Export a checksummed adapter and candidate configuration; inference/packaging verify the
+  adapter's base revisions and hash. Existing baseline packages remain loadable.
+- **S7c-3:** connect drift requests to the train/evaluate/package workflow. Refuse release when
+  evaluation is missing, smoke-only, non-finite, or fails the approved policy. Keep production
+  aliases and traffic behind the existing human release gate; no paid training/release automation
+  is enabled under the $5 serving-test budget.
+- **Proof:** manifest tests catch missing license/hash and book/content leakage; bounded-loop tests
+  catch clock/step/non-finite stops; a tiny hermetic network checks that only LoRA tensors update;
+  a real local SD 1.5 run checks optimization/export/readback. Held-out real embedder evaluation
+  reports measured numbers without converting the page-pair threshold into an unapproved book gate.
+- **Dependencies:** approved data/provenance and an eventual generated-book release policy. KAN-104's
+  0.6883 is a proposed page-pair operating point, not an automatically approved LoRA/book threshold.
+  Gateway IAM was confirmed for `yip-api@young-illustrators-primer.iam.gserviceaccount.com`;
+  safety and API integration remain separate.
+
 ### S8 · Narration v0
 
 *size: small*
@@ -1803,6 +1831,9 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 
 | Slice | State | PR | Notes |
 |---|---|---|---|
+| S7c-1 | in progress | branch `feat/KAN-42-lora-training` | real bounded UNet attention LoRA, licensed public pages pinned to v1.1, shared book splits, adapter export and MLflow. Local real-model proof pending; no quality or registry approval. KAN-42 |
+| S7c-2 | not started | | paired generated-page evaluation and checksummed candidate loading. KAN-42 |
+| S7c-3 | not started | | drift-triggered training/validation workflow; no automatic production promotion. KAN-42 |
 | S1 | not started | | person-only apply. KAN-165 |
 | S2 | merged | [#11](https://github.com/keithfernandes12/young-illustrators-primer/pull/11) | golden set + runner + gate done on fakes; real-model evaluation still open. Unblocks S3–S6, S11 |
 | S3 | not started | | |

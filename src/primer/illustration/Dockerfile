@@ -15,7 +15,7 @@
 #
 # No NVIDIA base image: PyTorch's CUDA wheels carry their own CUDA runtime, so the host needs only
 # the driver (a member's GPU through Docker Desktop, or the L4 on Cloud Run).
-FROM python:3.13-slim
+FROM python:3.13-slim AS runtime
 
 WORKDIR /work
 
@@ -31,7 +31,7 @@ COPY pyproject.toml README.md ./
 COPY src ./src
 COPY infra/illustration/constraints.txt /tmp/illustration-constraints.txt
 
-# The diffusion stack, plus stage 6's scorer, which `consistency()` will call (KAN-105). torch is
+# The diffusion stack, plus stage 6's scorer, called by `consistency()` (KAN-105). torch is
 # already satisfied above, so pip keeps the CUDA build. No `|| true`: a failed install must stop the
 # build rather than leave an image that looks fine and has nothing installed.
 #
@@ -57,3 +57,12 @@ EXPOSE 8080
 # The worker by default; local runs override the command (e.g. `primer.illustration.smoke`).
 ENTRYPOINT ["python", "-m"]
 CMD ["primer.illustration.worker"]
+
+# Explicit target for a person-run training job; default builds still end at serving below.
+FROM runtime AS training
+RUN pip install --no-cache-dir --no-deps torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu130
+RUN pip install --no-cache-dir -c /tmp/illustration-constraints.txt -e ".[illustration-train]"
+RUN pip check
+CMD ["primer.illustration.train"]
+
+FROM runtime AS serving
