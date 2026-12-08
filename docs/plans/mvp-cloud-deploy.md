@@ -1792,8 +1792,8 @@ Stacked on S6m (#134), whose `RemoteRecognizer` it calls.
   - `POST /v1/drawings?child_id=` (`{image: <data URL>}`, `app/js/api.js`'s shape), which goes to
     the drawing worker through `RemoteRecognizer` when `DRAWING_WORKER_URL` is set, and answers 503
     otherwise. It returns `{drawing_id, description, characters: [{label, confidence, body_type,
-    candidates}]}`, never the embedding, keypoints, crop or mask. `drawing_id` is a content hash and
-    is not persisted.
+    candidates}]}`, never the embedding, keypoints, crop or mask. `drawing_id` is the `drawings` row's
+    uuid (S9f; it was a truncated content hash, which made the id a fingerprint of the drawing).
 
   Also:
   - `src/primer/serving/AGENTS.md`: what is never logged. One JSON line per request: method, route
@@ -1914,7 +1914,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S7b-3 | synthetic staging procedure verified; release gate open | [#97](https://github.com/keithfernandes12/young-illustrators-primer/pull/97) merged; [#117](https://github.com/keithfernandes12/young-illustrators-primer/pull/117) follow-up | RTX six-page sample 15 s, slowest page 8.228 s (n=6 nearest-rank p95, the cold first page); staging promotion/rollback verified with a drain step; quality/full-book acceptance and ongoing release budget open |
 | S7b-4 | adapter merged; integration open | [#119](https://github.com/keithfernandes12/young-illustrators-primer/pull/119) | merged 2026-12-06 UTC as `5b49da8`. RemoteIllustrator and canonical token audience tested; KAN-136 jobs/media, caller IAM and KAN-105 remain dependencies |
 | S8 | not started | | |
-| S9 | in progress | KAN-136 | split into sub-slices (owner, 2026-12-07). **S9a** (gateway: `/healthz`, `/v1/books:dryRun`, `/v1/drawings` via the drawing worker; private deploy) merged in [#139](https://github.com/keithfernandes12/young-illustrators-primer/pull/139) as `4fe2fb5`. **S9b–S9e** are named in "What must be running to build one book"; S9c (the story client, #147) goes first, because S9b needs a `gs://` drawing handle the gateway cannot yet produce. **The web app could not reach any of it**: `app/js` sent a password to `/v1/gate:check`, which takes `{pin}`, and never called `PUT /v1/gate/pin`, so the gate could not open and no profile could be created; and it showed a code box where the gateway emails a link. Both fixed in [#171](https://github.com/keithfernandes12/young-illustrators-primer/pull/171), which also moves the harness to a PIN so the two servers agree. KAN-136 |
+| S9 | in progress | KAN-136 | split into sub-slices (owner, 2026-12-07). **S9a** (gateway: `/healthz`, `/v1/books:dryRun`, `/v1/drawings` via the drawing worker; private deploy) merged in [#139](https://github.com/keithfernandes12/young-illustrators-primer/pull/139) as `4fe2fb5`. **S9b–S9e** are named in "What must be running to build one book"; S9c (the story client, #147) goes first, because S9b needs a `gs://` drawing handle. **S9f** — the upload path S9b was recorded as waiting on, and the slice this row's own note called "a slice of its own" — makes `/v1/drawings` store the bytes and write the `drawings` row. The row keeps the bare object name (`drawings/<uuid>`), not a handle: S9b composes `gs://$DRAWINGS_BUCKET/<name>`, which `tests/serving/test_objects.py` checks is a handle `RemoteIllustrator` accepts. The media route that serves the bytes back to the page follows it. **The web app could not reach any of it**: `app/js` sent a password to `/v1/gate:check`, which takes `{pin}`, and never called `PUT /v1/gate/pin`, so the gate could not open and no profile could be created; and it showed a code box where the gateway emails a link. Both fixed in [#171](https://github.com/keithfernandes12/young-illustrators-primer/pull/171), which also moves the harness to a PIN so the two servers agree. KAN-136 |
 | S10 | not started | | |
 | S11 | not started | | |
 | S12 | not started | | |
@@ -2331,6 +2331,19 @@ on a public origin at all -- the fix is to gate it behind the parent gate or unl
 change with a kids-ux dimension, not to 404 it by leaving it out of the image.
 
 
+
+**2026-12-08 (owner)** — **A drawing is stored without consent-to-store: KAN-260.** `/v1/drawings`
+checks `children.consent_state` and keeps the bytes in the drawings bucket even for a child whose
+parent allowed processing but not storage (the `store_drawings` scope). Enforcing the scope needs a
+review lifecycle to hang the deletion off, a deletion worker and new consent copy, so it is a slice
+of its own (KAN-260), and the waiver is marked in one place in the route. **It was taken while the
+service was private and reaffirmed by the owner after the service went public**: it operates on a
+publicly reachable service, where whether anyone can sign up is an Identity Platform tenant setting,
+not a check in this codebase. The bucket is separate from the generated-images bucket (owner, same
+date). **Deletion of stored drawings is not built:** the route removes an object whose row failed to
+write (best effort), but there is no deletion walk or orphan sweep for `gs://yip-user-content`, and
+the app's UI promises deletion. On a public service that is a known gap, not an invisible one; it is
+a follow-up, and not part of KAN-260.
 
 ## Verified facts
 
