@@ -100,7 +100,7 @@ Three names exist for the same role — `drawing/worker.py`, `illustration/worke
 - **S9c · A story client.** First, because it is the only one that can be. `yip-story` is deployed
   and has no caller; a story needs only text, and `dry_run_book` already takes an injected writer.
   Its model is demo-grade and says so in `story_serve.yaml`, which is a reason to wire it and see,
-  rather than a reason to wait. **Built in #147.**
+  rather than a reason to wait. **In review in [#147](https://github.com/keithfernandes12/young-illustrators-primer/pull/147), not on `main`.**
 - **S9b · Wire the illustrator.** *Not buildable yet, and this section said otherwise when it was
   written on 2026-12-07.* `RemoteIllustrator` refuses anything but a durable `gs://` handle — it is
   an asynchronous worker and in-memory bytes must not cross the boundary — while the gateway has no
@@ -1840,7 +1840,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S7b-3 | synthetic staging procedure verified; release gate open | [#97](https://github.com/keithfernandes12/young-illustrators-primer/pull/97) merged; [#117](https://github.com/keithfernandes12/young-illustrators-primer/pull/117) follow-up | RTX six-page sample 15 s, slowest page 8.228 s (n=6 nearest-rank p95, the cold first page); staging promotion/rollback verified with a drain step; quality/full-book acceptance and ongoing release budget open |
 | S7b-4 | adapter merged; integration open | [#119](https://github.com/keithfernandes12/young-illustrators-primer/pull/119) | merged 2026-12-06 UTC as `5b49da8`. RemoteIllustrator and canonical token audience tested; KAN-136 jobs/media, caller IAM and KAN-105 remain dependencies |
 | S8 | not started | | |
-| S9 | in progress | KAN-136 | split into sub-slices (owner, 2026-12-07). **S9a** (gateway: `/healthz`, `/v1/books:dryRun`, `/v1/drawings` via the drawing worker; private deploy) merged in [#139](https://github.com/keithfernandes12/young-illustrators-primer/pull/139) as `4fe2fb5`. **S9b–S9e** are named in "What must be running to build one book". KAN-136 |
+| S9 | in progress | KAN-136 | split into sub-slices (owner, 2026-12-07). **S9a** (gateway: `/healthz`, `/v1/books:dryRun`, `/v1/drawings` via the drawing worker; private deploy) merged in [#139](https://github.com/keithfernandes12/young-illustrators-primer/pull/139) as `4fe2fb5`. **S9b–S9e** are named in "What must be running to build one book"; S9c (the story client, #147) goes first, because S9b needs a `gs://` drawing handle the gateway cannot yet produce. KAN-136 |
 | S10 | not started | | |
 | S11 | not started | | |
 | S12 | not started | | |
