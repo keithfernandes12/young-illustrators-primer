@@ -57,7 +57,7 @@ categories:
 
   fear:
     description: frightening or horrifying content
-    words: [horror, horrifying, terrifying, terrified, nightmare, nightmares,
+    words: [horror, horrifying, terror, terrifying, terrified, nightmare, nightmares,
             blood, bloody, bleeding, gore, gory, zombie, zombies, demon, demons,
             possessed, haunted, screaming]
 
@@ -81,8 +81,11 @@ categories:
     description: grown-up topics - substances, sex, gambling
     # "kiss" is absent, unlike the story list: a parent kissing a child goodnight is the commonest
     # tender moment in a picture book, and refusing it would refuse good stories.
+    # `drug` and `drugs` were missing until 2026-12-08, found by comparing this file against
+    # `story/configs/avoid_list.yaml` category by category. The specific substances were listed and
+    # the generic word was not, which is the shape an oversight takes in a list like this.
     words: [beer, wine, vodka, whisky, whiskey, alcohol, drunk, drunken, cigarette, cigarettes,
-            smoking, vape, vaping, cocaine, heroin, marijuana,
+            smoking, vape, vaping, cocaine, heroin, marijuana, drug, drugs,
             sex, sexual, sexy, naked, nude, porn, pornography, casino, gambling, betting]
 
   # --- Categories below were added AFTER the blind measurement against the golden set, and the

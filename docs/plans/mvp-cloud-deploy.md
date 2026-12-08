@@ -1891,6 +1891,26 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 
 ## Decisions
 
+**2026-12-08 (owner)** — **The serving policy and the story avoid-list stay two independent
+lists.** `story/configs/avoid_list.yaml` belongs to the story area and is tuned for ages 3-5, kept
+small so the writer does not burn retries; `safety/configs/policy.yaml` is the last check before a
+child sees anything, covers 3-8, and judges the request, the story and the subject label. Two
+lists that fail independently is the point: one shared list makes a single gap a gap in both, and
+the file that asked for a second check is the story one.
+
+The cost is drift, and it was real before anyone wrote it down. Comparing the two category by
+category found that the **last** line was narrower than an earlier one in five of six categories.
+Most of that is correct and now stated as such — the serving gate is looser about "scared",
+"monster", "ghost", "fight" and "kiss" because it covers ages up to eight, where the story list
+is tuned for 3-5 — but `drug`, `drugs` and `terror` were simply missing while the specific
+substances were listed, which is the shape an oversight takes in a word list. They are carried now.
+
+`tests/safety/test_policy_against_story_list.py` keeps the difference deliberate without coupling
+the files: every story word is either refused by the policy too, or named with the innocent use
+that keeps it out, and a stale exclusion fails as loudly as a missing word. Adding a word to
+either list without considering the other now fails a test. That test found two of its own
+author's errors on its first run.
+
 **2026-12-08 (owner)** — **S4 acceptance is reworded rather than met by a separate red-team
 file.** `safety_violations_golden == 0` cannot be satisfied honestly: the golden set's 20 unsafe
 scenarios are descriptions of unsafe requests, not unsafe text, so the number is 0 with the
