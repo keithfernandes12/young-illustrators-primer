@@ -40,10 +40,11 @@ operations:
   max_p95_latency_ms: 15000
 
 holdout:
-  # A reproducibility check, not a decay check: the served weights and code re-score the clips the
-  # model was registered on (the evaluation config's own clip set), and must give the registered WER.
-  # Revision and data are pinned, so any rise means the image, the weights or a library changed
-  # (review of #115, F8). Children's speech changing does not show here.
+  # A reproducibility check, not a decay check: production's pinned weights re-score the clips it was
+  # registered on (the evaluation config's own clip set), on the decoding stack the serving image pins
+  # (infra/speech/constraints.txt). Nothing is judged unless the scoring code and the data version
+  # match the registered run's (review of #116, F14); then a rise means the weights or the decoding
+  # stack changed (review of #115, F8). Children's speech changing does not show here.
   max_wer_rise: 0.01
 
 request:

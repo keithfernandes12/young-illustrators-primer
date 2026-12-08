@@ -194,11 +194,23 @@ def test_a_window_of_only_another_model_is_not_judged():
     assert decision["result"] == "INSUFFICIENT_DATA" and decision["retrain"] is False
 
 
+SAME_RUN = {"scoring_sha256": "abc", "data_version": "hf:so762@main/test"}
+
+
 def test_the_hold_out_is_a_reproducibility_check_and_never_asks_for_retraining():
-    """F8: same clips, same revision: any rise is a broken image or changed weights."""
-    assert holdout_decision(0.265, 0.260, RULE["holdout"])["result"] == "PASS"
-    breach = holdout_decision(0.29, 0.260, RULE["holdout"])
+    """F8: same clips, same code: any rise is changed weights or a changed decoding stack."""
+    same = {"measured_with": SAME_RUN, "registered_with": SAME_RUN}
+    assert holdout_decision(0.265, 0.260, RULE["holdout"], **same)["result"] == "PASS"
+    breach = holdout_decision(0.29, 0.260, RULE["holdout"], **same)
     assert breach["result"] == "BREACH" and breach["retrain"] is False
+
+
+@pytest.mark.parametrize("key", ["scoring_sha256", "data_version"])
+def test_a_hold_out_scored_differently_is_not_judged(key):
+    """#116-F14: a scoring fix alone once moved a WER from 0.335 to 0.291."""
+    registered = SAME_RUN | {key: "other"}
+    decision = holdout_decision(0.40, 0.26, RULE["holdout"], measured_with=SAME_RUN, registered_with=registered)
+    assert decision["result"] == "INSUFFICIENT_DATA" and key in decision["reasons"][0]
 
 
 @pytest.mark.parametrize(
@@ -268,6 +280,14 @@ def test_a_lasting_breach_is_requested_once_per_cooldown(tmp_path):
     assert again["request"] == "suppressed" and len(sent) == 1
     request(BREACH, state, RULE, notify, now=start + timedelta(days=8))
     assert len(sent) == 2
+
+
+def test_a_request_that_could_not_be_emailed_is_tried_again_next_run(tmp_path):
+    """The cooldown starts only once an email went out, so mail being off never silences a week."""
+    state, start = tmp_path / "state.json", datetime(2026, 12, 7, tzinfo=UTC)
+    assert request(BREACH, state, RULE, lambda s, b: False, now=start)["request"] == "logged"
+    _, notify = notes()
+    assert request(BREACH, state, RULE, notify, now=start + timedelta(days=1))["request"] == "sent"
 
 
 @pytest.mark.parametrize(
@@ -344,6 +364,15 @@ def test_below_target_is_registered_only_when_a_person_allows_it(tmp_path):
     script = Script(tmp_path, BEST)
     assert retrain.retrain(tmp_path, allow_below_target=True, run=script, notify=notify)["outcome"] == "registered"
     assert "--allow-below-target" in script.ran("primer.speech.register")[0]
+
+
+def test_reselection_always_rescores_production_whichever_model_it_is(tmp_path):
+    """Re-review: after a promotion to another model, production must still be among the candidates."""
+    script, (_, notify) = Script(tmp_path, SELECTED), notes()
+    retrain.retrain(tmp_path, production="whisper-base-en", run=script, notify=notify)
+    train = script.ran("primer.speech.train")[0]
+    names = [train[i + 1] for i, a in enumerate(train) if a == "--only"]
+    assert names[:2] == ["whisper-small-en", "whisper-base-en"] and len(names) == len(set(names))
 
 
 def test_reselection_scores_the_same_clips_as_production(tmp_path):

@@ -22,8 +22,9 @@ INSUFFICIENT_DATA rather than blaming one model for another's numbers.
 ``check`` prints ``MONITOR_RESULT: PASS|BREACH|INSUFFICIENT_DATA`` and ``RETRAIN: true|false`` and
 writes the decision as JSON. ``request`` emails the owner a retraining request for a decision that
 says ``RETRAIN: true``, at most once per ``request.cooldown_days``. Nothing here retrains or
-deploys: a person runs `retrain.py` on the request. ``holdout`` re-scores the served model on the
-clips it was registered on, as a reproducibility check. Thresholds: ``configs/speech_monitor.yaml``.
+deploys: a person runs `retrain.py` on the request. ``holdout`` re-scores the production model on
+the clips it was registered on, with the serving image's pinned decoding stack, as a reproducibility
+check. Thresholds: ``configs/speech_monitor.yaml``.
 """
 
 from __future__ import annotations
@@ -254,7 +255,9 @@ def request(
     if not decision.get("retrain"):
         return {"request": "none", "reason": f"the decision is {decision.get('result')} with no model reason"}
     last = json.loads(state.read_text(encoding="utf-8")) if state.exists() else {}
-    if last.get("requested_at"):
+    # Only a request that was emailed starts the cooldown: with mail off or broken, the next run tries
+    # again rather than staying silent for a week.
+    if last.get("requested_at") and last.get("sent"):
         since = now - datetime.fromisoformat(last["requested_at"])
         if since < timedelta(days=rule["request"]["cooldown_days"]):
             return {"request": "suppressed", "reason": f"already requested at {last['requested_at']}"}
@@ -281,13 +284,36 @@ def email_notifier(subject: str, body: str) -> bool:
     return send_alert(f"[yip-asr] {subject}", body)
 
 
-def holdout_decision(current_wer: float, registered_wer: float, rule: Mapping[str, Any]) -> dict[str, Any]:
-    """BREACH when the served model no longer reproduces its registered WER on the same clips.
+def holdout_decision(
+    current_wer: float,
+    registered_wer: float,
+    rule: Mapping[str, Any],
+    *,
+    measured_with: Mapping[str, str] | None = None,
+    registered_with: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """BREACH when the model no longer reproduces its registered WER on the same clips and code.
 
-    The clips, the revision and the code are the ones it was registered with, so this finds a broken
-    image or changed weights, not children's speech changing. It is reported, never a retraining
-    request: retraining does not fix a broken image.
+    ``measured_with`` and ``registered_with`` hold ``scoring_sha256`` and ``data_version``. If either
+    differs, the two numbers were computed differently (a scoring fix, a moved dataset revision) and
+    nothing is judged (review of #116, F14). It finds a changed decoding stack or changed weights, not
+    children's speech changing, and is reported, never a retraining request.
     """
+    differs = sorted(
+        key
+        for key in ("scoring_sha256", "data_version")
+        if (registered_with or {}).get(key) != (measured_with or {}).get(key)
+    )
+    if differs:
+        return {
+            "result": "INSUFFICIENT_DATA",
+            "retrain": False,
+            "reasons": [f"not comparable: {', '.join(differs)} differ from the registered run's"],
+            "current_wer": current_wer,
+            "registered_wer": registered_wer,
+            "measured_with": dict(measured_with or {}),
+            "registered_with": dict(registered_with or {}),
+        }
     rise = round(current_wer - registered_wer, 4)
     breach = rise > rule["max_wer_rise"]
     return {
@@ -363,6 +389,8 @@ def main(argv: list[str] | None = None, notify: Notifier = email_notifier) -> in
     hold.add_argument(
         "--registered-wer", type=float, required=True, help="asr_wer the version was registered with"
     )
+    hold.add_argument("--registered-scoring-sha256", required=True, help="the registered run's scoring_sha256 tag")
+    hold.add_argument("--registered-data-version", required=True, help="the registered run's data_version tag")
     hold.add_argument("--model-dir", help="a local weights snapshot, as the worker mounts")
     hold.add_argument("--config", type=Path, default=MONITOR_CONFIG)
     hold.add_argument("--out", type=Path)
@@ -385,8 +413,8 @@ def main(argv: list[str] | None = None, notify: Notifier = email_notifier) -> in
         print(f"RETRAIN_REQUEST: {outcome['request']} ({outcome['reason']})")
         return 0
 
-    from primer.speech.data import load_clips
-    from primer.speech.evaluate import CONFIG, evaluate, load_config
+    from primer.speech.data import data_version, load_clips
+    from primer.speech.evaluate import CONFIG, evaluate, load_config, scoring_sha256
     from primer.speech.model import RecognizerConfig, build
 
     settings = RecognizerConfig.from_dict(json.loads(args.recognizer.read_text(encoding="utf-8")))
@@ -395,7 +423,12 @@ def main(argv: list[str] | None = None, notify: Notifier = email_notifier) -> in
     overall, _ = evaluate(
         build(settings, args.model_dir), load_clips(data), prompt_with_page=settings.prompt_with_page
     )
-    return _write(holdout_decision(overall["asr_wer"], args.registered_wer, rule["holdout"]), args.out)
+    measured = {"scoring_sha256": scoring_sha256(), "data_version": data_version(data)}
+    registered = {"scoring_sha256": args.registered_scoring_sha256, "data_version": args.registered_data_version}
+    decision = holdout_decision(
+        overall["asr_wer"], args.registered_wer, rule["holdout"], measured_with=measured, registered_with=registered
+    )
+    return _write(decision, args.out)
 
 
 if __name__ == "__main__":

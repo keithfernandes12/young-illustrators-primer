@@ -24,7 +24,7 @@ After `yip-asr` is deployed (`docs/runbooks/speech-deployment.md`): weekly, when
 | Mean misread rate | Decay | Up more than 0.15 on the baseline | Yes |
 | Mean words heard over page words | Decay (the model dropping words) | Down more than 0.2 on the baseline | Yes |
 | 5xx share, p95 latency | Operations, on all requests (at least 20) | At least 3 errors and above 2%; above 15 s | No: an outage, which retraining cannot fix |
-| WER on the clips the model was registered on | Reproducibility | Up more than 0.01 on the registered WER | No: a broken image or changed weights |
+| WER on the clips the model was registered on, same scoring code and data version | Reproducibility | Up more than 0.01 on the registered WER | No: a broken image or changed weights |
 
 Only the baseline's model is judged: records from another model (a canary, or a model promoted since the baseline) are left out and named in `decision.json`. The worker logs counts only, so nothing here reads a child's audio, words or page text.
 
@@ -54,19 +54,22 @@ Only the baseline's model is judged: records from another model (a canary, or a 
    ```bash
    .venv/bin/python -m primer.speech.monitor request --decision .local-data/speech/monitor/decision.json --state .local-data/speech/monitor/request-state.json
    ```
-   It prints `RETRAIN_REQUEST: sent|logged|suppressed|none`. `suppressed` means a request went out within the last 7 days.
+   It prints `RETRAIN_REQUEST: sent|logged|suppressed|none`. `suppressed` means a request was emailed within the last 7 days; `logged` (mail off) does not start the cooldown.
 4. **Act on a request (a person).** Re-running selection on the same candidates and data picks production again, so first change what it chooses from: add a candidate to `configs/speech_baseline.yaml`, or move to a new data revision (KAN-112) or children's speech (KAN-101). Then:
    ```bash
    .venv/bin/python -m primer.speech.retrain --out .local-data/speech/retrain/$(date +%Y%m%d)
    ```
-   It re-scores the baseline, production's configuration and the candidates on the same clips production was measured on, then runs `register.py`, which **registers nothing unless the result beats production** (KAN-145). A model below the WER target is registered only if you add `--allow-below-target`. It prints `RETRAIN_RESULT:`:
+   It re-scores the baseline, production's configuration (read from the registry) and the candidates on the same clips production was measured on, then runs `register.py`, which **registers nothing unless the result beats production** (KAN-145). A model below the WER target is registered only if you add `--allow-below-target`. It prints `RETRAIN_RESULT:`:
    - **registered**: a better model is on `candidate`. Deploy it as a canary yourself (`docs/runbooks/speech-deployment.md`, step 5), then promote in two steps.
    - **rejected**: production kept, with register.py's reason.
    - **failed**: something broke (MLflow down, train.py crashed). Nothing was registered.
 5. **Hold-out reproducibility check** (after a deploy, or when something looks off; it scores 500 clips, about 10 minutes on a laptop):
    ```bash
-   .venv/bin/python -m primer.speech.monitor holdout --recognizer <served recognizer.json> --registered-wer <its asr_wer in MLflow> --out .local-data/speech/monitor/holdout.json
+   pip install -e ".[speech]" -c infra/speech/constraints.txt   # the serving image's decoding stack
+   .venv/bin/python -m primer.speech.monitor holdout --recognizer <served recognizer.json> --registered-wer <its asr_wer> \
+     --registered-scoring-sha256 <its scoring_sha256 tag> --registered-data-version <its data_version tag> --out .local-data/speech/monitor/holdout.json
    ```
+   The three registered values are on the production version's run in MLflow. If the scoring code or the data version differ, it prints `INSUFFICIENT_DATA` (not comparable) rather than judging.
 
 ## If something goes wrong
 

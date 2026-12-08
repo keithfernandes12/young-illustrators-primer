@@ -9,8 +9,9 @@ worth running after something it chooses from has changed: a new candidate in
 ``python -m primer.speech.retrain --out DIR [--only NAME ...] [--allow-below-target]`` runs:
 
 1. **train**: ``train.py`` on the evaluation config's own data and clip count, the same clips
-   production was measured on, for the baseline, production's configuration and ``--only`` (by
-   default ``CANDIDATES``). Logged to MLflow, so register.py can compare like with like.
+   production was measured on, for the baseline, production's configuration (read from the
+   registry, so it is re-scored whichever model was promoted) and ``--only`` (by default
+   ``CANDIDATES``). Logged to MLflow, so register.py can compare like with like.
 2. **register**: ``register.py`` on the run ``train.py`` picked, as ``candidate``. It registers
    nothing unless the run beats production (KAN-145). A model below the WER target is registered only
    with ``--allow-below-target``, which a person passes knowingly.
@@ -34,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from primer.speech.monitor import Notifier, email_notifier
+from primer.speech.register import MODEL_NAME
 
 BASELINE = "whisper-small-en"
 #: The deployed model and the alternatives worth trying again.
@@ -72,6 +74,7 @@ def retrain(
     out: Path,
     *,
     candidates: Sequence[str] = CANDIDATES,
+    production: str | None = None,
     allow_below_target: bool = False,
     run: Runner = subprocess_runner,
     notify: Notifier = email_notifier,
@@ -86,7 +89,10 @@ def retrain(
     # A same-day re-run must not register the previous run's pick if train.py dies (review of #115, F9).
     selection_dir = out / "selection"
     shutil.rmtree(selection_dir, ignore_errors=True)
-    names = [BASELINE, *[n for n in candidates if n != BASELINE]]
+    names = [BASELINE]
+    for name in (production, *candidates):
+        if name and name not in names:
+            names.append(name)
     # No --max-clips: the evaluation config's clip count, so production's registered run and these
     # are scored on the same clips and register.py compares like with like (review of #115, F2).
     train = [python, "-m", "primer.speech.train", "--out", str(selection_dir), "--no-sensitivity"]
@@ -138,6 +144,19 @@ def retrain(
     return verdict
 
 
+def production_name(name: str = MODEL_NAME) -> str | None:
+    """The candidate name of the version on ``production``, from its run's ``model.name`` param."""
+    from mlflow.tracking import MlflowClient
+
+    from primer.speech.register import aliased
+
+    client = MlflowClient()
+    version = aliased(client, name, "production")
+    if version is None:
+        return None
+    return client.get_run(version.run_id).data.params.get("model.name")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -151,8 +170,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
+    from mlflow.exceptions import MlflowException
+
+    try:
+        production = production_name()
+    # MLflow down (requests' errors are OSErrors) or refusing: without production nothing is compared.
+    except (MlflowException, OSError) as error:
+        print(f"RETRAIN_RESULT: failed (could not read production from the registry: {error})")
+        return 1
     verdict = retrain(
-        args.out, candidates=tuple(args.only or CANDIDATES), allow_below_target=args.allow_below_target
+        args.out,
+        candidates=tuple(args.only or CANDIDATES),
+        production=production,
+        allow_below_target=args.allow_below_target,
     )
     (args.out / "verdict.json").write_text(json.dumps(verdict, indent=2) + "\n", encoding="utf-8")
     print(f"RETRAIN_RESULT: {verdict['outcome']}")
