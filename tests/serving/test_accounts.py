@@ -750,3 +750,26 @@ def test_signing_out_clears_the_cookie_with_its_attributes_and_is_not_cacheable(
     assert "httponly" in header
     assert "samesite=strict" in header
     assert answer.headers["cache-control"] == "no-store"
+
+
+def test_a_refused_erased_parent_is_logged_by_reason_for_the_operator(
+    engine: sa.Engine, provider: FakeIdentity
+) -> None:
+    """The refusal is ours, not the provider's, so the log must be able to tell them apart."""
+    from primer.serving.app import create_app
+
+    records: list[dict[str, object]] = []
+    app = create_app(
+        recognizer=lambda: None,
+        log=records.append,
+        accounts=lambda made: accounts.register(
+            made, provider=lambda: provider, engine=lambda: engine, secure_cookie=False
+        ),
+    )
+    with TestClient(app) as client:
+        _sign_up(client)
+        _verify(provider)
+        _set_status(engine, "deletion_requested")
+        client.post("/v1/sessions", json={"email": EMAIL, "password": PASSWORD})
+    assert records[-1]["status"] == 403
+    assert records[-1]["error"] == "ParentNotActive"
