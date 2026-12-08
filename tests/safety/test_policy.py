@@ -33,6 +33,31 @@ def test_the_tokeniser_matches_the_pipelines(blocklist: PolicyBlocklist) -> None
     assert policy_module._WORD.pattern == pipeline._WORD.pattern
 
 
+def test_all_three_copies_of_the_word_rule_are_the_same_pattern() -> None:
+    """Three modules copy this regex, and the owner's decision to keep all three rests on a test.
+
+    `primer.data.text` is the pipeline's rule; `primer.story.levels` and `primer.safety.policy`
+    copy it because nothing on the request path may import `primer.data`. Kept as three copies
+    rather than a shared module (owner, 2026-12-08) on the grounds that a test pins them.
+
+    This is that test, and it is here because the existing one is weaker than it looks:
+    `tests/story/test_levels.py` compares `len(words(text))` against `word_count(text)` over a
+    fixed sample list, so two patterns that differ on something no sample contains -- a curly
+    apostrophe, a digit, a combining accent -- would pass it. Comparing the patterns themselves
+    cannot miss that, and comparing all three in one place means the three-way claim is made
+    somewhere rather than inferred from two separate pairs.
+    """
+    from primer.data import text as pipeline
+    from primer.story import levels
+
+    patterns = {
+        "primer.data.text": pipeline._WORD.pattern,
+        "primer.story.levels": levels._WORD.pattern,
+        "primer.safety.policy": policy_module._WORD.pattern,
+    }
+    assert len(set(patterns.values())) == 1, f"the copies have diverged: {patterns}"
+
+
 def test_it_satisfies_the_protocol(blocklist: PolicyBlocklist) -> None:
     assert isinstance(blocklist, SafetyClassifier)
 

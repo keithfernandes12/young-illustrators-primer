@@ -1891,6 +1891,21 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 
 ## Decisions
 
+**2026-12-08 (owner)** — **The word-rule regex stays in three copies, pinned by a test rather
+than shared in a module.** `primer.data.text` owns the pipeline's rule; `primer.story.levels` and
+now `primer.safety.policy` copy it, because nothing on the request path may import `primer.data`,
+and that constraint is what produced the first copy. A shared low-level module was the alternative
+and was declined: it would mean editing another area to adopt it, and the copies have a cheaper
+guarantee.
+
+**That guarantee was weaker than it had been described, and is now what the decision assumes.**
+`tests/story/test_levels.py` compares `len(words(text))` against `word_count(text)` over a fixed
+sample list, so two patterns differing on something no sample contains — a curly apostrophe, a
+digit, a combining accent — would pass it. The new
+`test_all_three_copies_of_the_word_rule_are_the_same_pattern` compares the three patterns
+themselves, in one place, so the three-way claim is made rather than inferred from two pairs.
+Diverging any one copy fails it.
+
 **2026-12-08 (owner)** — **The serving policy and the story avoid-list stay two independent
 lists.** `story/configs/avoid_list.yaml` belongs to the story area and is tuned for ages 3-5, kept
 small so the writer does not burn retries; `safety/configs/policy.yaml` is the last check before a
