@@ -110,6 +110,25 @@ Three names exist for the same role — `drawing/worker.py`, `illustration/worke
   rather than a step in this one. The correction is kept rather than tidied away: the map's whole
   purpose is to stop work starting on something that cannot finish, and it nearly failed at that
   on its first use.
+
+  > **Correction, 2026-12-08: the bucket exists now, and this note is half wrong.**
+  > `gcloud storage buckets describe gs://yip-user-content` returns it: `US-CENTRAL1`, with
+  > `public_access_prevention: enforced`, so it cannot be made world-readable even by accident.
+  > The sentence above says it does not exist, and that is the half to stop believing.
+  >
+  > **The other half still holds, and is now the whole blocker: there is no code.** Nothing under
+  > `src/primer/serving/` can write to a bucket — no `storage.Client`, no upload call, nothing but
+  > `app.py`'s docstring describing the intent. So S9b waits on an upload path on `/v1/drawings`
+  > and a media route to serve the bytes back, and no longer on anybody provisioning anything.
+  >
+  > Corrected here rather than rewritten above, for the reason the original note gives: this entry
+  > exists to stop work starting on something that cannot finish, and it is only worth that if it
+  > is kept true. It was wrong for one day.
+  >
+  > **The media route is the shared piece.** Narration needs it too — the CSP is
+  > `media-src 'self'` and `img-src 'self' data:`, so bytes must come from our own origin and a
+  > `gs://` URL must never reach the page. One route unblocks two stages, and neither half of it
+  > needs a model.
 - **S9d · Safety and readability.** Not a client slice: there is nothing to call. These are
   `mvp-cloud-deploy` S3 and S4, still "not started", and they are the two that decide whether a
   story reaches a child. In-process is likely right for both — they are small models beside a
@@ -2258,6 +2277,58 @@ called sufficient alone.
 - **2026-12-05 — The image shares the drawing image's torch layer** (`python:3.13-slim`,
   `torch==2.14.1` from the cu130 index), so Artifact Registry stores the 3 GB layer once. S7a was
   measured on torch 2.15.0 on MPS; S7b-3 measures the served numbers on this image and the L4.
+
+**2026-12-08 (owner)** — **The gateway serves `app/` itself, and the Cloud Run service becomes
+public.** Asked as an open question — how does the web app authenticate to the API — and
+answered by reading the code, which had already decided it three times over:
+
+- `app/js/api.js` fetches `/v1/...` **relative** and sends `credentials: "same-origin"`;
+- the session cookie is `SameSite=Strict`, so it is **never sent cross-origin**;
+- there is no CORS middleware anywhere in `serving/`.
+
+A separately hosted front end could not sign in at all without changing all three. `app/Dockerfile`
+said the same and said it first: *"NOT DEPLOYABLE ON ITS OWN ... the policy and caching rules
+below are the ones `yip-api` will serve the same files under ... it becomes usable when something
+answers `/v1`, which is plan slice S9."*
+
+**The consequence, which is the decision's real content:** a browser cannot present a Google
+identity token, so Cloud Run's invoker check stops being the security boundary and the session
+cookie becomes it. That contradicts `infra/serving/service.yaml`'s standing warning, and the
+warning was dealt with rather than overruled — it existed because `/v1/drawings` and
+`/v1/books:dryRun` read no session, and both now require one.
+
+**The order is the safety property, not the tidiness:** gate the routes, then publish, then serve
+the app. Reversed, `/v1/drawings` forwards a child's drawing to a paid GPU worker for anyone who
+has the URL. The gating is the first commit of that PR for the same reason.
+
+**Rejected: Firebase Hosting with a rewrite to Cloud Run.** It gives the browser one origin too,
+and would let the gateway stay IAM-private because the rewrite is server-side. It was turned down
+for a one-day course demo as another hosting product to set up, deploy and explain. It is the
+better answer if this ever needs to stay private, and it is written here so the option is not
+rediscovered from scratch.
+
+**What this costs:** `/v1/books:dryRun` is now database-dependent, where it used to run on Fakes
+with no infrastructure at all — which is how the image was smoke-tested locally. A real loss,
+accepted because a publicly reachable endpoint that generates text must know who is asking.
+
+**Two gates, decided separately.** The old manifest header said "private until sessions *and
+consent* exist"; sessions now do, consent does not.
+
+- **Platform request log: accepted 2026-12-08** (owner decision, recorded via the session that asked).
+  Public means Cloud Run's own log records the full URL, `?child_id=` included. KAN-223 tracks
+  removing it. Defensible because `child_id` is an opaque 36-character id that identifies nothing
+  without the database and `children.nickname` never reaches a URL; and the application's own
+  logging stays as strict as it is (no bodies, labels, prompt, story, `child_id` or query string; the
+  route template, never the path; access log off) and is not to be loosened to match the platform's.
+- **Real children's drawings stay gated on KAN-94**, as this plan says throughout ("real children's
+  drawings before KAN-94", "only synthetic or consented drawings (KAN-94)"). Not a new decision,
+  and not repealed by the one above.
+
+Not in this change, and to be tracked: a per-caller throttle on the public sign-up and sign-in
+routes and on the paid ones; tying `child_id` to the session's parent (the 2026-12-07 decision); and
+whether `dev.html` ("Model health", linked from three pages, reading `fixtures/stages.json`) belongs
+on a public origin at all -- the fix is to gate it behind the parent gate or unlink it, an `app/`
+change with a kids-ux dimension, not to 404 it by leaving it out of the image.
 
 
 

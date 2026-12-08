@@ -1,0 +1,46 @@
+# Settings for dvc.yaml: `dvc repro` runs the data pipeline into a local data root.
+#
+# data_root is where every stage reads and writes. The default, .local-data/, is the folder the
+# no-cloud reproduce path uses (README section 2). It is git-ignored, and nothing is cached by DVC.
+data_root: .local-data
+
+# The sources dvc.yaml runs, the same seven as the Airflow DAG (orchestration.PIPELINE_SOURCES).
+# Amateur Drawings is left out for the same reason: its first ingest is a ~48 GB download. Run it once
+# by hand (`primer-data --data-uri .local-data run amateur_drawings`, README section 3).
+#
+#   dataset  the processed/<dataset>/ the source writes (its Source class's `dataset`)
+#   code     the source's module, so changing it re-runs that source
+#   args     extra `primer-data run` options; the batch sizes are the DAG's trigger defaults
+sources:
+  tinystories:
+    dataset: stories_text
+    code: src/primer/data/sources/tinystories.py
+    args: --batch-size 2000
+  quickdraw:
+    dataset: drawings
+    code: src/primer/data/sources/quickdraw.py
+    args: --batch-size 5
+  clear_corpus:
+    dataset: readability
+    code: src/primer/data/sources/clear_corpus.py
+    args: ""
+  sight_words:
+    dataset: word_lists
+    code: src/primer/data/sources/word_lists.py
+    args: ""
+  kuperman_aoa:
+    dataset: word_lists
+    code: src/primer/data/sources/word_lists.py
+    args: ""
+
+# The picture-book sources also write their stories' text to stories_text (their `also_writes`), so
+# they are a stage group of their own, with both outputs. Together they stream about 750 MB of images.
+picture_books:
+  storyweaver:
+    dataset: storybook_pages
+    also_writes: stories_text
+    code: src/primer/data/sources/storybooks.py
+  african_storybook:
+    dataset: storybook_pages
+    also_writes: stories_text
+    code: src/primer/data/sources/storybooks.py

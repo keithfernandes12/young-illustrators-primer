@@ -1,4 +1,4 @@
-"""Applies to every test: nothing may reach the shared GCS bucket.
+"""Applies to every test: nothing may reach the shared GCS bucket or a real alert channel.
 
 Tests use the fake fetcher and the temporary local `store` fixture (tests/data/conftest.py). This
 makes that rule enforced instead of only written down: the pipeline's default data root points at
@@ -46,3 +46,13 @@ def no_gcs(monkeypatch, tmp_path):
 
     gcsfs.GCSFileSystem.clear_instance_cache()
     monkeypatch.setattr(gcsfs.GCSFileSystem, "__init__", refuse)
+
+
+@pytest.fixture(autouse=True)
+def no_real_alerts(monkeypatch):
+    """No test may reach a real alert channel: alerts start off, whatever the shell exports.
+
+    Tests that check sending turn a channel on themselves, against a fake server.
+    """
+    for var in ("PRIMER_ALERT_EMAILS", "PRIMER_SLACK_WEBHOOK_URL"):
+        monkeypatch.delenv(var, raising=False)
