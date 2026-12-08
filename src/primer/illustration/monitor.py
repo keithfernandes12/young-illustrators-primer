@@ -76,12 +76,22 @@ def main(argv: list[str] | None = None) -> int:
         help="JSON: mean_shift mapping and min_samples, approved after calibration",
     )
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--notify", action="store_true", help="email breaches through existing pipeline alerts"
+    )
     args = parser.parse_args(argv)
     result = assess(
         rows(json.loads(args.baseline.read_text())),
         rows(json.loads(args.observed.read_text())),
         **json.loads(args.policy.read_text()),
     )
+    if args.notify and result["status"] == "BREACH":
+        from primer.data.alerts import send_alert
+
+        # Only numerical aggregate drift, never input rows, object refs or prompt text.
+        result["notification_sent"] = send_alert(
+            "Illustration drift: retraining requested", json.dumps(result)
+        )
     args.out.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result))
     return 1 if result["status"] != "PASS" else 0

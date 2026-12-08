@@ -23,9 +23,10 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import re
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, fields
+from dataclasses import MISSING, dataclass, fields
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlparse
@@ -59,11 +60,23 @@ class IllustrationConfig:
     controlnet_scale: float
     size: int
     negative_prompt: str
+    lora_sha256: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.lora_sha256 is not None and (
+            not isinstance(self.lora_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", self.lora_sha256)
+        ):
+            raise ValueError("LoRA must be bound by a full content SHA256")
 
     @classmethod
     def from_yaml(cls, path: Path = CONFIG_PATH) -> IllustrationConfig:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-        return cls(**{f.name: raw[f.name] for f in fields(cls)})
+        return cls(
+            **{
+                f.name: raw[f.name] if f.default is MISSING else raw.get(f.name, f.default)
+                for f in fields(cls)
+            }
+        )
 
 
 @dataclass(frozen=True)
@@ -180,6 +193,12 @@ class DiffusersPipeline:
     def load(self) -> None:
         if self._pipe is not None:
             return
+        if self.config.lora_sha256 is not None:
+            if self.weights_dir is None:
+                raise ValueError("LoRA inference requires a verified versioned package")
+            from primer.illustration.adapter import adapter_for_config
+
+            adapter_for_config(self.weights_dir / "adapter", self.config)
         import torch
         from diffusers import ControlNetModel, StableDiffusionControlNetPipeline, UniPCMultistepScheduler
 
@@ -222,6 +241,14 @@ class DiffusersPipeline:
             requires_safety_checker=False,
         ).to(self.device)
         pipe.scheduler = UniPCMultistepScheduler.from_config(pipe.scheduler.config)
+        if self.config.lora_sha256 is not None:
+            assert self.weights_dir is not None
+            pipe.load_lora_weights(
+                str(self.weights_dir / "adapter"),
+                weight_name="pytorch_lora_weights.safetensors",
+                adapter_name="kan42",
+            )
+            pipe.set_adapters("kan42", adapter_weights=1.0)
         pipe.set_progress_bar_config(disable=True)
         self._pipe = pipe
 
