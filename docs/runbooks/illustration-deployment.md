@@ -332,33 +332,42 @@ job/database implementation owned by KAN-136. KAN-105 consistency handling is st
 
 ## Gateway integration handoff
 
-After KAN-105/#110 and its monitoring follow-up #111 land, the asynchronous book consumer can use:
+KAN-105 (#110) and its monitoring follow-up (#111) are merged. `src/primer/serving/illustration.py`
+builds the adapter from deployment settings, never from a request:
 
-```python
-import os
-from primer.illustration.client import PageClient, RemoteIllustrator
-from primer.illustration.model import IllustratorModel
+| Setting | Value |
+|---|---|
+| `ILLUSTRATION_WORKER_URL` | the origin requests go to: a verified GPU route, a tag URL for a canary |
+| `ILLUSTRATION_WORKER_AUDIENCE` | the canonical service URL, required when the request URL is a tag |
+| `ILLUSTRATION_CONFIG_SHA256` | the selected config, e.g. `24a20f3ffe0e7e26881952b3e4bb2fe0d2f761058997eb1cb78cb749859cedc5` |
+| `ILLUSTRATION_TIMEOUT_S` | per page, default 240, under `yip-api`'s 300 s request timeout |
+| `ILLUSTRATION_CHECK_DRAWING_REF` | the synthetic `gs://` sketch for the one-page check |
 
-# These are explicitly selected deployment settings, not browser-controlled request parameters.
-service_url = "https://yip-illustrate-gcrq5dtgma-uc.a.run.app"
-request_url = os.environ["ILLUSTRATION_WORKER_URL"]  # a currently verified GPU route, selected by the deployer
-config_sha = "24a20f3ffe0e7e26881952b3e4bb2fe0d2f761058997eb1cb78cb749859cedc5"
-book_scorer = IllustratorModel("/tmp/unused-illustration-output")
-illustrator = RemoteIllustrator(
-    PageClient(request_url, config_sha, audience=service_url),
-    consistency=book_scorer.consistency,
-)
-# Supply illustrator to build_book from the background job consumer, not a browser request.
-```
+`remote_illustrator_from` returns `RemoteIllustrator(PageClient(...), consistency=...)` with KAN-105's
+scoring-only `IllustratorModel(...).consistency`. A malformed setting fails `yip-api`'s startup probe.
+
+**The one-page check.** With all five set, `POST /v1/illustrations:check` on `yip-api` runs one page
+through `build_book`: the real illustrator, the other stages Fakes, the deployer's synthetic sketch.
+It answers with the stored page's `gs://` reference and the config hash; refusals are fixed answers
+(401/403 → 502 `illustrator_denied`, 429/503 → 503, timeout → 504, an untrusted page → 502), never
+retried. It is the bounded end-to-end check of `yip-api@`'s identity reaching the worker. Every call
+can start paid GPU time, so no smoke test or deploy script calls it. `tests/serving/test_illustration_check.py`
+covers it hermetically (token minting and HTTPS replaced); that is not deployed verification.
+
+The product book route is not wired: `RemoteIllustrator` needs a durable `gs://` upload, and the
+gateway has no upload bucket yet (mvp-cloud-deploy S9b, KAN-136).
 
 The bounded test's GPU tag is no longer configured. Recreate and verify a GPU canary with the
 approved image and budget before setting `ILLUSTRATION_WORKER_URL`; the current normal URL targets
 CPU and is not the final integration setting.
 
 The scoring-only model does not render or load diffusion weights; its `consistency` method owns
-the approved-reference policy and monitoring record. Configure `PRIMER_CONSISTENCY_SCORER` and
-cache its pinned CLIP/DINO weights on this **book consumer**, not on the page-only worker. Until
-KAN-105 lands, main's method raises; do not replace it with a made-up score to mark a book complete.
+the approved-reference policy and monitoring record. **What is still missing for a judged book:**
+nothing in the gateway produces a parent-approved `reference_image_ref` (`Character.approve` has no
+caller), so every book is unjudged (0.0, no verdict) and loads no embedder. Once approval exists, the
+book consumer also needs `PRIMER_CONSISTENCY_SCORER`, the scorer's pinned CLIP/DINO weights and the
+`consistency` extra (the `yip-api` image installs only `serving`), and read access to the stored
+pages. Do not replace the score with a made-up one to mark a book complete.
 
 Cloud Run requires the canonical service URL as the ID-token audience even when the request uses
 a traffic-tag URL ([service authentication](https://docs.cloud.google.com/run/docs/authenticating/service-to-service)).

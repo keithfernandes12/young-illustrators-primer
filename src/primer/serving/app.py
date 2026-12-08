@@ -2,7 +2,7 @@
 
     uvicorn primer.serving.app:app --host 0.0.0.0 --port 8080 --no-access-log
 
-Three routes in this slice:
+Four routes in this slice:
 
 - ``GET /healthz`` -- liveness, for Cloud Run and `smoke_test.sh`.
 - ``POST /v1/books:dryRun`` -- `build_book` on the six areas' Fakes: the whole path, with no weights,
@@ -13,6 +13,10 @@ Three routes in this slice:
   analysis: ``{drawing_id, description, characters: [{label, confidence, body_type, candidates}]}``.
   The embedding, keypoints, crops and masks are the private sheet and never leave the server. Off
   (503) unless ``DRAWING_WORKER_URL`` is set.
+- ``POST /v1/illustrations:check`` -- one page through `build_book` with the real illustrator and the
+  other stages Fakes, conditioned on the deployer's synthetic ``ILLUSTRATION_CHECK_DRAWING_REF``
+  (`serving/illustration.py`). It proves this service's identity reaches the private worker, and it
+  can start paid GPU time, so nothing calls it automatically. Off (503) unless configured.
 
 **Not yet** (later S9 slices and app-database S2b/S3b/S4): sessions, consent, Postgres, the book job
 flow (``POST /v1/books`` 202 + polling), media. Until sessions and consent exist, nothing here can
@@ -55,6 +59,13 @@ from primer.illustration.interface import FakeIllustrator
 from primer.readability.interface import FakeReadabilityScorer
 from primer.safety.interface import FakeSafetyClassifier
 from primer.serving.book import Book, build_book
+from primer.serving.illustration import (
+    IllustrationCheck,
+    check_book,
+    failure_for,
+    illustration_check_from,
+    remote_illustrator_from,
+)
 from primer.speech.interface import FakeSpeechSynthesizer
 from primer.story.interface import FakeStoryWriter, StoryRequest, StoryWriter
 from primer.story.writer import StoryGenerationError
@@ -201,6 +212,7 @@ def create_app(
     dry_run_writer: Callable[[], StoryWriter | None] = lambda: None,
     log: Log = _stdout_log,
     clock: Callable[[], float] = time.perf_counter,
+    illustration_check: Callable[[], IllustrationCheck | None] | None = None,
 ) -> FastAPI:
     """The app. ``recognizer`` builds the drawing recogniser (default: from ``DRAWING_WORKER_URL``).
 
@@ -210,6 +222,12 @@ def create_app(
     """
     make_recognizer = recognizer or (lambda: remote_recognizer_from(os.environ))
     drawing_recognizer = make_recognizer()
+    # Built once for the same reason: a malformed ILLUSTRATION_* setting fails the startup probe.
+    check = (
+        illustration_check()
+        if illustration_check is not None
+        else illustration_check_from(os.environ, remote_illustrator_from(os.environ))
+    )
     app = FastAPI(title="yip-api", docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -329,6 +347,28 @@ def create_app(
             request.state.error = type(error).__name__
             return fail(502, "recogniser_error", "The drawing could not be recognised.")
         return JSONResponse({"drawing_id": drawing_id_for(image), **analysis_view(analysis)})
+
+    @app.post("/v1/illustrations:check")
+    async def illustrations_check(request: Request) -> JSONResponse:
+        if check is None:
+            return fail(503, "illustrator_unavailable", "The illustration check is not switched on.")
+        try:
+            book = await run_in_threadpool(check_book, check)
+        except Exception as error:
+            failure = failure_for(error)
+            if failure is None:
+                raise
+            request.state.error = failure.logged
+            return fail(failure.status, failure.error, failure.message)
+        # The stored page's gs:// reference goes to this private caller only, to read the PNG back.
+        # A browser never gets one: the media route (KAN-136) serves pages after authorisation.
+        return JSONResponse(
+            {
+                "complete": book.complete,
+                "illustrations": [asdict(i) for i in book.illustrations],
+                "model_config_sha256": check.illustrator.client.config_sha256,
+            }
+        )
 
     return app
 

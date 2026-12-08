@@ -45,6 +45,19 @@ spec:
             # Optional: refuse an analysis from any other model than the promoted baseline.
             - name: DRAWING_EXPECTED_MODEL
               value: ""
+            # POST /v1/illustrations:check (src/primer/serving/illustration.py). Empty = off (503).
+            # Every call can start paid GPU time on yip-illustrate; set these only for an approved,
+            # bounded check, with a verified GPU route (docs/runbooks/illustration-deployment.md).
+            - name: ILLUSTRATION_WORKER_URL
+              value: ""
+            # The worker's canonical service URL; required when ILLUSTRATION_WORKER_URL is a tag URL.
+            - name: ILLUSTRATION_WORKER_AUDIENCE
+              value: ""
+            - name: ILLUSTRATION_CONFIG_SHA256
+              value: ""
+            # A synthetic sketch only, never a child's drawing (KAN-94).
+            - name: ILLUSTRATION_CHECK_DRAWING_REF
+              value: ""
           startupProbe:
             httpGet:
               path: /healthz
