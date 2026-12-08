@@ -3461,12 +3461,13 @@ pushed as `yip-api:c456d43`, and deployed as revision **`yip-api-00002-xek` at 0
 private, with the three Cloud SQL variables set. `docs/runbooks/serving-deployment.md` is the
 repeatable path. Moving traffic stays a person's, and so do the two things the gateway does not
 work without: `secretAccessor` on `primer-identity-api-key`, which had **no IAM bindings at all**
-(and still had none on 2026-12-08), the migrations with the grants, and a third that the first
+(a person granted the role later the same day), the migrations with the grants, and a third that the first
 version of the runbook missed: nothing passes the key to the revision. The gateway reads
 `PRIMER_IDENTITY_API_KEY` from the environment only, `infra/serving/service.yaml` has no
 `secretKeyRef`, and revision 00002 was deployed without `--set-secrets`, so granting the accessor
 role alone leaves sign-in broken. The runbook's step 5 now passes it and its step 7 promotes with
-`update-traffic`, because `services replace` would drop it again. Revision 00002 is not serving
+`update-traffic`, because `services replace` would drop it again (KAN-259). Revision 00002 is not
+serving
 (0% traffic) and has no key; it is the pushed `c456d43` image (the tag's OCI index
 `sha256:25a69997…`, whose amd64 child `sha256:b11f7aab…` is what the revision pins).
 
