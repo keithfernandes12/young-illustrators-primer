@@ -70,9 +70,10 @@ class _Asked:
     `create_engine` imports the DBAPI while it builds the engine, so a test that builds a real
     Postgres engine needs `psycopg` or `pg8000` present. CI installs `.[dev,demo]` and neither is
     in those extras, so such a test passes where a driver happens to be installed and fails
-    wherever neither is -- which is how this class came to exist. These tests are about the *configuration* handed to SQLAlchemy,
-    not about connecting, so they read the call rather than the engine it would return. The one
-    test that does want a real engine uses SQLite, whose driver is in the standard library.
+    wherever neither is -- which is how this class came to exist. These tests are about the
+    *configuration* handed to SQLAlchemy, not about connecting, so they read the call rather than
+    the engine it would return. The one test that does want a real engine uses SQLite, whose
+    driver is in the standard library.
     """
 
     def __init__(self) -> None:
@@ -131,6 +132,7 @@ def test_the_pool_is_the_size_the_decision_names(asked: _Asked) -> None:
     assert asked.options["pool_size"] == db.POOL_SIZE == 2
     assert asked.options["max_overflow"] == db.MAX_OVERFLOW == 0
     assert asked.options["pool_recycle"] == db.POOL_RECYCLE_S
+    assert asked.options["pool_timeout"] == db.POOL_TIMEOUT_S == 5
     assert asked.options["pool_pre_ping"] is True
     assert db.POOL_RECYCLE_S < 3600, "an IAM token lasts an hour; a pooled connection must not"
 

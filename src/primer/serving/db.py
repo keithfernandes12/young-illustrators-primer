@@ -87,6 +87,15 @@ DEFAULT_DATABASE = "primer"
 POOL_SIZE = 2
 MAX_OVERFLOW = 0
 
+#: How long a request waits for one of those connections before failing, instead of SQLAlchemy's
+#: default 30 s -- which Cloud Run's 300 s request timeout would happily allow, leaving a parent
+#: signing in with half a minute of spinner and then a 500. The wait is short in practice: the
+#: routes that fill `containerConcurrency` 8 (`/v1/drawings`, sized for upload memory) touch no
+#: database, and the gate keeps Argon2 outside any transaction, so a checkout lasts milliseconds.
+#: Five seconds is about ten times that headroom: it rides out a brief stall and fails fast on an
+#: outage. Mapping the resulting `TimeoutError` to a 503 belongs with KAN-256.
+POOL_TIMEOUT_S = 5
+
 #: Under an hour, because an IAM credential is an OAuth token valid for one hour. The connector
 #: refreshes it for *new* connections; a pool that holds one open indefinitely is the shape in
 #: which that expiry is found in production rather than here.
@@ -222,6 +231,7 @@ def _connector_engine(
         pool_size=POOL_SIZE,
         max_overflow=MAX_OVERFLOW,
         pool_recycle=POOL_RECYCLE_S,
+        pool_timeout=POOL_TIMEOUT_S,
     )
 
 

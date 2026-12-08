@@ -875,10 +875,22 @@ as `CLOUD_IAM_SERVICE_ACCOUNT`; `gcloud sql databases list` shows `primer`.
 **2026-12-07 — `yip-db` has a public IP (`34.66.253.78`, PRIMARY).** This matters because the
 Cloud SQL connector defaults to `ip_type=PUBLIC`: a private-only instance would need Serverless VPC
 Access and a VPC connector before Cloud Run could reach it at all, and neither exists. The public
-IP is not an exposure on its own — the connector authorises each connection through IAM
-(`roles/cloudsql.client` on the service account) and IAM database authentication, and needs no
-authorised network at all, so none should be added for it — but **if anyone makes the instance private-only, the
+IP is not an exposure on its own — IAM database authentication and the instance's authorised
+networks still gate every connection — but **if anyone makes the instance private-only, the
 gateway stops being able to connect**, and that is the thing to remember rather than the address.
+
+**Correction, 2026-12-08:** the sentence above is wrong about authorised networks. `gcloud sql
+instances describe yip-db` shows **none configured**. What gates a public-IP connection is that,
+with none, direct TCP is refused and only the Auth Proxy or a language connector can get in —
+which is our path — together with IAM (`roles/cloudsql.client` on the service account) and IAM
+database authentication. So none should be added for the connector.
+
+**2026-12-08 — the instance accepts unencrypted connections.** `settings.ipConfiguration` reads
+`requireSsl: false` and `sslMode: ALLOW_UNENCRYPTED_AND_ENCRYPTED`. Our path is unaffected: the
+connector always brings its own TLS and client certificate. But the instance *would* accept a plain
+connection, a weaker posture than it needs for a database that will hold children's data. A person
+tightening `requireSsl` on the instance is worth doing; it is not done here, and nothing in this
+branch depends on it.
 
 **2026-12-07 — `infra/serving/Dockerfile` runs `uvicorn --workers 1`.** Checked because the pool
 arithmetic assumes one process per instance; with `--workers N` the real number would be N times
