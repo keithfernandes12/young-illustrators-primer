@@ -1,7 +1,7 @@
 ### Experiment, attempt 2: files only where most of the archive is unwanted
 
 - **Wall time:** 1 min 36 s; every task's time added up: 4 min 59 s, so the parallel groups saved 3 min 23 s.
-- **Critical path:** `storyweaver` (1 min 27 s); slowest single task `storyweaver.ingest` (1 min 10 s).
+- **Slowest source group:** `storyweaver` (1 min 27 s), and the run ended 9.1 s after it; slowest single task `storyweaver.ingest` (1 min 10 s).
 
 | Task | State | Duration |
 |---|---|---|

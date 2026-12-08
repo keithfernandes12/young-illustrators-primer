@@ -3,8 +3,10 @@
 Airflow's UI draws a run's Gantt, but a screenshot can't be diffed or re-checked. This module turns
 the same data, the task instances of one DAG run from Airflow's REST API, into a file that can be
 committed: an SVG Gantt chart (no plotting library, so it runs anywhere the pipeline does) and a
-Markdown table. It also names the **critical path**: the task group the run waited on longest,
-which is where an optimisation pays.
+Markdown table. It also names the **slowest source group**, the one the run waited on longest,
+which is where an optimisation pays. The source groups run in parallel and the final tasks wait for
+all of them, so the run's critical path is that group followed by the final tasks; the summary says
+how long the run went on after the group (``after_seconds``).
 
 Export a run's task instances from the running stack, then render them::
 
@@ -19,7 +21,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -49,7 +51,11 @@ class Task:
 
 
 def _when(value: str | None) -> datetime | None:
-    return datetime.fromisoformat(value) if value else None
+    """A timestamp, as UTC when it carries no offset, so naive and aware times can be compared."""
+    if not value:
+        return None
+    when = datetime.fromisoformat(value)
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
 
 
 def load_tasks(data: Any) -> list[Task]:
@@ -59,17 +65,19 @@ def load_tasks(data: Any) -> list[Task]:
         raise TypeError("expected a list of task instances, or an object with 'task_instances'")
     tasks = [Task(r["task_id"], r.get("state") or "none", _when(r.get("start_date")), _when(r.get("end_date")))
              for r in rows if r.get("map_index", -1) in (-1, None)]
-    never = datetime.max.replace(tzinfo=None)
-    return sorted(tasks, key=lambda t: ((t.start.replace(tzinfo=None) if t.start else never), t.task_id))
+    never = datetime.max.replace(tzinfo=timezone.utc)
+    return sorted(tasks, key=lambda t: (t.start or never, t.task_id))
 
 
 def summary(tasks: list[Task]) -> dict[str, Any]:
-    """Wall time, the time spent in each group, and the critical path.
+    """Wall time, the time spent in each group, and the slowest source group.
 
-    A group's span runs from its first task's start to its last task's end. The groups run in
-    parallel, so the run is as long as its slowest group plus what follows it; that slowest group
-    is the critical path, and ``serial_seconds`` (every task's time added up) is what the run would
-    take if nothing overlapped.
+    A group's span runs from its first task's start to its last task's end. The source groups run
+    in parallel, so the run is as long as its slowest source group plus what follows it:
+    ``slowest_group`` is that group, ``after_seconds`` the time from its end to the run's end, and
+    together they are the run's critical path. No dependency edges are read; this holds for a DAG
+    whose source groups are independent chains that the final tasks wait for. ``serial_seconds``
+    (every task's time added up) is what the run would take if nothing overlapped.
     """
     ran = [t for t in tasks if t.start and t.end]
     if not ran:
@@ -83,13 +91,14 @@ def summary(tasks: list[Task]) -> dict[str, Any]:
         g["tasks"][t.task_id] = t.seconds
     spans = {name: (g["end"] - g["start"]).total_seconds() for name, g in groups.items()}
     sources = {name: s for name, s in spans.items() if any("." in tid for tid in groups[name]["tasks"])}
-    critical = max(sources or spans, key=lambda name: spans[name])
+    group = max(sources or spans, key=lambda name: spans[name])
     slowest = max(ran, key=lambda t: t.seconds or 0.0)
     return {
         "wall_seconds": (end - start).total_seconds(),
         "serial_seconds": sum(t.seconds or 0.0 for t in ran),
         "group_seconds": dict(sorted(spans.items(), key=lambda kv: -kv[1])),
-        "critical_group": critical,
+        "slowest_group": group,
+        "after_seconds": (end - groups[group]["end"]).total_seconds(),
         "slowest_task": slowest.task_id,
         "slowest_task_seconds": slowest.seconds,
         "not_run": sorted(t.task_id for t in tasks if not (t.start and t.end)),
@@ -99,20 +108,22 @@ def summary(tasks: list[Task]) -> dict[str, Any]:
 def _fmt(seconds: float | None) -> str:
     if seconds is None:
         return "—"
-    if seconds < 60:
+    if round(seconds, 1) < 60:
         return f"{seconds:.1f} s"
-    minutes, rest = divmod(seconds, 60)
-    return f"{int(minutes)} min {rest:02.0f} s"
+    minutes, rest = divmod(round(seconds), 60)      # round first: 119.8 s is 2 min 00 s, not 1 min 60 s
+    return f"{minutes} min {rest:02d} s"
 
 
 def to_markdown(tasks: list[Task], title: str = "") -> str:
-    """The run's numbers: wall time, overlap, the critical path, then each task."""
+    """The run's numbers: wall time, overlap, the slowest source group, then each task."""
     s = summary(tasks)
     lines = [f"### {title}", ""] if title else []
     lines += [(f"- **Wall time:** {_fmt(s['wall_seconds'])}; every task's time added up: "
                f"{_fmt(s['serial_seconds'])}, so the parallel groups saved "
                f"{_fmt(s['serial_seconds'] - s['wall_seconds'])}."),
-              (f"- **Critical path:** `{s['critical_group']}` ({_fmt(s['group_seconds'][s['critical_group']])}); "
+              (f"- **Slowest source group:** `{s['slowest_group']}` "
+               f"({_fmt(s['group_seconds'][s['slowest_group']])}), "
+               f"and the run ended {_fmt(s['after_seconds'])} after it; "
                f"slowest single task `{s['slowest_task']}` ({_fmt(s['slowest_task_seconds'])})."), ""]
     if s["not_run"]:
         lines += [f"- **Not run:** {', '.join(f'`{t}`' for t in s['not_run'])}.", ""]
@@ -138,7 +149,7 @@ def to_svg(tasks: list[Task], title: str = "") -> str:
            f'<rect width="{width}" height="{height}" fill="#ffffff"/>',
            f'<text x="10" y="18" font-size="14" font-weight="bold">{escape(title or "DAG run")}</text>',
            (f'<text x="10" y="34" fill="#555">wall {_fmt(s["wall_seconds"])} · serial {_fmt(s["serial_seconds"])} · '
-            f'critical path {escape(s["critical_group"])}</text>')]
+            f'slowest group {escape(s["slowest_group"])}</text>')]
     x = width - 10
     for state in sorted({t.state for t in ran}, reverse=True):         # a legend of the states drawn
         x -= 7 * len(state) + 26
@@ -156,7 +167,7 @@ def to_svg(tasks: list[Task], title: str = "") -> str:
         assert t.start is not None and t.end is not None
         x0 = label_w + chart_w * (t.start - origin).total_seconds() / total
         w = max(chart_w * (t.seconds or 0.0) / total, 1.0)
-        weight = ' font-weight="bold"' if t.group == s["critical_group"] else ""
+        weight = ' font-weight="bold"' if t.group == s["slowest_group"] else ""
         out.append(f'<text x="{label_w - 6}" y="{y + 12}" text-anchor="end"{weight}>{escape(t.task_id)}</text>')
         colour = STATE_COLOURS.get(t.state, OTHER_COLOUR)
         out.append(f'<rect x="{x0:.1f}" y="{y + 2}" width="{w:.1f}" height="{row_h - 5}" fill="{colour}">'

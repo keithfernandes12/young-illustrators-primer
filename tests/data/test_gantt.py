@@ -30,20 +30,35 @@ RUN = {"task_instances": [
 ], "total_entries": 9}
 
 
-def test_summary_names_the_critical_path_and_the_overlap():
+def test_summary_names_the_slowest_group_and_the_overlap():
     s = gantt.summary(gantt.load_tasks(RUN))
     assert s["wall_seconds"] == pytest.approx(360)
     # 40 + 330 for the two groups, then 9 + 30: what one chain would take
     assert s["serial_seconds"] == pytest.approx(409)
-    assert s["critical_group"] == "storyweaver"
+    assert s["slowest_group"] == "storyweaver"
     assert s["group_seconds"]["storyweaver"] == pytest.approx(330)
+    assert s["after_seconds"] == pytest.approx(30)                   # check_data, after the groups
     assert (s["slowest_task"], s["slowest_task_seconds"]) == ("storyweaver.ingest", pytest.approx(300))
     assert s["not_run"] == ["amateur_drawings.ingest"]
 
 
-def test_the_critical_path_is_a_source_group_even_when_a_final_task_is_longer():
+def test_the_slowest_group_is_a_source_group_even_when_a_final_task_is_longer():
     run = [ti("tinystories.ingest", 0, 5), ti("check_data", 5, 100)]
-    assert gantt.summary(gantt.load_tasks(run))["critical_group"] == "tinystories"
+    s = gantt.summary(gantt.load_tasks(run))
+    assert (s["slowest_group"], s["after_seconds"]) == ("tinystories", pytest.approx(95))
+
+
+@pytest.mark.parametrize(("seconds", "text"), [
+    (None, "—"), (59.9, "59.9 s"), (59.96, "1 min 00 s"), (74.63, "1 min 15 s"), (119.8, "2 min 00 s")])
+def test_durations_round_before_they_split_into_minutes(seconds, text):
+    assert gantt._fmt(seconds) == text
+
+
+def test_naive_and_aware_times_in_one_export_are_both_read_as_utc():
+    naive_end = {**ti("storyweaver.ingest", 0, 30), "end_date": "2026-12-07T10:00:30"}   # no offset
+    run = [ti("tinystories.ingest", 0, 10), naive_end]
+    s = gantt.summary(gantt.load_tasks(run))
+    assert s["wall_seconds"] == pytest.approx(30) and s["slowest_group"] == "storyweaver"
 
 
 def test_a_bare_list_and_mapped_tasks():
@@ -73,10 +88,24 @@ def test_the_svg_is_well_formed_and_draws_every_task_that_ran():
     assert legend == {"success"}                                     # only the states drawn
 
 
+def test_a_state_with_no_colour_of_its_own_is_drawn_in_the_fallback_colour():
+    svg = gantt.to_svg(gantt.load_tasks([ti("tinystories.ingest", 0, 10, state="deferred")]))
+    ns = "{http://www.w3.org/2000/svg}"
+    bar = next(r for r in ET.fromstring(svg).iter(f"{ns}rect") if r.find(f"{ns}title") is not None)
+    assert bar.get("fill") == gantt.OTHER_COLOUR and "deferred" in svg   # drawn, and in the legend
+
+
+def test_a_run_whose_tasks_took_no_time_still_draws():
+    tasks = gantt.load_tasks([ti("tinystories.ingest", 0, 0), ti("check_data", 0, 0)])
+    assert gantt.summary(tasks)["wall_seconds"] == 0
+    ET.fromstring(gantt.to_svg(tasks))                               # no division by zero; well formed
+
+
 def test_the_markdown_lists_the_slowest_task_first():
     md = gantt.to_markdown(gantt.load_tasks(RUN), title="Before")
     assert md.startswith("### Before")
     assert "**Wall time:** 6 min 00 s" in md and "saved 49.0 s" in md
+    assert "**Slowest source group:** `storyweaver` (5 min 30 s), and the run ended 30.0 s after it" in md
     table = [line for line in md.splitlines() if line.startswith("| `")]
     assert table[0].startswith("| `storyweaver.ingest` | success | 5 min 00 s |")
     assert table[-1] == "| `amateur_drawings.ingest` | skipped | — |"
@@ -90,4 +119,4 @@ def test_the_cli_writes_both_files_and_prints_the_summary(tmp_path, capsys):
     assert cli.main(["gantt", str(exported), "--svg", str(svg), "--md", str(md), "--title", "Before"]) == 0
 
     assert svg.read_text(encoding="utf-8").startswith("<svg") and md.read_text(encoding="utf-8").startswith("### Before")
-    assert json.loads(capsys.readouterr().out)["critical_group"] == "storyweaver"
+    assert json.loads(capsys.readouterr().out)["slowest_group"] == "storyweaver"

@@ -1,7 +1,7 @@
 ### Fresh data folder: every source ingests
 
 - **Wall time:** 1 min 38 s; every task's time added up: 4 min 27 s, so the parallel groups saved 2 min 49 s.
-- **Critical path:** `storyweaver` (1 min 29 s); slowest single task `storyweaver.ingest` (1 min 15 s).
+- **Slowest source group:** `storyweaver` (1 min 29 s), and the run ended 9.1 s after it; slowest single task `storyweaver.ingest` (1 min 15 s).
 
 | Task | State | Duration |
 |---|---|---|

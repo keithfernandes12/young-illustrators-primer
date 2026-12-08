@@ -8,7 +8,7 @@ primer-data gantt reports/pipeline/runs/fresh_run.json --svg fresh_run.svg --md 
 
 Export a new run from a running stack with `GET /api/v2/dags/primer_data_pipeline/dagRuns/<run id>/taskInstances?limit=100`. Airflow's UI shows the same Gantt under the run's **Gantt** tab.
 
-| Run | Wall time | All tasks added up | Critical path | Chart, table |
+| Run | Wall time | All tasks added up | Slowest source group | Chart, table |
 |---|---|---|---|---|
 | Fresh data folder: every source ingests | **1 min 38 s** | 4 min 27 s | `storyweaver`, 1 min 29 s | [svg](fresh_run.svg), [md](fresh_run.md) |
 | Re-run: the snapshot repos are unchanged | **21.8 s** | 38.3 s | `quickdraw`, 16.1 s | [svg](rerun_unchanged.svg), [md](rerun_unchanged.md) |
@@ -20,7 +20,8 @@ Export a new run from a running stack with `GET /api/v2/dags/primer_data_pipelin
 ![Fresh run Gantt](fresh_run.svg)
 
 - **Parallel groups.** The seven source groups overlap, so the run takes 1 min 38 s where one chain of the same tasks would take 4 min 27 s.
-- **The critical path is `storyweaver.ingest`, at 1 min 15 s.** Its log shows where the time goes:
+- **The critical path is the slowest source group, then the final tasks.** `primer-data gantt` names the source group with the longest span and how long the run went on after it: StoryWeaver's 1 min 29 s, then 9.1 s of `summarize` and `check_data`. It reads no dependency edges, which is right for this DAG: the source groups are independent chains, and the final tasks wait for all of them.
+- **The bottleneck is `storyweaver.ingest`, at 1 min 15 s of that group's 1 min 29 s.** Its log shows where the time goes:
   - The story text arrives in 3.6 s.
   - The image bank is streamed as one archive from GitHub. It is 702 MB, of which 535 MB is `large/` images the pipeline discards.
   - The first 200 wanted images are uploaded 38 s after the stream starts. Those 38 s go on passing over `large/`.
@@ -31,7 +32,7 @@ Export a new run from a running stack with `GET /api/v2/dags/primer_data_pipelin
 
 ![Re-run Gantt](rerun_unchanged.svg)
 
-The five snapshot sources skip their whole group when their source is unchanged. The two picture-book sources compare their repos' latest commits; CLEAR, sight words and Kuperman AoA download their file and compare it with the last snapshot. Each skip takes 1 to 3 s. Only the incremental sources fetch something new: TinyStories its next 2,000 rows, and QuickDraw its next 5 categories. The run drops from 1 min 38 s to **21.8 s**, and QuickDraw's ingest becomes the critical path at 12.9 s. This is the pipeline's usual case: a picture-book repo changes rarely, and only then is its download paid.
+The five snapshot sources skip their whole group when their source is unchanged. The two picture-book sources compare their repos' latest commits; CLEAR, sight words and Kuperman AoA download their file and compare it with the last snapshot. Each skip takes 1 to 3.3 s. Only the incremental sources fetch something new: TinyStories its next 2,000 rows, and QuickDraw its next 5 categories. The run drops from 1 min 38 s to **21.8 s**, and QuickDraw becomes the slowest group (16.1 s, its ingest 12.9 s). This is the pipeline's usual case: a picture-book repo changes rarely, and only then is its download paid.
 
 ## The experiment: fetching only the wanted images (dropped)
 
@@ -47,7 +48,7 @@ The fresh run suggested downloading only `medium/` and `metadata/` file by file,
    - StoryWeaver's image phase fell from 64 s to 49 s, and its ingest from 1 min 15 s to 1 min 10 s.
    - The run as a whole stayed at 1 min 36 s. The network was slower during this run: TinyStories' download, which was not changed, took 13.4 s against 8.1 s.
 
-The deciding measurement ran outside Airflow. StoryWeaver's 4,322 wanted images were fetched both ways, back to back (A B B A), on the same machine:
+The deciding measurement ran outside Airflow, as a one-off script that is not in the repo; only its results are recorded here. The two attempts above are committed runs, but these numbers can't be re-derived from the repo. StoryWeaver's 4,322 wanted images were fetched both ways, back to back (A B B A), on the same machine:
 
 | Way | First | Second |
 |---|---|---|

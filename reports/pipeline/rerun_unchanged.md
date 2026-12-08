@@ -1,7 +1,7 @@
 ### Re-run: the snapshot repos are unchanged
 
 - **Wall time:** 21.8 s; every task's time added up: 38.3 s, so the parallel groups saved 16.5 s.
-- **Critical path:** `quickdraw` (16.1 s); slowest single task `quickdraw.ingest` (12.9 s).
+- **Slowest source group:** `quickdraw` (16.1 s), and the run ended 5.7 s after it; slowest single task `quickdraw.ingest` (12.9 s).
 
 | Task | State | Duration |
 |---|---|---|

@@ -1,7 +1,7 @@
 ### Experiment, attempt 1: images file by file, a new connection each
 
-- **Wall time:** 1 min 60 s; every task's time added up: 5 min 32 s, so the parallel groups saved 3 min 32 s.
-- **Critical path:** `storyweaver` (1 min 51 s); slowest single task `african_storybook.ingest` (1 min 36 s).
+- **Wall time:** 2 min 00 s; every task's time added up: 5 min 32 s, so the parallel groups saved 3 min 32 s.
+- **Slowest source group:** `storyweaver` (1 min 51 s), and the run ended 8.5 s after it; slowest single task `african_storybook.ingest` (1 min 36 s).
 
 | Task | State | Duration |
 |---|---|---|
