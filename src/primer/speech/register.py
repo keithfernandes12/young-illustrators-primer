@@ -226,21 +226,23 @@ def rollback(client: Any, name: str) -> str:
     return str(previous.version)
 
 
-def promote(client: Any, name: str, version: str) -> str:
+def promote(client: Any, name: str, version: str) -> bool:
     """Point ``production`` at an existing ``version``, keeping the one it replaces on ``rollback``.
 
     The second half of a promotion: a person moves Cloud Run's traffic with ``promote.sh``, then this
     records in the registry which version now serves, so the next registration compares against it
     and ``--alias production`` deploys it (review of #114, F9). Nothing is re-registered or compared.
+    Returns False, changing nothing, when ``version`` is already production: a redeploy of production
+    (a code change) is promoted with the same two commands, and that is not an error.
     """
     target = client.get_model_version(name, version)
     current = aliased(client, name, "production")
     if current is not None and str(current.version) == str(target.version):
-        raise ValueError(f"{name} version {target.version} is already production")
+        return False
     if current is not None:
         _move_alias(client, name, "rollback", str(current.version))
     _move_alias(client, name, "production", str(target.version))
-    return str(target.version)
+    return True
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -276,12 +278,10 @@ def main(argv: list[str] | None = None) -> int:
 
     client = MlflowClient()
     if args.promote:
-        try:
-            version = promote(client, args.name, args.promote)
-        except ValueError as error:
-            print(f"production unchanged: {error}", file=sys.stderr)
-            return 1
-        print(f"promoted: {args.name} version {version} is production")
+        if promote(client, args.name, args.promote):
+            print(f"promoted: {args.name} version {args.promote} is production")
+        else:
+            print(f"unchanged: {args.name} version {args.promote} was already production")
         return 0
     if args.rollback:
         try:

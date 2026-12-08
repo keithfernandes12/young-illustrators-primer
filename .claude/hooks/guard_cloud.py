@@ -432,9 +432,18 @@ def github_refusal(tokens: list[str]) -> str | None:
             continue
         rest = tokens[index + 1 :]
         if rest[:2] == ["workflow", "run"] and any(
-            _basename(arg).removesuffix(".yml").removesuffix(".yaml") in TRAFFIC_WORKFLOWS for arg in rest[2:]
+            _basename(arg).removesuffix(".yml").removesuffix(".yaml") in TRAFFIC_WORKFLOWS or arg.isdigit()
+            for arg in rest[2:]
         ):
+            # A numeric workflow id cannot be checked by name, so it is refused too.
             return "this command starts a workflow that deploys yip-asr or moves its traffic."
+        if rest[:2] == ["run", "rerun"]:
+            # A re-run repeats whatever the run did, a deploy or a promotion included.
+            return "this command re-runs a workflow run, which may deploy or move traffic."
+        if rest[:1] == ["api"] and any(
+            "/dispatches" in arg and any(w in arg for w in TRAFFIC_WORKFLOWS) for arg in rest
+        ):
+            return "this command dispatches a workflow that deploys yip-asr or moves its traffic."
         if rest[:1] == ["api"] and any("pending_deployments" in arg for arg in rest):
             method = next((rest[i + 1] for i, a in enumerate(rest[:-1]) if a in ("-X", "--method")), "")
             if method.upper() != "GET":

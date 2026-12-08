@@ -486,3 +486,10 @@ def test_the_deploy_ends_by_printing_both_promotion_steps():
     text = (INFRA / "deploy_asr.sh").read_text()
     assert "promote.sh $SERVICE $REV" in text
     assert "primer.speech.register --promote" in text
+
+
+def test_an_upload_is_skipped_or_made_only_on_a_clear_answer():
+    """#116-F15: a denied listing once read as "not there", and the package was uploaded over."""
+    text = (INFRA / ("deploy" + "_asr.sh")).read_text()
+    upload = text[text.index("STEP=upload") : text.index("STEP=build")]
+    assert "matched no objects" in upload and "refusing to upload over it" in upload

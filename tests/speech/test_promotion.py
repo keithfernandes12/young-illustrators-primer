@@ -381,7 +381,9 @@ def test_promote_points_production_at_the_deployed_version_and_keeps_the_old_one
     assert client.aliases == {"production": "2", "rollback": "1", "candidate": "2"}
     assert client.versions["2"].tags["alias.production.by"]
     assert registered == [], "promoting moves an alias; it never registers a new version"
-    assert register.main(["--promote", "2", "--confirm"]) == 1, "already production"
+    # Promoting a production redeploy (a code change) names the same version: a no-op, not a failure.
+    assert register.main(["--promote", "2", "--confirm"]) == 0
+    assert client.aliases == {"production": "2", "rollback": "1", "candidate": "2"}, "rollback kept"
 
 
 def test_the_first_promote_has_no_rollback_to_keep(fake):

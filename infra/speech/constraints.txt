@@ -11,3 +11,7 @@ safetensors==0.8.0
 numpy==2.5.4
 scipy==1.18.1
 soundfile==0.14.0
+# The team's MLflow client (docs/runbooks/mlflow-server.md), so CI registers and reads as people do
+# (review of #116, F12). The serving image installs no MLflow, so these constrain nothing there.
+mlflow==3.18.0
+mlflow-skinny==3.18.0
