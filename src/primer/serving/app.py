@@ -18,11 +18,22 @@ Three routes in this slice:
   The embedding, keypoints, crops and masks are the private sheet and never leave the server. Off
   (503) unless ``DRAWING_WORKER_URL`` is set.
 
-**Not yet** (later S9 slices and app-database S2b/S3b/S4): sessions, consent, Postgres, the book job
-flow (``POST /v1/books`` 202 + polling), media. Until sessions and consent exist, nothing here can
-tell whose drawing it is or whether a parent agreed. So **this service deploys private** (no public
-invoker; `infra/serving/service.yaml`), and only synthetic or consented drawings reach it (KAN-94).
-``child_id`` is required, as the app sends it, but cannot be checked yet.
+**The service is public, and the session is the boundary** (2026-12-08). It serves `app/` from
+this origin, so a browser reaches it, and a browser cannot present a Google identity token --
+Cloud Run's invoker check therefore cannot be what protects it. ``/v1/drawings`` and
+``/v1/books:dryRun`` both require a signed-in parent for that reason, and the gating landed before
+the public binding did. **If either route is ever opened again, this service must go private with
+it** (`infra/serving/service.yaml`, `mvp-cloud-deploy`).
+
+**Not yet**: consent, the book job flow (``POST /v1/books`` 202 + polling), and media. Sessions and
+Postgres arrived with app-database S3b and the Cloud SQL connector. ``child_id`` is required, as
+the app sends it, and is still not checked against the signed-in parent's children -- a session
+says *a* parent is here, not that this child is theirs. Only synthetic or consented drawings should
+reach the drawing worker (KAN-94).
+
+**Media is the next gap and two stages want it.** Narration must stream from this origin, because
+the CSP is ``media-src 'self'`` (`primer._webheaders`), and the illustrator needs the same route to
+serve image bytes without a ``gs://`` URL reaching the page.
 
 **Never logged** (`AGENTS.md` here): request or response bodies, the drawing, labels, descriptions,
 the prompt, the story, ``child_id`` or any query string. The one log line per request is method,
@@ -34,6 +45,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import datetime as dt
 import hashlib
 import json
 import os
@@ -41,14 +53,17 @@ import time
 import urllib.error
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict
-from typing import Any
+from pathlib import Path
+from typing import Any, Final
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
+from primer._webheaders import SECURITY_HEADERS
 from primer.drawing.interface import Character, DrawingAnalysis, DrawingRecognizer, FakeDrawingRecognizer
 
 # `_stdout_log` is the drawing worker's one-line JSON logger, borrowed (a private name) so a third
@@ -229,6 +244,61 @@ def remote_recognizer_from(environ: Mapping[str, str]) -> DrawingRecognizer | No
 # ------------------------------------------------------------------------------------- app
 
 
+#: Names where `app/` lives. The image sets it (`infra/serving/Dockerfile`) because `pip install`
+#: puts this module in site-packages, where no number of `parents` reaches the copy of `app/`.
+APP_ROOT_VARIABLE: Final[str] = "PRIMER_APP_ROOT"
+
+
+def app_root_from(environ: Mapping[str, str], here: Path | None = None) -> Path | None:
+    """Where the web app is, or None when this process is not meant to serve it.
+
+    **Set, it must be right.** `PRIMER_APP_ROOT` naming a directory with no `index.html` raises, so
+    the revision never passes its startup probe, rather than serving an API whose `/` is a 404 --
+    the failure this replaced: the image's non-editable install put this file in site-packages, the
+    old `parents[3]` guess landed nowhere, and the mount was skipped without a word (review of #167,
+    F2).
+
+    **Unset, it is the source tree**, where `app/` is three directories above this file, and None
+    if that has no `index.html` either (tests, an image that does not copy `app/`).
+    """
+    named = environ.get(APP_ROOT_VARIABLE)
+    if named:
+        root = Path(named)
+        if not (root / "index.html").is_file():
+            raise RuntimeError(
+                f"{APP_ROOT_VARIABLE}={named!r} has no index.html, so the web app would not be "
+                "served; fix the path or unset the variable"
+            )
+        return root
+    guess = (here or Path(__file__)).resolve().parents[3] / "app"
+    return guess if (guess / "index.html").is_file() else None
+
+
+#: Serving the web app from the gateway is what gives the browser one origin: `app/js/api.js`
+#: fetches `/v1/...` relative, and the session cookie is `SameSite=Strict`, so a separately hosted
+#: front end could not authenticate at all (`mvp-cloud-deploy`, decision of 2026-12-08). Resolved
+#: at import, so a wrong `PRIMER_APP_ROOT` fails the startup probe.
+APP_ROOT: Final[Path | None] = app_root_from(os.environ)
+
+
+def signed_in_parent(request: Request) -> str | None:
+    """The uid of the signed-in parent, or None, read from the session cookie.
+
+    Imported inside the function because it is the only thing in this module that needs a database:
+    `primer.serving.db` is cheap to import but builds an engine on first use, and nothing on the
+    `/healthz` path should pay for that.
+    """
+    from primer.serving import db as db_module
+    from primer.serving.accounts import AUTH_COOKIE, signed_in
+
+    # No cookie is "nobody", answered before anything reaches for the database: `db.engine()` below
+    # is evaluated before `signed_in` runs, so without this line a signed-out caller on a container
+    # with no database configured got a 500 instead of the 401 the runbook's checks wait for.
+    if not request.cookies.get(AUTH_COOKIE):
+        return None
+    return signed_in(request, db_module.engine(), dt.datetime.now(dt.UTC))
+
+
 def create_app(
     *,
     recognizer: Callable[[], DrawingRecognizer | None] | None = None,
@@ -237,12 +307,20 @@ def create_app(
     clock: Callable[[], float] = time.perf_counter,
     accounts: Callable[[FastAPI], None] | None = register_accounts,
     parent_gate: Callable[[FastAPI], None] | None = register_gate,
+    session: Callable[[Request], str | None] = signed_in_parent,
+    web_root: Path | None = APP_ROOT,
 ) -> FastAPI:
     """The app. ``recognizer`` builds the drawing recogniser (default: from ``DRAWING_WORKER_URL``).
 
     The recogniser is built here, once, not on the first request: a malformed ``DRAWING_WORKER_URL``
     then fails the import, so the revision never passes its startup probe, instead of every drawing
     answering 500 (review of #139, F1).
+
+    ``session`` says who is signed in, and the default reads the cookie against the database. It is
+    a parameter so a test can stand in for it without a database, **not** so a deployment can turn
+    it off: every caller that leaves it alone gets the real check. `/v1/drawings` and
+    `/v1/books:dryRun` both require it, which is what makes the service safe to expose to a
+    browser -- see the note on the gate below.
     """
     make_recognizer = recognizer or (lambda: remote_recognizer_from(os.environ))
     drawing_recognizer = make_recognizer()
@@ -294,6 +372,11 @@ def create_app(
 
     @app.post("/v1/books:dryRun")
     async def books_dry_run(request: Request) -> JSONResponse:
+        # Signed in first, before the body is even parsed. The service is reachable from a browser,
+        # so Cloud Run's IAM is no longer the boundary and this is (KAN-136). A dry run costs CPU
+        # and, when `STORY_WORKER_URL` is set, GPU time on `yip-story`.
+        if await run_in_threadpool(session, request) is None:
+            return fail(401, "not_signed_in", "Sign in to continue.")
         try:
             body = DryRunRequest.model_validate_json(await request.body())
         except ValidationError:
@@ -339,6 +422,12 @@ def create_app(
 
     @app.post("/v1/drawings")
     async def drawings(request: Request, child_id: str = "") -> JSONResponse:
+        # Before anything else, including the 503: an unauthenticated caller should not even learn
+        # whether the recogniser is switched on. This route forwards a child's drawing to a paid
+        # GPU worker, and it is the route every "never add allUsers" warning in this repository was
+        # written about.
+        if await run_in_threadpool(session, request) is None:
+            return fail(401, "not_signed_in", "Sign in to continue.")
         recognizer = drawing_recognizer
         if recognizer is None:
             return fail(503, "recogniser_unavailable", "Drawing recognition is not switched on.")
@@ -407,10 +496,32 @@ def create_app(
     # and keeping that file small enough to read in one sitting is worth an import. `accounts`
     # builds its provider and engine lazily, so a missing environment variable fails the first
     # request that needs one rather than the startup probe for every route.
+    @app.middleware("http")
+    async def _security_headers(request: Request, call_next: Any) -> Response:
+        """The same headers nginx and the demo harness send, from one source.
+
+        Applied to every response, API included: `connect-src 'self'` is the runtime half of the
+        privacy rule, and a JSON error page is as good a place to start a leak as an HTML one.
+        """
+        response = await call_next(request)
+        if request.url.path.startswith("/v1/"):
+            # Every API answer carries or describes a parent's session, a child's drawing or a
+            # story, and `accounts._private` already says so; a route that chose a value keeps it.
+            response.headers.setdefault("Cache-Control", "no-store")
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        return response
+
     if accounts is not None:
         accounts(app)
     if parent_gate is not None:
         parent_gate(app)
+
+    # Mounted LAST, and that is load-bearing: a mount at "/" matches anything no earlier route
+    # claimed, so registering it before the API would shadow /v1/... and /healthz. html=True makes
+    # a directory request serve index.html, which is what the app's multi-page links expect.
+    if web_root is not None:
+        app.mount("/", StaticFiles(directory=web_root, html=True), name="app")
 
     return app
 

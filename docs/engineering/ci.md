@@ -85,9 +85,11 @@ that adds them.
 and `docker-compose.yaml` expect it (they `COPY pyproject.toml`, `README.md` and `src/`). A
 Dockerfile that is **not** an area image and copies only files beside itself needs its own
 directory as the context instead. `app/Dockerfile` is the first (KAN-202): under the root context it
-fails with `"/fonts": not found`, and prefixing its `COPY` paths with `app/` does not help, because
-the root `.dockerignore` excludes `app` to keep the Airflow build context small. Removing that line
-is the wrong fix, since every image shares the file.
+fails with `"/fonts": not found`, and prefixing its `COPY` paths with `app/` did not help while the
+root `.dockerignore` excluded `app` to keep the Airflow build context small. That exclusion was
+removed for `infra/serving/Dockerfile`, which copies the web app out of `app/` (KAN-136, #167): no
+image uses `COPY . `, and the Airflow image copies only `pyproject.toml`, `README.md` and `src/`, so a
+larger context changes nothing else. `app/Dockerfile` keeps its own directory as context regardless.
 
 To add another such image: give it a context in `docker-build`'s `context:` expression, add a
 `case` branch to its smoke test (an area image's `primer.<area>.train` check does not apply), and
