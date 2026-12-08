@@ -361,7 +361,7 @@ Details: [`src/primer/data/README.md`](src/primer/data/README.md) → Versions.
 - **Run manifests:** every stage run writes `metadata/runs/<run_id>.json` (status, timings, record counts in/out, validation checks, error message). Failures are recorded and re-raised, never swallowed.
 - **Run reports:** `summarize` writes per-run outcomes and row counts to `metadata/reports/`.
 - **Logs:** Python `logging` throughout; Airflow keeps every task's log (UI and `logs/`). A failure callback logs the task, run, try number and exception.
-- **Alerts** ([`alerts.py`](src/primer/data/alerts.py)): a failed task emails `PRIMER_ALERT_EMAILS` with the task, run and error (schema errors include the full anomaly list), and `check_data` emails drift warnings. Plain SMTP configured in `.env`; off until set, and a mail failure is logged rather than failing the task. Test it with `primer-data test-alert`.
+- **Alerts** ([`alerts.py`](src/primer/data/alerts.py)): a failed task sends the task, run and error (schema errors include the full anomaly list), and `check_data` sends drift warnings, to two channels. **Email** over plain SMTP (`PRIMER_ALERT_EMAILS`), and **Slack** through an incoming webhook (`PRIMER_SLACK_WEBHOOK_URL`; long messages are cut there, the email keeps everything). Each is configured in `.env` and off until set; a failed channel is logged rather than failing the task, and never stops the other. Test both with `primer-data test-alert`.
 - **Tracker dashboard** ([`dashboards/tracker/`](dashboards/tracker/README.md)): a Streamlit page with a "what's happened" feed of pipeline batches and dataset versions, per-source status and record counts, and open tasks.
 - **Error handling:** retries with backoff on network steps, validation that fails fast, the raw batch written before the source's position advances (so an interrupted download is fetched again rather than skipped), and same-second batch ids made unique so back-to-back runs can't overwrite raw files.
 
@@ -404,7 +404,7 @@ young-illustrators-primer/
 │   ├── storage.py              one API for GCS or a local folder
 │   ├── schemas.py              standard columns per dataset
 │   ├── profiling.py            statistics, Great Expectations validation, drift
-│   ├── alerts.py               email alerts
+│   ├── alerts.py               email and Slack alerts
 │   ├── catalog.py              read_dataset(), current or by version
 │   ├── versioning.py           dataset versions + DVC pointers
 │   ├── bias.py                 bias slicing (Fairlearn) and mitigations
@@ -448,6 +448,7 @@ young-illustrators-primer/
 | Dataset registry | `configs/sources.yaml` (or `PRIMER_SOURCES_FILE`) | — |
 | Airflow user, login | `.env` (from `.env.example`) | `airflow` / `airflow`, local only |
 | Alert emails | `PRIMER_ALERT_EMAILS`, `PRIMER_SMTP_*` in `.env` | off |
+| Slack alerts | `PRIMER_SLACK_WEBHOOK_URL` in `.env` | off |
 
 **Team members** with access to the `young-illustrators-primer` GCP project write to the bucket instead of the local folder: run `gcloud auth application-default login`, set `GCLOUD_CONFIG_DIR` in `.env`, and start Airflow with `docker compose -f docker-compose.yaml -f docker-compose.gcs.yaml up -d` (or put `COMPOSE_FILE=docker-compose.yaml;docker-compose.gcs.yaml` in `.env`). Credentials are mounted read-only into the scheduler only; no service-account keys are ever created.
 
