@@ -641,6 +641,30 @@ def test_the_gate_is_on_by_default():
     assert app_module.create_app.__kwdefaults__["session"] is app_module.signed_in_parent
 
 
+def test_the_session_check_runs_off_the_event_loop():
+    """`signed_in_parent` is a blocking database read; on the loop it would stall `/healthz`.
+
+    Checked by where the check runs, as `test_the_blocking_worker_call_runs_off_the_event_loop`
+    does for the writer: a thread with a running asyncio loop is the loop's own (review of #167, F4).
+    """
+    import asyncio
+
+    on_a_loop: list[bool] = []
+
+    def session(request):
+        try:
+            asyncio.get_running_loop()
+            on_a_loop.append(True)
+        except RuntimeError:
+            on_a_loop.append(False)
+        return SIGNED_IN
+
+    probe = client(session=session)
+    probe.post("/v1/books:dryRun", json=FIXTURE)
+    probe.post("/v1/drawings", params={"child_id": CHILD}, json={"image": DATA_URL})
+    assert on_a_loop == [False, False]
+
+
 def test_the_default_gate_reads_the_real_session(migrated, monkeypatch):
     """The default check against a real (SQLite) database, because it is the boundary once public.
 
