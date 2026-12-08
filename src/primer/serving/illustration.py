@@ -25,6 +25,8 @@ Settings (all deployment configuration, none from a request):
 
 from __future__ import annotations
 
+import importlib.util
+import os
 import re
 import urllib.error
 from collections.abc import Callable, Mapping
@@ -49,15 +51,32 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 Consistency = Callable[[list[Illustration], tuple[Character, ...]], float]
 
 
-def book_consistency() -> Consistency:
+#: What scoring a judged book imports: the `consistency` extra. `yip-api`'s image installs only `serving`.
+SCORING_MODULES = ("torch", "transformers")
+
+
+def book_consistency(
+    environ: Mapping[str, str] = os.environ,
+    find_spec: Callable[[str], object | None] = importlib.util.find_spec,
+) -> Consistency:
     """KAN-105's book score, from a scoring-only `IllustratorModel`: it renders nothing here.
 
     It owns the approved-reference rule and the one monitoring record. A book with no parent-approved
     reference is not judged (0.0) and loads no embedder, which is every book until the approval step
-    exists. Imported lazily so the gateway does not read PIL and YAML until a worker is configured.
+    exists, and needs only PIL and YAML. A judged book imports torch and transformers. So a deployer
+    who sets ``$PRIMER_CONSISTENCY_SCORER`` (they mean books to be judged) without the `consistency`
+    extra is refused here, at startup, instead of on the first approved book.
     """
+    from primer.illustration.consistency.embedders import SCORER_ENV
     from primer.illustration.model import IllustratorModel
 
+    if environ.get(SCORER_ENV, "").strip():
+        missing = [name for name in SCORING_MODULES if find_spec(name) is None]
+        if missing:
+            raise RuntimeError(
+                f"{SCORER_ENV} is set but {', '.join(missing)} is not installed; "
+                "install the `consistency` extra to judge books"
+            )
     return IllustratorModel("/tmp/yip-api-unused-illustration-output").consistency
 
 

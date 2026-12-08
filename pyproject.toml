@@ -56,8 +56,11 @@ demo = ["fastapi>=0.110", "uvicorn>=0.29", "httpx>=0.27"]
 # `yip-api`, the serving gateway (`src/primer/serving/app.py`, KAN-136), and what
 # `infra/serving/Dockerfile` installs. The same FastAPI and uvicorn floors as `demo`, so ci.yml's
 # test job, which installs `demo`, runs `tests/serving/test_app.py` too. Not in requirements.txt,
-# for `demo`'s reason.
-serving = ["fastapi>=0.110", "uvicorn>=0.29"]
+# for `demo`'s reason. `google-auth` and `requests` mint the identity token a private worker needs
+# (`primer.illustration.client.identity_token`); named here rather than left to arrive through `gcsfs`.
+# Not the `consistency` extra: torch is gigabytes, and the gateway judges no book until a parent can
+# approve a reference (`serving/illustration.py` refuses to start if a scorer is configured without it).
+serving = ["fastapi>=0.110", "uvicorn>=0.29", "google-auth>=2.20", "requests>=2.31"]
 # The diffusion stack for illustration/model.py. Gigabytes with CUDA wheels, so ci.yml's test job does
 # not install it (the tests use a fake pipeline); checks-by-type.yml installs it on CPU torch.
 illustration = [

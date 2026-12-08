@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import urllib.error
 
 import pytest
@@ -268,7 +269,8 @@ def test_a_malformed_setting_fails_at_startup_not_per_request(monkeypatch, overr
 
 def test_the_default_timeout_stays_under_the_gateways_request_timeout():
     illustrator = remote_illustrator_from(
-        {"ILLUSTRATION_WORKER_URL": SERVICE, "ILLUSTRATION_CONFIG_SHA256": SHA}, consistency=lambda: scored([])
+        {"ILLUSTRATION_WORKER_URL": SERVICE, "ILLUSTRATION_CONFIG_SHA256": SHA},
+        consistency=lambda: scored([]),
     )
     assert isinstance(illustrator, RemoteIllustrator)
     assert illustrator.client.timeout == DEFAULT_TIMEOUT_S < 300
@@ -288,3 +290,28 @@ def test_the_default_book_scorer_leaves_an_unapproved_book_unjudged_without_load
     characters = FakeDrawingRecognizer(label="house").analyse(b"synthetic").characters
     page = Illustration(page_index=0, image_ref=PAGE, alt_text="a house", conditioned_on_sketch=True)
     assert book_consistency()([page], characters) == 0.0
+
+
+def test_a_configured_scorer_without_the_consistency_extra_is_refused_at_startup():
+    """`yip-api`'s image installs `serving` only; a judged book would fail on its first approved page."""
+    env = {"PRIMER_CONSISTENCY_SCORER": "/models/scorer.json"}
+    with pytest.raises(RuntimeError, match="torch, transformers is not installed"):
+        book_consistency(env, find_spec=lambda name: None)
+    assert callable(book_consistency(env, find_spec=lambda name: object()))
+    # No scorer configured: unjudged books only, which need neither module.
+    assert callable(book_consistency({}, find_spec=lambda name: None))
+
+
+def test_the_serving_extra_names_the_token_libraries_the_client_imports():
+    """`identity_token` imports google.auth and its requests transport; neither may arrive by accident."""
+    import tomllib
+    from pathlib import Path
+
+    project = tomllib.loads(
+        (Path(__file__).resolve().parents[2] / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    names = {
+        re.split(r"[<>=\[ ]", spec, maxsplit=1)[0]
+        for spec in project["project"]["optional-dependencies"]["serving"]
+    }
+    assert {"fastapi", "uvicorn", "google-auth", "requests"} <= names
