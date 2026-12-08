@@ -629,6 +629,25 @@ safe way round to be wrong while no tenant exists to measure against.
 Telling them apart is how an address list gets confirmed, and no caller in this product has a use
 for the difference.
 
+
+**2026-12-07 (owner)** — **The instance, the IAM user and the database name are committed into
+`infra/serving/service.yaml`**, not supplied at deploy time. Decided on #152's second reviewer
+question. None of the three is a secret: the connection name and the database name are topology,
+and the IAM user is the service account the manifest already names in `serviceAccountName`, with
+`.gserviceaccount.com` removed — a reader who can see one can see the other. Reading them from the
+manifest is what makes a revision reproducible from the repository: the alternative spreads the
+deployed configuration between a file and whatever shell last ran, which is how two environments
+quietly stop matching. `where-secrets-live` is unaffected and the boundary it draws still holds —
+the API key stays in Secret Manager, and the database has no password to place anywhere, because
+IAM authentication replaced it.
+
+**What this does commit us to:** these values are now part of the change history, so moving the
+instance, renaming the database or pointing a second environment at its own instance is a pull
+request rather than a deploy flag. That is the intended cost while there is one environment. The
+moment a second one exists, this entry is the thing to revisit, and the shape to reach for is a
+per-environment manifest rather than unsetting them, because `primer.serving.db` refuses a
+half-filled configuration on purpose.
+
 ## Verified facts
 
 
