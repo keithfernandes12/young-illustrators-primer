@@ -28,7 +28,7 @@ Each rule below is marked:
 |---|---|---|---|
 | `ci.yml` / `test` | every PR, every push to `main` | `pip install -e ".[dev,demo]"`, then `ruff check .` → `mypy src` → `pytest` (includes the hook tests, the no-GCS guard, the docs frontmatter check and `tests/app/`, which skips itself without the `demo` extra) | after `protect-main` requires it (framework plan, S3) |
 | `pr-rules.yml` / `pr-rules` | PR opened, edited, new commits | PR title and every commit subject match `type(scope): summary (KAN-<n>)`; PR body has a Jira key. Commits from before the format existed (up to `6240f42`, see `PRE_FORMAT_TIP` in `scripts/check_pr.py`) are not checked | same |
-| `checks-by-type.yml` / one job per file type | PRs and pushes to `main` that touch that type; everything on Mondays, on a manual run and when `checks-by-type.yml` itself changes | see [checks-by-type](#checks-by-type) below | no: warn-only (`continue-on-error`) on PRs, pushes and manual runs until its findings are fixed (principle 11); the Monday run fails on anything outside the known-red list (see below) |
+| `checks-by-type.yml` / one job per file type | PRs and pushes to `main` that touch that type; everything on Mondays, on a manual run and when `checks-by-type.yml` itself changes | see [checks-by-type](#checks-by-type) below | no: warn-only (`continue-on-error`) on PRs, pushes and manual runs until its findings are fixed (principle 11); the Monday run fails on anything outside the known-red list (see below). `terraform` is the exception: it fails the run, though nothing requires it yet |
 | `story-deploy.yml` / `test`, `deploy`, `promote` | pushes to `main` that touch what the yip-story image holds (`src/primer/story/**` but not its `.md` files, `src/primer/safety/interface.py`, `src/primer/__init__.py`, `pyproject.toml`); a person's manual run; called by `story-monitor.yml` | story tests, then build → 0% canary → smoke test; `promote` waits for a reviewer on the `yip-story` environment | no: it runs after merge and deploys; see [Deploys that move traffic](#deploys-that-move-traffic) |
 | `story-monitor.yml` / `drift`, `retrain`, `redeploy` | daily schedule; a person's manual run | yip-story drift and decay; on a trigger, re-runs the story grid on CPU (re-selection among pinned models, not training) and *proposes* a configuration that beats production, which then waits for the same approval | no: scheduled |
 
@@ -43,8 +43,12 @@ builds).
 the code `ci.yml` cannot reach, because its install carries none of the model extras. A first `changes` job lists what
 a push touched (`dorny/paths-filter`), and each job below runs only for its own type. A change to
 `checks-by-type.yml` itself runs every job, so a PR that edits the workflow tests what it edits.
-Every job except `changes` is warn-only on PRs, pushes and manual runs: it reports on the PR but
-does not fail the run. `changes` is not, because if it fails every other job is skipped. On the
+Every job except `changes` and `terraform` is warn-only on PRs, pushes and manual runs: it reports
+on the PR but does not fail the run. `changes` is not, because if it fails every other job is
+skipped. `terraform` is not since 2026-12-08 (KAN-165): fmt and validate need no credentials and the
+provider is locked, so a failure is the PR's own. It was made blocking at Keith's request after its
+first clean run (#177), sooner than principle 11's week. Until `ci-pass` exists and is required (below), a
+red `terraform` run marks the PR red but does not stop the merge button. On the
 Monday run the same jobs do fail the run, so a scheduled failure notifies instead of passing
 silently. The one exception is a known-red list in `docker-build`: an image on it stays warn-only on
 Mondays too, until the ticket that fixes it lands. The list is empty now that the drawing,
@@ -72,12 +76,12 @@ calling job and removing `continue-on-error` is enough (principle 11).
 | `grants` | `alembic.ini`, `alembic/`, `src/primer/serving/`, `tests/serving/`, `pyproject.toml` | `pytest tests/serving/test_grants.py` against a `postgres:16` service: the request-serving role may write rows and may not drop a table, and a table created after the grants migration is reachable without a further grant. A step asserts the database is reachable **before** pytest runs, and the pytest step fails on any skip, because the Postgres-only tests skip themselves without a database and skips in a green job are the hole this closes (KAN-224) | bring up `infra/app/docker-compose.yml`, then `PRIMER_TEST_POSTGRES_URL=postgresql+psycopg://primer:primer@127.0.0.1:5433/primer pytest tests/serving/test_grants.py -rs` (5433 is the app stack's port; 5432 is often the Airflow stack's Postgres, and `127.0.0.1` rather than `localhost`, which hung on Windows) |
 | `notebooks` | `*.ipynb` | committed without outputs (`nbstripout --verify`), so no child data or bucket listing lands in git | `nbstripout --verify <notebooks>` |
 | `model-extras` | `pyproject.toml`, `src/primer/{drawing,illustration,speech,story}/`, the shared code they import (`primer.data`, `primer.evaluation`, `primer.safety`, `primer._git`), their tests and `tests/models/` | per extra (`drawing`, `sheet`, `consistency`, `illustration`, `story`, `speech`, `story-drift`): installs it on CPU torch (plus torchvision for `sheet` only; no torch for `story-drift`, whose Evidently needs pandas<3 and so is never beside the lock), imports every module of the area, runs the area's tests. A skipped test fails the job, because the tests `importorskip` the extra's packages. `HF_HUB_OFFLINE=1`, so nothing downloads weights (KAN-106) | `pip install --index-url https://download.pytorch.org/whl/cpu torch` (add `torchvision` for `sheet`; `torch==2.15.0` for `story`), `pip install -e ".[dev,<extra>]"` (for `story`, with `-c src/primer/story/constraints.txt`, the image's own pins, so the tests run on what ships), then `HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 pytest <tests> -rs` with `<tests>` `tests/drawing`, `tests/drawing/test_sheet.py`, `tests/models/test_consistency.py`, `tests/illustration`, `tests/story`, `tests/speech` or `tests/story_drift` (for `story-drift`, skip the torch line) |
-| `terraform` | `*.tf` | `terraform fmt -check` and `validate` with no backend; never plans or applies | `terraform fmt -check -recursive` |
+| `terraform` | `*.tf`, `.terraform.lock.hcl` | `terraform fmt -check` and `validate` with no backend; never plans or applies. **Fails the run** (not warn-only) | `terraform fmt -check -recursive`, then `terraform -chdir=infra init -backend=false` and `terraform -chdir=infra validate` |
 | `k8s` | `k8s/`, `infra/k8s/`, `*.k8s.yaml` | kubeconform, strict | `kubeconform -strict -summary <files>` |
 | `frontend` | `app/` | when `app/package.json` exists: install, then `lint`, `test` and `build` if those scripts are defined | `cd app && npm ci && npm test` |
 
 Kubernetes and the frontend are not in the repository yet; their jobs check the first PR that adds
-them. Terraform is in `infra/` (S1, KAN-165); its job is still warn-only.
+them. Terraform is in `infra/` (S1, KAN-165), and its job fails the run.
 `tests/infra/test_terraform.py` runs in the main test job and checks what validate cannot: that every
 resource is imported, no person is named, and `yip-api` cannot act as `yip-migrate`.
 

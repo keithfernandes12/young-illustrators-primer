@@ -7,6 +7,8 @@ and only a person runs plan against the project (infra/README.md).
 import re
 from pathlib import Path
 
+import yaml
+
 INFRA = Path(__file__).resolve().parents[2] / "infra"
 FILES = {p.name: p.read_text(encoding="utf-8") for p in sorted(INFRA.glob("*.tf"))}
 ALL = "\n".join(FILES.values())
@@ -100,3 +102,14 @@ def test_the_provider_lock_is_committed_and_state_is_not():
     ignored = (INFRA.parent / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert {"infra/**/.terraform/", "*.tfstate", "*.tfstate.*", "*.tfvars"} <= set(ignored)
     assert not any("lock.hcl" in line for line in ignored)
+
+
+def test_ci_fails_the_run_when_the_terraform_does_not_validate():
+    # The one checks-by-type job that is not warn-only (docs/engineering/ci.md, KAN-165).
+    workflow_file = INFRA.parent / ".github" / "workflows" / "checks-by-type.yml"
+    job = yaml.safe_load(workflow_file.read_text(encoding="utf-8"))["jobs"]["terraform"]
+    assert "continue-on-error" not in job
+    run = "\n".join(step.get("run", "") for step in job["steps"])
+    assert "terraform fmt -check -recursive" in run
+    assert "validate" in run
+    assert not re.search(r"\b(plan|apply)\b", run)   # CI has no credentials: never more than validate
