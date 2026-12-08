@@ -22,6 +22,8 @@ This module never imports `tools/` (KAN-227), and it reaches the database only t
 from __future__ import annotations
 
 import datetime as dt
+import os
+import threading
 import uuid
 from collections.abc import Callable
 from typing import Any
@@ -36,17 +38,38 @@ from primer.serving.accounts import signed_in
 from primer.serving.gate import open_for
 from primer.serving.models import (
     AGE_MODES,
+    CONSENT_SCOPES,
     DEFAULT_PAGES,
     NICKNAME_MAX,
+    Book,
     Child,
+    Consent,
+    Page,
     Settings,
 )
+from primer.story.client import story_writer_from
+from primer.story.interface import FakeStoryWriter, StoryRequest, StoryWriter
 
 #: The only age mode that is built. `story/interface.py` says `grow_vocabulary` is not, and
 #: `parent.html` ships it disabled, so an older child gets the mode that exists rather than a
 #: setting nothing can honour. The age is still stored; the day the second mode lands it can be
 #: offered instead of assumed.
 BUILT_AGE_MODE = "learn_to_read"
+
+#: Always recorded, whatever else is asked for: without it there is no lawful basis to make a book
+#: at all, so a grant that omitted it would be a grant to do nothing.
+REQUIRED_SCOPE = "core_processing"
+
+#: What the record says about **how** consent was taken. A tickbox in a browser proves that
+#: somebody clicked a box. It does not prove they are this child's parent, that they are an adult,
+#: or that they read anything. Saying so in the record is better than a record that claims more
+#: than happened, and the column has no CHECK precisely because which methods count is a question
+#: the brief left open for a person (`models.py`, `Consent.method`).
+DEMO_METHOD = "demo_checkbox_not_verifiable"
+
+#: The policy the parent agreed to. Stored per record so a later change to the wording cannot
+#: rewrite what somebody actually agreed to.
+POLICY_VERSION = "demo-2026-12-05"
 
 
 def fail(status: int, code: str, message: str) -> JSONResponse:
@@ -87,6 +110,8 @@ def register(
     *,
     engine: Callable[[], sa.Engine] | None = None,
     now: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC),
+    writer: Callable[[], StoryWriter] | None = None,
+    background: Callable[[Callable[[], None]], None] | None = None,
 ) -> None:
     """Add the children routes to `app`.
 
@@ -97,6 +122,14 @@ def register(
     from primer.serving import db as db_module
 
     make_engine = engine or db_module.engine
+    # The real `yip-story` when `STORY_WORKER_URL` is set, the Fake otherwise. Resolved once, at
+    # registration, for #139 F1's reason: a malformed URL should fail the revision's startup probe
+    # rather than every book.
+    make_writer = writer or (lambda: story_writer_from(os.environ) or FakeStoryWriter())
+    # A seam, so a test runs the build inline and deterministically instead of racing a thread.
+    run_in_background = background or (
+        lambda work: threading.Thread(target=work, daemon=True).start()
+    )
 
     def parent_of(request: Request) -> str | None:
         return signed_in(request, make_engine(), now())
@@ -152,6 +185,65 @@ def register(
             )
         return JSONResponse({"child_id": child_id}, status_code=201)
 
+    def grant_now(request: Request, child_id: str, scopes: frozenset[str]) -> Response:
+        uid = behind_the_gate(request)
+        if uid is None:
+            return fail(403, "gate_closed", "Ask a grown-up to unlock this.")
+        moment = now()
+        with make_engine().begin() as connection:
+            owned = connection.execute(
+                sa.select(Child.child_id).where(
+                    Child.child_id == child_id, Child.uid == uid
+                )
+            ).scalar_one_or_none()
+            if owned is None:
+                # The same answer as for a profile that does not exist, so a wrong id cannot be
+                # used to discover that somebody else's child is real.
+                return fail(404, "no_child", "No such profile.")
+            for scope in sorted(scopes):
+                connection.execute(
+                    sa.insert(Consent).values(
+                        consent_id=str(uuid.uuid4()),
+                        uid=uid,
+                        child_id=child_id,
+                        scope=scope,
+                        state="granted",
+                        method=DEMO_METHOD,
+                        evidence_ref=None,
+                        actor_uid=uid,
+                        occurred_at=moment,
+                        policy_version=POLICY_VERSION,
+                    )
+                )
+            # The flag and the record move together. The flag is what every other route reads;
+            # the records are the history, and a withdrawal later is a new record, never an edit.
+            connection.execute(
+                sa.update(Child)
+                .where(Child.child_id == child_id)
+                .values(consent_state="active")
+            )
+        return JSONResponse({"ok": True, "consent_state": "active"})
+
+    @app.post("/v1/children/{child_id}:grantConsent")
+    async def grant_consent(child_id: str, request: Request) -> Response:
+        """A one-time code proved somebody controls a mailbox. This is the separate, later act.
+
+        It does not show they are the child's parent, it does not show they are an adult, and it
+        is not consent to anything, which is why a profile starts `pending_consent` and the draw
+        page stays locked until this runs.
+        """
+        try:
+            asked = (await request.json()).get("scopes") or []
+        except ValueError:
+            asked = []
+        unknown = {str(s) for s in asked} - set(CONSENT_SCOPES)
+        if unknown:
+            # Refuse rather than silently drop: a caller asking for a scope we do not have is
+            # confused about what it is granting, and recording a subset would hide that.
+            return fail(400, "unknown_scope", "That is not something to agree to.")
+        scopes = frozenset({REQUIRED_SCOPE, *(str(s) for s in asked)})
+        return await run_in_threadpool(grant_now, request, child_id, scopes)
+
     @app.post("/v1/children")
     async def add_child(request: Request) -> Response:
         """Behind the gate: adding a profile is a parent's act, not a child's."""
@@ -160,6 +252,162 @@ def register(
         except ValidationError:
             return fail(400, "bad_request", "That is not a profile.")
         return await run_in_threadpool(add_now, request, body)
+
+
+    # --- books --------------------------------------------------------------------------
+
+    def owned_child(connection: Any, uid: str, child_id: str) -> Any:
+        """The child row, but only if this parent owns it. `None` means "answer 404"."""
+        return connection.execute(
+            sa.select(Child).where(Child.child_id == child_id, Child.uid == uid)
+        ).one_or_none()
+
+    def build(book_id: str, request: StoryRequest) -> None:
+        """Write the story and finish the book. Runs off the request, so it may take minutes.
+
+        Every exit updates the row: a book left `building` for ever is worse than one that failed,
+        because the page polls until the status changes and would spin without end.
+        """
+        try:
+            story = make_writer().write(request)
+        except Exception:  # noqa: BLE001 - the row must move whatever went wrong
+            # Deliberately nothing from the exception: a writer's message can quote the prompt,
+            # which is a child's words (`story/client.py`).
+            with make_engine().begin() as connection:
+                connection.execute(
+                    sa.update(Book).where(Book.book_id == book_id).values(status="failed")
+                )
+            return
+        with make_engine().begin() as connection:
+            for index, text in enumerate(story.pages):
+                connection.execute(
+                    sa.insert(Page).values(book_id=book_id, idx=index, text=text, alt_text="")
+                )
+            connection.execute(
+                sa.update(Book)
+                .where(Book.book_id == book_id)
+                .values(status="ready", title=story.title, page_count=len(story.pages))
+            )
+
+    def start_now(request: Request, child_id: str, body: dict[str, Any]) -> Response:
+        uid = parent_of(request)
+        if uid is None:
+            return fail(401, "not_signed_in", "Sign in to continue.")
+        with make_engine().begin() as connection:
+            child = owned_child(connection, uid, child_id)
+            if child is None:
+                return fail(404, "no_child", "No such profile.")
+            if child.consent_state != "active":
+                return fail(403, "no_consent", "A grown-up has not finished setting this up yet.")
+            settings = connection.execute(
+                sa.select(Settings).where(Settings.child_id == child_id)
+            ).one()
+            book_id = str(uuid.uuid4())
+            connection.execute(
+                sa.insert(Book).values(
+                    book_id=book_id,
+                    child_id=child_id,
+                    drawing_id=None,
+                    created_at=now(),
+                    status="building",
+                    # `draft` until a parent reviews it. Also what the schema requires of a book
+                    # that later fails: `review_needs_ready` says a failed or refused book must
+                    # be `draft`, so that one cannot reach a shelf through the approved query.
+                    review_state="draft",
+                    subject=str(body.get("subject") or ""),
+                    revision=0,
+                    model_versions={},
+                    title="",
+                )
+            )
+        story_request = StoryRequest(
+            prompt=str(body.get("prompt") or ""),
+            age=int(child.age),
+            target_words=tuple(settings.target_words or ()),
+            # What the child drew. The story is about the drawing, which is the whole product.
+            subject=str(body.get("subject") or "") or None,
+        )
+        # Started only after the row exists, so a poll can never arrive before the book it names.
+        run_in_background(lambda: build(book_id, story_request))
+        return JSONResponse({"book_id": book_id}, status_code=202)
+
+    @app.post("/v1/books")
+    async def start_book(request: Request) -> Response:
+        """Returns `{book_id}` at once; the page polls `GET /v1/books/{id}`.
+
+        It cannot be awaited: a story is a generation on a busy worker, and the browser gives up
+        long before. `app/js/api.js` is written to this shape already.
+        """
+        child_id = request.query_params.get("child_id", "")
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        if not isinstance(body, dict):
+            return fail(400, "bad_request", "That is not a book request.")
+        return await run_in_threadpool(start_now, request, child_id, body)
+
+    def book_now(request: Request, book_id: str) -> Response:
+        uid = parent_of(request)
+        if uid is None:
+            return fail(401, "not_signed_in", "Sign in to continue.")
+        with make_engine().begin() as connection:
+            # Joined on the parent's own children, so another parent's book is a 404 rather than
+            # a book they cannot read: the two must be indistinguishable.
+            row = connection.execute(
+                sa.select(Book)
+                .join(Child, Child.child_id == Book.child_id)
+                .where(Book.book_id == book_id, Child.uid == uid)
+            ).one_or_none()
+            if row is None:
+                return fail(404, "no_book", "No such book.")
+            pages = connection.execute(
+                sa.select(Page.text).where(Page.book_id == book_id).order_by(Page.idx)
+            ).scalars().all()
+        return JSONResponse(
+            {
+                "book_id": row.book_id,
+                "child_id": row.child_id,
+                "status": row.status,
+                "review_state": row.review_state,
+                "title": row.title,
+                "pages": [{"text": text} for text in pages],
+            }
+        )
+
+    @app.get("/v1/books/{book_id}")
+    async def read_book(book_id: str, request: Request) -> Response:
+        return await run_in_threadpool(book_now, request, book_id)
+
+    def shelf_now(request: Request, child_id: str) -> Response:
+        uid = parent_of(request)
+        if uid is None:
+            return fail(401, "not_signed_in", "Sign in to continue.")
+        with make_engine().begin() as connection:
+            if owned_child(connection, uid, child_id) is None:
+                return fail(404, "no_child", "No such profile.")
+            rows = connection.execute(
+                sa.select(Book)
+                .where(Book.child_id == child_id)
+                .order_by(Book.created_at.desc())
+            ).all()
+        return JSONResponse(
+            {
+                "books": [
+                    {
+                        "book_id": r.book_id,
+                        "status": r.status,
+                        "review_state": r.review_state,
+                        "title": r.title,
+                    }
+                    for r in rows
+                ]
+            }
+        )
+
+    @app.get("/v1/children/{child_id}/books")
+    async def shelf(child_id: str, request: Request) -> Response:
+        return await run_in_threadpool(shelf_now, request, child_id)
 
 
 __all__ = ["AGE_MODES", "BUILT_AGE_MODE", "child_view", "register"]

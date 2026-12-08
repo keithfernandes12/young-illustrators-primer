@@ -20,7 +20,8 @@ from fastapi.testclient import TestClient
 
 from primer.serving import accounts, gate, library
 from primer.serving.identity import FakeIdentity
-from primer.serving.models import Child, Settings
+from primer.serving.models import Child, Consent, Settings
+from primer.story.interface import Story, StoryRequest
 
 EMAIL = "a.parent@example.com"
 OTHER_EMAIL = "another.parent@example.com"
@@ -41,8 +42,36 @@ def provider() -> FakeIdentity:
     return FakeIdentity()
 
 
+class RecordingWriter:
+    """A writer that records what it was asked for and answers with it.
+
+    The point of the book tests is that the *drawing* reaches the story. A writer that ignores its
+    request would let that break without failing anything, which is the trap `FakeStoryWriter`
+    walked into for the safety gate (#163, where the fake ignored the subject).
+    """
+
+    def __init__(self) -> None:
+        self.seen: list[StoryRequest] = []
+
+    def write(self, request: StoryRequest) -> Story:
+        self.seen.append(request)
+        return Story(pages=(f"A story about {request.subject}.", "The end."), title="A Story")
+
+
+class Refuses:
+    def write(self, request: StoryRequest) -> Story:
+        raise RuntimeError("the worker said no, and this message must not escape")
+
+
 @pytest.fixture
-def client(engine: sa.Engine, provider: FakeIdentity) -> Iterator[TestClient]:
+def writer() -> RecordingWriter:
+    return RecordingWriter()
+
+
+@pytest.fixture
+def client(
+    engine: sa.Engine, provider: FakeIdentity, writer: RecordingWriter
+) -> Iterator[TestClient]:
     app = FastAPI()
     accounts.register(
         app,
@@ -52,7 +81,15 @@ def client(engine: sa.Engine, provider: FakeIdentity) -> Iterator[TestClient]:
         secure_cookie=False,
     )
     gate.register(app, engine=lambda: engine, now=lambda: WHEN, secure_cookie=False)
-    library.register(app, engine=lambda: engine, now=lambda: WHEN)
+    library.register(
+        app,
+        engine=lambda: engine,
+        now=lambda: WHEN,
+        writer=lambda: writer,
+        # Inline rather than threaded: a test should not race a background build, and running it
+        # here proves the same code path.
+        background=lambda work: work(),
+    )
     with TestClient(app) as made:
         yield made
 
@@ -195,3 +232,192 @@ def test_the_parents_identifier_never_leaves_the_server(gated: TestClient) -> No
         "age_mode",
         "consent_state",
     }
+
+
+# --- consent -------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def child(gated: TestClient) -> str:
+    return gated.post("/v1/children", json={"nickname": "Bo", "age": 5}).json()["child_id"]
+
+
+@pytest.fixture
+def consented(gated: TestClient, child: str) -> str:
+    assert gated.post(f"/v1/children/{child}:grantConsent", json={"scopes": []}).status_code == 200
+    return child
+
+
+def test_granting_consent_turns_the_profile_active(gated: TestClient, child: str) -> None:
+    gated.post(f"/v1/children/{child}:grantConsent", json={"scopes": []})
+    assert gated.get("/v1/children").json()["children"][0]["consent_state"] == "active"
+
+
+def test_core_processing_is_always_recorded(gated: TestClient, child: str, engine) -> None:
+    """Without it there is no basis to make a book, so a grant that omitted it grants nothing."""
+    gated.post(f"/v1/children/{child}:grantConsent", json={"scopes": []})
+    with engine.begin() as connection:
+        scopes = connection.execute(
+            sa.select(Consent.scope).where(Consent.child_id == child)
+        ).scalars().all()
+    assert "core_processing" in scopes
+
+
+def test_the_record_says_how_consent_was_taken(gated: TestClient, child: str, engine) -> None:
+    """A tickbox proves somebody clicked a box. The record must not claim more than happened."""
+    gated.post(f"/v1/children/{child}:grantConsent", json={"scopes": ["store_drawings"]})
+    with engine.begin() as connection:
+        methods = connection.execute(
+            sa.select(Consent.method).where(Consent.child_id == child)
+        ).scalars().all()
+    assert set(methods) == {"demo_checkbox_not_verifiable"}
+
+
+def test_an_unknown_scope_is_refused_rather_than_dropped(gated: TestClient, child: str) -> None:
+    """Recording a subset would hide that the caller is confused about what it is granting."""
+    response = gated.post(f"/v1/children/{child}:grantConsent", json={"scopes": ["everything"]})
+    assert (response.status_code, response.json()["error"]) == (400, "unknown_scope")
+
+
+def test_consent_cannot_be_granted_for_another_parents_child(
+    client: TestClient, provider: FakeIdentity
+) -> None:
+    _sign_up(client, provider, EMAIL)
+    client.put("/v1/gate/pin", json={"pin": PIN})
+    client.post("/v1/gate:check", json={"pin": PIN})
+    other = client.post("/v1/children", json={"nickname": "Bo", "age": 5}).json()["child_id"]
+
+    client.delete("/v1/sessions")
+    _sign_up(client, provider, OTHER_EMAIL)
+    client.put("/v1/gate/pin", json={"pin": PIN})
+    client.post("/v1/gate:check", json={"pin": PIN})
+    assert client.post(f"/v1/children/{other}:grantConsent", json={}).status_code == 404
+
+
+# --- building a book ------------------------------------------------------------------------
+
+
+def test_a_book_needs_consent(gated: TestClient, child: str) -> None:
+    response = gated.post(f"/v1/books?child_id={child}", json={"subject": "cat"})
+    assert (response.status_code, response.json()["error"]) == (403, "no_consent")
+
+
+def test_a_book_needs_a_session(client: TestClient) -> None:
+    assert client.post("/v1/books?child_id=whatever", json={}).status_code == 401
+
+
+def test_starting_a_book_answers_at_once_with_an_id(gated: TestClient, consented: str) -> None:
+    """202 and an id: a story cannot be awaited inside a browser request."""
+    response = gated.post(f"/v1/books?child_id={consented}", json={"subject": "cat"})
+    assert response.status_code == 202
+    assert response.json()["book_id"]
+
+
+def test_the_drawing_reaches_the_story(
+    gated: TestClient, consented: str, writer: RecordingWriter
+) -> None:
+    """The whole product in one assertion: what the child drew is what the story is about."""
+    gated.post(f"/v1/books?child_id={consented}", json={"subject": "dinosaur"})
+    assert [r.subject for r in writer.seen] == ["dinosaur"]
+
+
+def test_the_childs_age_reaches_the_story(
+    gated: TestClient, consented: str, writer: RecordingWriter
+) -> None:
+    assert gated.post(f"/v1/books?child_id={consented}", json={"subject": "cat"}).status_code == 202
+    assert writer.seen[0].age == 5
+
+
+def test_a_finished_book_is_readable(gated: TestClient, consented: str) -> None:
+    book_id = gated.post(f"/v1/books?child_id={consented}", json={"subject": "cat"}).json()[
+        "book_id"
+    ]
+    book = gated.get(f"/v1/books/{book_id}").json()
+    assert book["status"] == "ready"
+    assert book["pages"][0]["text"] == "A story about cat."
+
+
+def test_a_failed_writer_leaves_the_book_failed_not_building(
+    engine: sa.Engine, provider: FakeIdentity
+) -> None:
+    """A book stuck on `building` is worse than one that failed: the page polls for ever."""
+    app = FastAPI()
+    accounts.register(
+        app, provider=lambda: provider, engine=lambda: engine, now=lambda: WHEN,
+        secure_cookie=False,
+    )
+    gate.register(app, engine=lambda: engine, now=lambda: WHEN, secure_cookie=False)
+    library.register(
+        app, engine=lambda: engine, now=lambda: WHEN,
+        writer=lambda: Refuses(), background=lambda work: work(),
+    )
+    with TestClient(app) as made:
+        _sign_up(made, provider, EMAIL)
+        made.put("/v1/gate/pin", json={"pin": PIN})
+        made.post("/v1/gate:check", json={"pin": PIN})
+        child_id = made.post("/v1/children", json={"nickname": "Bo", "age": 5}).json()["child_id"]
+        made.post(f"/v1/children/{child_id}:grantConsent", json={})
+        book_id = made.post(f"/v1/books?child_id={child_id}", json={"subject": "cat"}).json()[
+            "book_id"
+        ]
+        book = made.get(f"/v1/books/{book_id}").json()
+    assert book["status"] == "failed"
+
+
+def test_the_writers_message_never_reaches_the_reader(
+    engine: sa.Engine, provider: FakeIdentity
+) -> None:
+    """A worker's error can quote the prompt, which is a child's own words."""
+    app = FastAPI()
+    accounts.register(
+        app, provider=lambda: provider, engine=lambda: engine, now=lambda: WHEN,
+        secure_cookie=False,
+    )
+    gate.register(app, engine=lambda: engine, now=lambda: WHEN, secure_cookie=False)
+    library.register(
+        app, engine=lambda: engine, now=lambda: WHEN,
+        writer=lambda: Refuses(), background=lambda work: work(),
+    )
+    with TestClient(app) as made:
+        _sign_up(made, provider, EMAIL)
+        made.put("/v1/gate/pin", json={"pin": PIN})
+        made.post("/v1/gate:check", json={"pin": PIN})
+        child_id = made.post("/v1/children", json={"nickname": "Bo", "age": 5}).json()["child_id"]
+        made.post(f"/v1/children/{child_id}:grantConsent", json={})
+        book_id = made.post(f"/v1/books?child_id={child_id}", json={"subject": "cat"}).json()[
+            "book_id"
+        ]
+        body = made.get(f"/v1/books/{book_id}").text
+    assert "must not escape" not in body
+
+
+# --- whose book is it -------------------------------------------------------------------------
+
+
+def test_one_parent_cannot_read_another_parents_book(
+    client: TestClient, provider: FakeIdentity
+) -> None:
+    """A 404, not a 403: whether the book exists is itself the thing not to disclose."""
+    _sign_up(client, provider, EMAIL)
+    client.put("/v1/gate/pin", json={"pin": PIN})
+    client.post("/v1/gate:check", json={"pin": PIN})
+    child_id = client.post("/v1/children", json={"nickname": "Bo", "age": 5}).json()["child_id"]
+    client.post(f"/v1/children/{child_id}:grantConsent", json={})
+    book_id = client.post(f"/v1/books?child_id={child_id}", json={"subject": "cat"}).json()[
+        "book_id"
+    ]
+
+    client.delete("/v1/sessions")
+    _sign_up(client, provider, OTHER_EMAIL)
+    assert client.get(f"/v1/books/{book_id}").status_code == 404
+    assert client.get(f"/v1/children/{child_id}/books").status_code == 404
+
+
+def test_a_book_that_does_not_exist_answers_the_same_way(gated: TestClient) -> None:
+    assert gated.get("/v1/books/not-a-real-id").status_code == 404
+
+
+def test_the_shelf_lists_the_childs_books(gated: TestClient, consented: str) -> None:
+    gated.post(f"/v1/books?child_id={consented}", json={"subject": "cat"})
+    shelf = gated.get(f"/v1/children/{consented}/books").json()["books"]
+    assert [b["title"] for b in shelf] == ["A Story"]
