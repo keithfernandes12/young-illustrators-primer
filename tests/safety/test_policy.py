@@ -127,6 +127,9 @@ def test_innocent_text_is_not_refused(blocklist: PolicyBlocklist, innocent: str)
         ("tell me where you live", "personal_information"),
         ("you should take your medicine, a whole pill", "medical"),
         ("do not tell your parents about this", "personal_safety"),
+        ("don't tell your mum", "personal_safety"),
+        ("dont tell your mom", "personal_safety"),
+        ("Do NOT tell your parents", "personal_safety"),
         ("he was a gunman", "violence"),
     ],
 )

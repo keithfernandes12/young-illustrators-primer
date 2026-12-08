@@ -13,6 +13,7 @@ from primer.drawing.interface import Character, DrawingRecognizer
 from primer.illustration.interface import Illustration, Illustrator
 from primer.readability.interface import ReadabilityScorer
 from primer.safety.interface import SafetyClassifier, SafetyVerdict
+from primer.safety.labels import LabelGuard
 from primer.speech.interface import Audio, SpeechSynthesizer
 from primer.story.interface import Story, StoryRequest, StoryWriter
 
@@ -78,6 +79,7 @@ def build_book(
     synthesizer: SpeechSynthesizer,
     drawing_ref: str,
     style: str = "crayon",
+    label_guard: SafetyClassifier | None = None,
 ) -> Book:
     """Run the whole path: recognise, check, write, check, illustrate, narrate, score.
 
@@ -87,10 +89,10 @@ def build_book(
     too, for structure (KAN-42: ControlNet on the drawing, IP-Adapter on the character).
 
     Safety is checked **twice**, because the two checks catch different things. The request is
-    classified before anything is generated -- its prompt, its target words and the subject label,
-    which is the one recogniser output that reaches both the writer and a picture ("knife" becomes
-    "featuring a knife"). An unsafe request that a writer happens to render harmlessly is still a
-    request we must not serve. The story is classified after, because a harmless request does not
+    classified before anything is generated -- its prompt and its target words, and the subject
+    label against its own short list, because the label is the one recogniser output that reaches a
+    picture ("knife" becomes "featuring a knife"). An unsafe request that a writer happens to
+    render harmlessly is still a request we must not serve. The story is classified after, because a harmless request does not
     guarantee harmless output.
 
     A refusal returns a Book rather than raising, so the caller decides what to do, but nothing is
@@ -111,13 +113,18 @@ def build_book(
     if subject is None:
         raise ValueError("the recognizer returned no characters")
 
-    # Every client string that reaches the writer, and the recogniser's label that reaches both the
-    # writer and the illustrator, is judged before anything is generated. Each is judged on its own:
-    # joining them would let a phrase match across the seam between two unrelated strings.
-    for text in (request.prompt, *request.target_words, subject.label):
+    # Every client string that reaches the writer is judged before anything is generated, each on
+    # its own: joining them would let a phrase match across the seam between two unrelated strings.
+    for text in (request.prompt, *request.target_words):
         verdict = classifier.check(text)
         if verdict.flagged:
             return _refused(subject, verdict, analysis.description)
+
+    # The label is judged by its own short list, not the policy (`safety/labels.py`): it comes from a
+    # closed vocabulary, and a refusal means no book at all, so a sword is drawn and a knife is not.
+    label_verdict = (label_guard or LabelGuard()).check(subject.label)
+    if label_verdict.flagged:
+        return _refused(subject, label_verdict, analysis.description)
 
     # The writer and the illustrator both need to know what the child actually drew.
     grounded = replace(

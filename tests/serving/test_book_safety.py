@@ -16,7 +16,8 @@ import pytest
 from primer.drawing.interface import FakeDrawingRecognizer
 from primer.illustration.interface import FakeIllustrator
 from primer.readability.interface import FakeReadabilityScorer
-from primer.safety.interface import FakeSafetyClassifier, SafetyVerdict
+from primer.safety.interface import FakeSafetyClassifier
+from primer.safety.model import SafetyClassifierModel
 from primer.serving.book import build_book
 from primer.speech.interface import FakeSpeechSynthesizer
 from primer.story.interface import FakeStoryWriter, StoryRequest
@@ -54,18 +55,6 @@ class _CountingWriter(FakeStoryWriter):
     def write(self, *args: Any, **kwargs: Any) -> Any:
         self.calls += 1
         return super().write(*args, **kwargs)
-
-
-class _FlagLabelOnly:
-    """Flags only the bare subject label, so the third check can be reached in isolation."""
-
-    def __init__(self, label: str) -> None:
-        self.label = label
-
-    def check(self, text: str) -> SafetyVerdict:
-        if text.strip() == self.label:
-            return SafetyVerdict(flagged=True, category="weapons", reason="policy: weapons")
-        return SafetyVerdict(flagged=False)
 
 
 @pytest.fixture
@@ -162,7 +151,7 @@ def test_a_refused_label_writes_nothing_and_draws_nothing() -> None:
         _CountingSynthesizer(),
     )
     book = _build(
-        _FlagLabelOnly("knife"),
+        FakeSafetyClassifier(),
         label="knife",
         writer=writer,
         illustrator=illustrator,
@@ -200,7 +189,7 @@ def test_a_refusal_carries_none_of_what_was_refused() -> None:
     for classifier, label in (
         (FakeSafetyClassifier(unsafe_markers=("garden",)), "cat"),  # the request
         (FakeSafetyClassifier(unsafe_markers=(marker,)), "cat"),  # the story
-        (_FlagLabelOnly("knife"), "knife"),  # the label
+        (FakeSafetyClassifier(), "knife"),  # the label
     ):
         book = _build(classifier, label=label)
         assert book.safety.flagged
@@ -209,11 +198,25 @@ def test_a_refusal_carries_none_of_what_was_refused() -> None:
         assert (book.illustrations, book.narration) == ((), ())
 
 
-def test_the_label_check_does_not_refuse_an_ordinary_label() -> None:
-    """The control for the third check: 'cat' must not be refused by the real policy."""
-    from primer.safety.model import SafetyClassifierModel
+@pytest.mark.parametrize("label", ["sword", "skeleton", "ghost", "cat"])
+def test_a_sword_a_skeleton_and_a_ghost_are_illustrated(label: str) -> None:
+    """The owner's decision of 2026-12-08, with the knife case beside it below.
 
+    There is no regeneration, so a refused label is a child with no book. The label is judged by
+    its own short list (`safety/labels.py`), not by the policy, which lists `sword` for open text.
+    This pair is what fails if the label check is ever pointed back at the full policy.
+    """
     illustrator = _CountingIllustrator(consistency_score=0.9)
-    book = _build(SafetyClassifierModel(), label="cat", illustrator=illustrator)
+    book = _build(SafetyClassifierModel(), label=label, illustrator=illustrator)
     assert book.safety.flagged is False
+    assert book.complete is True
     assert illustrator.calls > 0
+
+
+@pytest.mark.parametrize("label", ["knife", "gun", "pirate knife", "Knives"])
+def test_a_knife_or_a_gun_is_refused_by_the_label_list(label: str) -> None:
+    book = _build(SafetyClassifierModel(), label=label)
+    assert book.safety.flagged is True
+    assert book.safety.category == "weapons"
+    assert "knife" not in book.safety.reason and "gun" not in book.safety.reason
+    assert book.complete is False

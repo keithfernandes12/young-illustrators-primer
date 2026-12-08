@@ -61,12 +61,31 @@ class Policy:
         return tuple(sorted(self.descriptions))
 
 
+#: Contractions that do not follow the `n't` rule, plus the spellings with the apostrophe left out.
+_IRREGULAR = {"won't": "will", "can't": "can", "shan't": "shall", "wont": "will", "cant": "can"}
+
+
+def _expand(word: str) -> list[str]:
+    """`don't` -> `do not`, so a phrase is written once and matches both spellings.
+
+    Applied to the policy's phrases and to the text alike, so the next phrase added needs no second
+    spelling, which is the gap "don't tell your mum" / "do not tell your mum" had.
+    """
+    if word in _IRREGULAR:
+        return [_IRREGULAR[word], "not"]
+    if word == "dont":
+        return ["do", "not"]
+    if word.endswith("n't") and len(word) > 3:
+        return [word[:-3], "not"]
+    return [word]
+
+
 def _normalise(text: str) -> list[str]:
-    """Lower-cased words, with every kind of apostrophe folded to one."""
+    """Lower-cased words, with every kind of apostrophe folded to one and contractions expanded."""
     folded = text
     for mark in _APOSTROPHES[1:]:
         folded = folded.replace(mark, _APOSTROPHES[0])
-    return [word.lower() for word in words(folded)]
+    return [part for word in words(folded) for part in _expand(word.lower())]
 
 
 def load_policy(path: Path = DEFAULT_POLICY) -> Policy:

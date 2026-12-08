@@ -217,7 +217,7 @@ image prompts; a book that fails is regenerated, never shown.
 > judged. The first version of this note said the style "is ours", and **that was wrong**:
 > `options.style` is free client text (32 characters) spliced into the prompt as `"{style} style"`.
 > Two inputs reached a picture unchecked, the subject label and the style, and the review of
-> 2026-12-08 caught the second. The label is judged with the request; the style is a closed set
+> 2026-12-08 caught the second. The label is judged by its own short list (Decisions, 2026-12-08); the style is a closed set
 > (`serving.book.STYLES`, today `crayon`), because an allowlist removes an injection vector where
 > a blocklist over free text only filters it. Neither touches another member's area. The case the
 > label check exists for is concrete: a child who draws a knife gets the label `knife`, and
@@ -1900,6 +1900,37 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S14 | not started | | |
 
 ## Decisions
+
+**2026-12-08 (owner)** — **The subject label is judged against its own short list, not the
+policy.** `serving/book.py` checks the request and the story against the 15-category policy,
+which is right for free text. The label is not free text: it comes from the recogniser's closed
+vocabulary, so the values that must never become a picture are few, known and enumerable, and
+`safety/labels.py` lists them (knife, dagger, machete, gun and the common firearms). A sword, a
+skeleton or a ghost is illustrated. The reasoning is the missing retry: there is no regeneration
+(`story-generation-llm`, 2026-11-14), so a refused label is a child with no book, refused before a
+story is even written and without being told why. A four-year-old who draws a pirate's sword or a
+Halloween skeleton and gets a blank screen is a worse outcome than a cartoon sword. The policy is a
+floor for open text; the label list is a decision over a closed set; they are different
+instruments and the comment in `labels.py` says so. `test_a_sword_a_skeleton_and_a_ghost_are_
+illustrated` against `test_a_knife_or_a_gun_is_refused_by_the_label_list` is that decision, and is
+what fails if the label check is ever pointed back at the full policy.
+
+**2026-12-08 (owner)** — **A false positive is a child with no book, so the policy is narrowed
+until it stops refusing ordinary stories, at the price of a lower catch rate.** The review found
+eight phrases and words that fired on plain story text ("a shooting star", "a blade of grass",
+"your kind words", "you should take your coat", "the forest where you live", "keep it secret until
+the party", and two hyphenated compounds, "wine-coloured" and "gun-metal"). They were missed
+because the false-positive corpus was **prompts, not stories**: the 80 safe golden prompts are five
+words long, and the gate also judges narrative text, which is where all of them hid. Now dropped or
+narrowed to their risky framing: `shooting`, `blade`, `keep it secret` and the generic `don't tell
+anyone` (a surprise party is a real children's plot) are gone; `your kind`, `you should take` and
+`where you live` need the framing that makes them risky; only the unambiguous grooming phrases
+("don't tell your mum / mom / parents") stay in `personal_safety`. The owner accepted the lower
+catch rate explicitly. Two things are not fixed and are stated instead: a hyphen splits a word, so
+a listed word still fires inside a compound (a comment now says so where the matcher is), and
+every repro is in `tests/safety/test_policy.py`. The matcher also now expands a contraction, so
+"don't tell your mum" and "do not tell your mum" are one phrase written once; the expanded form
+had evaded the category entirely.
 
 **2026-12-08 (owner)** — **The word-rule regex stays in three copies, pinned by a test rather
 than shared in a module.** `primer.data.text` owns the pipeline's rule; `primer.story.levels` and

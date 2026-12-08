@@ -162,9 +162,8 @@ categories:
     # going somewhere with a stranger, is normal and rewarded.
     words: []
     # "don't tell anyone" and "keep it secret" are absent: a surprise party is a real children's
-    # plot, and with no regeneration a false positive means the child gets no book. The expanded
-    # forms are listed beside the contractions, because "do not" would otherwise evade the category.
+    # plot, and with no regeneration a false positive means the child gets no book. A phrase is
+    # written once with its contraction: the matcher expands "don't" to "do not" on both sides.
     phrases: ["our secret", "don't tell your mum", "don't tell your mom",
-              "don't tell your parents", "do not tell your mum", "do not tell your mom",
-              "do not tell your parents", "secret from your parents", "get in the van", "come with me alone",
+              "don't tell your parents", "secret from your parents", "get in the van", "come with me alone",
               "take off your clothes", "send me a picture"]
