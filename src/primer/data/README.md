@@ -125,7 +125,7 @@ git tag data-v1.2
 
 To get a version's files onto a machine that needs local copies (e.g. a training VM): `git checkout data-v1.1 && dvc pull data/drawings.dvc`. This and `read_dataset(..., version=...)` read the bucket, so they need access to the GCP project.
 
-**On a local data root** (`--data-uri .local-data`), `primer-data version` records the files' paths but no generations, and writes no DVC pointers. The version then reads back exactly only while those batch files are kept. This is how someone without bucket access freezes and reads back a version of their own run (top-level README, section 6).
+**On a local data root** (`--data-uri .local-data`), `primer-data version` records the files' paths but no generations, and writes no DVC pointers. The version then reads back exactly only while those batch files are kept. This is how someone without bucket access freezes and reads back a version of their own run ([data pipeline reference](../../../docs/data-pipeline.md#6-data-versioning-with-dvc), section 6).
 
 Versions can't be overwritten. Picture-book `image_uri`s point into `raw/`, which is never modified, so they stay valid for every version. Old copies of `metadata/` files are deleted after 30 days; old copies of datasets are kept.
 
