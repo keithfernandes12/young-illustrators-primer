@@ -67,6 +67,10 @@ REQUIRED_SCOPE = "core_processing"
 #: the brief left open for a person (`models.py`, `Consent.method`).
 DEMO_METHOD = "demo_checkbox_not_verifiable"
 
+#: Three rounds of changes, then "start again". The harness's cap, and `app/js/dashboard.js`
+#: reads `revisions_left` to disable its button on the last one.
+MAX_REVISIONS = 3
+
 #: The policy the parent agreed to. Stored per record so a later change to the wording cannot
 #: rewrite what somebody actually agreed to.
 POLICY_VERSION = "demo-2026-12-05"
@@ -286,7 +290,16 @@ def register(
             connection.execute(
                 sa.update(Book)
                 .where(Book.book_id == book_id)
-                .values(status="ready", title=story.title, page_count=len(story.pages))
+                .values(
+                    status="ready",
+                    # Left at `draft` the book is finished and invisible: `/v1/reviews` lists
+                    # neither `draft` nor anything a person cannot act on, and `library.js`
+                    # refuses to open a book that is not `approved`. So a build that never
+                    # reaches here reaches nobody.
+                    review_state="awaiting_review",
+                    title=story.title,
+                    page_count=len(story.pages),
+                )
             )
 
     def start_now(request: Request, child_id: str, body: dict[str, Any]) -> Response:
@@ -314,7 +327,11 @@ def register(
                     # that later fails: `review_needs_ready` says a failed or refused book must
                     # be `draft`, so that one cannot reach a shelf through the approved query.
                     review_state="draft",
-                    subject=str(body.get("subject") or ""),
+                    # A projection, not a string: the column documents
+                    # `{label, confidence, candidates, body_type}`. Only the label is known here,
+                    # because `POST /v1/drawings` returns the candidates to the child and the
+                    # child picks one; the rest arrives with the slice that stores the drawing.
+                    subject={"label": str(body.get("subject") or "")},
                     revision=0,
                     model_versions={},
                     title="",
@@ -347,8 +364,56 @@ def register(
             return fail(400, "bad_request", "That is not a book request.")
         return await run_in_threadpool(start_now, request, child_id, body)
 
+    def session_and_gate(request: Request) -> tuple[str | None, bool]:
+        """The uid, and whether the parent gate is open for it.
+
+        Two sequential lookups, never nested: holding a connection while asking for a second one
+        would take two of the pool's two (`db.POOL_SIZE`) for one request.
+        """
+        moment = now()
+        uid = signed_in(request, make_engine(), moment)
+        if uid is None:
+            return None, False
+        return uid, open_for(request, make_engine(), moment) == uid
+
+    def when(moment: dt.datetime | None) -> str | None:
+        return moment.isoformat() if moment is not None else None
+
+    def pages_of(connection: Any, book_id: str) -> list[str]:
+        return list(
+            connection.execute(
+                sa.select(Page.text).where(Page.book_id == book_id).order_by(Page.idx)
+            ).scalars()
+        )
+
+    def book_view(row: Any, pages: list[str], *, with_feedback: bool) -> dict[str, object]:
+        """The shape `app/js` reads, which is the harness's `book_view`.
+
+        `story.title` and `story.pages` are what `kid.js` renders, and `pages` there are plain
+        strings: a flat list of objects renders an empty reader and raises nothing.
+        """
+        return {
+            "book_id": row.book_id,
+            "child_id": row.child_id,
+            "status": row.status,
+            "review_state": row.review_state,
+            "revision": row.revision,
+            "revisions_left": max(0, MAX_REVISIONS - row.revision),
+            "subject": row.subject,
+            "description": row.description,
+            "story": {"title": row.title, "pages": pages},
+            # Neither is built yet. Present and empty, because `api.js` reads the keys.
+            "illustrations": [],
+            "audio": None,
+            # A parent's free text about their child's story, so it is stripped for anyone who
+            # is not behind the gate -- which, on a family tablet, is the child.
+            "feedback": row.feedback if with_feedback else None,
+            "approved_at": when(row.approved_at),
+            "rating": row.rating,
+        }
+
     def book_now(request: Request, book_id: str) -> Response:
-        uid = parent_of(request)
+        uid, gate_open = session_and_gate(request)
         if uid is None:
             return fail(401, "not_signed_in", "Sign in to continue.")
         with make_engine().begin() as connection:
@@ -361,19 +426,13 @@ def register(
             ).one_or_none()
             if row is None:
                 return fail(404, "no_book", "No such book.")
-            pages = connection.execute(
-                sa.select(Page.text).where(Page.book_id == book_id).order_by(Page.idx)
-            ).scalars().all()
-        return JSONResponse(
-            {
-                "book_id": row.book_id,
-                "child_id": row.child_id,
-                "status": row.status,
-                "review_state": row.review_state,
-                "title": row.title,
-                "pages": [{"text": text} for text in pages],
-            }
-        )
+            # An approved book is readable signed in; anything else needs the gate. The child's
+            # shelf is handed the `book_id` of its pending tiles, so without this the only thing
+            # keeping unreviewed generated text away from a child is a check in the browser.
+            if row.review_state != "approved" and not gate_open:
+                return fail(403, "gate_closed", "A grown-up is still reading this one.")
+            pages = pages_of(connection, book_id)
+        return JSONResponse(book_view(row, pages, with_feedback=gate_open))
 
     @app.get("/v1/books/{book_id}")
     async def read_book(book_id: str, request: Request) -> Response:
@@ -391,23 +450,177 @@ def register(
                 .where(Book.child_id == child_id)
                 .order_by(Book.created_at.desc())
             ).all()
-        return JSONResponse(
-            {
-                "books": [
-                    {
-                        "book_id": r.book_id,
-                        "status": r.status,
-                        "review_state": r.review_state,
-                        "title": r.title,
-                    }
-                    for r in rows
-                ]
-            }
-        )
+        books = []
+        for row in rows:
+            # A pending entry carries no title and no page count, only the child's own drawing:
+            # the whole point of the gate is that unreviewed text does not reach a child, and a
+            # generated title is generated text.
+            pending = row.review_state in ("draft", "awaiting_review", "changes_requested")
+            books.append(
+                {
+                    "book_id": row.book_id,
+                    "review_state": row.review_state,
+                    "status": row.status,
+                    "title": None if pending else row.title,
+                    # Both need the drawing and the cover to be stored objects, which is the
+                    # upload slice. `library.js` renders a tile without either.
+                    "thumb_ref": None,
+                    "drawing_ref": None,
+                    "approved_at": when(row.approved_at),
+                    "page_count": 0 if pending else row.page_count,
+                    "rating": row.rating,
+                }
+            )
+        return JSONResponse({"books": books})
 
     @app.get("/v1/children/{child_id}/books")
     async def shelf(child_id: str, request: Request) -> Response:
         return await run_in_threadpool(shelf_now, request, child_id)
 
+    # --- the parent's review queue -------------------------------------------------------
+    #
+    # Without these a book is written, stored, and unreadable for ever: `library.js` opens only
+    # an `approved` book, and nothing else can approve one.
 
-__all__ = ["AGE_MODES", "BUILT_AGE_MODE", "child_view", "register"]
+    def reviews_now(request: Request) -> Response:
+        uid, gate_open = session_and_gate(request)
+        if uid is None:
+            return fail(401, "not_signed_in", "Sign in to continue.")
+        if not gate_open:
+            return fail(403, "gate_closed", "Enter your PIN to reach the parent pages.")
+        with make_engine().begin() as connection:
+            rows = connection.execute(
+                # Labelled columns, not `select(Book, Child)`: a Core execute flattens two
+                # entities into one row, and unpacking it raises at request time.
+                sa.select(
+                    Book,
+                    Child.nickname.label("child_nickname"),
+                    Child.avatar.label("child_avatar"),
+                )
+                .join(Child, Child.child_id == Book.child_id)
+                .where(
+                    Child.uid == uid,
+                    # Both axes, because neither alone says it. `review_state` alone lets a
+                    # refused build into the queue, where there is no story to read; `status`
+                    # alone drops a book out of the queue for the whole of its rebuild.
+                    Book.status.notin_(("refused", "failed")),
+                    Book.review_state.in_(("awaiting_review", "changes_requested")),
+                )
+                .order_by(Book.created_at)
+            ).all()
+            items = []
+            for row in rows:
+                view = book_view(row, pages_of(connection, row.book_id), with_feedback=True)
+                view["child"] = {
+                    "child_id": row.child_id,
+                    "nickname": row.child_nickname,
+                    "avatar": row.child_avatar,
+                }
+                items.append(view)
+        return JSONResponse({"reviews": items})
+
+    @app.get("/v1/reviews")
+    async def review_queue(request: Request) -> Response:
+        return await run_in_threadpool(reviews_now, request)
+
+    def owned_book(connection: Any, uid: str, book_id: str) -> Any:
+        return connection.execute(
+            sa.select(Book)
+            .join(Child, Child.child_id == Book.child_id)
+            .where(Book.book_id == book_id, Child.uid == uid)
+        ).one_or_none()
+
+    def approve_now(request: Request, book_id: str) -> Response:
+        uid, gate_open = session_and_gate(request)
+        if uid is None:
+            return fail(401, "not_signed_in", "Sign in to continue.")
+        if not gate_open:
+            return fail(403, "gate_closed", "Enter your PIN to reach the parent pages.")
+        with make_engine().begin() as connection:
+            row = owned_book(connection, uid, book_id)
+            if row is None:
+                return fail(404, "no_book", "No such book.")
+            if row.status != "ready":
+                return fail(409, "not_ready", "This story is not finished yet.")
+            connection.execute(
+                sa.update(Book)
+                .where(Book.book_id == book_id)
+                .values(
+                    review_state="approved",
+                    approved_at=now(),
+                    # Dropped, not kept: the reason to hold a parent's words about their child's
+                    # story ends when the round they asked for is accepted.
+                    feedback=None,
+                )
+            )
+        return JSONResponse({"ok": True, "review_state": "approved"})
+
+    @app.post("/v1/books/{book_id}:approve")
+    async def approve(book_id: str, request: Request) -> Response:
+        return await run_in_threadpool(approve_now, request, book_id)
+
+    def changes_now(request: Request, book_id: str, feedback: str) -> Response:
+        uid, gate_open = session_and_gate(request)
+        if uid is None:
+            return fail(401, "not_signed_in", "Sign in to continue.")
+        if not gate_open:
+            return fail(403, "gate_closed", "Enter your PIN to reach the parent pages.")
+        if not feedback:
+            return fail(400, "no_feedback", "Say what you would like changed.")
+        with make_engine().begin() as connection:
+            row = owned_book(connection, uid, book_id)
+            if row is None:
+                return fail(404, "no_book", "No such book.")
+            if row.status != "ready" or row.review_state not in (
+                "awaiting_review",
+                "changes_requested",
+            ):
+                return fail(409, "not_in_review", "This story is not waiting for you.")
+            if row.revision >= MAX_REVISIONS:
+                # The cap is the point: three rounds, then "start again" rather than a loop a
+                # child is waiting at the end of.
+                return fail(409, "revision_cap", "Three rounds is the limit. Start again instead.")
+            child = connection.execute(
+                sa.select(Child).where(Child.child_id == row.child_id)
+            ).one()
+            settings = connection.execute(
+                sa.select(Settings).where(Settings.child_id == row.child_id)
+            ).one()
+            # The old pages go now, not when the rewrite lands: a half-replaced book read in
+            # between would be two stories at once.
+            connection.execute(sa.delete(Page).where(Page.book_id == book_id))
+            connection.execute(
+                sa.update(Book)
+                .where(Book.book_id == book_id)
+                .values(
+                    status="building",
+                    review_state="changes_requested",
+                    revision=row.revision + 1,
+                    feedback=feedback,
+                    page_count=0,
+                    title="",
+                )
+            )
+        subject = row.subject.get("label") if isinstance(row.subject, dict) else None
+        story_request = StoryRequest(
+            # What the parent asked for in their own words. It reaches the writer because that
+            # is what a rewrite is; it is never logged.
+            prompt=feedback,
+            age=int(child.age),
+            target_words=tuple(settings.target_words or ()),
+            subject=str(subject) if subject else None,
+        )
+        run_in_background(lambda: build(book_id, story_request))
+        return JSONResponse({"ok": True, "review_state": "changes_requested"})
+
+    @app.post("/v1/books/{book_id}:requestChanges")
+    async def request_changes(book_id: str, request: Request) -> Response:
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        feedback = str(body.get("feedback", "")).strip() if isinstance(body, dict) else ""
+        return await run_in_threadpool(changes_now, request, book_id, feedback)
+
+
+__all__ = ["AGE_MODES", "BUILT_AGE_MODE", "MAX_REVISIONS", "child_view", "register"]

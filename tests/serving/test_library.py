@@ -329,12 +329,67 @@ def test_the_childs_age_reaches_the_story(
 
 
 def test_a_finished_book_is_readable(gated: TestClient, consented: str) -> None:
+    """The shape `app/js/kid.js` reads.
+
+    Pages are plain strings under `story`, not objects under `pages`: the reader does
+    `book.story.pages[n]` and renders a flat list of dicts as blank pages, raising nothing.
+    """
     book_id = gated.post(f"/v1/books?child_id={consented}", json={"subject": "cat"}).json()[
         "book_id"
     ]
     book = gated.get(f"/v1/books/{book_id}").json()
     assert book["status"] == "ready"
-    assert book["pages"][0]["text"] == "A story about cat."
+    assert book["story"]["title"] == "A Story"
+    assert book["story"]["pages"][0] == "A story about cat."
+
+
+def test_a_finished_book_waits_for_a_grown_up(gated: TestClient, consented: str) -> None:
+    """Built is not approved. Left at `draft` the book reaches neither queue nor shelf."""
+    book_id = gated.post(f"/v1/books?child_id={consented}", json={"subject": "cat"}).json()[
+        "book_id"
+    ]
+    assert gated.get(f"/v1/books/{book_id}").json()["review_state"] == "awaiting_review"
+
+
+def test_an_unreviewed_book_is_refused_once_the_gate_closes(
+    gated: TestClient, consented: str
+) -> None:
+    """The child's own screen closes the gate on the way in (`app/js/library.js`).
+
+    Without this the only thing keeping unreviewed generated text away from a child is a check
+    in the browser, which is the failure the gate exists to prevent.
+    """
+    book_id = gated.post(f"/v1/books?child_id={consented}", json={"subject": "cat"}).json()[
+        "book_id"
+    ]
+    gated.delete("/v1/gate")
+    refusal = gated.get(f"/v1/books/{book_id}")
+    assert refusal.status_code == 403
+    assert refusal.json()["error"] == "gate_closed"
+
+
+def test_an_approved_book_is_readable_without_the_gate(
+    gated: TestClient, consented: str
+) -> None:
+    book_id = gated.post(f"/v1/books?child_id={consented}", json={"subject": "cat"}).json()[
+        "book_id"
+    ]
+    assert gated.post(f"/v1/books/{book_id}:approve").status_code == 200
+    gated.delete("/v1/gate")
+    assert gated.get(f"/v1/books/{book_id}").json()["story"]["pages"][0] == "A story about cat."
+
+
+def test_the_parents_words_are_not_the_childs_to_read(
+    gated: TestClient, consented: str
+) -> None:
+    book_id = gated.post(f"/v1/books?child_id={consented}", json={"subject": "cat"}).json()[
+        "book_id"
+    ]
+    gated.post(f"/v1/books/{book_id}:requestChanges", json={"feedback": "Make it kinder"})
+    assert gated.get(f"/v1/books/{book_id}").json()["feedback"] == "Make it kinder"
+    gated.post(f"/v1/books/{book_id}:approve")
+    gated.delete("/v1/gate")
+    assert gated.get(f"/v1/books/{book_id}").json()["feedback"] is None
 
 
 def test_a_failed_writer_leaves_the_book_failed_not_building(
@@ -420,4 +475,108 @@ def test_a_book_that_does_not_exist_answers_the_same_way(gated: TestClient) -> N
 def test_the_shelf_lists_the_childs_books(gated: TestClient, consented: str) -> None:
     gated.post(f"/v1/books?child_id={consented}", json={"subject": "cat"})
     shelf = gated.get(f"/v1/children/{consented}/books").json()["books"]
-    assert [b["title"] for b in shelf] == ["A Story"]
+    assert [b["review_state"] for b in shelf] == ["awaiting_review"]
+
+
+def test_the_shelf_withholds_the_title_until_it_is_approved(
+    gated: TestClient, consented: str
+) -> None:
+    """A generated title is generated text, so a pending tile carries none."""
+    book_id = gated.post(f"/v1/books?child_id={consented}", json={"subject": "cat"}).json()[
+        "book_id"
+    ]
+    assert gated.get(f"/v1/children/{consented}/books").json()["books"][0]["title"] is None
+    gated.post(f"/v1/books/{book_id}:approve")
+    assert gated.get(f"/v1/children/{consented}/books").json()["books"][0]["title"] == "A Story"
+
+
+# --- the parent's review queue --------------------------------------------------------------
+
+
+def test_the_review_queue_lists_a_finished_book(gated: TestClient, consented: str) -> None:
+    gated.post(f"/v1/books?child_id={consented}", json={"subject": "cat"})
+    items = gated.get("/v1/reviews").json()["reviews"]
+    assert len(items) == 1
+    assert items[0]["story"]["pages"][0] == "A story about cat."
+    assert items[0]["child"]["child_id"] == consented
+    assert items[0]["revisions_left"] == library.MAX_REVISIONS
+
+
+def test_the_review_queue_needs_the_gate(gated: TestClient, consented: str) -> None:
+    gated.post(f"/v1/books?child_id={consented}", json={"subject": "cat"})
+    gated.delete("/v1/gate")
+    assert gated.get("/v1/reviews").status_code == 403
+
+
+def test_an_approved_book_leaves_the_queue(gated: TestClient, consented: str) -> None:
+    book_id = gated.post(f"/v1/books?child_id={consented}", json={"subject": "cat"}).json()[
+        "book_id"
+    ]
+    assert gated.post(f"/v1/books/{book_id}:approve").json()["review_state"] == "approved"
+    assert gated.get("/v1/reviews").json()["reviews"] == []
+
+
+def test_another_parent_cannot_approve_this_book(
+    client: TestClient, provider: FakeIdentity
+) -> None:
+    _sign_up(client, provider, EMAIL)
+    client.put("/v1/gate/pin", json={"pin": PIN})
+    client.post("/v1/gate:check", json={"pin": PIN})
+    child_id = client.post("/v1/children", json={"nickname": "Bo", "age": 5}).json()["child_id"]
+    client.post(f"/v1/children/{child_id}:grantConsent", json={})
+    book_id = client.post(f"/v1/books?child_id={child_id}", json={"subject": "cat"}).json()[
+        "book_id"
+    ]
+
+    client.delete("/v1/sessions")
+    _sign_up(client, provider, OTHER_EMAIL)
+    client.put("/v1/gate/pin", json={"pin": PIN})
+    client.post("/v1/gate:check", json={"pin": PIN})
+    assert client.post(f"/v1/books/{book_id}:approve").status_code == 404
+
+
+def test_asking_for_changes_rewrites_the_story(
+    gated: TestClient, consented: str, writer: RecordingWriter
+) -> None:
+    """The parent's words reach the writer, and the old pages go with them."""
+    book_id = gated.post(f"/v1/books?child_id={consented}", json={"subject": "cat"}).json()[
+        "book_id"
+    ]
+    answer = gated.post(
+        f"/v1/books/{book_id}:requestChanges", json={"feedback": "Make it kinder"}
+    )
+    assert answer.status_code == 200
+    assert [r.prompt for r in writer.seen] == ["", "Make it kinder"]
+    # The subject survives the round: a rewrite is still about what the child drew.
+    assert writer.seen[1].subject == "cat"
+    book = gated.get(f"/v1/books/{book_id}").json()
+    assert book["revision"] == 1
+    # Two pages, not four: the rewrite replaced the first round rather than adding to it.
+    assert book["story"]["pages"] == ["A story about cat.", "The end."]
+
+
+def test_a_change_needs_something_to_change(gated: TestClient, consented: str) -> None:
+    book_id = gated.post(f"/v1/books?child_id={consented}", json={"subject": "cat"}).json()[
+        "book_id"
+    ]
+    assert (
+        gated.post(f"/v1/books/{book_id}:requestChanges", json={"feedback": "   "}).status_code
+        == 400
+    )
+
+
+def test_three_rounds_is_the_limit(gated: TestClient, consented: str) -> None:
+    """The cap is the point: a child is waiting at the end of the loop."""
+    book_id = gated.post(f"/v1/books?child_id={consented}", json={"subject": "cat"}).json()[
+        "book_id"
+    ]
+    for _ in range(library.MAX_REVISIONS):
+        assert (
+            gated.post(
+                f"/v1/books/{book_id}:requestChanges", json={"feedback": "again"}
+            ).status_code
+            == 200
+        )
+    refusal = gated.post(f"/v1/books/{book_id}:requestChanges", json={"feedback": "again"})
+    assert refusal.status_code == 409
+    assert refusal.json()["error"] == "revision_cap"
