@@ -8,6 +8,10 @@ Four routes in this module (the account and parent-gate routes are in `accounts.
 - ``POST /v1/books:dryRun`` -- `build_book` on the six areas' Fakes: the whole path, with no weights,
   no network and no child data. The body is `tests/fixtures/smoke_book_request.json`'s shape. It
   proves the gateway composes a book, and it is what `deploy-cloud-run`'s smoke test calls.
+  **Exception:** with ``STORY_WORKER_URL`` set the story comes from `yip-story` (a network call and
+  a model), and the answer's ``writer`` field says ``remote``. That story is about the prompt, not
+  the drawing: the worker has no field for the drawing's subject or description (KAN-136
+  follow-up).
 - ``POST /v1/drawings?child_id=`` -- the child's drawing (``{"image": <data URL>}``, `app/js/api.js`)
   to the drawing worker (S6m) through `RemoteRecognizer`. It returns the public projection of the
   analysis: ``{drawing_id, description, characters: [{label, confidence, body_type, candidates}]}``.
@@ -70,6 +74,13 @@ from primer.serving.illustration import (
     remote_illustrator_from,
 )
 from primer.speech.interface import FakeSpeechSynthesizer
+from primer.story.client import (
+    StoryGenerationFailed,
+    StoryRefused,
+    StoryUnavailable,
+    StoryUnsupported,
+    story_writer_from,
+)
 from primer.story.interface import FakeStoryWriter, StoryRequest, StoryWriter
 from primer.story.writer import StoryGenerationError
 
@@ -152,7 +163,17 @@ def book_view(book: Book) -> dict[str, Any]:
 
 
 def dry_run_book(body: DryRunRequest, writer: StoryWriter | None = None) -> Book:
-    """`build_book` on every area's Fake: the composition, never a model."""
+    """`build_book` on the areas' Fakes, except the writer when one is configured.
+
+    The composition is the point, and it does not change: the same six stages in the same order.
+    What changed on 2026-12-07 is that `STORY_WORKER_URL` can put the real `yip-story` in the
+    writer's place (`mvp-cloud-deploy` S9c), because a story needs only text — no bucket and no
+    durable reference, which is what still blocks the illustrator.
+
+    The other five stay Fakes, and two of them have no real counterpart at all: `primer.safety`
+    and `primer.readability` are stubs. A dry run is therefore never evidence that a story is
+    safe or at the right reading level.
+    """
     return build_book(
         request=StoryRequest(
             prompt=body.story.prompt, age=body.child.age, target_words=tuple(body.story.target_words)
@@ -207,7 +228,7 @@ def remote_recognizer_from(environ: Mapping[str, str]) -> DrawingRecognizer | No
 def create_app(
     *,
     recognizer: Callable[[], DrawingRecognizer | None] | None = None,
-    dry_run_writer: Callable[[], StoryWriter | None] = lambda: None,
+    dry_run_writer: Callable[[], StoryWriter | None] = lambda: story_writer_from(os.environ),
     log: Log = _stdout_log,
     clock: Callable[[], float] = time.perf_counter,
     illustration_check: Callable[[], IllustrationCheck | None] | None = None,
@@ -222,6 +243,9 @@ def create_app(
     """
     make_recognizer = recognizer or (lambda: remote_recognizer_from(os.environ))
     drawing_recognizer = make_recognizer()
+    # Built once, for the reason the recogniser is: a malformed `STORY_WORKER_URL` then fails the
+    # revision's startup probe instead of answering every dry run with a 500 (review of #139, F1).
+    story_writer = dry_run_writer()
     # Built once for the same reason: a malformed ILLUSTRATION_* setting fails the startup probe.
     check = (
         illustration_check()
@@ -275,12 +299,43 @@ def create_app(
         except ValidationError:
             return fail(400, "bad_request", "That request is not a dry-run book request.")
         try:
-            book = dry_run_book(body, dry_run_writer())
-        except StoryGenerationError as error:
+            # A remote writer blocks on a network call for up to 75 s; off the event loop, as
+            # `/v1/drawings` does, so `/healthz` and other requests are not stalled behind it.
+            book = await run_in_threadpool(dry_run_book, body, story_writer)
+        except (StoryGenerationError, StoryGenerationFailed) as error:
             request.state.error = type(error).__name__
             # KAN-121: no attempt passed the writer's checks. Generic outward; the report stays inside.
             return fail(502, "story_failed", "No story could be written for that request.")
-        return JSONResponse({"request_id": body.request_id, "dry_run": True, "book": book_view(book)})
+        except StoryRefused as error:
+            request.state.error = type(error).__name__
+            # The worker's own guard said no before generating. A product state, not a fault. The
+            # category stays in `error.category` and is not logged or returned (the response is
+            # generic, the log line is the exception's type); the triggering words never travel.
+            return fail(422, "story_refused", "That request cannot be made into a story.")
+        except StoryUnsupported as error:
+            request.state.error = type(error).__name__
+            # The worker's range (age 3-5, 10 target words) is narrower than the product's, which
+            # this gateway's model states. Not clamped (that changes what was asked) and not the
+            # caller's error: the writer cannot serve it, and a retry cannot succeed, so 422.
+            return fail(422, "story_unsupported", "We cannot write a story for that age or length yet.")
+        except StoryUnavailable as error:
+            # The class name of the cause too, when there is one: a closed vocabulary of exception
+            # types, never a message, so a credentials fault reads differently from a sleeping worker.
+            request.state.error = type(error).__name__ + (f":{error.reason}" if error.reason else "")
+            return fail(503, "story_unavailable", "The story service is not answering just now.")
+        return JSONResponse(
+            {
+                "request_id": body.request_id,
+                "dry_run": True,
+                # Which writer produced it. `story_serve.yaml` labels the served model "best
+                # available, demo only, not gate-passing", and `serve.py` puts that label on every
+                # answer so no response reads as a gated model. The label itself is serving
+                # metadata and stays out of `Story`; this flag is the gateway's equivalent, so a
+                # caller can still tell a real generation from the Fake.
+                "writer": "remote" if story_writer is not None else "fake",
+                "book": book_view(book),
+            }
+        )
 
     @app.post("/v1/drawings")
     async def drawings(request: Request, child_id: str = "") -> JSONResponse:

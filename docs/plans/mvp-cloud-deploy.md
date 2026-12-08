@@ -1527,7 +1527,7 @@ model, and nothing turned the recogniser into something `yip-api` could call.
   - **Privacy:** one log line per request, with no drawing, label, description or reference. Crops
     and masks go under content-hash names.
 - **`src/primer/drawing/client.py`:** `RemoteRecognizer`, a `DrawingRecognizer`, so `build_book` is
-  unchanged. It reuses the illustration client's identity token and no-redirect transport.
+  unchanged. It reuses the identity token and no-redirect transport in `src/primer/_http.py`.
 - **`src/primer/drawing/wire.py`:** the `Analysis` to and from JSON, one module for both sides.
 - **Weights:** at load the worker resolves `baseline` through
   `gs://yip-models/models/drawing/aliases.json` (S6h). It downloads the weights once, compares their
