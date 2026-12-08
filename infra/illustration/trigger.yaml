@@ -19,6 +19,7 @@ includedFiles:
   - src/primer/data/**
   - src/primer/drawing/__init__.py
   - src/primer/drawing/interface.py
+  - src/primer/drawing/tracking.py
   - src/primer/evaluation/**
   - infra/illustration/**
   - pyproject.toml
