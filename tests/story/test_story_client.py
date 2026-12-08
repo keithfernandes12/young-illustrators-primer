@@ -19,7 +19,7 @@ from primer.story.client import (
     RemoteStoryWriter,
     StoryGenerationFailed,
     StoryRefused,
-    StoryRequestInvalid,
+    StoryUnsupported,
     StoryUnavailable,
     story_writer_from,
 )
@@ -166,7 +166,7 @@ def test_a_generation_failure_is_its_own_type_and_not_a_refusal() -> None:
 def test_the_workers_own_validation_is_the_callers_request_and_not_a_fault() -> None:
     """FastAPI's 422 (`detail`) is a request the worker can never accept, e.g. age 6."""
     detail = {"detail": [{"loc": ["body", "age"], "msg": "less than or equal to 5", "input": 6}]}
-    with pytest.raises(StoryRequestInvalid) as raised:
+    with pytest.raises(StoryUnsupported) as raised:
         _writer(_http_error(422, detail)).write(REQUEST)
     assert "6" not in str(raised.value), "`detail` quotes the input; it must not travel"
 

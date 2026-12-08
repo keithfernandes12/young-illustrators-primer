@@ -60,11 +60,12 @@ class StoryGenerationFailed(RuntimeError):
     """
 
 
-class StoryRequestInvalid(RuntimeError):
-    """The worker's own validation rejected the request (FastAPI's 422 with a `detail`).
+class StoryUnsupported(RuntimeError):
+    """The worker's own validation rejected a request the gateway accepted (FastAPI's 422 `detail`).
 
-    The worker accepts a narrower range than the gateway (age 3-5, at most 10 target words), so
-    this is the caller's request, not a fault, and it will not succeed on a retry.
+    The gateway's age and word ranges are the product's; the worker's (age 3-5, at most 10 target
+    words) describe the one preset built today. The request is not invalid, the writer we have
+    cannot serve it, and a retry fails identically. The gateway says so as `story_unsupported`.
     """
 
 
@@ -161,7 +162,7 @@ def _from_status(error: HTTPError) -> RuntimeError:
         if "detail" in payload:
             # FastAPI's own validation answer. Its `detail` quotes the offending input, so it is
             # never carried.
-            return StoryRequestInvalid("the story service rejected the request's shape")
+            return StoryUnsupported("the story service rejected the request's shape")
         return StoryUnavailable("the story service could not generate a story")
     return StoryUnavailable(f"the story service answered {error.code}")
 

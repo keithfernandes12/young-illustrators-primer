@@ -66,7 +66,7 @@ from primer.speech.interface import FakeSpeechSynthesizer
 from primer.story.client import (
     StoryGenerationFailed,
     StoryRefused,
-    StoryRequestInvalid,
+    StoryUnsupported,
     StoryUnavailable,
     story_writer_from,
 )
@@ -294,11 +294,12 @@ def create_app(
             # category stays in `error.category` and is not logged or returned (the response is
             # generic, the log line is the exception's type); the triggering words never travel.
             return fail(422, "story_refused", "That request cannot be made into a story.")
-        except StoryRequestInvalid as error:
+        except StoryUnsupported as error:
             request.state.error = type(error).__name__
-            # The worker takes a narrower range (age 3-5, 10 target words) than this gateway's
-            # model; a retry cannot succeed, so this is the caller's 422, not a 503.
-            return fail(422, "story_request_invalid", "The story service cannot take that request.")
+            # The worker's range (age 3-5, 10 target words) is narrower than the product's, which
+            # this gateway's model states. Not clamped (that changes what was asked) and not the
+            # caller's error: the writer cannot serve it, and a retry cannot succeed, so 422.
+            return fail(422, "story_unsupported", "We cannot write a story for that age or length yet.")
         except StoryUnavailable as error:
             request.state.error = type(error).__name__
             return fail(503, "story_unavailable", "The story service is not answering just now.")

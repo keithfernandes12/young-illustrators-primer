@@ -446,14 +446,14 @@ def test_a_generation_failure_from_the_worker_is_the_existing_502() -> None:
 
 
 def test_a_request_the_worker_cannot_take_is_a_422_and_not_a_retryable_503() -> None:
-    from primer.story.client import StoryRequestInvalid
+    from primer.story.client import StoryUnsupported
 
-    writer = _ScriptedWriter(error=StoryRequestInvalid("rejected"))
+    writer = _ScriptedWriter(error=StoryUnsupported("rejected"))
     client = TestClient(app_module.create_app(recognizer=lambda: None, dry_run_writer=lambda: writer))
     answer = client.post("/v1/books:dryRun", json=FIXTURE)
 
     assert answer.status_code == 422
-    assert answer.json()["error"] == "story_request_invalid"
+    assert answer.json()["error"] == "story_unsupported"
 
 
 def test_story_worker_url_in_the_environment_reaches_the_dry_run(monkeypatch) -> None:
