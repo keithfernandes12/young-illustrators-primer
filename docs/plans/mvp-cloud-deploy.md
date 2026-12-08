@@ -3443,7 +3443,6 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   the remote Illustrator contract and canonical audience with an explicit Stage 6 callback;
   persistent gateway jobs/media and actual caller IAM remain KAN-136's integration work.
 
-
 **2026-12-08 — `yip-api` had never been deployed, and no gateway image had ever been built.** Read
 from the live project, not inferred: the service was serving
 `us-docker.pkg.dev/cloudrun/container/hello` at revision `yip-api-00001-x8s` with **no environment
@@ -3461,8 +3460,15 @@ Fixed the same day as far as an agent may: the image is built from `origin/main`
 pushed as `yip-api:c456d43`, and deployed as revision **`yip-api-00002-xek` at 0% traffic**,
 private, with the three Cloud SQL variables set. `docs/runbooks/serving-deployment.md` is the
 repeatable path. Moving traffic stays a person's, and so do the two things the gateway does not
-work without: `secretAccessor` on `primer-identity-api-key`, which had **no IAM bindings at all**,
-and the migrations with the §6 grants.
+work without: `secretAccessor` on `primer-identity-api-key`, which had **no IAM bindings at all**
+(and still had none on 2026-12-08), the migrations with the grants, and a third that the first
+version of the runbook missed: nothing passes the key to the revision. The gateway reads
+`PRIMER_IDENTITY_API_KEY` from the environment only, `infra/serving/service.yaml` has no
+`secretKeyRef`, and revision 00002 was deployed without `--set-secrets`, so granting the accessor
+role alone leaves sign-in broken. The runbook's step 5 now passes it and its step 7 promotes with
+`update-traffic`, because `services replace` would drop it again. Revision 00002 is not serving
+(0% traffic) and has no key; it is the pushed `c456d43` image (the tag's OCI index
+`sha256:25a69997…`, whose amd64 child `sha256:b11f7aab…` is what the revision pins).
 
 **2026-12-08 — a `main` build and a feature-branch build of the gateway are not interchangeable,
 and the difference is invisible without a side-by-side test.** The first image built for this came

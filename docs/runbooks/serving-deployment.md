@@ -31,20 +31,33 @@ serving before you look anywhere else.
   build anything**.
 - `$YIP_SHARED_PROJECT=young-illustrators-primer`, `$YIP_REGION=us-central1`.
 
-**Steps only a person may run.** `.claude/hooks/guard_cloud.py` refuses these for an agent, and the
+**This runbook and the `deploy-cloud-run` skill.** `.claude/skills/deploy-cloud-run/` also builds,
+deploys a tagged canary, smoke-tests and promotes services generically. For `yip-api` **this runbook
+is authoritative**: it knows the Cloud SQL variables, the secret and the build-from-`main` rule, and
+the skill's scripts do not. The skill's `smoke_test.sh` is useful for what it checks (it posts
+`tests/fixtures/smoke_book_request.json`, and `promote.sh` refuses to move traffic if the canary tag
+has moved since the smoke test), but it mints an identity token itself, which is the step the hooks
+refuse an agent by name when typed directly. Do not use a script to do what the hook refused: step 6
+stays a person's.
+
+**Steps only a person may run.** The hooks in `.claude/hooks/` refuse these for an agent, and the
 refusals are correct — do not work around them:
 
-| Step | Why it is a person's |
-|---|---|
-| `gcloud auth configure-docker`, `gcloud auth print-identity-token` | changes or mints credentials |
-| Moving traffic (`gcloud run services replace`, `update-traffic`) | takes the live service with it |
-| Any IAM policy write | grants standing access |
+| Step | Why it is a person's | Refused by |
+|---|---|---|
+| `gcloud auth configure-docker`, `gcloud auth print-identity-token` | changes or mints credentials | `guard_bash.py` (any `gcloud auth`) and the `settings.json` deny rule, not `guard_cloud.py` |
+| Moving traffic (`gcloud run services replace`, `update-traffic`) | takes the live service with it | `guard_cloud.py` |
+| `gcloud run services update`, anything with `delete` | changes or removes what is serving | `guard_cloud.py` |
+| Any IAM policy write | grants standing access | `guard_cloud.py` |
+
+`gcloud run deploy --no-traffic` is allowed; a plain `gcloud run deploy` is not. `docker push` is not
+a cloud tool, so no hook sees it.
 
 An agent **may** build, push, and deploy a revision with `--no-traffic`. That is the split this
 runbook is written around: an agent can get a verified revision ready, and a person decides it
 serves.
 
-**Two prerequisites that are not this runbook's, and that the gateway does not work without.**
+**Three prerequisites that are not this runbook's, and that the gateway does not work without.**
 Deploying without them gets you a service that answers `/healthz` and `/v1/books:dryRun` on Fakes
 and fails on the first request that touches identity or the database:
 
@@ -52,10 +65,18 @@ and fails on the first request that touches identity or the database:
    `yip-api@$YIP_SHARED_PROJECT.iam.gserviceaccount.com`. As of 2026-12-08 that secret had **no IAM
    bindings at all**, so sign-in fails. Check with
    `gcloud secrets get-iam-policy primer-identity-api-key --project $YIP_SHARED_PROJECT`; an
-   `etag` and nothing else means nobody can read it.
-2. The migrations and the §6 grants applied to the `primer` database
+   `etag` and nothing else means nobody can read it. **Do this before step 5**: Cloud Run checks
+   that the service account can read a secret it is asked to mount, so a revision created with
+   `--set-secrets` before this fails to deploy.
+2. The migrations and the grants (step 3, "Split the privileges") applied to the `primer` database
    (`docs/runbooks/app-database-identities.md`). `alembic upgrade head` refuses unless
    `PRIMER_DML_ROLE` or `PRIMER_NO_DML_ROLE=1` is set, which is deliberate.
+3. **The key has to reach the revision as an environment variable.** The gateway reads the Identity
+   Platform key from `PRIMER_IDENTITY_API_KEY` and nowhere else (`primer/serving/identity.py`
+   raises `IdentityNotConfigured` without it; nothing in `src/primer/serving` calls Secret
+   Manager). Step 5 passes it with `--set-secrets`. Prerequisite 1 alone is not enough: it lets the
+   service account read the secret, and nothing then asks it to. Revision `yip-api-00002-xek` was
+   deployed without the flag, so it has no key whatever the IAM says and a new revision is needed.
 
 ## Steps
 
@@ -66,10 +87,16 @@ the result looks identical. Export the commit you mean to ship rather than build
 tree:
 
 ```bash
+git fetch origin                      # a stale origin/main builds, tags and ships an old commit
+REF=origin/main                       # the one place the commit is chosen
 SRC=$(mktemp -d)
-git archive origin/main | tar -x -C "$SRC"
-SHA=$(git rev-parse --short origin/main)
+git archive "$REF" | tar -x -C "$SRC"
+SHA=$(git rev-parse --short "$REF")
 ```
+
+`REF` is `origin/main` for a normal deploy. A hotfix that has to ship before it is on `main` is not
+this runbook's case: say so in the PR and have a person decide, because that is the build this
+step exists to prevent.
 
 Building from a feature branch ships unreviewed code to a real service. It has already nearly
 happened once: a build taken from a worktree carrying an unmerged safety policy behaved differently
@@ -79,15 +106,17 @@ from `main` in a way only a side-by-side smoke test showed.
 
 ```bash
 IMG="$YIP_REGION-docker.pkg.dev/$YIP_SHARED_PROJECT/yip/yip-api:$SHA"
-docker build -f "$SRC/infra/serving/Dockerfile" -t "$IMG" "$SRC"
+docker build -f "$SRC/infra/serving/Dockerfile" --build-arg GIT_SHA="$SHA" -t "$IMG" "$SRC"
 ```
 
-About 1.26 GB and a minute on a warm cache. The tag is the short commit, as the other images in
-the repository use, so a running revision names the source it came from.
+About 1.26 GB and a minute on a warm cache. The tag is the short commit, as the `deploy-cloud-run` skill uses (the illustration image is tagged
+with the full SHA), so a running revision names the source it came from. `GIT_SHA` is needed because
+a `git archive` export has no `.git` to read it from.
 
 ### 3. Smoke-test the image before it leaves the machine
 
 ```bash
+docker rm -f yip-smoke 2>/dev/null    # a failed earlier run leaves the name taken
 docker run -d --name yip-smoke -e PORT=8080 -p 8111:8080 "$IMG"
 sleep 6
 curl -s http://localhost:8111/healthz
@@ -117,11 +146,16 @@ gcloud run deploy yip-api --project "$YIP_SHARED_PROJECT" --region "$YIP_REGION"
   --service-account "yip-api@$YIP_SHARED_PROJECT.iam.gserviceaccount.com" \
   --concurrency 8 --timeout 300 --cpu 1 --memory 1Gi \
   --max-instances 4 --min-instances 0 --no-allow-unauthenticated \
+  --set-secrets "PRIMER_IDENTITY_API_KEY=primer-identity-api-key:latest" \
   --set-env-vars "PRIMER_CLOUD_SQL_INSTANCE=$YIP_SHARED_PROJECT:$YIP_REGION:yip-db,PRIMER_CLOUD_SQL_IAM_USER=yip-api@$YIP_SHARED_PROJECT.iam,PRIMER_CLOUD_SQL_DATABASE=primer"
 ```
 
 It prints the revision name and `serving 0 percent of traffic`, plus a tag URL of the shape
 `https://main-<sha>---yip-api-<hash>-uc.a.run.app`.
+
+Until a person has done prerequisite 1 this command fails on the `--set-secrets` line, which is the
+check working: leaving the flag out would give a revision that starts and cannot sign anyone in.
+`infra/serving/service.yaml` carries no `secretKeyRef`, which is why step 7 below does not use it.
 
 The numbers are not arbitrary and are not yours to tune here: `maxScale 4` with a pool of 2 per
 instance is what keeps the gateway inside `yip-db`'s connection budget (`app-database`, decision
@@ -138,7 +172,7 @@ curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" "$URL/health
 
 `Ready: True` on the revision only tells you the container started and listens. It is not evidence
 that a route works, and `/healthz` touches no database, so it is not evidence the database is
-reachable either. For that, exercise a route that reads the database **after** the two
+reachable either. For that, exercise a route that reads the database **after** the three
 prerequisites are done.
 
 ### 7. Move traffic — a person
@@ -148,29 +182,39 @@ gcloud run services update-traffic yip-api --project "$YIP_SHARED_PROJECT" \
   --region "$YIP_REGION" --to-revisions "<revision>=100"
 ```
 
-Or apply the manifest, which is what `infra/serving/service.yaml` documents and which also carries
-the startup probe and annotations the flags above do not:
+**Promote with `update-traffic`, not `services replace`, until the manifest carries the secret.**
+`update-traffic` moves traffic to the revision step 6 verified. `services replace` creates a *new*
+revision from `infra/serving/service.yaml`, one nobody tested, and sends it 100% of traffic at once;
+it is not a canary. Worse, the manifest has no `secretKeyRef`, so that revision has no
+`PRIMER_IDENTITY_API_KEY` and sign-in breaks again, undoing step 5. It probably does not carry the
+`main-$SHA` tag, and `sed ... infra/serving/service.yaml` would read the manifest from whatever
+branch is checked out rather than from `$SRC`.
 
-```bash
-sed "s/IMAGE_TAG/$SHA/" infra/serving/service.yaml > /tmp/service.yaml
-gcloud run services replace /tmp/service.yaml --project "$YIP_SHARED_PROJECT" --region "$YIP_REGION"
-```
-
-`services replace` routes 100% to the new revision immediately. It is not a canary.
+The flags and the manifest are therefore not the same revision, and the flags are the one this
+runbook verifies: the revision built by step 5 sets `maxScale` and the three `PRIMER_CLOUD_SQL_*`
+variables as the manifest does, but it has the platform default startup probe and CPU boost where
+the manifest sets its own, and it lacks the manifest's empty `DRAWING_*` variables. The follow-up is
+to make the manifest the single source (a canary variant of it, or a check that the flags match it)
+and give it the secret; Jira key pending, with the owner.
 
 ## If something goes wrong
 
 - **Roll back.** Revisions are immutable and the old one is still there:
-  `gcloud run services update-traffic yip-api --to-revisions "<previous-revision>=100"`. This is
+  `gcloud run services update-traffic yip-api --project "$YIP_SHARED_PROJECT" --region "$YIP_REGION" --to-revisions "<previous-revision>=100"`
+  (a person, like any traffic move). This is
   the fastest undo and needs no rebuild.
 - **The revision will not become ready.** Read the logs:
   `gcloud run services logs read yip-api --project "$YIP_SHARED_PROJECT" --region "$YIP_REGION" --limit 50`.
   A container that starts locally and not in Cloud Run is usually a missing environment variable
   rather than the image.
-- **Sign-in fails with the secret unreadable.** Prerequisite 1 above.
+- **Sign-in fails.** Two different causes, and they look alike. If the logs say
+  `IdentityNotConfigured`, the revision has no `PRIMER_IDENTITY_API_KEY`: prerequisite 3 (it was
+  deployed without `--set-secrets`, or promoted through `services replace`). If the revision
+  would not deploy at all complaining about the secret, prerequisite 1.
 - **The first database request fails and `/healthz` is fine.** Expected if prerequisites are not
   done: the engine is built on the first request that needs it, not at startup, so a half-filled
   configuration passes the startup probe and fails later (`primer/serving/db.py`, and KAN-256,
   which moves this into a lifespan hook).
-- **Pushing an image cannot be undone usefully.** Tags are cheap and immutable; push another rather
+- **Pushing an image cannot be undone usefully.** A tag can be moved by a later push of the same name, so the digest is what a revision
+  really pins. Push a new tag rather
   than deleting, so that a revision referring to a digest never loses its image.
