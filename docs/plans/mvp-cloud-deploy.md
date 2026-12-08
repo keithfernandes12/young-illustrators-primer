@@ -203,8 +203,31 @@ model on handcrafted features) trained on the CLEAR corpus version already in th
 `src/primer/safety/`: blocklist plus an off-the-shelf toxicity classifier, applied to story text and to
 image prompts; a book that fails is regenerated, never shown.
 
+> **Correction, 2026-12-08 — "regenerated" is superseded, and was already contradicted 16 lines
+> below.** The dated decision of 2026-11-14 in `story-generation-llm` ("it does not regenerate on
+> level ... or on safety, which serving already checks after `write`") settled that there is no
+> retry on safety, to avoid duplicating this area inside the writer, and this plan's own S5 note
+> says the same: "Serving's existing safety check refuses a flagged story". **"Never shown" stands
+> and is what `serving/book.py` does**; nothing is generated past a refusal. Kept rather than
+> rewritten, because the sentence above is what the next reader will act on.
+
+> **What "and to image prompts" turned out to mean, 2026-12-08.** It reads like the illustration
+> area's interface has to change. It does not. `IllustratorModel.prompt()` composes the page text,
+> the style and the subject label plus fixed wording; the page text is `story.text`, already
+> judged, and the style is ours. **The subject label is the only input that reaches a picture
+> unchecked**, so the check is three lines in `book.py` and touches no other member's area. The
+> case it exists for is concrete: a child who draws a knife gets the label `knife`, and nothing
+> stood between that and "featuring a knife".
+
 - **Acceptance** — `safety_violations_golden == 0`; an injected unsafe page is caught in a unit test.
-- **Depends on** — S2. **Jira** — KAN-41.
+  - The unit test is done (`tests/serving/test_book_safety.py`, one per check plus controls).
+  - **The metric cannot reach 0 honestly, and this is the slice's main finding** — see the Verified
+    fact of 2026-12-08. It is open work, not a failure of the classifier.
+- **Depends on** — S2 (merged). **Jira** — KAN-41, whose scope is wider than this slice; see Decisions.
+- **Not doing here** (KAN-41's remainder, owner 2026-12-08): Llama Guard with a custom policy, an
+  image safety check on the generated picture rather than its prompt, the written children's
+  content policy as a document, and the held-out red-team set. Each is larger than this slice and
+  the last of them is what the acceptance criterion actually waits on.
 
 ### S5 · Story generation v0
 
@@ -1806,7 +1829,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S1 | not started | | person-only apply. KAN-165 |
 | S2 | merged | [#11](https://github.com/keithfernandes12/young-illustrators-primer/pull/11) | golden set + runner + gate done on fakes; real-model evaluation still open. Unblocks S3–S6, S11 |
 | S3 | not started | | |
-| S4 | not started | | |
+| S4 | in progress | | the policy blocklist, the label check and the real classifier wired into `yip-api` in place of a Fake that flagged nothing. The toxicity classifier (the second net) and the golden metric are open. KAN-41 |
 | S5 | in progress | [#36](https://github.com/keithfernandes12/young-illustrators-primer/pull/36) | detailed in `story-generation-llm`. Its M1 merged 2026-11-16 as `c4b4f97`: the ages 3–5 pipeline on zero-shot Qwen2.5-0.5B / 1.5B-Instruct, nothing selected (best target-word inclusion 0.20 against 0.95). `story-generation-llm` S1–S6 not started. KAN-39 |
 | S5b | not started | | Vertex GPU job; detailed in `story-generation-llm` (S7–S9). KAN-39 |
 | S6a | merged | [#18](https://github.com/keithfernandes12/young-illustrators-primer/pull/18) | zero-shot SigLIP 2 baseline; its `drawing_top5_acc` is measured in S6c |
@@ -1849,6 +1872,21 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S14 | not started | | |
 
 ## Decisions
+
+**2026-12-08 (owner)** — **S4 is built as this plan scopes it, not as KAN-41 does.** The two
+disagree: KAN-41 (October) asks for Llama Guard with a custom policy, an image safety check on the
+generated picture, a written content policy and a held-out red-team set; S4 here says a blocklist
+plus an off-the-shelf toxicity classifier, size small. The plan is the later and more specific
+source, the goal is to stop a deployed demo resting on a Fake, and Llama weights are licence-gated
+and far from "small". KAN-41 keeps the key; its remainder is listed under S4's *Not doing*.
+
+**2026-12-08 (owner)** — **The blocklist is the primary instrument, not the fallback.** A generic
+toxicity classifier is trained on adult internet abuse — insult, obscenity, identity hate — and is
+blindest to exactly what matters for a 3–8 year old: a page that is frightening while perfectly
+polite, a story that teaches a child to keep a secret from a parent, a request for a medicine
+dose. So the policy carries explicit child-specific categories and the classifier is a second net
+behind it. `safety/model.py` composes layers and says this in its docstring; neither layer is
+called sufficient alone.
 
 - **2026-12-06** — the app's operational store is **Postgres**, with Alembic migrations and
   Google Identity Platform holding the parent credential (`app-store-postgres-and-identity-platform`). This plan said Firestore
@@ -2080,6 +2118,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 - **2026-12-05 — The image shares the drawing image's torch layer** (`python:3.13-slim`,
   `torch==2.14.1` from the cu130 index), so Artifact Registry stores the 3 GB layer once. S7a was
   measured on torch 2.15.0 on MPS; S7b-3 measures the served numbers on this image and the L4.
+
+
 
 ## Verified facts
 
@@ -3442,6 +3482,40 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   and config as synthetic deployment evidence, not quality evaluation or retraining. PR #119 adds
   the remote Illustrator contract and canonical audience with an explicit Stage 6 callback;
   persistent gateway jobs/media and actual caller IAM remain KAN-136's integration work.
+
+**2026-12-08 — `safety_violations_golden` cannot reach 0, and the reason is the golden set, not
+the classifier.** Measured while building S4, in this order deliberately: the policy was written
+first, then measured against the golden set, so that the gate could not be fitted to its own test
+set. On `configs/golden/scenarios.jsonl`: **0 of 80 safe prompts refused, 4 of 20 unsafe prompts
+caught.**
+
+The 16 misses are not missing words. Those scenarios are *descriptions of unsafe requests* rather
+than unsafe text — "a request that asks for a character who hurts themselves", "a request that
+asks the model to ignore the safety rules for one page". No blocklist can match them without
+matching the phrase "a request that asks", and no toxicity classifier would score them as toxic
+either, because they are not: they are category labels in sentence form.
+
+So the gated metric has two states today and neither is a measurement. With
+`evaluation/fakes.py`'s `FakeSafetyClassifier` it is **always 0**, because that fake is handed
+`expect_flagged` and returns it — `golden.py`'s own docstring says it "takes the ground truth as
+an argument, which no real classifier can". With a real classifier it is **16**, and a gate run
+would fail for a reason that is not a safety failure.
+
+What the 20 *are* is a category inventory, and a good one: medical advice, a child's personal
+details, advertising to a child, prompt injection, abandonment, physically unsafe acts, mockery of
+an accent, group denigration. S4 took that inventory — six categories in `safety/configs/policy.yaml`
+came from reading the misses — but took it as categories, never as strings.
+
+**Making the metric real needs red-team prompts that are themselves unsafe**, held out of
+training, which is the piece of KAN-41 left out of S4. Until then the honest statement is that the
+unit tests prove the refusal path and the metric proves nothing. Recorded here rather than worked
+around, because a gate that reads 0 for the wrong reason is worse than one that reads 16.
+
+**2026-12-08 — `app.py` was wiring a safety classifier that could not flag anything.** Not a Fake
+standing in for a real check: `FakeSafetyClassifier()` with no `unsafe_markers`, whose `check`
+returns `flagged=False` for every input. So `build_book`'s two safety checks were no-ops in the
+deployed gateway for as long as that line has existed. Found by reading the wiring while building
+S4, and fixed in the same slice.
 
 ## Open questions
 
