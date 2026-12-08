@@ -1,9 +1,10 @@
 # Every resource in this directory already exists: it was made by hand before this Terraform did.
 # These blocks adopt each one into the state on the first `apply`, so that apply creates nothing.
 #
-# The first plan must read "N to import, 0 to add, 0 to change, 0 to destroy" (README.md). Once a
-# person has applied it, this file can be deleted: an import block whose resource is already in the
-# state does nothing.
+# The first plan must read "N to import, 0 to add, 0 to change, 0 to destroy" (README.md). Keep
+# this file after the apply: an import block whose resource is already in the state does nothing,
+# and tests/infra/test_terraform.py requires one per resource, so a resource added later without
+# one (one Terraform would create) fails the tests until someone decides that on purpose.
 
 locals {
   project_path = "projects/${var.project_id}"

@@ -84,8 +84,9 @@ project to match the files is a separate decision.
    the applier's machine, where nobody else can see it. The usual choice is a `gcs` backend in a
    versioned bucket of its own. State holds every resource's attributes, so the bucket needs to be
    readable only by the people who apply.
-2. **Apply** the plan above, once it shows only imports. Afterwards `imports.tf` can be deleted:
-   an import block whose resource is already in the state does nothing.
+2. **Apply** the plan above, once it shows only imports. Keep `imports.tf` afterwards: an import
+   block whose resource is already in the state does nothing, and the tests require one for every
+   resource, so a new resource that Terraform would create is a decision someone makes on purpose.
 3. **From then on, change these resources here.** If a setting written here is changed with
    `gcloud`, the next plan offers to put it back. A grant written here and removed by hand is
    offered back too. A new grant made by hand, by a runbook or by a bootstrap script (for example
