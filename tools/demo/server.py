@@ -44,6 +44,8 @@ from fastapi.staticfiles import StaticFiles
 from tools.demo import mocks
 from tools.demo.store import MAX_REVISIONS, NotAllowed, Store, check_secret, open_store
 
+from primer._webheaders import SECURITY_HEADERS
+
 APP_DIR = Path(__file__).resolve().parents[2] / "app"
 
 #: Which privacy text a parent agreed to. A change forces re-consent (brief section 1).
@@ -65,11 +67,7 @@ GATE_COOKIE = "yip_gate"
 #: The same policy nginx serves in production (`app/nginx.conf.template`). Repeated here so a page
 #: that works in the demo works once deployed: an inline script added during the demo would
 #: otherwise pass locally and fail in Cloud Run.
-CSP = (
-    "default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; "
-    "connect-src 'self'; font-src 'self'; media-src 'self'; object-src 'none'; "
-    "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
-)
+
 
 app = FastAPI(title="Young Illustrator's Primer — demo harness", docs_url=None, redoc_url=None)
 
@@ -79,11 +77,9 @@ store: Store = open_store()
 @app.middleware("http")
 async def security_headers(request: Request, call_next: Any) -> Response:
     response = await call_next(request)
-    response.headers["Content-Security-Policy"] = CSP
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-    response.headers["Cache-Control"] = "no-cache"
+    # One source for these, shared with `yip-api`: `connect-src 'self'` is the runtime half of
+    # the privacy rule, and a drifted copy stops enforcing it. See `primer._webheaders`.
+    response.headers.update(SECURITY_HEADERS)
     return response
 
 
