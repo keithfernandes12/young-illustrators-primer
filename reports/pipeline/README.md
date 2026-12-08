@@ -32,7 +32,7 @@ Export a new run from a running stack with `GET /api/v2/dags/primer_data_pipelin
 
 ![Re-run Gantt](rerun_unchanged.svg)
 
-The five snapshot sources skip their whole group when their source is unchanged. The two picture-book sources compare their repos' latest commits; CLEAR, sight words and Kuperman AoA download their file and compare it with the last snapshot. Each skip takes 1 to 3.3 s. Only the incremental sources fetch something new: TinyStories its next 2,000 rows, and QuickDraw its next 5 categories. The run drops from 1 min 38 s to **21.8 s**, and QuickDraw becomes the slowest group (16.1 s, its ingest 12.9 s). This is the pipeline's usual case: a picture-book repo changes rarely, and only then is its download paid.
+The five snapshot sources skip their whole group when their source is unchanged. The two picture-book sources compare their repos' commits with the last snapshot's (in these runs each repo's latest commit, looked up through the GitHub API; `sources.yaml` now pins both commits, so the check needs no API call); CLEAR, sight words and Kuperman AoA download their file and compare it with the last snapshot. Each skip takes 1 to 3.3 s. Only the incremental sources fetch something new: TinyStories its next 2,000 rows, and QuickDraw its next 5 categories. The run drops from 1 min 38 s to **21.8 s**, and QuickDraw becomes the slowest group (16.1 s, its ingest 12.9 s). This is the pipeline's usual case: a picture-book repo changes rarely, and only then is its download paid.
 
 ## The experiment: fetching only the wanted images (dropped)
 

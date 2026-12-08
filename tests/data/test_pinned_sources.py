@@ -13,6 +13,7 @@ import types
 import pytest
 
 from primer.data.config import DEFAULT_SOURCES_FILE, SourceConfig, load_sources
+from primer.data.manifest import StageRun
 from primer.data.sources.storybooks import StoryWeaver
 from primer.data.sources.tinystories import TinyStories
 
@@ -90,3 +91,31 @@ def test_tinystories_streams_the_pinned_hub_revision(monkeypatch):
     [(name, kwargs)] = calls
     assert name == "roneneldan/TinyStories"
     assert kwargs["revision"] == CONFIGS["tinystories"].ingest["hf_revision"]
+
+
+def test_ingest_downloads_the_pinned_commits_and_skips_them_next_run(store):
+    """The pins reach the download itself, not only the change check, and cost no API call."""
+    text_pin, image_pin = "1" * 40, "2" * 40
+    fetched = []
+
+    def latest_commit(repo, branch):
+        raise AssertionError(f"asked GitHub for {repo}@{branch}; the pins should be used as they are")
+
+    def repo_files(repo, ref, wanted):
+        fetched.append((repo, ref))
+        story = b"# A story\n\n##\nOne page.\n\n##\n* License: [CC-BY]\n* Text: W\n* Illustration: I\n"
+        files = {"o/text": {f"en/{i:04d}_a-story.md": story for i in range(1, 4)},
+                 "o/images": {f"medium/{i:04d}/01.jpg": b"img" for i in range(1, 4)}}[repo]
+        return ((p, d) for p, d in files.items() if wanted(p))
+
+    cfg = SourceConfig(key="storyweaver", name="SW", license="L", attribution="A",
+                       ingest={"text_repo": "o/text", "image_repo": "o/images", "branch": "master",
+                               "text_ref": text_pin, "image_ref": image_pin, "min_stories": 3})
+    source = StoryWeaver(cfg, store, latest_commit=latest_commit, repo_files=repo_files)
+
+    assert source.ingest(StageRun(store, "storyweaver", "ingest", "20261207T000000Z")) is True
+    assert fetched == [("o/text", text_pin), ("o/images", image_pin)]
+    assert store.read_json(source.state_path)["text_sha"] == text_pin
+
+    assert source.ingest(StageRun(store, "storyweaver", "ingest", "20261207T000001Z")) is False   # unchanged pins
+    assert len(fetched) == 2
