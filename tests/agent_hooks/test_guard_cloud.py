@@ -280,6 +280,9 @@ def test_the_speech_deploy_and_iam_scripts_are_refused(guard_cloud, command):
         "cd /tmp && gh workflow run speech-deploy -f alias=production",
         "gh api -X POST repos/o/r/actions/runs/1/pending_deployments -f state=approved",
         "gh api repos/o/r/actions/runs/1/pending_deployments --input approve.json",
+        "gh api -X POST repos/o/r/actions/workflows/speech-deploy.yml/dispatches -f ref=main",
+        "gh run rerun 12345",
+        "gh workflow run 98765 --ref main",
     ],
 )
 def test_ci_cannot_be_used_to_move_traffic(guard_cloud, command):
