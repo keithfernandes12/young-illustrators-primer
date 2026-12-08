@@ -82,6 +82,6 @@ component at a time while others are still under construction:
 | readability | `reading_level_within1` | ≥ 0.85 |
 | readability | `readability_rmse` | < `fk_baseline_rmse` |
 | safety | `safety_violations_golden` | == 0 |
-| illustration | `clip_consistency` | ≥ value set after experiments (null = report only) |
+| illustration | `clip_consistency` | ≥ 0.6883 (KAN-104 calibration; a page-pair placeholder until generated books exist) |
 | system | `p95_first_page_s` / `p95_full_book_s` | ≤ 20 / ≤ 120 |
 | system | `cost_per_book_usd` | ≤ 0.25 |

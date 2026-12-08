@@ -12,6 +12,7 @@
     primer-data profile --write-schemas      infer configs/schemas/*.json from the current data
     primer-data test-alert                   send a test alert email (PRIMER_ALERT_EMAILS in .env)
     primer-data bias-report                  slice the datasets for bias; write reports/bias/ (reads only)
+    primer-data gantt runs/x.json --svg x.svg  Gantt chart + timings of an exported Airflow run
 
 Data goes to PRIMER_DATA_URI (default gs://young-illustrators-primer-data);
 override with --data-uri.
@@ -55,6 +56,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--save", action="store_true",
                    help="Also write profiles and the anomaly report to the data root (the DAG does this)")
     sub.add_parser("test-alert", help="Send a test alert email to PRIMER_ALERT_EMAILS")
+    p = sub.add_parser("gantt", help="Gantt chart and stage timings of a DAG run, from Airflow's exported task instances")
+    p.add_argument("task_instances", help="JSON from the Airflow API's .../dagRuns/<run>/taskInstances")
+    p.add_argument("--svg", help="Write the Gantt chart here (SVG)")
+    p.add_argument("--md", help="Write the timings table here (Markdown)")
+    p.add_argument("--title", default="", help="Chart and table title, e.g. the run and what changed")
     p = sub.add_parser("bias-report", help="Slice the datasets for bias and write the report (reads data only)")
     p.add_argument("--out", default=str(REPO_ROOT / "reports" / "bias"),
                    help="Folder for bias_report.md and bias_report.json (default: reports/bias in the repo)")
@@ -88,6 +94,12 @@ def main(argv: list[str] | None = None) -> int:
 
     configs = load_sources(args.sources_file)
 
+    if args.command == "gantt":  # reads an exported file only, never the data root
+        from primer.data import gantt
+
+        result = gantt.render(args.task_instances, svg=args.svg, md=args.md, title=args.title)
+        print(json.dumps(result, indent=2, default=str))
+        return 0
     if args.command == "sources":
         for key, cfg in sorted(configs.items(), key=lambda kv: kv[1].priority):
             ready = "pipeline ready" if key in SOURCES else "not implemented"
