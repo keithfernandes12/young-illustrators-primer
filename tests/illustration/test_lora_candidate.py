@@ -184,3 +184,114 @@ def test_smoke_logging_checks_owner_before_loading_models(monkeypatch):
     with pytest.raises(SystemExit) as error:
         smoke.main(["--drawing-ref", "file:///synthetic-not-read.png", "--mlflow"])
     assert error.value.code == 2
+
+
+@pytest.mark.parametrize("change", [None, "gate_eligible", "selected", "adapter_sha256"])
+def test_workflow_main_binds_evaluation_to_candidate_and_stays_on_hold(tmp_path, monkeypatch, change):
+    from types import SimpleNamespace
+
+    from primer.illustration import retrain
+
+    request = tmp_path / "request.json"
+    request.write_text(
+        json.dumps({"status": "BREACH", "retraining_requested": True, "shifts": {"sketch_lift": 0.2}})
+    )
+    settings = tmp_path / "train.yaml"
+    settings.write_text("max_steps: 10\nwall_clock_minutes: 1\n")
+    out = tmp_path / "result"
+
+    def fake_workflow(commands, **kwargs):
+        (out / "evaluation").mkdir()
+        report = {
+            "gate_eligible": False,
+            "selected": False,
+            "adapter_sha256": "a" * 64,
+            "mlflow_run_id": "evaluation-run",
+        }
+        if change:
+            report[change] = "b" * 64 if change == "adapter_sha256" else True
+        (out / "evaluation/metrics.json").write_text(json.dumps(report))
+        (out / "packages/candidate-id").mkdir(parents=True)
+
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://unused.invalid")
+    monkeypatch.setattr(retrain, "workflow", fake_workflow)
+    monkeypatch.setattr(
+        retrain,
+        "open_model",
+        lambda *a, **k: (SimpleNamespace(lora_sha256="a" * 64), SimpleNamespace(config_sha256="c" * 64)),
+    )
+    monkeypatch.setattr(retrain, "adapter_for_config", lambda *a: {"mlflow_run_id": "training-run"})
+    argv = [
+        "--request",
+        str(request),
+        "--manifest",
+        str(tmp_path / "unused.json"),
+        "--data-version",
+        "v1.1",
+        "--base",
+        str(tmp_path),
+        "--train-config",
+        str(settings),
+        "--out",
+        str(out),
+        "--owner",
+        "fixture",
+        "--device",
+        "cpu",
+    ]
+    if change:
+        with pytest.raises(ValueError):
+            retrain.main(argv)
+    else:
+        assert retrain.main(argv) == 0
+    record = json.loads((out / "release.json").read_text())
+    assert record["status"] == "HOLD" and record["selected"] is False and record["deployed"] is False
+    if change is None:
+        assert record["candidate_id"] == "candidate-id"
+        assert record["candidate_config_sha256"] == "c" * 64
+        assert record["adapter_sha256"] == "a" * 64
+        assert record["training_run"] == "training-run"
+        assert record["evaluation_run"] == "evaluation-run"
+
+
+def test_outer_timeout_marks_known_training_run_failed(tmp_path, monkeypatch):
+    from primer.illustration import retrain
+
+    record = tmp_path / "run.json"
+    record.write_text(json.dumps({"run_id": "owned-training-run"}))
+    calls = []
+    monkeypatch.setattr(retrain.subprocess, "run", lambda command, **kw: calls.append((command, kw)))
+    retrain.cleanup_tracking(record)
+    assert calls[0][0][-1] == "owned-training-run"
+    assert "FAILED" in calls[0][0][2]
+    assert calls[0][1]["timeout"] == 10
+
+
+@pytest.mark.parametrize("change", ["adapter", "base"])
+def test_candidate_config_binding_rejects_mismatches(tmp_path, change):
+    from dataclasses import replace
+
+    from primer.illustration.adapter import adapter_for_config
+
+    base = ModelVersion.from_yaml()
+    weights = tmp_path / "pytorch_lora_weights.safetensors"
+    weights.write_bytes(b"fixture weights")
+    sha = hashlib.sha256(weights.read_bytes()).hexdigest()
+    metadata = {
+        "kind": "illustration-lora-adapter",
+        "base_version": vars(base),
+        "weights_file": weights.name,
+        "sha256": sha,
+        "completed": True,
+        "weights_changed": True,
+        "steps": 10,
+    }
+    (tmp_path / "adapter.json").write_text(json.dumps(metadata))
+    config = replace(IllustrationConfig.from_yaml(), lora_sha256=sha)
+    config = (
+        replace(config, lora_sha256="b" * 64)
+        if change == "adapter"
+        else replace(config, base_revision="b" * 40)
+    )
+    with pytest.raises(ValueError, match="different"):
+        adapter_for_config(tmp_path, config)

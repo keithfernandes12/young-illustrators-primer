@@ -18,7 +18,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from primer.illustration.artifact import _sha256
+from primer.illustration.adapter import adapter_for_config
+from primer.illustration.artifact import _sha256, open_model
 from primer.illustration.lora_data import LoraTrainConfig
 from primer.illustration.monitor import SIGNALS
 from primer.illustration.train import output_directory
@@ -70,6 +71,30 @@ def workflow(
         if remaining <= 0:
             raise TimeoutError("local retraining workflow deadline exceeded")
         runner(command, check=True, timeout=remaining)
+
+
+def cleanup_tracking(record: Path) -> None:
+    """An outer process-tree kill prevents the trainer from closing its own run."""
+    if not record.exists():
+        return
+    try:
+        run_id = json.loads(record.read_text())["run_id"]
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import sys; from mlflow.tracking import MlflowClient; "
+                    "MlflowClient().set_terminated(sys.argv[1], 'FAILED')"
+                ),
+                run_id,
+            ],
+            timeout=10,
+            check=True,
+            capture_output=True,
+        )
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        print("tracking cleanup deferred; timed-out run must not be selected", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -147,11 +172,26 @@ def main(argv: list[str] | None = None) -> int:
             str(out / "packages"),
         ],
     ]
-    workflow(commands, deadline=started + 30 * 60)
+    try:
+        workflow(commands, deadline=started + 30 * 60)
+    except (TimeoutError, subprocess.TimeoutExpired):
+        cleanup_tracking(out / "train/run.json")
+        raise
     report = json.loads((out / "evaluation/metrics.json").read_text())
     if report.get("gate_eligible") is not False or report.get("selected") is not False:
         raise ValueError("unexpected evaluator release semantics; candidate remains on HOLD")
+    packages = list((out / "packages").iterdir())
+    if len(packages) != 1:
+        raise ValueError("workflow must produce exactly one candidate package")
+    config, version = open_model(packages[0], check_hashes=True)
+    adapter = adapter_for_config(packages[0] / "adapter", config)
+    if report.get("adapter_sha256") != config.lora_sha256:
+        raise ValueError("evaluation and candidate name different adapters; remains on HOLD")
     release.update(
+        candidate_id=packages[0].name,
+        candidate_config_sha256=version.config_sha256,
+        adapter_sha256=config.lora_sha256,
+        training_run=adapter.get("mlflow_run_id"),
         reason="public-page diagnostics cannot approve book release; needs approved golden "
         "validation and person-run container/Vertex reproduction",
         evaluation_sha256=_sha256(out / "evaluation/metrics.json"),

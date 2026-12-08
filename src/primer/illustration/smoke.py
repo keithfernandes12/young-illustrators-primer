@@ -81,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
             "git_dirty": str(dirty),
             "base_model": config.base_model,
             "gate_group": "illustration",
-            "where": "local",
+            "where": os.environ.get("YIP_WHERE", "local"),
             "selected": "false",
             "evaluation_kind": "inference_smoke",
             "quality_validated": "false",

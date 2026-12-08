@@ -98,7 +98,7 @@ class GenerationRequest:
 class ModelVersion:
     """Which model produced a page: the pinned weights plus the exact settings file.
 
-    The illustration stage trains nothing, so its versioned artifact is the config, not a checkpoint:
+    The pretrained baseline pins frozen checkpoints; a LoRA candidate also binds adapter content:
     two pages with the same ``config_sha256`` came from the same weights, seed and sampler settings.
     The code that runs them is the image's, which pins diffusers and transformers (see the Dockerfile).
     The worker reports this on ``/readyz`` and on every page, so a deployed revision can be matched to

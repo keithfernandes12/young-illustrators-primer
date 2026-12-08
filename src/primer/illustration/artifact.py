@@ -76,6 +76,17 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def copy_snapshot(snapshot: Path, patterns: list[str], target: Path) -> None:
+    """Copy the same explicitly selected files from a pinned hub or verified package snapshot."""
+    target.mkdir(parents=True)
+    for path in snapshot.rglob("*"):
+        rel = path.relative_to(snapshot).as_posix()
+        if path.is_file() and any(fnmatch.fnmatch(rel, pattern) for pattern in patterns):
+            destination = target / rel
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, destination)
+
+
 def hub_downloader(offline: bool) -> Downloader:
     def download(repo_id: str, revision: str, patterns: list[str], local_dir: Path) -> None:
         from huggingface_hub import snapshot_download
@@ -88,13 +99,7 @@ def hub_downloader(offline: bool) -> Downloader:
                 local_files_only=offline,
             )
         )
-        local_dir.mkdir(parents=True)
-        for path in snapshot.rglob("*"):
-            rel = path.relative_to(snapshot).as_posix()
-            if path.is_file() and any(fnmatch.fnmatch(rel, pattern) for pattern in patterns):
-                target = local_dir / rel
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(path, target)
+        copy_snapshot(snapshot, patterns, local_dir)
 
     return download
 

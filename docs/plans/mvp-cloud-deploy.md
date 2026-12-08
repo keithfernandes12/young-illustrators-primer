@@ -3758,7 +3758,7 @@ change with a kids-ux dimension, not to 404 it by leaving it out of the image.
   container ran the actual tiny UNet/ControlNet adapter optimizer/export test: one passed in
   8.49 s, pytest 9.2.0 installed only for the test. torch 2.14.1+cu130, torchvision 0.29.1+cu130,
   diffusers 0.43.0, PEFT 0.22.0. CUDA build 13.0, CUDA available false: CPU emulation proof,
-  not actual NVIDIA execution. Full local verify after main `c456d43`: 3,355 passed, 22 skipped.
+  not actual NVIDIA execution. Historical verify after main `c456d43`: 3,355 passed, 22 skipped; this is not verification of the later main merge or review fixes.
 
 **2026-12-08 — `safety_violations_golden` cannot reach 0, and the reason is the golden set, not
 the classifier.** Measured while building S4, in this order deliberately: the policy was written

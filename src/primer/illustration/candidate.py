@@ -6,15 +6,13 @@ No registry alias, bucket upload, training launch or deployment. A candidate is 
 from __future__ import annotations
 
 import argparse
-import fnmatch
-import shutil
 import tempfile
 from pathlib import Path
 
 import yaml
 
 from primer.illustration.adapter import open_adapter
-from primer.illustration.artifact import CONFIG, open_model, package
+from primer.illustration.artifact import CONFIG, copy_snapshot, open_model, package
 
 
 def package_candidate(base: Path, adapter: Path, out: Path) -> Path:
@@ -31,13 +29,10 @@ def package_candidate(base: Path, adapter: Path, out: Path) -> Path:
     sources = {config.base_model: base / "base", config.controlnet: base / "controlnet"}
 
     def copy_pinned(repo: str, revision: str, patterns: list[str], target: Path) -> None:
-        target.mkdir(parents=True)
-        for path in sources[repo].rglob("*"):
-            rel = path.relative_to(sources[repo])
-            if path.is_file() and any(fnmatch.fnmatch(rel.as_posix(), pattern) for pattern in patterns):
-                dest = target / rel
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(path, dest)
+        expected = {config.base_model: config.base_revision, config.controlnet: config.controlnet_revision}
+        if revision != expected[repo]:
+            raise ValueError("candidate copy requested an unverified checkpoint revision")
+        copy_snapshot(sources[repo], patterns, target)
 
     # Only this call's own temporary configuration is removed by TemporaryDirectory.
     with tempfile.TemporaryDirectory(prefix="illustration-lora-config-") as temporary:
