@@ -217,6 +217,7 @@ echo "$(basename "$0") $*" >> "$FAKE_LOG"
 case "$(basename "$0") $*" in
   "gcloud iam workload-identity-pools providers describe"*attribute.ref*) echo "${REF_MAPPING-assertion.ref}" ;;
   "gcloud iam workload-identity-pools providers describe"*attributeCondition*) echo "${CONDITION-assertion.repository=='keithfernandes12/young-illustrators-primer'}" ;;
+  "gcloud iam service-accounts get-iam-policy"*) echo "${POLICY-}" ;;
   "gcloud builds get-default-service-account"*) echo "projects/p/serviceAccounts/build@p.iam.gserviceaccount.com" ;;
   "gh api repos/"*"--jq .permissions.admin"*) echo "$GH_ADMIN" ;;
 esac
@@ -292,6 +293,66 @@ def test_the_github_half_needs_no_gcloud(tmp_path):
     assert done.returncode == 0, done.stderr
     assert "gh variable set GCP_ASR_DEPLOYER_SA" in calls
     assert not any(line.startswith("gcloud ") for line in calls.splitlines())
+
+
+@posix_fakes
+def test_setup_refuses_to_report_ready_while_the_any_branch_binding_remains(tmp_path):
+    """Re-review: a silenced removal could leave every branch able to deploy."""
+    # The fake gcloud gives no project number, so the pool path has an empty number.
+    pool = "projects//locations/global/workloadIdentityPools/github"
+    stale = f"principalSet://iam.googleapis.com/{pool}/attribute.repository/keithfernandes12/young-illustrators-primer"
+    done, _ = run_setup(tmp_path, PART="cloud", POLICY=f'{{"members": ["{stale}"]}}')
+    assert done.returncode == 1 and "still on" in done.stderr and "ready" not in done.stdout
+
+
+@posix_fakes
+def test_the_deployer_can_list_the_speech_prefixes(tmp_path):
+    """#116-F15: object conditions never grant a bucket listing, so "is it there?" was a 403."""
+    _, calls = run_setup(tmp_path, PART="cloud")
+    grants = [line for line in calls.splitlines() if "buckets add-iam-policy-binding gs://yip-models" in line]
+    assert any("roles/storage.objectViewer" in g and "--condition-from-file" in g for g in grants)
+    text = (ROOT / "infra" / "speech" / ("setup" + "_ci.sh")).read_text(encoding="utf-8")
+    assert 'objectListPrefix", "").startsWith("monitoring/speech/")' in text
+
+
+def test_check_runs_once_on_mondays():
+    """#116-F11: the Monday hold-out cron must not run the daily check a second time."""
+    condition = " ".join(load("monitor")["jobs"]["check"]["if"].split())
+    assert "github.event.schedule != '37 8 * * 1'" in condition
+
+
+@pytest.mark.parametrize("name", sorted(WORKFLOWS))
+def test_every_speech_install_uses_the_serving_pins(name):
+    """#116-F12: CI measures, registers and re-scores on the image's decoding stack and the team's MLflow."""
+    for step in steps(load(name)):
+        for line in step.get("run", "").splitlines():
+            if "pip install" in line and ("speech" in line or "torch" in line):
+                assert "-c infra/speech/constraints.txt" in line, line
+
+
+def test_the_pre_deploy_tests_install_the_worker_extras_and_fail_on_skips():
+    """#116-F13: with only .[dev], the soundfile worker tests skipped silently."""
+    runs = " ".join(step.get("run", "") for step in load("deploy")["jobs"]["test"]["steps"])
+    assert '".[dev,speech]"' in runs and "skipped" in runs and "exit 1" in runs
+
+
+def test_deploy_and_promote_share_a_job_level_lock():
+    """Rutvij's question: a promotion waiting for approval must not hold the deploy queue."""
+    deploy, promote = load("deploy"), load("promote")
+    assert "concurrency" not in deploy and "concurrency" not in promote
+    assert deploy["jobs"]["canary"]["concurrency"]["group"] == promote["jobs"]["promote"]["concurrency"]["group"]
+
+
+def test_the_monitor_window_holds_only_revisions_serving_traffic():
+    """A canary's smoke clip is not a child reading."""
+    step = next(s for s in load("monitor")["jobs"]["check"]["steps"] if s.get("name", "").startswith("Export"))
+    assert "select(.percent > 0)" in step["run"] and "resource.labels.revision_name" in step["run"]
+
+
+def test_the_holdout_passes_the_registered_scoring_and_data_version():
+    """#116-F14: numbers computed by different code or on different data are not compared."""
+    runs = " ".join(step.get("run", "") for step in load("monitor")["jobs"]["holdout"]["steps"])
+    assert "--registered-scoring-sha256" in runs and "--registered-data-version" in runs
 
 
 def test_whoever_starts_a_promotion_cannot_approve_it():

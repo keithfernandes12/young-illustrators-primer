@@ -65,9 +65,14 @@ if [[ -z "$(gcloud iam service-accounts list --project "$PROJECT" --filter="emai
 fi
 gcloud iam service-accounts add-iam-policy-binding "$SA" --project "$PROJECT" \
   --role roles/iam.workloadIdentityUser --member "principalSet://iam.googleapis.com/$POOL/attribute.ref/refs/heads/main"
+ANY_BRANCH="principalSet://iam.googleapis.com/$POOL/attribute.repository/$REPO"
 gcloud iam service-accounts remove-iam-policy-binding "$SA" --project "$PROJECT" \
-  --role roles/iam.workloadIdentityUser --member "principalSet://iam.googleapis.com/$POOL/attribute.repository/$REPO" \
-  >/dev/null 2>&1 || true   # absent on a fresh setup
+  --role roles/iam.workloadIdentityUser --member "$ANY_BRANCH" >/dev/null 2>&1 || true   # absent on a fresh setup
+# Checked, not assumed: a failed removal would leave every branch able to deploy.
+if grep -qF "$ANY_BRANCH" <<<"$(gcloud iam service-accounts get-iam-policy "$SA" --project "$PROJECT" --format=json)"; then
+  echo "refusing to report ready: the any-branch binding $ANY_BRANCH is still on $SA; remove it by hand" >&2
+  exit 1
+fi
 
 # 3. What the workflows do, and nothing more.
 gcloud run services add-iam-policy-binding yip-asr --region "$REGION" --project "$PROJECT" \
@@ -102,6 +107,20 @@ gcloud iam service-accounts add-iam-policy-binding "$BUILD_SA" --project "$PROJE
 gcloud storage buckets add-iam-policy-binding gs://yip-models --member "serviceAccount:$SA" \
   --role roles/storage.objectAdmin \
   --condition 'expression=resource.name.startsWith("projects/_/buckets/yip-models/objects/models/speech/") || resource.name.startsWith("projects/_/buckets/yip-models/objects/monitoring/speech/"),title=speech-packages-and-monitoring'
+# A listing is checked against the bucket, not an object, so the condition above never grants
+# `storage.objects.list`; without this, "is the package there?" is a 403, not "no" (review of #116, F15).
+# The expression has commas, which --condition would split on, so it goes through a file.
+LIST_CONDITION="$(mktemp)"
+cat > "$LIST_CONDITION" <<'YAML'
+title: list-speech-prefixes
+expression: >-
+  resource.name == "projects/_/buckets/yip-models"
+  && (api.getAttribute("storage.googleapis.com/objectListPrefix", "").startsWith("models/speech/")
+  || api.getAttribute("storage.googleapis.com/objectListPrefix", "").startsWith("monitoring/speech/"))
+YAML
+gcloud storage buckets add-iam-policy-binding gs://yip-models --member "serviceAccount:$SA" \
+  --role roles/storage.objectViewer --condition-from-file "$LIST_CONDITION"
+rm -f "$LIST_CONDITION"
 
 echo "SETUP_CI: $SA ready in Google Cloud"
 fi

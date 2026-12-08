@@ -28,10 +28,6 @@ defaults:
   run:
     shell: bash
 
-concurrency:
-  group: yip-asr-deploy   # never promote while a deploy is running
-  cancel-in-progress: false
-
 env:
   YIP_SHARED_PROJECT: ${{ vars.YIP_SHARED_PROJECT || 'young-illustrators-primer' }}
   YIP_REGION: us-central1
@@ -96,6 +92,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: yip-asr-production   # a reviewer approves here, before any step runs
+    # Per job: held only once approved and running, never while waiting for a reviewer.
+    concurrency:
+      group: yip-asr-deploy   # never promote while a deploy is running
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
@@ -121,8 +121,8 @@ jobs:
           python-version: "3.11"
       - name: Install
         run: |
-          pip install --index-url https://download.pytorch.org/whl/cpu torch
-          pip install -e ".[speech]"
+          pip install --index-url https://download.pytorch.org/whl/cpu torch -c infra/speech/constraints.txt
+          pip install -e ".[speech]" -c infra/speech/constraints.txt
       - name: Open the MLflow tunnel (docs/runbooks/mlflow-server.md)
         run: |
           gcloud compute start-iap-tunnel mlflow 5000 --local-host-port=localhost:5000 \
