@@ -58,7 +58,7 @@ from primer.drawing.interface import Character, DrawingAnalysis, DrawingRecogniz
 # `_stdout_log` is the drawing worker's one-line JSON logger, borrowed (a private name) so a third
 # copy does not appear. A shared logger module is a follow-up, not a reason to depend on the worker.
 from primer.drawing.worker import MAX_BODY_BYTES as WORKER_MAX_BODY_BYTES
-from primer.drawing.worker import _stdout_log
+from primer.drawing.worker import Unauthorized, Unavailable, _stdout_log
 from primer.illustration.interface import FakeIllustrator
 from primer.readability.interface import FakeReadabilityScorer
 from primer.safety.interface import FakeSafetyClassifier
@@ -67,6 +67,7 @@ from primer.serving.answers import fail
 from primer.serving.book import Book, build_book
 from primer.serving.gate import register as register_gate
 from primer.serving.illustration import (
+    CheckRefused,
     IllustrationCheck,
     check_book,
     failure_for,
@@ -407,6 +408,20 @@ def create_app(
     async def illustrations_check(request: Request) -> JSONResponse:
         if check is None:
             return fail(503, "illustrator_unavailable", "The illustration check is not switched on.")
+        # Who first, before anything can be spent: only the named callers, whoever IAM let through.
+        try:
+            await run_in_threadpool(check.verify, request.headers.get("authorization", ""))
+        except Unauthorized as error:
+            request.state.error = type(error).__name__
+            return fail(403, "not_allowed", "This caller may not run the illustration check.")
+        except Unavailable as error:
+            request.state.error = type(error).__name__
+            return fail(503, "illustrator_unavailable", "The caller could not be checked. Try again soon.")
+        try:
+            check.gate.enter()
+        except CheckRefused as error:
+            request.state.error = f"CheckRefused {error.reason}"
+            return fail(429, "check_" + error.reason, "The illustration check is not available again yet.")
         try:
             book = await run_in_threadpool(check_book, check)
         except Exception as error:
@@ -415,6 +430,8 @@ def create_app(
                 raise
             request.state.error = failure.logged
             return fail(failure.status, failure.error, failure.message)
+        finally:
+            check.gate.leave()
         # The stored page's gs:// reference goes to this private caller only, to read the PNG back.
         # A browser never gets one: the media route (KAN-136) serves pages after authorisation.
         return JSONResponse(

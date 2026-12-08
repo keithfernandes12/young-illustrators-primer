@@ -346,11 +346,14 @@ builds the adapter from deployment settings, never from a request:
 | `ILLUSTRATION_CONFIG_SHA256` | the selected config, e.g. `24a20f3ffe0e7e26881952b3e4bb2fe0d2f761058997eb1cb78cb749859cedc5` |
 | `ILLUSTRATION_TIMEOUT_S` | per page, default 240, under `yip-api`'s 300 s request timeout |
 | `ILLUSTRATION_CHECK_DRAWING_REF` | the synthetic `gs://` sketch for the one-page check |
+| `ILLUSTRATION_CHECK_CALLERS` | who may call the check: emails or numeric account ids, comma-separated |
+| `ILLUSTRATION_CHECK_AUDIENCE` | the `aud` the caller's token carries: `yip-api`'s URL for a service account, gcloud's OAuth client id for a person (read it from your own token) |
+| `ILLUSTRATION_CHECK_MAX_CALLS` | worker calls per `yip-api` instance, default 1, at most 3 |
 
 `remote_illustrator_from` returns `RemoteIllustrator(PageClient(...), consistency=...)` with KAN-105's
 scoring-only `IllustratorModel(...).consistency`. A malformed setting fails `yip-api`'s startup probe.
 
-**The one-page check.** With all five set, `POST /v1/illustrations:check` on `yip-api` runs one page
+**The one-page check.** With the worker settings and all three `ILLUSTRATION_CHECK_*` safeguards set, `POST /v1/illustrations:check` on `yip-api` runs one page
 through `build_book`: the real illustrator, the other stages Fakes, the deployer's synthetic sketch.
 It answers with the stored page's `gs://` reference and the config hash; refusals are fixed answers
 (401/403 → 502 `illustrator_denied`, 429/503 → 503, timeout → 504, an untrusted page → 502), never
@@ -366,7 +369,44 @@ passed; instance start plus weight hashing is unmeasured, and the worker's start
 240 s for it, as long as the check's default 240 s timeout. So before calling the check, warm the
 worker with an authenticated `GET /readyz` on the tagged URL. Call the check once and do not retry a
 504: the worker (concurrency 1) still generates, stores and bills a page the gateway gave up on.
-Nothing in `yip-api` limits repeat calls (a follow-up), so this is the operator's discipline.
+
+**Who can invoke `yip-api`, read 2026-12-07.** The service has no invoker binding of its own;
+project roles grant invoke to one Owner and five Editors: four people and the project's **default
+compute service account**, so any workload running as that account too. Cloud Run IAM alone is
+therefore not "the operator". (`yip-api-deployer@` holds `roles/run.developer`, which has no invoke.)
+
+**What protects the check, and how far each layer reaches:**
+
+| Layer | Stops | Scope |
+|---|---|---|
+| Off by default | any call: the route answers 503 | every `services replace` from `infra/serving/service.yaml` ships the settings empty |
+| Named callers | everyone IAM admits who is not in `ILLUSTRATION_CHECK_CALLERS` (403, before anything is spent) | verified in the app from the `Authorization: Bearer` token (signature, issuer, expiry, audience; the drawing worker's `google_token_verifier`). Holds even if `yip-api` is made public. A token sent in `X-Serverless-Authorization` is refused: Cloud Run strips its signature |
+| One at a time | a second call while a page is in flight (429 `check_busy`) | **one `yip-api` instance**, in memory |
+| Call budget | calls after `ILLUSTRATION_CHECK_MAX_CALLS` (429 `check_spent`); a timed-out call counts | **one `yip-api` instance**, in memory; a new instance (after scale-down or a redeploy) starts a fresh budget |
+| Worker limits | more than one page generating at once | `yip-illustrate` concurrency 1, max 1 instance. Not a count: extra requests queue and each one generates |
+
+The in-memory layers are **not a global limit**. The global bound comes from how the check is run:
+a dedicated `yip-api` revision with `--max-instances 1`, reached only through its tag, with the
+settings removed again straight afterwards. Then at most `ILLUSTRATION_CHECK_MAX_CALLS` pages can be
+generated per instance that revision starts, and a person deciding to redeploy is the only way to
+get more.
+
+**Enabling it for one check** (a person; Keith or the deployer, after the budget decision):
+
+1. Confirm the worker's bucket bindings (below) and tag the GPU revision with no traffic:
+   `gcloud run services update-traffic yip-illustrate --project young-illustrators-primer --region us-central1 --set-tags check=yip-illustrate-00009-kol`.
+2. Deploy a `yip-api` revision that serves no traffic, with one instance at most and the settings:
+   `gcloud run deploy yip-api --project young-illustrators-primer --region us-central1 --image IMAGE_BY_DIGEST --no-traffic --tag check --max-instances 1 --update-env-vars ILLUSTRATION_WORKER_URL=https://check---yip-illustrate-gcrq5dtgma-uc.a.run.app,ILLUSTRATION_WORKER_AUDIENCE=https://yip-illustrate-gcrq5dtgma-uc.a.run.app,ILLUSTRATION_CONFIG_SHA256=24a20f3ffe0e7e26881952b3e4bb2fe0d2f761058997eb1cb78cb749859cedc5,ILLUSTRATION_CHECK_DRAWING_REF=gs://yip-models/illustration-staging/input/baseline-house.png,ILLUSTRATION_CHECK_CALLERS=OPERATOR_EMAIL,ILLUSTRATION_CHECK_AUDIENCE=OPERATOR_TOKEN_AUD,ILLUSTRATION_CHECK_MAX_CALLS=1`.
+   `OPERATOR_TOKEN_AUD` is the `aud` claim of the token the operator will send (decode
+   `gcloud auth print-identity-token` locally); `--max-instances` is a revision setting that later
+   revisions inherit, so restore the template's value (4) in step 5.
+3. Warm the worker: `curl -fsS -H "Authorization: Bearer $(gcloud auth print-identity-token)" https://check---yip-illustrate-gcrq5dtgma-uc.a.run.app/readyz`.
+4. Call the check **once**: `curl -sS -X POST -H "Authorization: Bearer $(gcloud auth print-identity-token)" https://check---yip-api-gcrq5dtgma-uc.a.run.app/v1/illustrations:check`.
+   Expect 200 with one `illustrations[0].image_ref` under `illustration-staging/pages/`; open that PNG.
+   Do not retry a 504 or a 5xx; record the answer instead.
+5. Switch it off: remove both `check` tags, and redeploy `yip-api` from `infra/serving/service.yaml`
+   (settings empty) or with `--remove-env-vars` for all eight `ILLUSTRATION_*` names, restoring its
+   max instances. Record the result and the spend under **Live state**.
 
 Use the existing synthetic sketch, `ILLUSTRATION_CHECK_DRAWING_REF=gs://yip-models/illustration-staging/input/baseline-house.png`
 (5,304 bytes, created 2026-12-06; listed 2026-12-07, not downloaded). Never a child's drawing.

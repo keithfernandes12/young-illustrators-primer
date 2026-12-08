@@ -58,6 +58,17 @@ spec:
             # A synthetic sketch only, never a child's drawing (KAN-94).
             - name: ILLUSTRATION_CHECK_DRAWING_REF
               value: ""
+            # Who may call the check (emails or numeric account ids), verified in the app on top of
+            # Cloud Run IAM, which on this project admits every Owner and Editor.
+            - name: ILLUSTRATION_CHECK_CALLERS
+              value: ""
+            # This service's own canonical URL: the audience the caller's token must carry.
+            - name: ILLUSTRATION_CHECK_AUDIENCE
+              value: ""
+            # Worker calls per yip-api instance (default 1, at most 3). In memory, so not global:
+            # deploy the check revision with --max-instances 1 and remove these settings afterwards.
+            - name: ILLUSTRATION_CHECK_MAX_CALLS
+              value: ""
           startupProbe:
             httpGet:
               path: /healthz

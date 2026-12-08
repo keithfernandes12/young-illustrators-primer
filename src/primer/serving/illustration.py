@@ -24,6 +24,32 @@ Settings (all deployment configuration, none from a request):
   timeout. It covers a warm worker: a scale-from-zero start (the worker's startup probe allows 240 s)
   can outlast it, so warm the worker before the check (runbook).
 - ``ILLUSTRATION_CHECK_DRAWING_REF`` -- the synthetic ``gs://`` sketch the check conditions on.
+- ``ILLUSTRATION_CHECK_CALLERS`` -- who may call the check: comma-separated emails or numeric account
+  ids (a token's ``sub``). Required once the check is configured.
+- ``ILLUSTRATION_CHECK_AUDIENCE`` -- the ``aud`` the caller's token must carry: this service's own
+  canonical URL for a service-account caller, or, for a person, the OAuth client id their own
+  identity token from gcloud carries. Required once the check is configured.
+- ``ILLUSTRATION_CHECK_MAX_CALLS`` -- worker calls this instance may make, default 1, at most 3.
+
+**What protects the check, and how far each layer reaches.**
+
+1. Off unless every setting above is present; `infra/serving/service.yaml` ships them empty, so any
+   `services replace` from the template switches it off again.
+2. Named callers. Cloud Run IAM decides who reaches `yip-api` at all, and on this project that is
+   wider than the operators: every project Owner and Editor, the default compute service account
+   among them. The route therefore verifies the ``Authorization: Bearer`` token itself (signature,
+   issuer, expiry, audience; `drawing.worker.google_token_verifier`) and admits only the listed
+   callers. Cloud Run passes that header through with its signature (it strips only
+   ``X-Serverless-Authorization``), so the check also holds if `yip-api` is later made public.
+3. One call at a time, **per instance**: a second request while a page is in flight gets 429.
+4. A call budget, **per instance**: after ``ILLUSTRATION_CHECK_MAX_CALLS`` worker calls (a timed-out
+   call counts: its page may still be generated), every request gets 429.
+
+Layers 3 and 4 are in memory. They do not add up to a global limit: each `yip-api` instance has its
+own lock and budget, and an instance that starts after scale-down starts with a fresh budget. The
+global bound is the deployment's: run the check on a revision with ``--max-instances 1``, make the
+call, then remove the settings. The worker's own limits (concurrency 1, max 1 instance) bound
+concurrent GPU work, not the number of pages: Cloud Run queues extra requests and each one generates.
 """
 
 from __future__ import annotations
@@ -32,6 +58,7 @@ import http.client
 import importlib.util
 import os
 import re
+import threading
 import urllib.error
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -40,6 +67,7 @@ from urllib.parse import urlparse
 
 from primer._http import authenticated_transport, identity_token
 from primer.drawing.interface import Character, FakeDrawingRecognizer
+from primer.drawing.worker import Verifier, google_token_verifier
 from primer.illustration.client import PageClient, RemoteIllustrator
 from primer.illustration.interface import Illustration
 from primer.readability.interface import FakeReadabilityScorer
@@ -134,16 +162,84 @@ def remote_illustrator_from(
     return RemoteIllustrator(client, consistency=consistency())
 
 
+#: A hard ceiling on ``ILLUSTRATION_CHECK_MAX_CALLS``: the check is a smoke test, not a load test.
+MAX_CALLS_CEILING = 3
+
+
+class CheckRefused(Exception):
+    """The check will not call the worker now: busy (one in flight) or spent (budget used)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class CallGate:
+    """One worker call at a time and at most ``max_calls`` per process. In memory: see the module notes."""
+
+    def __init__(self, max_calls: int) -> None:
+        self.max_calls = max_calls
+        self.calls = 0
+        self._busy = threading.Lock()
+        self._count = threading.Lock()
+
+    def enter(self) -> None:
+        """Claim the single slot and one unit of budget, or raise `CheckRefused` without waiting."""
+        if not self._busy.acquire(blocking=False):
+            raise CheckRefused("busy")
+        with self._count:
+            if self.calls >= self.max_calls:
+                self._busy.release()
+                raise CheckRefused("spent")
+            # Counted before the call, so a call that times out still uses budget: its page may
+            # still be generated and billed after the gateway has given up.
+            self.calls += 1
+
+    def leave(self) -> None:
+        self._busy.release()
+
+
 @dataclass(frozen=True)
 class IllustrationCheck:
-    """A configured worker plus the synthetic sketch the deployer chose for checking it."""
+    """A configured worker, the synthetic sketch, who may call it, and how often."""
 
     illustrator: RemoteIllustrator
     drawing_ref: str
+    verify: Verifier
+    gate: CallGate
+
+
+_OAUTH_CLIENT_ID = re.compile(r"[0-9a-z-]+\.apps\.googleusercontent\.com")
+
+
+def _check_audience_ok(audience: str) -> bool:
+    """An https origin (a service account's token, minted for this service), or an OAuth client id.
+
+    A person's own identity token cannot be minted for an arbitrary audience: gcloud gives a user
+    a token whose ``aud`` is gcloud's OAuth client id, which Cloud Run accepts. So the check also
+    takes a client id; the caller list still names the person.
+    """
+    if _OAUTH_CLIENT_ID.fullmatch(audience):
+        return True
+    parsed = urlparse(audience)
+    return parsed.scheme == "https" and bool(parsed.hostname) and parsed.path == "" and not parsed.query
+
+
+def check_callers(raw: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """``ILLUSTRATION_CHECK_CALLERS`` split into (emails, numeric account ids)."""
+    entries = [entry.strip() for entry in raw.split(",") if entry.strip()]
+    ids = tuple(entry for entry in entries if entry.isdigit())
+    emails = tuple(entry for entry in entries if not entry.isdigit())
+    if any("@" not in email for email in emails):
+        raise ValueError("ILLUSTRATION_CHECK_CALLERS entries must be emails or numeric account ids")
+    return emails, ids
 
 
 def illustration_check_from(
-    environ: Mapping[str, str], illustrator: RemoteIllustrator | None
+    environ: Mapping[str, str],
+    illustrator: RemoteIllustrator | None,
+    *,
+    verifier: Callable[[str, tuple[str, ...], tuple[str, ...]], Verifier] = google_token_verifier,
 ) -> IllustrationCheck | None:
     """The check, when both a worker and ``ILLUSTRATION_CHECK_DRAWING_REF`` are set; otherwise None."""
     ref = environ.get("ILLUSTRATION_CHECK_DRAWING_REF", "").strip()
@@ -160,12 +256,26 @@ def illustration_check_from(
         raise ValueError("ILLUSTRATION_CHECK_DRAWING_REF must be a gs://bucket/object reference")
     if illustrator is None:
         raise ValueError("ILLUSTRATION_CHECK_DRAWING_REF is set but ILLUSTRATION_WORKER_URL is not")
+    emails, ids = check_callers(environ.get("ILLUSTRATION_CHECK_CALLERS", ""))
+    if not emails and not ids:
+        raise ValueError("ILLUSTRATION_CHECK_CALLERS must name who may call the check")
+    audience = environ.get("ILLUSTRATION_CHECK_AUDIENCE", "").strip().rstrip("/")
+    if not _check_audience_ok(audience):
+        raise ValueError(
+            "ILLUSTRATION_CHECK_AUDIENCE must be this service's https:// origin or an OAuth client id"
+        )
+    raw_max = environ.get("ILLUSTRATION_CHECK_MAX_CALLS", "").strip() or "1"
+    if not raw_max.isdigit() or not 1 <= int(raw_max) <= MAX_CALLS_CEILING:
+        raise ValueError(f"ILLUSTRATION_CHECK_MAX_CALLS must be 1 to {MAX_CALLS_CEILING}")
     # Same worker and client, but a book score of its own: the check's book is synthetic and has no
     # approved reference, so KAN-105's callback would only write an unjudged "book consistency"
     # record. That would be a second log line per request (serving/AGENTS.md allows one) and a
     # synthetic row in the drift monitor's unjudged share.
     return IllustrationCheck(
-        illustrator=RemoteIllustrator(illustrator.client, consistency=not_scored), drawing_ref=ref
+        illustrator=RemoteIllustrator(illustrator.client, consistency=not_scored),
+        drawing_ref=ref,
+        verify=verifier(audience, emails, ids),
+        gate=CallGate(int(raw_max)),
     )
 
 

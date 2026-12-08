@@ -18,10 +18,13 @@ import urllib.error
 import pytest
 from fastapi.testclient import TestClient
 
+from primer.drawing.worker import Unauthorized, Unavailable
 from primer.illustration.client import RemoteIllustrator
 from primer.serving import app as app_module
 from primer.serving.illustration import (
     DEFAULT_TIMEOUT_S,
+    CallGate,
+    CheckRefused,
     book_consistency,
     illustration_check_from,
     remote_illustrator_from,
@@ -39,7 +42,31 @@ ENV = {
     "ILLUSTRATION_CONFIG_SHA256": SHA,
     "ILLUSTRATION_TIMEOUT_S": "120",
     "ILLUSTRATION_CHECK_DRAWING_REF": DRAWING,
+    "ILLUSTRATION_CHECK_CALLERS": "operator@example.com, 123456789",
+    "ILLUSTRATION_CHECK_AUDIENCE": "https://yip-api-test.a.run.app",
 }
+OPERATOR = "Bearer operator-token"
+
+
+class Verifiers:
+    """Stands in for Google's token check: records what it was built with and what it was shown."""
+
+    def __init__(self, unavailable=False):
+        self.built = []
+        self.seen = []
+        self.unavailable = unavailable
+
+    def __call__(self, audience, emails, ids):
+        self.built.append((audience, emails, ids))
+
+        def verify(header):
+            self.seen.append(header)
+            if self.unavailable:
+                raise Unavailable("TransportError")
+            if header != OPERATOR:
+                raise Unauthorized("caller not allowed")
+
+        return verify
 
 
 def worker_answer(page_index=0, image_ref=PAGE, config_sha256=SHA, conditioned=True):
@@ -87,21 +114,25 @@ def scored(record):
     return consistency
 
 
-def gateway(worker, env=ENV, logs=None, consistency_calls=None):
+def gateway(worker, env=ENV, logs=None, consistency_calls=None, verifiers=None, built=None, auth=OPERATOR):
     calls = [] if consistency_calls is None else consistency_calls
+    verifiers = Verifiers() if verifiers is None else verifiers
 
     def check():
         illustrator = remote_illustrator_from(
             env, consistency=lambda: scored(calls), token=worker.token, transport=worker.transport
         )
-        return illustration_check_from(env, illustrator)
+        made_check = illustration_check_from(env, illustrator, verifier=verifiers)
+        if built is not None:
+            built.append(made_check)
+        return made_check
 
     made = app_module.create_app(
         recognizer=lambda: None,
         illustration_check=check,
         log=(logs.append if logs is not None else lambda record: None),
     )
-    return TestClient(made)
+    return TestClient(made, headers={"Authorization": auth} if auth else {})
 
 
 # ------------------------------------------------------------------------ request and audience
@@ -376,3 +407,114 @@ def test_the_service_template_offers_every_setting_the_gateway_reads():
     read = {name for name in ENV} - {"ILLUSTRATION_TIMEOUT_S"}  # the timeout has a default
     assert read <= env.keys()
     assert all(env[name] == "" for name in read)
+
+
+# --------------------------------------------------------------------- who may call, and how often
+
+
+def test_the_verifier_is_built_for_this_services_audience_and_the_named_callers():
+    verifiers = Verifiers()
+    gateway(Worker(), verifiers=verifiers).post("/v1/illustrations:check")
+    assert verifiers.built == [("https://yip-api-test.a.run.app", ("operator@example.com",), ("123456789",))]
+    assert verifiers.seen == [OPERATOR]
+
+
+@pytest.mark.parametrize("auth", ["Bearer someone-else", ""])
+def test_a_caller_not_on_the_list_is_403_and_nothing_is_spent(auth):
+    worker = Worker()
+    built = []
+    logs = []
+    response = gateway(worker, built=built, logs=logs, auth=auth).post("/v1/illustrations:check")
+    assert (response.status_code, response.json()["error"]) == (403, "not_allowed")
+    assert worker.requests == [] and worker.audiences == []
+    assert built[0].gate.calls == 0
+    assert logs[-1]["error"] == "Unauthorized"
+    assert "someone-else" not in json.dumps(logs)
+
+
+def test_when_google_keys_cannot_be_fetched_the_check_is_503_and_nothing_is_spent():
+    worker = Worker()
+    response = gateway(worker, verifiers=Verifiers(unavailable=True)).post("/v1/illustrations:check")
+    assert (response.status_code, response.json()["error"]) == (503, "illustrator_unavailable")
+    assert worker.requests == []
+
+
+def test_the_default_budget_is_one_worker_call_per_instance():
+    worker = Worker()
+    c = gateway(worker)
+    assert c.post("/v1/illustrations:check").status_code == 200
+    second = c.post("/v1/illustrations:check")
+    assert (second.status_code, second.json()["error"]) == (429, "check_spent")
+    assert len(worker.requests) == 1
+
+
+def test_a_timed_out_call_still_uses_its_budget():
+    """The page may still be generated and billed after the gateway gave up, so it counts."""
+    worker = Worker(error=TimeoutError("read timed out"))
+    c = gateway(worker)
+    assert c.post("/v1/illustrations:check").status_code == 504
+    assert c.post("/v1/illustrations:check").json()["error"] == "check_spent"
+    assert len(worker.requests) == 1
+
+
+def test_a_request_while_one_is_in_flight_is_429_busy_without_a_worker_call():
+    worker = Worker()
+    built = []
+    c = gateway(worker, env={**ENV, "ILLUSTRATION_CHECK_MAX_CALLS": "3"}, built=built)
+    built[0].gate.enter()  # a page in flight on this instance
+    response = c.post("/v1/illustrations:check")
+    assert (response.status_code, response.json()["error"]) == (429, "check_busy")
+    assert worker.requests == []
+    built[0].gate.leave()
+    assert c.post("/v1/illustrations:check").status_code == 200
+
+
+def test_the_gate_is_released_after_a_failed_call():
+    worker = Worker(error=urllib.error.URLError(ConnectionRefusedError("refused")))
+    c = gateway(worker, env={**ENV, "ILLUSTRATION_CHECK_MAX_CALLS": "2"})
+    assert c.post("/v1/illustrations:check").status_code == 503
+    assert c.post("/v1/illustrations:check").status_code == 503  # not 429 busy
+    assert len(worker.requests) == 2
+
+
+def test_the_call_gate_is_one_at_a_time_and_counts_to_its_budget():
+    gate = CallGate(2)
+    gate.enter()
+    with pytest.raises(CheckRefused, match="busy"):
+        gate.enter()
+    gate.leave()
+    gate.enter()
+    gate.leave()
+    with pytest.raises(CheckRefused, match="spent"):
+        gate.enter()
+    assert gate.calls == 2
+    with pytest.raises(CheckRefused, match="spent"):  # "spent" released the slot: not "busy"
+        gate.enter()
+
+
+@pytest.mark.parametrize(
+    "override, match",
+    [
+        ({"ILLUSTRATION_CHECK_CALLERS": ""}, "must name who may call"),
+        ({"ILLUSTRATION_CHECK_CALLERS": "not-an-email"}, "emails or numeric"),
+        ({"ILLUSTRATION_CHECK_AUDIENCE": ""}, "https:// origin"),
+        ({"ILLUSTRATION_CHECK_AUDIENCE": "https://yip-api.example/path"}, "https:// origin"),
+        ({"ILLUSTRATION_CHECK_AUDIENCE": "http://yip-api.example"}, "https:// origin"),
+        ({"ILLUSTRATION_CHECK_AUDIENCE": "evil.example.com"}, "https:// origin"),
+        ({"ILLUSTRATION_CHECK_MAX_CALLS": "0"}, "1 to 3"),
+        ({"ILLUSTRATION_CHECK_MAX_CALLS": "4"}, "1 to 3"),
+        ({"ILLUSTRATION_CHECK_MAX_CALLS": "many"}, "1 to 3"),
+    ],
+)
+def test_the_check_refuses_to_start_without_its_safeguards(override, match):
+    illustrator = remote_illustrator_from(ENV, consistency=lambda: scored([]))
+    with pytest.raises(ValueError, match=match):
+        illustration_check_from({**ENV, **override}, illustrator)
+
+
+def test_a_persons_token_audience_may_be_an_oauth_client_id():
+    """A person's own identity token from gcloud carries gcloud's OAuth client id as its `aud`."""
+    verifiers = Verifiers()
+    env = {**ENV, "ILLUSTRATION_CHECK_AUDIENCE": "32555940559.apps.googleusercontent.com"}
+    gateway(Worker(), env=env, verifiers=verifiers).post("/v1/illustrations:check")
+    assert verifiers.built[0][0] == "32555940559.apps.googleusercontent.com"
