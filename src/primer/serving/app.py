@@ -670,14 +670,21 @@ def create_app(
             return fail(503, "storage_unavailable", "That drawing could not be saved. Try again soon.")
         finally:
             if not recorded:
-                # In a `finally`, so it runs whatever failed and however: a SQLAlchemy error, the
-                # Cloud SQL connector's own faults (an `OSError` raised inside `creator=` is not
-                # wrapped by SQLAlchemy), a cancellation when the client disconnects. The bytes are
-                # in the bucket and no row names them -- a child's drawing the deletion walk, which
-                # starts at `children`, could never reach. Best effort, and bounded: the caller's
-                # answer is what the exception already decided, and a raise here would replace it.
-                # The tuple is what `GcsObjectStore.delete` can let out; the object name is
-                # deliberately *not* logged, as the one string that finds a drawing in the bucket.
+                # In a `finally`, so it runs whatever *exception* the insert raised: a SQLAlchemy
+                # error, or the Cloud SQL connector's own faults (an `OSError` raised inside
+                # `creator=` is not wrapped by SQLAlchemy). The bytes are in the bucket and no row
+                # names them -- a child's drawing the deletion walk, which starts at `children`,
+                # could never reach. Best effort: the caller's answer is what the exception already
+                # decided, and a raise here would replace it. The tuple is what
+                # `GcsObjectStore.delete` can let out; the object name is deliberately *not*
+                # logged, as the one string that finds a drawing in the bucket.
+                #
+                # **What this does not cover:** a *cancellation* of the request task (a shutdown
+                # timeout, an enclosing scope). The `await` below is cancelled before it starts,
+                # and a cancel during `put` leaves an object this function never learned the name
+                # of. A client disconnect is not one: in Starlette it is only a message to
+                # `receive`, and does not cancel the handler. Those windows are the orphan
+                # sweeper's to close, and it does not exist yet (the follow-up in the plan).
                 try:
                     await run_in_threadpool(drawing_store.delete, image_object)
                 except (StorageFailed, OSError, ImportError) as cleanup:

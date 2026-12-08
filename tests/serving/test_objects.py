@@ -183,3 +183,30 @@ def test_the_stored_name_composes_a_handle_the_illustrator_accepts():
     assert ref.scheme == "gs" and ref.netloc == "yip-test-bucket"
     assert ref.path.strip("/") == name
     assert not ref.query and not ref.fragment
+
+
+def test_two_first_requests_build_one_client(monkeypatch):
+    """The lazy build is under a lock: without it, simultaneous first requests each build a client."""
+    import threading
+    import time
+
+    from google.cloud import storage
+
+    built: list[int] = []
+    bucket = FakeBucket()
+
+    def slow() -> FakeClient:
+        time.sleep(0.05)
+        built.append(1)
+        return FakeClient(bucket)
+
+    monkeypatch.setattr(storage, "Client", slow)
+    store = GcsObjectStore("yip-test-bucket")
+    workers = [
+        threading.Thread(target=store.put, args=("drawings", "image/png", b"x")) for _ in range(4)
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    assert len(built) == 1
