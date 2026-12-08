@@ -36,11 +36,24 @@ WORDS = [
 
 
 def word_lists_frame() -> pd.DataFrame:
-    return conform(pd.DataFrame([
-        {"record_id": f"{name}:{word}", "source": "sight_words", "list_name": name, "word": word, "level": level,
-         "rank": i, "license": f"{name}-license", "attribution": f"{name} list"}
-        for i, (name, word, level) in enumerate(WORDS)
-    ]), WORD_LISTS)
+    return conform(
+        pd.DataFrame(
+            [
+                {
+                    "record_id": f"{name}:{word}",
+                    "source": "sight_words",
+                    "list_name": name,
+                    "word": word,
+                    "level": level,
+                    "rank": i,
+                    "license": f"{name}-license",
+                    "attribution": f"{name} list",
+                }
+                for i, (name, word, level) in enumerate(WORDS)
+            ]
+        ),
+        WORD_LISTS,
+    )
 
 
 def test_the_vocabulary_is_only_the_learn_to_read_levels():
@@ -82,20 +95,53 @@ def fake_bucket(tmp_path, word_lists: pd.DataFrame | None = None) -> Store:
     is easy to spot.
     """
     store = Store(str(tmp_path / "bucket"))
-    pages = conform(pd.DataFrame([
-        {"record_id": f"sw{i}:{p}", "source": "storyweaver", "book_id": f"storyweaver-{i}", "title": f"B{i}",
-         "page_number": p, "n_pages": 2, "text": text, "word_count": 5, "language": "en",
-         "license": "CC-BY-4.0", "attribution": f"storyweaver {i}"}
-        for i in range(120)
-        for p, text in enumerate([f"Mia likes to play and jump {i}.", "Mia is funny under the yellow sun."], 1)
-    ]), STORYBOOK_PAGES)
+    pages = conform(
+        pd.DataFrame(
+            [
+                {
+                    "record_id": f"sw{i}:{p}",
+                    "source": "storyweaver",
+                    "book_id": f"storyweaver-{i}",
+                    "title": f"B{i}",
+                    "page_number": p,
+                    "n_pages": 2,
+                    "text": text,
+                    "word_count": 5,
+                    "language": "en",
+                    "license": "CC-BY-4.0",
+                    "attribution": f"storyweaver {i}",
+                }
+                for i in range(120)
+                for p, text in enumerate(
+                    [f"Mia likes to play and jump {i}.", "Mia is funny under the yellow sun."], 1
+                )
+            ]
+        ),
+        STORYBOOK_PAGES,
+    )
 
     def tiny(prefix: str, n: int, text: str) -> pd.DataFrame:
-        return conform(pd.DataFrame([
-            {"record_id": f"{prefix}{i}", "source": "tinystories", "source_id": f"{prefix}{i}", "title": None,
-             "text": text.format(i=i), "word_count": 8, "sentence_count": 2, "text_hash": "", "language": "en",
-             "license": "CDLA-Sharing-1.0", "attribution": "TinyStories"} for i in range(n)
-        ]), STORIES_TEXT)
+        return conform(
+            pd.DataFrame(
+                [
+                    {
+                        "record_id": f"{prefix}{i}",
+                        "source": "tinystories",
+                        "source_id": f"{prefix}{i}",
+                        "title": None,
+                        "text": text.format(i=i),
+                        "word_count": 8,
+                        "sentence_count": 2,
+                        "text_hash": "",
+                        "language": "en",
+                        "license": "CDLA-Sharing-1.0",
+                        "attribution": "TinyStories",
+                    }
+                    for i in range(n)
+                ]
+            ),
+            STORIES_TEXT,
+        )
 
     small = _write(store, "processed/stories_text/source=tinystories/batch=small.parquet",
                    tiny("s", 60, "Tom can play with the little dog {i}. They jump."))

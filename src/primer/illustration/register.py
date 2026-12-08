@@ -64,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
         "--min-consistency",
         required=True,
         type=float,
-        help="team-approved threshold; current golden threshold is unset",
+        help="team-approved threshold; the golden gate uses 0.6883 (thresholds.json, KAN-48)",
     )
     parser.add_argument("--alias", default="candidate", choices=("candidate", "production", "rollback"))
     parser.add_argument("--confirm", action="store_true")

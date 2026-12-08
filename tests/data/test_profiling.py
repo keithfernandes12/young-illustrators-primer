@@ -49,7 +49,9 @@ def test_infer_schema_ranges_nulls_and_allowed_values():
 def test_credit_columns_may_be_empty():
     # The storybook source keeps an untitled book as title "" and an empty credit as "".
     df = frame()
-    df = df.assign(title=[f"Book {i}" for i in range(len(df))], illustrator=[f"Artist {i}" for i in range(len(df))])
+    df = df.assign(
+        title=[f"Book {i}" for i in range(len(df))], illustrator=[f"Artist {i}" for i in range(len(df))]
+    )
     schema = profiling.infer_schema("t", profiling.profile_frame(df))
     assert "min_length" not in schema["columns"]["title"]
     assert "min_length" not in schema["columns"]["illustrator"]
@@ -150,7 +152,9 @@ def test_validate_passes_on_the_data_it_was_inferred_from(schema, context):
 
 def test_validate_catches_each_contract_break(schema, context):
     df = frame()
-    assert ("expect_table_columns_to_match_set", None) in checks_failed(df.drop(columns="score"), schema, context)
+    assert ("expect_table_columns_to_match_set", None) in checks_failed(
+        df.drop(columns="score"), schema, context
+    )
     assert ("expect_table_columns_to_match_set", None) in checks_failed(df.assign(extra=1), schema, context)
 
     nulls = df.copy()
@@ -208,8 +212,13 @@ def test_drift_flags_large_changes_only():
     shifted["source"] = "tinystories"
     found = profiling.drift("t", before, profiling.profile_frame(shifted.head(150)))
     checks = {(a.check, a.column) for a in found}
-    assert {("row_drop", None), ("mean_shift", "score"), ("null_jump", "pub_year"), ("share_shift", "source")} <= checks
-    assert ("mean_shift", "word_count") not in checks          # an unchanged column isn't flagged
+    assert {
+        ("row_drop", None),
+        ("mean_shift", "score"),
+        ("null_jump", "pub_year"),
+        ("share_shift", "source"),
+    } <= checks
+    assert ("mean_shift", "word_count") not in checks  # an unchanged column isn't flagged
     assert ("length_shift", "text") not in checks
     assert all(a.severity == "warning" for a in found)
 
@@ -230,7 +239,9 @@ def test_drift_sees_what_shares_and_standard_deviations_miss():
     assert ("cardinality_shift", "c") in checks(many_values, one_value)
 
     texts = pd.DataFrame({"text": pd.array(["word " * 60] * n, dtype="string")})
-    assert ("length_shift", "text") in checks(texts, pd.DataFrame({"text": pd.array(["w"] * n, dtype="string")}))
+    assert ("length_shift", "text") in checks(
+        texts, pd.DataFrame({"text": pd.array(["w"] * n, dtype="string")})
+    )
 
 
 # ------------------------------------------------------------------ end to end
@@ -321,7 +332,9 @@ def test_one_broken_dataset_does_not_stop_the_others_or_the_report(store, tmp_pa
         return real_load(store, dataset, min_lengths)
 
     monkeypatch.setattr(profiling, "load_dataset", load)
-    report = profiling.check_datasets(store, run_id="r", schemas_dir=schemas, datasets=("drawings", "readability"))
+    report = profiling.check_datasets(
+        store, run_id="r", schemas_dir=schemas, datasets=("drawings", "readability")
+    )
     assert [(a["dataset"], a["check"]) for a in report["anomalies"]] == [("drawings", "check_failed")]
     assert report["datasets"]["readability"]["errors"] == 0
     assert store.exists("metadata/anomalies/r.json")
@@ -371,7 +384,9 @@ def test_long_text_never_reaches_great_expectations(store, tmp_path, monkeypatch
     real = profiling._gx_ready
     monkeypatch.setattr(profiling, "_gx_ready", lambda df: seen.append(list(df.columns)) or real(df))
 
-    report = profiling.check_datasets(store, run_id="r", save=False, schemas_dir=schemas, datasets=("stories_text",))
+    report = profiling.check_datasets(
+        store, run_id="r", save=False, schemas_dir=schemas, datasets=("stories_text",)
+    )
 
     assert report["errors"] == 0
     assert seen and all("text" not in columns for columns in seen)
@@ -405,23 +420,52 @@ def test_a_text_column_missing_from_one_file_counts_as_null_there(store):
                                                                  ignore_index=True))
 
 
-@pytest.mark.parametrize("change, expected", [
-    (lambda df: df, set()),
-    (lambda df: df.assign(text=df["text"].where(df.index > 20)),
-     {("expect_column_values_to_not_be_null", "text")}),
-    (lambda df: df.assign(text=df["text"].mask(df.index == 0, "")),
-     {("expect_column_value_lengths_to_be_between", "text")}),
-    (lambda df: df.drop(columns="text"), {("expect_table_columns_to_match_set", None),   # and the column's
-                                           ("expect_column_values_to_not_be_null", "text"),  # own checks,
-                                           ("expect_column_value_lengths_to_be_between", "text")}),  # as GX does
-    (lambda df: df.assign(notes="note " * 60), {("expect_table_columns_to_match_set", None)}),
-    (lambda df: df.assign(notes="note " * 60).drop(columns="score"),  # one column-set break, not two,
-     {("expect_table_columns_to_match_set", None),                    # plus the missing column's checks
-      ("expect_column_values_to_be_between", "score"), ("expect_column_values_to_not_be_null", "score")}),
-    (lambda df: df.assign(text=df["text"].mask(df.index == 0, "x")), set()),  # exactly min_length: fine
-    (lambda df: df.assign(word_count="word " * 60), {("expect_column_values_to_be_between", "word_count")}),
-], ids=["clean", "too_many_nulls", "one_empty_story", "text_missing", "extra_long_column",
-        "extra_long_and_missing_short", "story_exactly_min_length", "numeric_turns_into_long_text"])
+@pytest.mark.parametrize(
+    "change, expected",
+    [
+        (lambda df: df, set()),
+        (
+            lambda df: df.assign(text=df["text"].where(df.index > 20)),
+            {("expect_column_values_to_not_be_null", "text")},
+        ),
+        (
+            lambda df: df.assign(text=df["text"].mask(df.index == 0, "")),
+            {("expect_column_value_lengths_to_be_between", "text")},
+        ),
+        (
+            lambda df: df.drop(columns="text"),
+            {
+                ("expect_table_columns_to_match_set", None),  # and the column's
+                ("expect_column_values_to_not_be_null", "text"),  # own checks,
+                ("expect_column_value_lengths_to_be_between", "text"),
+            },
+        ),  # as GX does
+        (lambda df: df.assign(notes="note " * 60), {("expect_table_columns_to_match_set", None)}),
+        (
+            lambda df: df.assign(notes="note " * 60).drop(columns="score"),  # one column-set break, not two,
+            {
+                ("expect_table_columns_to_match_set", None),  # plus the missing column's checks
+                ("expect_column_values_to_be_between", "score"),
+                ("expect_column_values_to_not_be_null", "score"),
+            },
+        ),
+        (lambda df: df.assign(text=df["text"].mask(df.index == 0, "x")), set()),  # exactly min_length: fine
+        (
+            lambda df: df.assign(word_count="word " * 60),
+            {("expect_column_values_to_be_between", "word_count")},
+        ),
+    ],
+    ids=[
+        "clean",
+        "too_many_nulls",
+        "one_empty_story",
+        "text_missing",
+        "extra_long_column",
+        "extra_long_and_missing_short",
+        "story_exactly_min_length",
+        "numeric_turns_into_long_text",
+    ],
+)
 def test_long_text_contract_breaks_match_the_full_frame_check(tmp_path, context, change, expected):
     from primer.data.storage import Store
 
@@ -432,7 +476,9 @@ def test_long_text_contract_breaks_match_the_full_frame_check(tmp_path, context,
     loaded = profiling.load_dataset(store, "stories_text", min_lengths=profiling.min_lengths(schema))
 
     # Lists, not sets: a contract break must be reported as many times as the full frame reports it.
-    streamed = sorted((a.check, a.column or "") for a in profiling.validate(loaded.frame, schema, context, loaded.text))
+    streamed = sorted(
+        (a.check, a.column or "") for a in profiling.validate(loaded.frame, schema, context, loaded.text)
+    )
     full = sorted((a.check, a.column or "") for a in profiling.validate(df, schema, context))
 
     assert streamed == full == sorted((check, column or "") for check, column in expected)
@@ -449,7 +495,9 @@ def test_check_datasets_catches_one_empty_story(store, tmp_path):
         store.fs.rm(store.path(path))
     _write_stories(store, emptied)
 
-    report = profiling.check_datasets(store, run_id="r", save=False, schemas_dir=schemas, datasets=("stories_text",))
+    report = profiling.check_datasets(
+        store, run_id="r", save=False, schemas_dir=schemas, datasets=("stories_text",)
+    )
 
     assert {(a["check"], a["column"]) for a in report["anomalies"]} == {
         ("expect_column_value_lengths_to_be_between", "text")}
@@ -505,7 +553,9 @@ def test_a_categorical_column_that_turns_into_long_text_is_an_error(tmp_path, co
 
 
 def test_an_unreadable_previous_profile_is_skipped(store):
-    store.write_json("metadata/profiles/readability/old.json", {"run_id": "old", "created_at": "1", "rows": 5})
+    store.write_json(
+        "metadata/profiles/readability/old.json", {"run_id": "old", "created_at": "1", "rows": 5}
+    )
     store.write_bytes("metadata/profiles/readability/torn.json", b'{"run_id": "torn", "rows"')
     assert profiling.previous_profile(store, "readability")["run_id"] == "old"
 
@@ -517,7 +567,9 @@ def test_committed_schema_matches_the_parquet_schema(dataset):
     from primer.data import schemas
 
     committed = profiling.load_schema(dataset)
-    assert committed is not None, f"configs/schemas/{dataset}.json is missing: run primer-data profile --write-schemas"
+    assert committed is not None, (
+        f"configs/schemas/{dataset}.json is missing: run primer-data profile --write-schemas"
+    )
     assert committed["dataset"] == dataset and committed["min_rows"] > 0
     assert set(committed["columns"]) == set(getattr(schemas, dataset.upper()))
     assert "allowed" not in committed["columns"]["batch_id"]
@@ -531,4 +583,7 @@ def test_committed_schema_matches_the_parquet_schema(dataset):
         assert committed["columns"]["page_number"]["min"] > 0      # 1-based (schemas.py), so 0 must fail
     for name, (low, high) in profiling.KNOWN_BOUNDS.get(dataset, {}).items():
         spec = committed["columns"][name]
-        assert (spec["min"], spec["max"]) == (low, high), (dataset, name)   # regenerate after KNOWN_BOUNDS changes
+        assert (spec["min"], spec["max"]) == (low, high), (
+            dataset,
+            name,
+        )  # regenerate after KNOWN_BOUNDS changes

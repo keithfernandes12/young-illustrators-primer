@@ -18,6 +18,7 @@ sources:
     attribution: "TinyStories, Eldan & Li (2023)"
     ingest:
       hf_dataset: roneneldan/TinyStories
+      hf_revision: f54c09fd23315a6f9c86f9dc80f725de7d8f9c64   # pinned: the Hub commit of 2024-08-12
       hf_split: train
       text_field: text
       batch_size: 50000
@@ -50,7 +51,8 @@ sources:
     license: CC-BY-NC-SA-4.0
     attribution: "CLEAR Corpus, CommonLit & Georgia State University (Crossley et al., 2022)"
     ingest:
-      url: https://raw.githubusercontent.com/scrosseye/CLEAR-Corpus/main/CLEAR_corpus_final.xlsx
+      # pinned to the commit of 2024-04-17, not `main`
+      url: https://raw.githubusercontent.com/scrosseye/CLEAR-Corpus/dbf1cf0df30bf6be8b0691d2c078b75043ca6199/CLEAR_corpus_final.xlsx
       sheet: Data
       min_records: 4000
 
@@ -64,8 +66,9 @@ sources:
     license: Public-Domain
     attribution: "Dolch (1936) and Fry (1980) sight-word lists, via the lexicon R package (Rinker)"
     ingest:
-      dolch_url: https://raw.githubusercontent.com/trinker/lexicon/master/data/sw_dolch.rda
-      fry_url: https://raw.githubusercontent.com/trinker/lexicon/master/data/sw_fry_1000.rda
+      # pinned to the commit of 2026-08-31, not `master`
+      dolch_url: https://raw.githubusercontent.com/trinker/lexicon/97814b3d4dedc11c6562c1662b15a00f1d1c78e0/data/sw_dolch.rda
+      fry_url: https://raw.githubusercontent.com/trinker/lexicon/97814b3d4dedc11c6562c1662b15a00f1d1c78e0/data/sw_fry_1000.rda
       allowed_duplicates: [hot]      # Fry's list really has "hot" at #30 and #487
 
   kuperman_aoa:
@@ -78,7 +81,7 @@ sources:
     license: Free for research
     attribution: "Kuperman, Stadthagen-Gonzalez & Brysbaert (2012), file via Brysbaert on OSF (osf.io/j94kb)"
     ingest:
-      url: https://osf.io/download/6kauf/
+      url: https://osf.io/download/6kauf/?version=1   # pinned: the file's only version, of 2023-12-26
       min_rated: 30000
 
   storyweaver:
@@ -93,7 +96,9 @@ sources:
     ingest:
       text_repo: global-asp/pb-source
       image_repo: global-asp/pb-imagebank
-      branch: master
+      # pinned commits (both of 2016-04-25, the mirror's last); a full SHA needs no GitHub API call
+      text_ref: 9ea530dfb0011dd1cbaf42e6ffe74aa3ef5733ed
+      image_ref: 7f6a3b2d0213e05c25a088413a487178a4209234
       language: en
       image_size: medium
       min_stories: 300
@@ -110,7 +115,9 @@ sources:
     ingest:
       text_repo: global-asp/asp-source
       image_repo: global-asp/asp-imagebank
-      branch: master
+      # pinned commits: text of 2026-01-25, images of 2019-05-06
+      text_ref: b5c3d5b2266ad936e5f20fa878e839b32b02b4ba
+      image_ref: a56e6dbe7aeeb8ea3e53d9941664416e2e7356ad
       language: en
       image_size: medium
       min_stories: 300

@@ -41,7 +41,9 @@ def test_every_field_a_metric_reads_is_in_the_log_line():
 
 def test_every_metric_filters_to_yip_story_request_lines():
     for name, metric in METRICS.items():
-        assert 'service_name="yip-story"' in metric["filter"] and 'event="story_request"' in metric["filter"], name
+        assert (
+            'service_name="yip-story"' in metric["filter"] and 'event="story_request"' in metric["filter"]
+        ), name
 
 
 def test_dashboard_and_alerts_only_use_defined_metrics():
@@ -69,8 +71,11 @@ def _null_trial(rng, retrain: dict, p: float, concentration: float, others: int)
 
     def run(params: dict) -> dict:
         found = rng.binomial(wanted, rng.beta(p * concentration, (1 - p) * concentration, size=wanted.size))
-        return {"params": params, "words": [[f"r{i}", int(w), int(f)] for i, (w, f) in enumerate(zip(wanted, found))],
-                "metrics": {"target_word_inclusion": found.sum() / wanted.sum(), "success_rate": 0.5}}
+        return {
+            "params": params,
+            "words": [[f"r{i}", int(w), int(f)] for i, (w, f) in enumerate(zip(wanted, found))],
+            "metrics": {"target_word_inclusion": found.sum() / wanted.sum(), "success_rate": 0.5},
+        }
 
     prod = run({"model": "m", "temperature": 0.7, "max_new_tokens": 512})
     best = max((run({"model": "m", "temperature": float(t), "max_new_tokens": 512}) for t in range(others)),
@@ -89,7 +94,9 @@ def test_a_no_better_configuration_is_rarely_proposed_even_when_words_cluster_by
     alone, fails the same check, which is what makes this test able to catch a regression."""
     configs = Path(__file__).parents[2] / "src/primer/story/configs"
     retrain = yaml.safe_load((configs / "story_monitor.yaml").read_text())["retrain"]
-    p = yaml.safe_load((configs / "story_serve.yaml").read_text())["production_metrics"]["target_word_inclusion"]
+    p = yaml.safe_load((configs / "story_serve.yaml").read_text())["production_metrics"][
+        "target_word_inclusion"
+    ]
     others = len(load_config(configs / retrain["grid_config"]).points()) - 1
     rng = np.random.default_rng(7)
     trials = [_null_trial(rng, retrain, p, 0.3, others) for _ in range(600)]

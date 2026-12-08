@@ -27,7 +27,8 @@ def hook_command(event: str) -> str:
 
 @pytest.fixture(params=["normal", "windows-python3-stub"])
 def path_env(request, tmp_path):
-    """PATH with a working python3, or with a broken python3 (like the Windows Store stub) and a working python."""
+    """PATH with a working python3, or with a broken python3 (like the Windows Store stub) and a working
+    python."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     if request.param == "normal":
@@ -47,13 +48,17 @@ def run(event: str, payload: dict, env: dict) -> subprocess.CompletedProcess:
 
 
 def test_guard_refusal_reaches_claude_code(path_env):
-    result = run("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "gh pr merge 3"}, "cwd": "."}, path_env)
+    result = run(
+        "PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "gh pr merge 3"}, "cwd": "."}, path_env
+    )
     assert result.returncode == 2, result
     assert "Agents never merge" in result.stderr
 
 
 def test_guard_allows_ordinary_commands(path_env):
-    result = run("PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "pytest -q"}, "cwd": "."}, path_env)
+    result = run(
+        "PreToolUse", {"tool_name": "Bash", "tool_input": {"command": "pytest -q"}, "cwd": "."}, path_env
+    )
     assert result.returncode == 0, result
 
 

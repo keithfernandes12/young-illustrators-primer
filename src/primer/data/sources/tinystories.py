@@ -37,8 +37,10 @@ class TinyStories(Source):
     def _fetch_from_hub(self, offset: int, limit: int) -> Iterable[dict]:
         from datasets import load_dataset
 
+        # ``hf_revision`` pins the Hub commit, so a later push to the dataset can't change a batch.
         dataset = load_dataset(
-            self.options["hf_dataset"], split=self.options.get("hf_split", "train"), streaming=True
+            self.options["hf_dataset"], split=self.options.get("hf_split", "train"), streaming=True,
+            revision=self.options.get("hf_revision"),
         )
         return dataset.skip(offset).take(limit)
 

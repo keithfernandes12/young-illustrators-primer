@@ -311,7 +311,9 @@ def test_the_cli_scores_the_test_split_end_to_end(monkeypatch, tmp_path):
     devices = _stub_world(monkeypatch, _test_split_frame(6), winner="The Eiffel Tower")
     asked: list[object] = []
     real_git_state = evaluate.git_state
-    monkeypatch.setattr(evaluate, "git_state", lambda package: asked.append(package) or real_git_state(package))
+    monkeypatch.setattr(
+        evaluate, "git_state", lambda package: asked.append(package) or real_git_state(package)
+    )
     out = tmp_path / "m.json"
     model_yaml = ROOT / "src" / "primer" / "drawing" / "configs" / "drawing_baseline.yaml"
 
@@ -980,4 +982,6 @@ def _assert_mlflow_refused_before_any_read(monkeypatch, tmp_path, extra):
     model_yaml = ROOT / "src" / "primer" / "drawing" / "configs" / "drawing_baseline.yaml"
 
     with pytest.raises(SystemExit):
-        evaluate.main(["--model", str(model_yaml), "--version", "v1.1", "--out", str(tmp_path / "m.json"), *extra])
+        evaluate.main(
+            ["--model", str(model_yaml), "--version", "v1.1", "--out", str(tmp_path / "m.json"), *extra]
+        )

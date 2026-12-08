@@ -31,10 +31,21 @@ def pages_frame(books: dict[tuple[str, str], list[str]]) -> pd.DataFrame:
     rows = []
     for (source, book_id), texts in books.items():
         for number, text in enumerate(texts, 1):
-            rows.append({"record_id": f"{book_id}:{number}", "source": source, "book_id": book_id,
-                         "title": f"Book {book_id}", "page_number": number, "n_pages": len(texts), "text": text,
-                         "word_count": len(text.split()), "language": "en", "license": "CC-BY-4.0",
-                         "attribution": f"{source} {book_id}"})
+            rows.append(
+                {
+                    "record_id": f"{book_id}:{number}",
+                    "source": source,
+                    "book_id": book_id,
+                    "title": f"Book {book_id}",
+                    "page_number": number,
+                    "n_pages": len(texts),
+                    "text": text,
+                    "word_count": len(text.split()),
+                    "language": "en",
+                    "license": "CC-BY-4.0",
+                    "attribution": f"{source} {book_id}",
+                }
+            )
     return conform(pd.DataFrame(rows), STORYBOOK_PAGES)
 
 
@@ -50,7 +61,9 @@ def stories_frame(rows: list[tuple[str, str, str]]) -> pd.DataFrame:
 def test_a_picture_book_is_one_pair_even_though_it_is_in_both_datasets():
     """Its stories_text row is its pages joined; reading both would count it twice (review F3)."""
     pages = pages_frame({("storyweaver", "storyweaver-1"): SIMPLE})
-    stories = stories_frame([("storyweaver", "1", "\n\n".join(SIMPLE)), ("tinystories", "7", "Tom has a dog.")])
+    stories = stories_frame(
+        [("storyweaver", "1", "\n\n".join(SIMPLE)), ("tinystories", "7", "Tom has a dog.")]
+    )
     books = books_from_frames(pages, stories)
     assert sorted(books["book_key"]) == ["storyweaver/storyweaver-1", "tinystories/7"]
     assert books.loc[books["source"] == "storyweaver", "pages"].iloc[0] == tuple(SIMPLE)
@@ -89,8 +102,12 @@ def test_a_books_split_never_depends_on_other_books():
     """A pure hash, no strata: adding books or changing levels cannot move a book (review F1)."""
     small = books_from_frames(pages_frame({("storyweaver", "storyweaver-1"): SIMPLE}), stories_frame([]))
     many = books_from_frames(
-        pages_frame({("storyweaver", "storyweaver-1"): SIMPLE,
-                     **{("storyweaver", f"storyweaver-{i}"): [f"Book {i} is about a frog."] for i in range(2, 60)}}),
+        pages_frame(
+            {
+                ("storyweaver", "storyweaver-1"): SIMPLE,
+                **{("storyweaver", f"storyweaver-{i}"): [f"Book {i} is about a frog."] for i in range(2, 60)},
+            }
+        ),
         stories_frame([("tinystories", str(i), f"Story {i} has a cat named Bo.") for i in range(200)]),
     )
     key = "storyweaver/storyweaver-1"
@@ -115,7 +132,9 @@ def test_changing_a_books_text_or_level_never_moves_it(text, level_changes):
     key = "storyweaver/storyweaver-1"
     base = books_from_frames(pages_frame({("storyweaver", "storyweaver-1"): SIMPLE}), stories_frame([]))
     changed = books_from_frames(pages_frame({("storyweaver", "storyweaver-1"): [text]}), stories_frame([]))
-    assert (fk_grade(text) != fk_grade("\n\n".join(SIMPLE))) is level_changes, "the fixture must do what its id says"
+    assert (fk_grade(text) != fk_grade("\n\n".join(SIMPLE))) is level_changes, (
+        "the fixture must do what its id says"
+    )
     assert base.set_index("book_key").loc[key, "split"] == changed.set_index("book_key").loc[key, "split"]
 
 
@@ -127,12 +146,23 @@ def test_split_ratios_are_close_to_80_10_10():
 
 
 def _corpus(n_tiny: int = 300) -> pd.DataFrame:
-    pages = pages_frame({("storyweaver", f"storyweaver-{i}"): SIMPLE[:-1] + [f"Mia sees frog {i}."]
-                         for i in range(40)}
-                        | {("african_storybook", f"asp-{i}"): [f"Ama runs to the farm {i}.", "Ama feeds the hen.",
-                                                               "The hen is happy."] for i in range(40)})
-    stories = stories_frame([("tinystories", str(i), f"Tom has a big dog {i}. The dog runs to Tom. Tom pats it.")
-                             for i in range(n_tiny)])
+    pages = pages_frame(
+        {("storyweaver", f"storyweaver-{i}"): SIMPLE[:-1] + [f"Mia sees frog {i}."] for i in range(40)}
+        | {
+            ("african_storybook", f"asp-{i}"): [
+                f"Ama runs to the farm {i}.",
+                "Ama feeds the hen.",
+                "The hen is happy.",
+            ]
+            for i in range(40)
+        }
+    )
+    stories = stories_frame(
+        [
+            ("tinystories", str(i), f"Tom has a big dog {i}. The dog runs to Tom. Tom pats it.")
+            for i in range(n_tiny)
+        ]
+    )
     return books_from_frames(pages, stories)
 
 
@@ -153,7 +183,9 @@ def test_requests_come_only_from_val_and_are_well_formed():
         assert request.level_source == FK_VERSION
         assert request.license and request.attribution
         story_request = request.to_request()
-        assert story_request.age_mode == "learn_to_read" and story_request.target_words == request.target_words
+        assert (
+            story_request.age_mode == "learn_to_read" and story_request.target_words == request.target_words
+        )
 
 
 def test_requests_are_balanced_across_sources_and_deterministic():

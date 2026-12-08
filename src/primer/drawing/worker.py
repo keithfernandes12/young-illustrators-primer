@@ -78,7 +78,8 @@ class Unauthorized(Exception):
 
 
 class Unavailable(Exception):
-    """The check itself could not run (Google's keys could not be fetched): 503, not a verdict on the caller."""
+    """The check itself could not run (Google's keys could not be fetched): 503, not a verdict on the
+    caller."""
 
 
 Verifier = Callable[[str], None]

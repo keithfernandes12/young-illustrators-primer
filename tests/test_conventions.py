@@ -2,7 +2,8 @@
 
 Slices are built in parallel and never read each other. A slice built before a shared helper landed
 re-implements it, and nothing notices until a merge (`mvp-cloud-deploy S6f` wrote its own MLflow tags
-before `mvp-cloud-deploy S6c3` added `drawing/tracking.py`). These tests turn "someone should notice" into a failing test.
+before `mvp-cloud-deploy S6c3` added `drawing/tracking.py`). These tests turn "someone should notice" into
+a failing test.
 
 Four checks, each a scan of `src/` with `ast` (no imports of the scanned code, no weights, no
 network, no MLflow):
@@ -541,7 +542,10 @@ def test_a_hard_coded_owner_is_caught_and_a_variable_one_is_not(conventions, tmp
         tmp_path,
         {
             "a.py": "tags = {'stage': 's', 'data_version': 'v', 'git_sha': 'g', 'owner': 'someone'}\n",
-            "b.py": "def f(who):\n    return {'stage': 's', 'data_version': 'v', 'git_sha': 'g', 'owner': who}\n",
+            "b.py": (
+                "def f(who):\n    return {'stage': 's', 'data_version': 'v', 'git_sha': 'g', "
+                "'owner': who}\n"
+            ),
         },
     )
 

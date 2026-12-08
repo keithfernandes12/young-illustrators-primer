@@ -1,15 +1,46 @@
-# Cloud Run service for yip-api (KAN-136, mvp-cloud-deploy S9a). A person deploys it:
+# Cloud Run service for yip-api (KAN-136, mvp-cloud-deploy S9a).
+#
+# DO NOT APPLY THIS YET. This manifest has no secretKeyRef for PRIMER_IDENTITY_API_KEY, so a revision
+# made by `gcloud run services replace infra/serving/service.yaml` cannot sign anyone in, and it is
+# an untested revision at 100% traffic. Deploy and promote as docs/runbooks/serving-deployment.md
+# says (KAN-259) until the manifest carries the secret. Once it does, a person applies it with
 #
 #   gcloud run services replace infra/serving/service.yaml \
 #     --project=young-illustrators-primer --region=us-central1
 #
-# Replace IMAGE_TAG first. Fill in DRAWING_WORKER_URL with the drawing worker's tunnel address to
-# switch /v1/drawings on (docs/runbooks/drawing-worker-setup.md); left empty, that route answers 503.
+# after replacing IMAGE_TAG. The runbook says where DRAWING_WORKER_URL goes (the drawing worker's
+# tunnel address, docs/runbooks/drawing-worker-setup.md); left empty, /v1/drawings answers 503.
 #
-# PRIVATE until sessions and consent exist (app-database S3b/S4). `services replace` grants no
-# invoker, and nobody should add `allUsers` here: /v1/drawings would otherwise let anyone send
-# images to the drawing worker. Call it with an identity token:
-#   curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" "$URL/healthz"
+# PUBLIC, deliberately, from 2026-12-08 (mvp-cloud-deploy, decision of that date). The earlier
+# text here said the opposite, and the reason it gave has been dealt with rather than overruled:
+#
+#   "nobody should add `allUsers` here: /v1/drawings would otherwise let anyone send images to
+#   the drawing worker."
+#
+# True when it was written, because no route in app.py read the session cookie. Now /v1/drawings
+# and /v1/books:dryRun both require a signed-in parent, and that landed *before* this line changed.
+# If anyone makes those routes open again, this comment is wrong and the service must go private
+# with them.
+#
+# Why public at all: the gateway serves `app/` itself, so a browser reaches it. A browser cannot
+# present a Google identity token, so Cloud Run's invoker check cannot be the boundary; the
+# session cookie is. `app/js/api.js` fetches /v1/... relative and the cookie is SameSite=Strict,
+# so a separately hosted front end could not authenticate at all.
+#
+# `services replace` grants no invoker, so the binding is a person's step, after this is deployed:
+#   gcloud run services add-iam-policy-binding yip-api --region=$YIP_REGION \
+#     --member=allUsers --role=roles/run.invoker
+#
+# TWO GATES, DECIDED SEPARATELY. The text this replaced said "private until sessions AND consent
+# exist"; sessions exist now, consent does not.
+#  - Request log: ACCEPTED on 2026-12-08 (owner decision, recorded via the session that asked). Cloud Run's own
+#    log records the full URL, `?child_id=` included; KAN-223 tracks removing it. child_id is an
+#    opaque id and the app's own logging never records it or any query string; do not loosen that.
+#  - Real children's drawings stay gated on KAN-94, as mvp-cloud-deploy has always said. Going
+#    public does not repeal it, and accounts.POLICY_VERSION does not record consent.
+#
+# Do not verify with /healthz: Google's front end answers that path itself and never forwards it.
+# Use /v1/me, where 401 is the pass (docs/runbooks/serving-deployment.md).
 apiVersion: serving.knative.dev/v1
 kind: Service
 metadata:
@@ -45,6 +76,41 @@ spec:
             # Optional: refuse an analysis from any other model than the promoted baseline.
             - name: DRAWING_EXPECTED_MODEL
               value: ""
+            # The app database, reached through the Cloud SQL Python Connector with IAM
+            # authentication (app-database, decision 2 of 2026-12-07). No password and no secret:
+            # the service account above *is* the database user, which is why the user below is
+            # its address with '.gserviceaccount.com' removed.
+            #
+            # Setting the instance without the user makes `primer.serving.db` refuse, naming the
+            # variable that is missing, rather than fall back to a laptop's database. It refuses
+            # on the first request that touches the database, NOT at startup: the engine is built
+            # lazily and /healthz touches none, so the startup probe passes either way. That is
+            # inherited laziness, not a property worth keeping -- building the engine eagerly
+            # would not need the database to be up, since create_engine does not connect -- and
+            # KAN-256 moves it into a lifespan hook.
+            #
+            # Deliberately NOT here: a Cloud SQL volume mount or the `cloudsql-instances`
+            # annotation. Those are for the built-in socket, and the connector opens its own
+            # authenticated connection; adding them would run two paths at once. The connector
+            # reaches the instance over its public IP, which `yip-db` has, so no VPC connector
+            # and no Serverless VPC Access are needed either (Verified facts, 2026-12-07).
+            #
+            # All three values read back from the live instance on 2026-12-07, not copied from a
+            # plan: `gcloud sql instances describe yip-db` and `gcloud sql users list`.
+            #
+            # Committing them here is a decision, not an oversight (owner, 2026-12-07; app-database
+            # Decisions). None is a secret: the connection name and the database are topology, and
+            # the IAM user is `serviceAccountName` above with '.gserviceaccount.com' removed. The
+            # cost is that moving the instance, or giving a second environment its own, is a pull
+            # request rather than a deploy flag. When that second environment exists, reach for a
+            # manifest per environment rather than leaving these unset -- `primer.serving.db`
+            # refuses a half-filled configuration on purpose.
+            - name: PRIMER_CLOUD_SQL_INSTANCE
+              value: "young-illustrators-primer:us-central1:yip-db"
+            - name: PRIMER_CLOUD_SQL_IAM_USER
+              value: "yip-api@young-illustrators-primer.iam"
+            - name: PRIMER_CLOUD_SQL_DATABASE
+              value: "primer"
           startupProbe:
             httpGet:
               path: /healthz

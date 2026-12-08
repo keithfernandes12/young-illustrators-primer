@@ -18,12 +18,21 @@ schema with Great Expectations, and compares it with the previous profile for dr
 Schema errors fail the run; drift is reported as warnings. See `profiling.py`.
 
 **Alerts:** a failed task, schema errors, and drift warnings are emailed to
-`PRIMER_ALERT_EMAILS` (see `alerts.py`; off until it is set in `.env`).
+`PRIMER_ALERT_EMAILS` and posted to Slack through `PRIMER_SLACK_WEBHOOK_URL` (see `alerts.py`;
+each is off until it is set in `.env`).
 
 `summarize` runs once every source has finished, whatever happened. It records
 each source's outcome and row counts per dataset in `metadata/reports/`, then
 **fails the run** if any source failed, naming which ones; a partial run still
 leaves a report of what landed.
+
+`bias_report` runs after `check_data` passes: it slices the processed data for bias
+(`primer.data.bias`) and writes the report to `metadata/reports/bias/runs/<run id>/`.
+
+**Freezing a version.** Give the run a `freeze_tag` (e.g. `v1.2`) and, once every
+source succeeded and the data checks passed, `freeze_version` triggers the
+`primer_freeze_version` DAG with that tag. That DAG records the version and writes its
+reproducible bias report. Leave `freeze_tag` empty (the default) to freeze nothing.
 
 Data goes to `PRIMER_DATA_URI` (a local folder by default; the bucket when the
 GCS compose override is used). See `dags/README.md`.
@@ -34,6 +43,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta
 
+from airflow.providers.standard.operators.trigger_dagrun import TriggerDagRunOperator
 from airflow.sdk import Param, dag, get_current_context, task, task_group
 
 try:  # Airflow 3 task SDK
@@ -46,6 +56,8 @@ from primer.data import alerts, orchestration
 log = logging.getLogger(__name__)
 
 DEFAULT_SOURCES = list(orchestration.PIPELINE_SOURCES)
+FREEZE_DAG_ID = "primer_freeze_version"
+FREEZE_TAG_PATTERN = r"^(v[0-9]+(\.[0-9]+)*)?$"
 
 
 class SourcesFailed(AirflowFailException):
@@ -75,7 +87,7 @@ def summarize_failure(context) -> None:
     default_args={
         "owner": "data-engineering",
         "retries": 0,
-        "on_failure_callback": alerts.notify_task_failure,  # logs and emails
+        "on_failure_callback": alerts.notify_task_failure,  # logs, emails, posts to Slack
     },
     params={
         "sources": Param(DEFAULT_SOURCES, type="array", items={"type": "string", "enum": DEFAULT_SOURCES},
@@ -84,6 +96,10 @@ def summarize_failure(context) -> None:
                                         description="Stories fetched per run."),
         "quickdraw_categories": Param(5, type="integer", minimum=1, maximum=345,
                                       description="Quick, Draw! categories fetched per run (of 345)."),
+        # The freeze DAG's own pattern, plus empty for "don't freeze", so a bad tag fails at trigger time.
+        "freeze_tag": Param("", type="string", pattern=FREEZE_TAG_PATTERN,
+                            description="Freeze the result as this version (e.g. v1.2); empty: don't."),
+        "freeze_message": Param("", type="string", description="What the frozen version contains"),
     },
 )
 def primer_data_pipeline():
@@ -129,7 +145,9 @@ def primer_data_pipeline():
         states = ti.get_task_states(dag_id=ti.dag_id, run_ids=[run_id]).get(run_id, {})
         report = orchestration.summarize(run_id, orchestration.source_outcomes(states))
         if report["failed"]:
-            failed = ", ".join(f"{k} ({report['sources'][k]['stage'] or 'upstream'})" for k in report["failed"])
+            failed = ", ".join(
+                f"{k} ({report['sources'][k]['stage'] or 'upstream'})" for k in report["failed"]
+            )
             raise SourcesFailed(f"Sources failed: {failed}. Report: {report['report_uri']}")
         return report
 
@@ -142,8 +160,31 @@ def primer_data_pipeline():
                                        f"Report: {report.get('report_uri')}\n\n{report['summary']}")
         return {k: report[k] for k in ("errors", "warnings", "datasets")}
 
-    groups >> summarize()
-    groups >> check_data()
+    # Only once the data checks pass: a report on data that failed its schema would mislead.
+    @task(execution_timeout=timedelta(minutes=30))
+    def bias_report() -> dict:
+        return orchestration.bias_report(get_current_context()["run_id"])
+
+    # A version is frozen only from a clean run: every source succeeded (summarize) and the data checks
+    # and bias report passed. Without a freeze_tag this skips freeze_version and the run still succeeds.
+    @task.short_circuit
+    def freeze_requested() -> bool:
+        tag = get_current_context()["params"]["freeze_tag"]
+        log.info("Freezing the result as %s", tag or "nothing (no freeze_tag)")
+        return bool(tag)
+
+    freeze_version = TriggerDagRunOperator(
+        task_id="freeze_version",
+        trigger_dag_id=FREEZE_DAG_ID,
+        conf={"tag": "{{ params.freeze_tag }}", "message": "{{ params.freeze_message }}"},
+        wait_for_completion=False,  # the freeze DAG alerts on its own failures
+    )
+
+    summary = summarize()
+    groups >> summary
+    report = bias_report()
+    groups >> check_data() >> report
+    [summary, report] >> freeze_requested() >> freeze_version
 
 
 primer_data_pipeline()

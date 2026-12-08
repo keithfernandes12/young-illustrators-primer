@@ -100,7 +100,9 @@ def _attempt(candidate: Path, *, revision: str, uri: str, service: str, region: 
     elif "not found: 404" in described.stderr:  # only the missing-object answer, as read_record.sh
         generation = "0"
     else:
-        return Outcome("error", None, f"could not read the record's generation: {described.stderr.strip()[:300]}")
+        return Outcome(
+            "error", None, f"could not read the record's generation: {described.stderr.strip()[:300]}"
+        )
 
     # 2. What serves now.
     svc = runner(["gcloud", "run", "services", "describe", service, f"--region={region}",
@@ -135,8 +137,11 @@ def _attempt(candidate: Path, *, revision: str, uri: str, service: str, region: 
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """The command line; notify.py's "NOT recorded" email gives a command that this parses (its test checks)."""
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    """The command line; notify.py's "NOT recorded" email gives a command that this parses (its test
+    checks)."""
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--uri", required=True)

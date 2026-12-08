@@ -184,8 +184,9 @@ flowchart LR
     end
     Sources --> I
     P --> S[summarize<br/>run report]
-    P --> D[(DVC versions<br/>data-v1.1)]
-    P -.-> B[bias report<br/>run by hand]
+    P --> C[check_data] --> B[bias report<br/>every run]
+    B -.->|freeze_tag| D[(DVC versions<br/>data-v1.1)]
+    D --> BV[bias report<br/>per frozen version]
     S --> T[tracker dashboard]
 ```
 
@@ -229,9 +230,13 @@ pip install -r requirements.txt && pip install -e . --no-deps   # exact pinned v
 pytest                                                  # the test suite
 primer-data --data-uri .local-data sources              # list sources
 primer-data --data-uri .local-data run clear_corpus     # ingest + validate + preprocess one source
+dvc repro                                               # or the whole pipeline, as dvc.yaml stages
+dvc repro source@clear_corpus                           # one source's stage
 ```
 
-Dependencies are declared in [`pyproject.toml`](pyproject.toml) (extras: `dev`, `demo`, `dvc`, `dashboard`, `db` and `serving`, plus one per model area: `drawing`, `sheet`, `consistency`, `illustration`, `story` and `speech`, and the story service's `story-serve` and `story-drift`). The main `ci.yml` test job installs `dev` and `demo` only; `checks-by-type.yml` installs each of the six model extras on CPU torch when its area changes and every Monday, see [`docs/engineering/ci.md`](docs/engineering/ci.md#checks-by-type). [`requirements.txt`](requirements.txt) pins every package (those dependencies plus the `dev` and `dvc` extras) to exact versions for Python 3.11+ on Linux, macOS and Windows, so another machine gets the same environment. A test fails if it falls out of step with `pyproject.toml`, and its header gives the command to regenerate it. The Airflow image pins `apache-airflow==3.3.2` in [`infra/airflow/Dockerfile`](infra/airflow/Dockerfile).
+`dvc repro` runs the chain the DAG runs (each source's `ingest → validate → preprocess`, then `check_data` and `bias_report`) into `.local-data/`, from [`dvc.yaml`](dvc.yaml) and [`params.yaml`](params.yaml) (section 6).
+
+Dependencies are declared in [`pyproject.toml`](pyproject.toml) (extras: `dev`, `demo`, `dvc`, `dashboard`, `db` and `serving`, plus one per model area: `drawing`, `sheet`, `consistency`, `illustration`, `story` and `speech`, and the story service's `story-serve` and `story-drift`). The main `ci.yml` test job installs `dev` and `demo` only; `checks-by-type.yml` installs each of the six model extras on CPU torch when its area changes and every Monday, see [`docs/engineering/ci.md`](docs/engineering/ci.md#checks-by-type). [`requirements.txt`](requirements.txt) pins every package (those dependencies plus the `dev` and `dvc` extras) to exact versions for Python 3.11+ on Linux, macOS and Windows, so another machine gets the same environment. A test fails if it falls out of step with `pyproject.toml`, and its header gives the command to regenerate it. The Airflow image ([`infra/airflow/Dockerfile`](infra/airflow/Dockerfile)) installs `apache-airflow==3.3.2` and its own lock, [`infra/airflow/requirements.txt`](infra/airflow/requirements.txt): the runtime dependencies resolved under Airflow 3.3.2's constraints for Python 3.12 on Linux, so two builds install the same packages. It has its own test and regeneration command too.
 
 ## 3. Data sources
 
@@ -250,6 +255,13 @@ Only open datasets, downloaded by code. Seven sources need no manual steps. Amat
 
 - **Incremental** sources continue where the last run stopped (position saved in `metadata/state/<source>.json`).
 - **Snapshot** sources re-download a fixed file or repo and make a new batch only when it changed; otherwise the run reports "nothing new" and skips.
+- **Pinned upstreams:** every source reads a fixed revision, so a fresh run downloads the same files as the last one:
+  - the CLEAR and sight-word files at a commit, not `main` or `master`;
+  - both picture-book repos at a commit each (`text_ref`, `image_ref`);
+  - TinyStories at a Hugging Face commit (`hf_revision`);
+  - Kuperman at an OSF file version.
+
+  Taking a newer upstream is a reviewed one-line change to `sources.yaml`, and `tests/data/test_pinned_sources.py` fails on a branch name. Quick, Draw! (a static Google bucket) and Amateur Drawings (keyed to the files' ETags) have no revision to pin.
 
 The registry with URLs, licenses and per-source settings is [`configs/sources.yaml`](configs/sources.yaml).
 
@@ -282,7 +294,7 @@ drawings_v11 = read_dataset("drawings", version="v1.1")  # exactly as frozen in 
 
 ## 5. Orchestration with Airflow
 
-[`dags/primer_data_pipeline.py`](dags/primer_data_pipeline.py) runs one task group per source, all in **parallel**, then `summarize` and `check_data`:
+[`dags/primer_data_pipeline.py`](dags/primer_data_pipeline.py) runs one task group per source, all in **parallel**, then `summarize`, `check_data` and `bias_report`, and can freeze the result as a version:
 
 ```
 tinystories        ingest → validate → preprocess ─┐
@@ -292,18 +304,35 @@ sight_words        ingest → validate → preprocess ─┼──→ summarize,
 kuperman_aoa       ingest → validate → preprocess ─┤
 storyweaver        ingest → validate → preprocess ─┤
 african_storybook  ingest → validate → preprocess ─┘
+
+check_data → bias_report ─┐
+              summarize ─┴→ freeze_requested → freeze_version   (only with a freeze_tag)
 ```
 
 - **Skips:** a source with nothing new skips its ingest and the rest of its group.
 - **Failures:** a failed validation fails that source; `summarize` still writes the report (each source's outcome and row counts in `metadata/reports/`) and then **fails the run**, naming the failed sources.
 - **Data check:** `check_data` profiles, validates and drift-checks every dataset (section 4); schema errors fail the run.
+- **Bias report:** once the data checks pass, `bias_report` slices the data for bias (section 8) and writes the run's report to `metadata/reports/bias/runs/<run_id>/`.
+- **Freeze:** with a `freeze_tag`, a clean run (every source succeeded, data checks passed) triggers `primer_freeze_version`, which records the version and its reproducible bias report (section 6). Without one, `freeze_version` is skipped.
 - **Retries:** only downloads retry (3×, exponential backoff); validation never retries, because the data won't change.
 - **Safety:** `max_active_runs=1` (incremental positions can't race), `schedule=None` and `catchup=False` (no surprise backfills), new DAGs start paused.
-- **Trigger parameters:** `sources`, `tinystories_batch_size`, `quickdraw_categories`.
+- **Trigger parameters:** `sources`, `tinystories_batch_size`, `quickdraw_categories`, `freeze_tag`, `freeze_message`.
 
-[`dags/primer_freeze_version.py`](dags/primer_freeze_version.py) freezes a dataset version from the UI (section 6). Every task calls a plain Python function in [`src/primer/data/orchestration.py`](src/primer/data/orchestration.py), so the logic is tested without Airflow. More: [`dags/README.md`](dags/README.md).
+[`dags/primer_freeze_version.py`](dags/primer_freeze_version.py) freezes a dataset version, from the UI or from the pipeline's `freeze_tag` (section 6). Every task calls a plain Python function in [`src/primer/data/orchestration.py`](src/primer/data/orchestration.py), so the logic is tested without Airflow. More: [`dags/README.md`](dags/README.md).
 
-**Flow optimization.** The sources are independent, so they run as parallel groups instead of one chain, and the run takes about as long as its slowest source rather than the sum of all of them. Measured on a real run that fetched 50,000 TinyStories: `ingest` 18 s, `validate` 6 s, `preprocess` 16 s, `summarize` 9 s, 51 s end to end. The **Gantt** view of a run (Airflow UI → run → Gantt) shows the groups overlapping and which task is the bottleneck: the picture-book image downloads when those sources change, TinyStories otherwise.
+**Flow optimization.** The Gantt charts below come from real runs of this DAG on the local Docker stack. Their numbers, the exported runs and the full write-up are in [`reports/pipeline/`](reports/pipeline/README.md), and `primer-data gantt` redraws a chart from any exported run.
+
+| Run (default parameters, all seven sources) | Wall time | All tasks added up | Slowest source group |
+|---|---|---|---|
+| Fresh data folder: every source ingests | 1 min 38 s | 4 min 27 s | `storyweaver`, 1 min 29 s |
+| Re-run: the snapshot repos are unchanged | 21.8 s | 38.3 s | `quickdraw`, 16.1 s |
+
+- **Parallel groups:** the source groups overlap, so a fresh run takes 1 min 38 s instead of the 4 min 27 s one chain would. Its critical path is the slowest group, then `summarize` and `check_data` (the last 9 s).
+- **The bottleneck is `storyweaver.ingest`** (1 min 15 s), streaming a 702 MB image archive from GitHub, of which 535 MB is `large/` images the pipeline discards. `african_storybook.ingest` (54 s) is next. Both wait on GitHub's download speed.
+- **Snapshot skip:** a source whose repo or file hasn't changed skips its whole group in 1 to 3.3 s, so a re-run takes 21.8 s, and the picture-book download is paid only when a repo changes.
+- **Tried and dropped:** fetching only the wanted images file by file. Measured back to back, it is no faster than the archive unless GitHub's CDN already has the files cached, which it won't after a new commit. The two attempts are committed runs; the benchmark was a one-off script, and its numbers are in the write-up.
+
+![Gantt of a fresh run](reports/pipeline/fresh_run.svg)
 
 ## 6. Data versioning with DVC
 
@@ -316,6 +345,9 @@ git add data/*.dvc && git commit -m "chore(data): data version v1.2 (KAN-<n>)" &
 ```
 
 - [`data/*.dvc`](data/) are DVC `import-url --version-aware` pointers: they record the same object versions **without storing any data in git or the DVC cache**.
+- **[`dvc.yaml`](dvc.yaml) wraps the stages** for `dvc repro`: one stage per source (`source@<key>`, `picture_books@<key>`), then `check_data` and `bias_report`, all into the local data root from [`params.yaml`](params.yaml) (`.local-data/`). Airflow stays the orchestrator against the bucket; `dvc repro` is the same chain without Docker.
+  - Outputs are `cache: false`, so no data is copied into DVC's cache, and the source outputs are `persist: true`, because the sources are incremental: a re-run (when a source's code or config changes) adds its next batch rather than reprocessing the earlier ones.
+  - The `data/*.dvc` pointers are `frozen`, so `dvc repro` never touches them. The `dvc.lock` a run writes describes that machine's `.local-data/`, so leave it uncommitted.
 - Versions are permanent (a tag can't be overwritten), so a fix means a new version:
 
   | Version | Git tag | What it holds |
@@ -324,7 +356,10 @@ git add data/*.dvc && git commit -m "chore(data): data version v1.2 (KAN-<n>)" &
   | `v1` | none | all sources; **superseded** by `v1.1` (it kept 3 zero-height Amateur Drawings boxes, found in review) |
   | **`v1.1`** | **`data-v1.1`** | **current**: all eight sources, 2.65M rows, the one to train on |
 
-- Get a version back: `git checkout data-v1.1 && dvc pull data/drawings.dvc`, or in Python `read_dataset(..., version="v1.1")`.
+- Get a version back: `git checkout data-v1.1 && dvc pull data/drawings.dvc`, or in Python `read_dataset(..., version="v1.1")`. Both read the project bucket, so they need read access to `young-illustrators-primer` (team members have it).
+- **Without bucket access:**
+  - **See what a version holds.** Each `data/*.dvc` pointer in git lists every file of its dataset, with the file's size, etag and object version id. So `git show data-v1.1:data/drawings.dvc` shows exactly which files `v1.1` holds for `drawings`, without downloading anything or leaving your branch.
+  - **Build and freeze a version of your own.** Run the pipeline locally (section 2). Then, with the package installed (`pip install -e .`), freeze the local data with `primer-data --data-uri .local-data version v-local -m "my run"`, and read it back with `read_dataset("readability", store=Store(".local-data"), version="v-local")`, where `Store` comes from `primer.data.storage`. Read a dataset your run made: `clear_corpus`, which both quick runs in section 2 include, makes `readability`. A dataset the version doesn't hold reads back as an empty table, with no error. A local root writes no DVC pointers. Local files have no object versions either, so a local version stays exact only while its batch files are kept in that folder.
 
 Details: [`src/primer/data/README.md`](src/primer/data/README.md) → Versions.
 
@@ -333,7 +368,7 @@ Details: [`src/primer/data/README.md`](src/primer/data/README.md) → Versions.
 - **Run manifests:** every stage run writes `metadata/runs/<run_id>.json` (status, timings, record counts in/out, validation checks, error message). Failures are recorded and re-raised, never swallowed.
 - **Run reports:** `summarize` writes per-run outcomes and row counts to `metadata/reports/`.
 - **Logs:** Python `logging` throughout; Airflow keeps every task's log (UI and `logs/`). A failure callback logs the task, run, try number and exception.
-- **Alerts** ([`alerts.py`](src/primer/data/alerts.py)): a failed task emails `PRIMER_ALERT_EMAILS` with the task, run and error (schema errors include the full anomaly list), and `check_data` emails drift warnings. Plain SMTP configured in `.env`; off until set, and a mail failure is logged rather than failing the task. Test it with `primer-data test-alert`.
+- **Alerts** ([`alerts.py`](src/primer/data/alerts.py)): a failed task sends the task, run and error (schema errors include the full anomaly list), and `check_data` sends drift warnings, to two channels. **Email** over plain SMTP (`PRIMER_ALERT_EMAILS`), and **Slack** through an incoming webhook (`PRIMER_SLACK_WEBHOOK_URL`; long messages are cut there, the email keeps everything). Each is configured in `.env` and off until set; a failed channel is logged rather than failing the task, and never stops the other. Test both with `primer-data test-alert`.
 - **Tracker dashboard** ([`dashboards/tracker/`](dashboards/tracker/README.md)): a Streamlit page with a "what's happened" feed of pipeline batches and dataset versions, per-source status and record counts, and open tasks.
 - **Error handling:** retries with backoff on network steps, validation that fails fast, the raw batch written before the source's position advances (so an interrupted download is fetched again rather than skipped), and same-second batch ids made unique so back-to-back runs can't overwrite raw files.
 
@@ -343,12 +378,13 @@ Details: [`src/primer/data/README.md`](src/primer/data/README.md) → Versions.
 
 | Slice | Finding | Mitigation |
 |---|---|---|
-| Drawings by **country** | the US is 44.9% of drawings; the game's own recognizer ranges from 89.5% (Thailand) to 95.5% (Brazil) | capped sample weights, no data dropped: the report computes a 20% cap; drawing training applies it at 25% (the drawing owner's call, [`CARD.md`](src/primer/drawing/CARD.md)) |
-| Stories by **lead-character gender** | picture books skew male (African Storybook +19 points, StoryWeaver +14); TinyStories is balanced | gender-swap augmentation, balanced per source |
+| Drawings by **country** | the US is 44.9% of drawings; the game's own recognizer ranges from 89.5% (Thailand) to 95.5% (Brazil) | capped sample weights, no data dropped, at the 25% cap drawing training applies; the report reads it from `max_country_share` in [`drawing_train_candidate.yaml`](src/primer/drawing/configs/drawing_train_candidate.yaml) |
+| Stories by **lead-character gender** | picture books skew male (African Storybook +19 points, StoryWeaver +14); TinyStories is balanced | gender-swap augmentation, balanced per source; computed, and applied once a model trains on stories (none does: the story stage selects a pretrained LLM) |
 | Readability by **genre and era** | the Flesch-Kincaid baseline rates 1900–1949 texts too easy and modern texts too hard | splits stratified by genre × era, evaluated per slice |
 | Picture books by **origin** | illustrations 55% African / 45% Indian | none needed; re-checked each time the report is regenerated |
+| Children's figures (**Amateur Drawings**) by size, capture, page shape and pose | no data on the children; 6 rare slices under 10%, such as figures under 15% of the page (9.1%) and raised arms (2.4%) | a stratified evaluation sample with at least 100 figures per rare slice (proposed; no model trains on them) |
 
-Every verdict in the report is derived from the numbers, so it stays true when regenerated; the report explains each finding, the mitigation and its trade-offs. It is run by hand for now (`primer-data bias-report`, reads only); tying it to a frozen dataset version is KAN-81. Of the mitigations, only the country cap is applied so far, in drawing training; using the gender-swapped stories and the genre × era split keys in the training loaders is KAN-80.
+Every verdict in the report is derived from the numbers, so it stays true when regenerated; the report explains each finding, the mitigation and its trade-offs. The committed report reads frozen version `v1.1` (`primer-data bias-report --version v1.1`, reads only), and the freeze DAG writes each new version's report to `metadata/reports/bias/<tag>/`. Of the mitigations, only the country cap is applied so far, in drawing training; the gender-swapped stories, the genre × era split keys and the stratified character sample wait for a model that trains or is evaluated on them (KAN-80).
 
 ## 9. Tests and CI
 
@@ -375,20 +411,24 @@ young-illustrators-primer/
 │   ├── storage.py              one API for GCS or a local folder
 │   ├── schemas.py              standard columns per dataset
 │   ├── profiling.py            statistics, Great Expectations validation, drift
-│   ├── alerts.py               email alerts
+│   ├── alerts.py               email and Slack alerts
 │   ├── catalog.py              read_dataset(), current or by version
 │   ├── versioning.py           dataset versions + DVC pointers
 │   ├── bias.py                 bias slicing (Fairlearn) and mitigations
+│   ├── splits.py               the shared book-level train / validation / test split
+│   ├── strata.py               strata and samplers over Amateur Drawings
 │   ├── manifest.py, checks.py, text.py, config.py
 │   └── cli.py                  the primer-data command
 ├── dags/                       Airflow DAGs (+ README)
 ├── configs/sources.yaml        dataset registry
 ├── configs/schemas/            per-dataset data contracts (Great Expectations)
 ├── data/*.dvc                  DVC pointers to versioned data (no data in git)
-├── tests/                      pytest: data/, dags/, agent_hooks/
+├── dvc.yaml, params.yaml       the pipeline's stages for `dvc repro`, into .local-data/
+├── tests/                      pytest: one folder per package (data/, dags/, drawing/, story/, serving/, ...)
 ├── dashboards/tracker/         Streamlit tracker
 ├── app/                        the web app: child, parent and model-health screens (static HTML/CSS/JS)
 ├── tools/demo/                 demo harness: FastAPI + SQLite + model stand-ins behind app/
+├── alembic/                    the app database's migrations (models in src/primer/serving/)
 ├── infra/airflow/Dockerfile    Airflow image with the package installed
 ├── docker-compose.yaml         Airflow (local data by default)
 ├── docker-compose.gcs.yaml     override: write to the shared bucket
@@ -396,8 +436,17 @@ young-illustrators-primer/
 ├── requirements.txt            the same dependencies pinned to exact versions
 ├── reports/bias/               generated bias report
 ├── docs/                       scoping, engineering process, plans
-└── src/primer/{drawing,story,readability,illustration,speech,safety,serving}/   model packages (next)
+├── scripts/                    repo tooling: docs check, PR rules, duplicate scan (see below)
+├── notebooks/                  empty (see below)
+└── src/primer/{drawing,story,readability,illustration,speech,safety,serving}/   model packages
 ```
+
+**Compared with the course's suggested layout** (`dags/`, `data/`, `scripts/`, `logs/`, `tests/`, `dvc.yaml`):
+- **`dvc.yaml` runs the stages locally; no `dvc.lock` is committed.** Airflow is the orchestrator (section 5). `dvc repro` runs the same stages into `.local-data/` without Docker, and its lock describes one machine's run. DVC versions the team's data through the `data/*.dvc` import-url pointers (section 6).
+- **`data/` holds only those pointers.** The data itself lives in the bucket, or in `.local-data/` for a local run.
+- **`scripts/` holds repo tooling, not pipeline steps:** the docs check, the PR-rule check, the duplicate scan, the open-questions audit, and the golden-scenario generator. The pipeline's code is the `primer.data` package, and its entry points are the DAGs and the `primer-data` CLI.
+- **`logs/` is in git but empty** (a `.gitkeep`); what Airflow writes there is gitignored. Airflow writes each task's log there. The pipeline's own record of every run is its run manifests in the data root (`metadata/runs/`, section 7).
+- **`notebooks/` is empty.** The analysis is in generated outputs instead: the bias report (`reports/bias/`) and the dataset profiles that `check_data` writes each run (`metadata/profiles/`, section 4).
 
 ## 11. Configuration and the shared bucket
 
@@ -407,6 +456,7 @@ young-illustrators-primer/
 | Dataset registry | `configs/sources.yaml` (or `PRIMER_SOURCES_FILE`) | — |
 | Airflow user, login | `.env` (from `.env.example`) | `airflow` / `airflow`, local only |
 | Alert emails | `PRIMER_ALERT_EMAILS`, `PRIMER_SMTP_*` in `.env` | off |
+| Slack alerts | `PRIMER_SLACK_WEBHOOK_URL` in `.env` | off |
 
 **Team members** with access to the `young-illustrators-primer` GCP project write to the bucket instead of the local folder: run `gcloud auth application-default login`, set `GCLOUD_CONFIG_DIR` in `.env`, and start Airflow with `docker compose -f docker-compose.yaml -f docker-compose.gcs.yaml up -d` (or put `COMPOSE_FILE=docker-compose.yaml;docker-compose.gcs.yaml` in `.env`). Credentials are mounted read-only into the scheduler only; no service-account keys are ever created.
 
