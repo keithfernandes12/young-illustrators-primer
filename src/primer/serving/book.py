@@ -92,8 +92,8 @@ def build_book(
     classified before anything is generated -- its prompt and its target words, and the subject
     label against its own short list, because the label is the one recogniser output that reaches a
     picture ("knife" becomes "featuring a knife"). An unsafe request that a writer happens to
-    render harmlessly is still a request we must not serve. The story is classified after, because a harmless request does not
-    guarantee harmless output.
+    render harmlessly is still a request we must not serve. The story is classified after, because
+    a harmless request does not guarantee harmless output.
 
     A refusal returns a Book rather than raising, so the caller decides what to do, but nothing is
     generated past the refusal and **nothing refused is carried in the Book**: its story is empty,
