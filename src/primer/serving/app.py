@@ -377,12 +377,12 @@ def create_app(
     clock: Callable[[], float] = time.perf_counter,
     accounts: Callable[[FastAPI], None] | None = register_accounts,
     parent_gate: Callable[[FastAPI], None] | None = register_gate,
+    library: Callable[[FastAPI], None] | None = register_library,
     session: Callable[[Request], str | None] = signed_in_parent,
     store: Callable[[], ObjectStore | None] = lambda: store_from(os.environ),
     engine: Callable[[], sa.Engine] | None = None,
     now: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC),
     web_root: Path | None = APP_ROOT,
-    library: Callable[[FastAPI], None] | None = register_library,
 ) -> FastAPI:
     """The app. ``recognizer`` builds the drawing recogniser (default: from ``DRAWING_WORKER_URL``).
 
