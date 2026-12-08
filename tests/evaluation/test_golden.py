@@ -217,7 +217,8 @@ def test_clip_consistency_is_gated_at_the_registered_scorer_threshold(scenarios,
     gate_value = next(m["value"] for m in thresholds["metrics"] if m["key"] == "clip_consistency")
     assert gate_value == registered
     result = _gate_only("illustration", run(scenarios, FakeComponents()), THRESHOLDS, tmp_path)
-    assert "INCONCLUSIVE" not in result.stdout, result.stdout
+    assert "PASS  clip_consistency" in result.stdout, result.stdout
+    assert "GATE_RESULT: PASS" in result.stdout, result.stdout
 
 
 # --------------------------------------------------------------------- boundaries
