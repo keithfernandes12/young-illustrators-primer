@@ -1,10 +1,15 @@
-# Cloud Run service for yip-api (KAN-136, mvp-cloud-deploy S9a). A person deploys it:
+# Cloud Run service for yip-api (KAN-136, mvp-cloud-deploy S9a).
+#
+# DO NOT APPLY THIS YET. This manifest has no secretKeyRef for PRIMER_IDENTITY_API_KEY, so a revision
+# made by `gcloud run services replace infra/serving/service.yaml` cannot sign anyone in, and it is
+# an untested revision at 100% traffic. Deploy and promote as docs/runbooks/serving-deployment.md
+# says (KAN-259) until the manifest carries the secret. Once it does, a person applies it with
 #
 #   gcloud run services replace infra/serving/service.yaml \
 #     --project=young-illustrators-primer --region=us-central1
 #
-# Replace IMAGE_TAG first. Fill in DRAWING_WORKER_URL with the drawing worker's tunnel address to
-# switch /v1/drawings on (docs/runbooks/drawing-worker-setup.md); left empty, that route answers 503.
+# after replacing IMAGE_TAG. The runbook says where DRAWING_WORKER_URL goes (the drawing worker's
+# tunnel address, docs/runbooks/drawing-worker-setup.md); left empty, /v1/drawings answers 503.
 #
 # PUBLIC, deliberately, from 2026-12-08 (mvp-cloud-deploy, decision of that date). The earlier
 # text here said the opposite, and the reason it gave has been dealt with rather than overruled:

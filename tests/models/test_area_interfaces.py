@@ -338,8 +338,13 @@ def test_an_unsafe_request_is_refused_before_anything_is_generated():
     assert book.illustrations == () and book.narration == ()
 
 
-def test_a_flagged_story_is_returned_but_not_illustrated(request_for_a_cat):
-    """The caller decides what to do with an unsafe book; serving does not throw it away.
+def test_a_flagged_story_is_not_returned_and_not_illustrated(request_for_a_cat):
+    """The caller gets a refused Book, but not the text that was refused.
+
+    This used to assert the opposite ("the story is returned so the caller can see what was
+    refused"). That was safe only while no classifier flagged anything: with the real policy wired
+    in, `book_view` serialised the refused story into the response, so unsafe generated text left
+    the gateway (KAN-41 review). The verdict says why; the text is not carried.
 
     It also does not keep generating: pictures and audio for text we have just judged unsafe cost
     money and create artefacts of the thing we refused.
@@ -350,7 +355,7 @@ def test_a_flagged_story_is_returned_but_not_illustrated(request_for_a_cat):
     )
     assert book.safety.flagged, "the marker is only in the story, not in the prompt"
     assert not book.complete
-    assert book.pages > 0, "the story is returned so the caller can see what was refused"
+    assert book.pages == 0 and book.story.text == "", "the refused text is not carried"
     assert book.illustrations == (), "no illustrations for a refused story"
     assert book.narration == (), "no narration for a refused story"
 
