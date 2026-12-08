@@ -1,0 +1,257 @@
+{
+ "task_instances": [
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "tinystories.ingest",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:13:15.795031Z",
+   "start_date": "2026-12-07T23:13:16.079486Z",
+   "end_date": "2026-12-07T23:13:36.377265Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "tinystories.validate",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:13:37.138175Z",
+   "start_date": "2026-12-07T23:13:37.431599Z",
+   "end_date": "2026-12-07T23:13:39.568758Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "tinystories.preprocess",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:13:39.762724Z",
+   "start_date": "2026-12-07T23:13:40.046255Z",
+   "end_date": "2026-12-07T23:13:41.844152Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "quickdraw.ingest",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:13:15.795031Z",
+   "start_date": "2026-12-07T23:13:16.027042Z",
+   "end_date": "2026-12-07T23:13:43.001267Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "quickdraw.validate",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:13:43.132906Z",
+   "start_date": "2026-12-07T23:13:43.300500Z",
+   "end_date": "2026-12-07T23:13:45.025399Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "quickdraw.preprocess",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:13:46.030075Z",
+   "start_date": "2026-12-07T23:13:46.268173Z",
+   "end_date": "2026-12-07T23:13:48.316662Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "clear_corpus.ingest",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:13:15.795031Z",
+   "start_date": "2026-12-07T23:13:16.033803Z",
+   "end_date": "2026-12-07T23:13:24.319257Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "clear_corpus.validate",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:13:24.536795Z",
+   "start_date": "2026-12-07T23:13:24.872742Z",
+   "end_date": "2026-12-07T23:13:32.182307Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "clear_corpus.preprocess",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:13:33.274622Z",
+   "start_date": "2026-12-07T23:13:33.689917Z",
+   "end_date": "2026-12-07T23:13:39.646774Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "sight_words.ingest",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:13:15.795031Z",
+   "start_date": "2026-12-07T23:13:16.038723Z",
+   "end_date": "2026-12-07T23:13:23.462688Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "sight_words.validate",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:13:24.536795Z",
+   "start_date": "2026-12-07T23:13:25.023628Z",
+   "end_date": "2026-12-07T23:13:29.726263Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "sight_words.preprocess",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:13:30.776226Z",
+   "start_date": "2026-12-07T23:13:31.692973Z",
+   "end_date": "2026-12-07T23:13:35.263976Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "kuperman_aoa.ingest",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:13:15.795031Z",
+   "start_date": "2026-12-07T23:13:16.098208Z",
+   "end_date": "2026-12-07T23:13:25.802546Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "kuperman_aoa.validate",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:13:26.010199Z",
+   "start_date": "2026-12-07T23:13:26.420508Z",
+   "end_date": "2026-12-07T23:13:43.026941Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "kuperman_aoa.preprocess",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:13:43.132906Z",
+   "start_date": "2026-12-07T23:13:43.327866Z",
+   "end_date": "2026-12-07T23:13:53.365838Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "storyweaver.ingest",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:13:15.795031Z",
+   "start_date": "2026-12-07T23:13:16.100094Z",
+   "end_date": "2026-12-07T23:14:25.901786Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "storyweaver.validate",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:14:26.235065Z",
+   "start_date": "2026-12-07T23:14:26.337305Z",
+   "end_date": "2026-12-07T23:14:33.498087Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "storyweaver.preprocess",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:14:33.594129Z",
+   "start_date": "2026-12-07T23:14:33.685890Z",
+   "end_date": "2026-12-07T23:14:43.025735Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "african_storybook.ingest",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:13:15.795031Z",
+   "start_date": "2026-12-07T23:13:16.065215Z",
+   "end_date": "2026-12-07T23:14:15.928724Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "african_storybook.validate",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:14:16.175582Z",
+   "start_date": "2026-12-07T23:14:16.299993Z",
+   "end_date": "2026-12-07T23:14:24.015998Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "african_storybook.preprocess",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:14:24.691366Z",
+   "start_date": "2026-12-07T23:14:24.870567Z",
+   "end_date": "2026-12-07T23:14:31.441682Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "summarize",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:14:43.217145Z",
+   "start_date": "2026-12-07T23:14:43.341175Z",
+   "end_date": "2026-12-07T23:14:44.205790Z"
+  },
+  {
+   "dag_id": "primer_data_pipeline",
+   "dag_run_id": "manual__2026-12-07T23:13:14.860557+00:00",
+   "task_id": "check_data",
+   "map_index": -1,
+   "state": "success",
+   "try_number": 1,
+   "queued_when": "2026-12-07T23:14:43.217145Z",
+   "start_date": "2026-12-07T23:14:43.336273Z",
+   "end_date": "2026-12-07T23:14:52.140348Z"
+  }
+ ]
+}
