@@ -76,8 +76,10 @@ calling job and removing `continue-on-error` is enough (principle 11).
 | `k8s` | `k8s/`, `infra/k8s/`, `*.k8s.yaml` | kubeconform, strict | `kubeconform -strict -summary <files>` |
 | `frontend` | `app/` | when `app/package.json` exists: install, then `lint`, `test` and `build` if those scripts are defined | `cd app && npm ci && npm test` |
 
-Terraform, Kubernetes and the frontend are not in the repository yet; their jobs check the first PR
-that adds them.
+Kubernetes and the frontend are not in the repository yet; their jobs check the first PR that adds
+them. Terraform is in `infra/` (S1, KAN-165); its job is still warn-only.
+`tests/infra/test_terraform.py` runs in the main test job and checks what validate cannot: that every
+resource is imported, no person is named, and `yip-api` cannot act as `yip-migrate`.
 
 ### Build context
 
