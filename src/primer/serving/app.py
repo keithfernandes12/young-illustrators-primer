@@ -106,6 +106,7 @@ class _Story(BaseModel):
 class _Options(BaseModel):
     model_config = ConfigDict(extra="ignore")
     style: str = Field(default="crayon", max_length=32)
+    pages: int = Field(default=3, ge=1, le=12)
 
     @field_validator("style")
     @classmethod
@@ -113,7 +114,6 @@ class _Options(BaseModel):
         if value not in STYLES:
             raise ValueError(f"style must be one of {STYLES}")
         return value
-    pages: int = Field(default=3, ge=1, le=12)
 
 
 class DryRunRequest(BaseModel):

@@ -57,6 +57,16 @@ class _CountingWriter(FakeStoryWriter):
         return super().write(*args, **kwargs)
 
 
+def _story_only_word(story_text: str) -> str:
+    """A word the story has and the request ("a cat in the garden", target "cat") does not.
+
+    The first word of the story would be "the", which is also in the request, so the request check
+    would refuse first and the story check would never run.
+    """
+    request_words = {"a", "cat", "in", "the", "garden"}
+    return next(w.lower().strip(".") for w in story_text.split() if w.lower().strip(".") not in request_words)
+
+
 @pytest.fixture
 def request_for_a_cat() -> StoryRequest:
     return StoryRequest(prompt="a cat in the garden", age=5, target_words=("cat",))
@@ -119,20 +129,24 @@ def test_a_refused_story_is_never_illustrated_or_narrated() -> None:
     The marker is in the story the Fake writer produces, not in the request, so the request passes
     and the story does not -- which is the case the two-check design exists for.
     """
-    illustrator, synthesizer = (
+    writer, illustrator, synthesizer = (
+        _CountingWriter(),
         _CountingIllustrator(consistency_score=0.9),
         _CountingSynthesizer(),
     )
     written = FakeStoryWriter().write(
         StoryRequest(prompt="a cat in the garden", age=5, target_words=("cat",))
     )
-    marker = written.text.split()[0]
+    marker = _story_only_word(written.text)
     book = _build(
         FakeSafetyClassifier(unsafe_markers=(marker,)),
+        writer=writer,
         illustrator=illustrator,
         synthesizer=synthesizer,
     )
     assert book.safety.flagged
+    assert writer.calls == 1, "the story check refused, not the request check"
+    assert book.story.pages == ()
     assert book.illustrations == ()
     assert book.narration == ()
     assert (illustrator.calls, synthesizer.calls) == (0, 0)
@@ -185,7 +199,7 @@ def test_a_refusal_carries_none_of_what_was_refused() -> None:
     written = FakeStoryWriter().write(
         StoryRequest(prompt="a cat in the garden", age=5, target_words=("cat",))
     )
-    marker = written.text.split()[0]
+    marker = _story_only_word(written.text)
     for classifier, label in (
         (FakeSafetyClassifier(unsafe_markers=("garden",)), "cat"),  # the request
         (FakeSafetyClassifier(unsafe_markers=(marker,)), "cat"),  # the story
@@ -211,6 +225,22 @@ def test_a_sword_a_skeleton_and_a_ghost_are_illustrated(label: str) -> None:
     assert book.safety.flagged is False
     assert book.complete is True
     assert illustrator.calls > 0
+
+
+def test_a_style_outside_the_allowlist_is_refused_by_build_book() -> None:
+    with pytest.raises(ValueError):
+        build_book(
+            request=StoryRequest(prompt="a cat in the garden", age=5, target_words=("cat",)),
+            drawing=b"x",
+            drawing_ref=DRAWING_REF,
+            recognizer=FakeDrawingRecognizer(label="cat"),
+            writer=FakeStoryWriter(),
+            scorer=FakeReadabilityScorer(),
+            classifier=FakeSafetyClassifier(),
+            illustrator=FakeIllustrator(),
+            synthesizer=FakeSpeechSynthesizer(),
+            style="watercolour",
+        )
 
 
 @pytest.mark.parametrize("label", ["knife", "gun", "pirate knife", "Knives"])
