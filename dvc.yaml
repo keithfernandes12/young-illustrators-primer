@@ -1,0 +1,83 @@
+# The data pipeline's stages for `dvc repro`, run into a local data root (params.yaml: data_root).
+#
+#   source@<key>, picture_books@<key>   ingest -> validate -> preprocess one source (`primer-data run`)
+#   check_data                          profiles, schema validation and drift (`primer-data profile`)
+#   bias_report                         the bias report of what the run produced
+#
+# This is the same chain the Airflow DAG runs (dags/primer_data_pipeline.py), for when you want it
+# without Docker. Airflow stays the team's orchestrator, against the bucket; the team's frozen
+# versions are the data/*.dvc import-url pointers, which are `frozen` and which `dvc repro` skips.
+#
+# Every output is `cache: false` (the data is not copied into DVC's cache) and the source outputs
+# are `persist: true`: the sources are incremental, so a re-run adds the next batch to what is there
+# and never re-fetches it. That is also why a source re-runs only when its code or config changes,
+# and a re-run fetches its *next* batch rather than reprocessing the earlier ones. The dvc.lock a run
+# writes describes that machine's .local-data/, not the team's data, so leave it uncommitted (DVC
+# refuses to run when it is git-ignored, so it is not).
+#
+# A failed validation, or schema errors in check_data, exit non-zero and stop `dvc repro` there.
+
+stages:
+  source:
+    foreach: ${sources}
+    do:
+      cmd: primer-data --data-uri ${data_root} run ${key} ${item.args}
+      deps:
+        - configs/sources.yaml
+        - src/primer/data/pipeline.py
+        - src/primer/data/checks.py
+        - src/primer/data/schemas.py
+        - src/primer/data/text.py
+        - src/primer/data/sources/base.py
+        - ${item.code}
+      outs:
+        - ${data_root}/processed/${item.dataset}/source=${key}:
+            cache: false
+            persist: true
+
+  picture_books:
+    foreach: ${picture_books}
+    do:
+      cmd: primer-data --data-uri ${data_root} run ${key}
+      deps:
+        - configs/sources.yaml
+        - src/primer/data/pipeline.py
+        - src/primer/data/checks.py
+        - src/primer/data/schemas.py
+        - src/primer/data/text.py
+        - src/primer/data/sources/base.py
+        - ${item.code}
+      outs:
+        - ${data_root}/processed/${item.dataset}/source=${key}:
+            cache: false
+            persist: true
+        - ${data_root}/processed/${item.also_writes}/source=${key}:
+            cache: false
+            persist: true
+
+  check_data:
+    cmd: primer-data --data-uri ${data_root} profile --save
+    deps:
+      - ${data_root}/processed
+      - configs/schemas
+      - src/primer/data/profiling.py
+    outs:
+      # The profile history is what drift is measured against, so it is kept between runs.
+      - ${data_root}/metadata/profiles:
+          cache: false
+          persist: true
+      - ${data_root}/metadata/anomalies:
+          cache: false
+          persist: true
+
+  bias_report:
+    cmd: primer-data --data-uri ${data_root} bias-report --out ${data_root}/reports/bias
+    deps:
+      - ${data_root}/processed
+      - ${data_root}/metadata/anomalies     # runs after check_data, which stops the run on errors
+      - src/primer/data/bias.py
+      - src/primer/drawing/configs/drawing_train_candidate.yaml
+    outs:
+      # The run's own report, not reports/bias/ in the repo: that one is the frozen version's.
+      - ${data_root}/reports/bias:
+          cache: false

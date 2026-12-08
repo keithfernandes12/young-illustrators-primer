@@ -58,11 +58,12 @@ check_data → bias_report ─┐
   succeeded) and `bias_report` (the data checks passed), then skips `freeze_version` when there is
   no tag, so the run still succeeds. `freeze_version` triggers `primer_freeze_version` with the tag
   and message and doesn't wait for it; that DAG alerts on its own failures (an existing tag, say).
-- **Alerts:** any failed task emails `PRIMER_ALERT_EMAILS` with the task, run and error (schema
-  errors included); drift warnings are emailed by `check_data`. When `summarize` fails because a
+- **Alerts:** any failed task sends the task, run and error (schema errors included) by email to
+  `PRIMER_ALERT_EMAILS` and to the Slack channel behind `PRIMER_SLACK_WEBHOOK_URL`; drift warnings
+  are sent by `check_data`. When `summarize` fails because a
   source did, it only logs, since that source task has already sent its alert; when it fails on its
-  own (a store write, an unreadable file), it emails like any other task. Alerts are off until set
-  in `.env`.
+  own (a store write, an unreadable file), it alerts like any other task. Each channel is off until
+  set in `.env`, and one failing never stops the other.
 - `max_active_runs=1`: incremental sources keep a position, so two runs at once would race on it.
 
 Trigger parameters (the **Trigger** form in the UI):

@@ -10,7 +10,7 @@
     primer-data dvc-pointers                 refresh data/*.dvc to the current object versions
     primer-data profile                      statistics + schema validation + drift (reads only)
     primer-data profile --write-schemas      infer configs/schemas/*.json from the current data
-    primer-data test-alert                   send a test alert email (PRIMER_ALERT_EMAILS in .env)
+    primer-data test-alert                   send a test alert by email and Slack (whichever .env turns on)
     primer-data bias-report --version v1.1   slice a frozen version for bias; write reports/bias/ (reads only)
     primer-data gantt runs/x.json --svg x.svg  Gantt chart + timings of an exported Airflow run
 
@@ -65,7 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Also write profiles and the anomaly report to the data root (the DAG does this)",
     )
-    sub.add_parser("test-alert", help="Send a test alert email to PRIMER_ALERT_EMAILS")
+    sub.add_parser("test-alert", help="Send a test alert to PRIMER_ALERT_EMAILS and PRIMER_SLACK_WEBHOOK_URL")
     p = sub.add_parser(
         "gantt", help="Gantt chart and stage timings of a DAG run, from Airflow's exported task instances"
     )

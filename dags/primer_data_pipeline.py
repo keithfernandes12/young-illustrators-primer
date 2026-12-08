@@ -18,7 +18,8 @@ schema with Great Expectations, and compares it with the previous profile for dr
 Schema errors fail the run; drift is reported as warnings. See `profiling.py`.
 
 **Alerts:** a failed task, schema errors, and drift warnings are emailed to
-`PRIMER_ALERT_EMAILS` (see `alerts.py`; off until it is set in `.env`).
+`PRIMER_ALERT_EMAILS` and posted to Slack through `PRIMER_SLACK_WEBHOOK_URL` (see `alerts.py`;
+each is off until it is set in `.env`).
 
 `summarize` runs once every source has finished, whatever happened. It records
 each source's outcome and row counts per dataset in `metadata/reports/`, then
@@ -86,7 +87,7 @@ def summarize_failure(context) -> None:
     default_args={
         "owner": "data-engineering",
         "retries": 0,
-        "on_failure_callback": alerts.notify_task_failure,  # logs and emails
+        "on_failure_callback": alerts.notify_task_failure,  # logs, emails, posts to Slack
     },
     params={
         "sources": Param(DEFAULT_SOURCES, type="array", items={"type": "string", "enum": DEFAULT_SOURCES},
