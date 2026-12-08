@@ -54,7 +54,10 @@ from primer.drawing.worker import _stdout_log
 from primer.illustration.interface import FakeIllustrator
 from primer.readability.interface import FakeReadabilityScorer
 from primer.safety.interface import FakeSafetyClassifier
+from primer.serving.accounts import register as register_accounts
+from primer.serving.answers import fail
 from primer.serving.book import Book, build_book
+from primer.serving.gate import register as register_gate
 from primer.speech.interface import FakeSpeechSynthesizer
 from primer.story.interface import FakeStoryWriter, StoryRequest, StoryWriter
 from primer.story.writer import StoryGenerationError
@@ -67,11 +70,6 @@ MAX_BODY_BYTES = 21 * 1024 * 1024
 DRY_RUN_DRAWING_REF = "fixture://dry-run"
 
 Log = Callable[[dict[str, Any]], None]
-
-
-def fail(status: int, error: str, message: str) -> JSONResponse:
-    """The error shape `app/js/api.js` reads: ``{error, message}`` plus the status."""
-    return JSONResponse({"error": error, "message": message}, status_code=status)
 
 
 # ------------------------------------------------------------------------------- dry run
@@ -201,6 +199,8 @@ def create_app(
     dry_run_writer: Callable[[], StoryWriter | None] = lambda: None,
     log: Log = _stdout_log,
     clock: Callable[[], float] = time.perf_counter,
+    accounts: Callable[[FastAPI], None] | None = register_accounts,
+    parent_gate: Callable[[FastAPI], None] | None = register_gate,
 ) -> FastAPI:
     """The app. ``recognizer`` builds the drawing recogniser (default: from ``DRAWING_WORKER_URL``).
 
@@ -329,6 +329,15 @@ def create_app(
             request.state.error = type(error).__name__
             return fail(502, "recogniser_error", "The drawing could not be recognised.")
         return JSONResponse({"drawing_id": drawing_id_for(image), **analysis_view(analysis)})
+
+    # The account routes live in their own module: they are the only ones that handle a password,
+    # and keeping that file small enough to read in one sitting is worth an import. `accounts`
+    # builds its provider and engine lazily, so a missing environment variable fails the first
+    # request that needs one rather than the startup probe for every route.
+    if accounts is not None:
+        accounts(app)
+    if parent_gate is not None:
+        parent_gate(app)
 
     return app
 
