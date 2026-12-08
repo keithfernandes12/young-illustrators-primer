@@ -102,6 +102,18 @@ def test_the_timeout_leaves_room_for_the_measured_generation() -> None:
     assert sent[0][1] >= 150
 
 
+def test_the_timeout_covers_a_cold_start_and_stays_under_the_workers_own() -> None:
+    """2026-12-08: a 61 s cold start plus ~120 s of generation answered at 180.4 s.
+
+    The old 180 s budget gave up 0.3 s before the story arrived, and the book was marked failed
+    with its story already written. The ceiling is `yip-story`'s 600 s request timeout: past it,
+    Cloud Run cuts the call off and this client never gets to say what happened.
+    """
+    sent: list[Any] = []
+    _writer(OK, sent).write(StoryRequest(prompt="a cat", age=5))
+    assert 181 + 120 <= sent[0][1] < 600
+
+
 # --- what it sends -----------------------------------------------------------------------
 
 

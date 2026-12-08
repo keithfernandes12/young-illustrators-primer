@@ -50,8 +50,15 @@ PROMPT_MAX = 500
 #: browser is waiting on this call and Cloud Run's request timeout (300 s on `yip-api`, 600 s on
 #: `yip-story`) never applies to the generation either. What is left is the generation itself,
 #: which the service's author measures at about 70 seconds on CPU -- so a 75-second budget failed
-#: close to half of them. 180 leaves room for a cold start on top of that measurement.
-TIMEOUT_S = 180
+#: close to half of them.
+#:
+#: **Was 180**, and that lost a finished story on 2026-12-08: `yip-story` scales to zero, a cold
+#: start took 61 s before the model could begin, and the generation then took about 120 s, so the
+#: story came back 180.4 s after the call -- 0.3 s after this client had given up and the book was
+#: marked failed (Cloud Logging, `yip-api` and `yip-story`, 17:10:07-17:13:07 UTC). 420 covers a
+#: cold start of up to ~90 s plus about five minutes of generation, and stays under `yip-story`'s
+#: own 600 s request timeout so that this client, not Cloud Run, is the one that says when to stop.
+TIMEOUT_S = 420
 
 
 def _prompt_for(request: StoryRequest) -> str:
