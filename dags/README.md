@@ -16,6 +16,9 @@ sight_words        ingest → validate → preprocess ─┼──→ summarize,
 kuperman_aoa       ingest → validate → preprocess ─┤
 storyweaver        ingest → validate → preprocess ─┤
 african_storybook  ingest → validate → preprocess ─┘
+
+check_data → bias_report ─┐
+              summarize ─┴→ freeze_requested → freeze_version   (only with a freeze_tag)
 ```
 
 - The seven source groups run **in parallel**; inside a group the stages run in order.
@@ -47,6 +50,14 @@ african_storybook  ingest → validate → preprocess ─┘
   2 minutes, most of it reading from GCS. That was run `manual__2026-11-16T01:05:43.903473+00:00`,
   with Docker at 7.6 GB. On a laptop against a local copy, the check alone peaks at 2.8 GB and takes
   32 s. Before KAN-91 it needed 11.9 GB, and the same task was killed (exit 137).
+- **bias_report** runs once `check_data` passes. It slices the processed data for bias
+  (`primer.data.bias`) and writes `metadata/reports/bias/runs/<run_id>/bias_report.{md,json}`.
+  It reads the live data, so it is the run's record, not the committed report.
+- **freeze_requested → freeze_version** freeze the result as a dataset version when the run has a
+  `freeze_tag`. Only a clean run freezes: `freeze_requested` waits for `summarize` (every source
+  succeeded) and `bias_report` (the data checks passed), then skips `freeze_version` when there is
+  no tag, so the run still succeeds. `freeze_version` triggers `primer_freeze_version` with the tag
+  and message and doesn't wait for it; that DAG alerts on its own failures (an existing tag, say).
 - **Alerts:** any failed task emails `PRIMER_ALERT_EMAILS` with the task, run and error (schema
   errors included); drift warnings are emailed by `check_data`. When `summarize` fails because a
   source did, it only logs, since that source task has already sent its alert; when it fails on its
@@ -61,16 +72,21 @@ Trigger parameters (the **Trigger** form in the UI):
 | `sources` | all seven | Run only these; the rest are skipped |
 | `tinystories_batch_size` | 2000 | Stories fetched per run |
 | `quickdraw_categories` | 5 | Quick, Draw! categories fetched per run (of 345, up to 2,000 drawings each) |
+| `freeze_tag` | empty | Freeze the result as this version (e.g. `v1.2`) after a clean run; empty freezes nothing |
+| `freeze_message` | empty | What the frozen version contains |
 
 ### `primer_freeze_version`
 
 Freezes the current processed data as a named version (`tag`, the next unused one, e.g. `v1.2`) in
-`metadata/versions/<tag>.json`. Airflow has no git clone, so afterwards a person refreshes the DVC
-pointer files and tags the commit:
+`metadata/versions/<tag>.json`, then `bias_report` writes that version's bias report to
+`metadata/reports/bias/<tag>/`. Trigger it by hand, or give `primer_data_pipeline` a `freeze_tag`
+and it is triggered after a clean run. Airflow has no git clone, so afterwards a person refreshes
+the DVC pointer files and the committed bias report, and tags the commit:
 
 ```bash
 primer-data dvc-pointers
-git add data/*.dvc && git commit -m "chore(data): data version v1.2 (KAN-<n>)"
+primer-data bias-report --version v1.2
+git add data/*.dvc reports/bias && git commit -m "chore(data): data version v1.2 (KAN-<n>)"
 git tag data-v1.2
 ```
 
