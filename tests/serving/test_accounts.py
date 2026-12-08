@@ -177,7 +177,9 @@ def test_signing_up_makes_the_account_the_row_and_the_gate(
 ) -> None:
     answer = client.post("/v1/accounts", json={"email": EMAIL, "password": PASSWORD})
     assert answer.status_code == 201
-    assert answer.json() == {"verification_sent": True}
+    # `verification` says which instrument this server uses, because the harness issues a
+    # code and this one emails a link, and `app/js/account.js` shows the screen it is told.
+    assert answer.json() == {"verification_sent": True, "verification": "link"}
     with engine.begin() as connection:
         parents = connection.execute(sa.text("SELECT uid, status FROM parents")).all()
         gates = connection.execute(sa.text("SELECT uid FROM gates")).all()
@@ -530,7 +532,7 @@ def test_a_failed_verification_mail_still_answers_201_and_says_so(engine: sa.Eng
     with TestClient(app) as client:
         answer = client.post("/v1/accounts", json={"email": EMAIL, "password": PASSWORD})
     assert answer.status_code == 201
-    assert answer.json() == {"verification_sent": False}
+    assert answer.json() == {"verification_sent": False, "verification": "link"}
     with engine.begin() as connection:
         assert connection.execute(sa.text("SELECT count(*) FROM parents")).scalar_one() == 1
 

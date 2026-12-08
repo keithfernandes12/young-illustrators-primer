@@ -29,6 +29,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 EMAIL = "someone@example.invalid"
 PASSWORD = "a-test-password"
+PIN = "2468"
 
 PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00"
@@ -82,7 +83,52 @@ def client(demo):
 
 
 def unlock(client):
-    assert client.post("/v1/gate:check", json={"password": PASSWORD}).status_code == 200
+    """Set a PIN if there is none, then open the gate with it.
+
+    Two steps, because they are two rules: `PUT /v1/gate/pin` needs the session and refuses an
+    open gate, and `/v1/gate:check` is what mints the gate session.
+    """
+    answer = client.post("/v1/gate:check", json={"pin": PIN})
+    if answer.status_code == 409:
+        assert client.put("/v1/gate/pin", json={"pin": PIN}).status_code == 204
+        answer = client.post("/v1/gate:check", json={"pin": PIN})
+    assert answer.status_code == 200
+
+
+def test_signing_up_says_which_instrument_verifies_the_address(client):
+    """The page cannot guess: this server issues a code, the real one emails a link."""
+    answer = client.post(
+        "/v1/accounts", json={"email": "another@example.invalid", "password": PASSWORD}
+    )
+    assert answer.json()["verification"] == "code"
+
+
+def test_the_gate_needs_a_pin_before_it_can_be_opened(client):
+    """A fresh account has none, so the first answer tells the dialog to ask for one."""
+    refusal = client.post("/v1/gate:check", json={"pin": PIN})
+    assert refusal.status_code == 409
+    assert refusal.json()["error"] == "no_pin"
+
+
+def test_the_account_password_no_longer_opens_the_gate(client):
+    """The instrument is a PIN (owner, 2026-12-07). A tablet autofills the password."""
+    client.put("/v1/gate/pin", json={"pin": PIN})
+    assert client.post("/v1/gate:check", json={"password": PASSWORD}).status_code == 401
+
+
+def test_a_wrong_pin_is_refused(client):
+    client.put("/v1/gate/pin", json={"pin": PIN})
+    assert client.post("/v1/gate:check", json={"pin": "0000"}).status_code == 401
+
+
+def test_a_pin_is_four_digits(client):
+    assert client.put("/v1/gate/pin", json={"pin": "12a4"}).status_code == 400
+    assert client.put("/v1/gate/pin", json={"pin": "12345"}).status_code == 400
+
+
+def test_setting_a_pin_needs_a_session(client):
+    client.delete("/v1/sessions")
+    assert client.put("/v1/gate/pin", json={"pin": PIN}).status_code == 401
 
 
 def a_child(client, age=5, theme="moonrise"):

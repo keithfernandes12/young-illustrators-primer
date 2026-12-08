@@ -87,7 +87,11 @@ export const me = () => call("/me");
  * what protects it. `closeGate` is called when a child surface opens -- leaving for a child
  * drops the gate, and so does the TTL. */
 
-export const openGate = (password) => call("/gate:check", { method: "POST", body: { password } });
+export const openGate = (pin) => call("/gate:check", { method: "POST", body: { pin } });
+
+/** Set or replace the PIN. Needs a signed-in session, never an open gate: a gate that is open
+ *  could set the secret that opens it. */
+export const setPin = (pin) => call("/gate/pin", { method: "PUT", body: { pin } });
 
 export const closeGate = () => call("/gate", { method: "DELETE" });
 

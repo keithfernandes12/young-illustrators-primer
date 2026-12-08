@@ -104,14 +104,24 @@
     <dialog class="gate" id="gate-dialog" aria-labelledby="gate-title">
       <form class="gate-inner" id="gate-form">
         <h2 id="gate-title">Grown-ups only</h2>
-        <p class="note">Type your password to reach the parent pages.</p>
+        <p class="note" id="gate-prompt">Type your PIN to reach the parent pages.</p>
         <div class="adult-field">
-          <label for="gate-password">Password</label>
-          <input id="gate-password" type="password" autocomplete="current-password" required />
+          <label for="gate-pin">PIN</label>
+          <!-- Not autocomplete="current-password": a family tablet would offer to fill it, and
+               a saved secret plus one tap is a button a six-year-old can press. -->
+          <input
+            id="gate-pin"
+            type="password"
+            inputmode="numeric"
+            pattern="[0-9]{4}"
+            maxlength="4"
+            autocomplete="off"
+            required
+          />
         </div>
         <p class="error" id="gate-error" role="alert"></p>
         <div class="row">
-          <button class="btn btn-primary" type="submit">Unlock</button>
+          <button class="btn btn-primary" type="submit" id="gate-submit">Unlock</button>
           <a class="btn btn-quiet" href="library.html">Back to the books</a>
         </div>
         <p class="note">

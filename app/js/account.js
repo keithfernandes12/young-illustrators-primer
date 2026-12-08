@@ -16,14 +16,36 @@ const cards = {
   signin: document.getElementById("card-signin"),
   create: document.getElementById("card-create"),
   code: document.getElementById("card-code"),
+  link: document.getElementById("card-link"),
 };
 
 let pendingEmail = "";
+
+/** Which instrument was used for the sign-up in progress, if there was one on this device. */
+function sessionHow() {
+  try {
+    return JSON.parse(sessionStorage.getItem("primer.signup") || "{}").how;
+  } catch {
+    return undefined;
+  }
+}
 
 function show(which, said) {
   for (const [name, card] of Object.entries(cards)) card.hidden = name !== which;
   announce.textContent = said;
   cards[which].querySelector("input")?.focus();
+}
+
+/** The screen that matches the instrument this server uses, and remember which it was. */
+function waitForVerification(how, email) {
+  sessionStorage.setItem("primer.signup", JSON.stringify({ email, how }));
+  if (how === "link") {
+    document.getElementById("link-address").textContent = email;
+    show("link", "Open the link we emailed you, then sign in.");
+    return;
+  }
+  document.getElementById("code-address").textContent = email;
+  show("code", "Enter the code we sent you.");
 }
 
 document.getElementById("go-create").addEventListener("click", () => show("create", "Create an account."));
@@ -43,10 +65,11 @@ document.getElementById("form-signin").addEventListener("submit", async (event) 
   try {
     const result = await signIn(email, password);
     if (!result.verified) {
-      // Signed in but unverified can do nothing at all, so the only useful screen is the code.
+      // Signed in but unverified can do nothing at all, so the only useful screen is the one
+      // that finishes verification. The harness answers this way; the real gateway refuses the
+      // sign-in outright and the message it gives is shown below instead.
       pendingEmail = email;
-      document.getElementById("code-address").textContent = email;
-      show("code", "Enter the code we sent you.");
+      waitForVerification(sessionHow(), email);
       return;
     }
     location.href = "dashboard.html";
@@ -63,7 +86,7 @@ document.getElementById("form-create").addEventListener("submit", async (event) 
   const email = document.getElementById("create-email").value.trim();
   const password = document.getElementById("create-password").value;
   try {
-    await createAccount(email, password);
+    const made = await createAccount(email, password);
     pendingEmail = email;
     // The address, and nothing else. This used to keep `{ email, password }` so that the
     // step after verification could sign in again without asking -- but the sign-in below
@@ -71,15 +94,14 @@ document.getElementById("form-create").addEventListener("submit", async (event) 
     // path. Abandon the code screen and it stayed: a parent's password, in plain text, on
     // the shared family tablet the gate exists to defend, where that password *is* the
     // gate's secret.
-    sessionStorage.setItem("primer.signup", JSON.stringify({ email }));
+
     /* Signed in straight away, still unverified. Every endpoint except the code and the demo's
      * own mailbox refuses a parent whose address is not yet proved, so this grants nothing --
      * it is what makes the code readable in the mailbox, which in a real deployment would be
      * their actual inbox. A failure here means the address already had an account with another
      * password, and the code screen is still the right next step. */
     await signIn(email, password).catch(() => {});
-    document.getElementById("code-address").textContent = email;
-    show("code", "Enter the code we sent you.");
+    waitForVerification(made?.verification, email);
   } catch (error) {
     fail("create-error", error);
   }
@@ -132,10 +154,18 @@ document.getElementById("resend").addEventListener("click", async () => {
  */
 const resuming = sessionStorage.getItem("primer.signup");
 if (resuming) {
-  pendingEmail = JSON.parse(resuming).email;
-  document.getElementById("code-address").textContent = pendingEmail;
-  show("code", "Enter the code we sent you.");
+  const { email, how } = JSON.parse(resuming);
+  pendingEmail = email;
+  waitForVerification(how, email);
 }
+
+/* The link flow has nothing to submit: the parent opens the link in their mail, and the only
+ * thing this page can do is try to sign in again. Signing in is what proves it was opened --
+ * the server refuses an unverified account there, and that refusal is the message to show. */
+document.getElementById("link-done").addEventListener("click", () => {
+  sessionStorage.removeItem("primer.signup");
+  show("signin", "Sign in.");
+});
 
 /* Already signed in and verified? Then this screen has nothing left to offer. */
 (async () => {

@@ -21,6 +21,7 @@ import {
   grantConsent,
   me,
   openGate,
+  setPin,
   rateBook,
   rememberChild,
   requestChanges,
@@ -78,17 +79,42 @@ async function start() {
   }
 }
 
+/* The first parent on a fresh account has no PIN, so the gate cannot be opened until one is
+ * set. Rather than a second screen to find, the same dialog switches: the server answers
+ * `no_pin` and this asks them to choose one. `PUT /v1/gate/pin` needs the session, not the
+ * gate -- a gate that is open could otherwise set the secret that opens it. */
+let settingPin = false;
+
+function askForAPin() {
+  settingPin = true;
+  document.getElementById("gate-title").textContent = "Choose a PIN";
+  document.getElementById("gate-prompt").textContent =
+    "Four digits, for reaching the parent pages. Not one your child can watch you type.";
+  document.getElementById("gate-submit").textContent = "Save it";
+  document.getElementById("gate-pin").value = "";
+  document.getElementById("gate-pin").focus();
+}
+
 document.getElementById("gate-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const error = document.getElementById("gate-error");
   error.textContent = "";
+  const pin = document.getElementById("gate-pin").value;
   try {
-    await openGate(document.getElementById("gate-password").value);
+    if (settingPin) {
+      await setPin(pin);
+      settingPin = false;
+    }
+    await openGate(pin);
   } catch (problem) {
+    if (problem?.code === "no_pin") {
+      askForAPin();
+      return;
+    }
     error.textContent = problem.message;
     return;
   }
-  document.getElementById("gate-password").value = "";
+  document.getElementById("gate-pin").value = "";
   gateDialog.close();
   paint();
 });

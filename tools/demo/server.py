@@ -157,10 +157,12 @@ async def create_account(request: Request) -> Response:
     if store.parent_by_email(email):
         # Deliberately the same answer as success. Telling an anonymous caller which addresses
         # already have accounts is the enumeration the brief's per-IP limit exists to stop.
-        return JSONResponse({"ok": True}, status_code=202)
+        return JSONResponse({"ok": True, "verification": "code"}, status_code=202)
     uid = store.create_parent(email, password, POLICY_VERSION)
     issue_code(uid)
-    return JSONResponse({"ok": True}, status_code=202)
+    # Which instrument this server uses. The real gateway emails a link instead, and the page
+    # reads this rather than assuming (`src/primer/serving/accounts.py`).
+    return JSONResponse({"ok": True, "verification": "code"}, status_code=202)
 
 
 def issue_code(uid: str) -> None:
@@ -269,15 +271,32 @@ async def me(request: Request) -> Response:
 # --- the parent gate -------------------------------------------------------------------------
 
 
+@app.put("/v1/gate/pin")
+async def gate_set_pin(request: Request) -> Response:
+    """Set or replace the PIN. Needs the session, never an open gate.
+
+    An open gate could otherwise set the secret that opens it, which would turn fifteen minutes
+    of access into permanent access.
+    """
+    parent = signed_in(request)
+    if parent is None:
+        return fail(401, "not_signed_in", "Sign in to continue.")
+    body = await request.json()
+    pin = str(body.get("pin", ""))
+    if len(pin) != 4 or not pin.isdigit():
+        return fail(400, "bad_pin", "A PIN is four digits.")
+    store.set_pin(parent["uid"], pin)
+    return Response(status_code=204)
+
+
 @app.post("/v1/gate:check")
 async def gate_check(request: Request) -> Response:
-    """The owner asked for password re-entry, and that is what this is.
+    """A four-digit PIN, as the product owner decided on 2026-12-07.
 
-    The brief recommends a 4-digit PIN instead, for a reason worth repeating where the code is:
-    a family tablet autofills the password, so a saved password plus one tap is a button a
-    six-year-old can press. Swapping the instrument is a change to this function and the field it
-    reads, and nothing else -- the gate session, the TTL and every endpoint that requires one stay
-    as they are.
+    Not the account password: a family tablet autofills it, so a saved password plus one tap is a
+    button a six-year-old can press, and typing the password in front of a child several times a
+    day teaches them the password. Four digits are weak on their own, which is what the backoff
+    below is for. `src/primer/serving/gate.py` implements the same rule for the real service.
     """
     parent = signed_in(request)
     if parent is None:
@@ -287,10 +306,14 @@ async def gate_check(request: Request) -> Response:
 
     if gate.get("locked_until") and not is_past(gate["locked_until"]):
         return fail(429, "gate_locked", "Too many tries. Wait a moment and try again.")
+    if not gate.get("pin_hash"):
+        # Answered before the body is read: there is nothing to compare against, and a parent
+        # who has never set a PIN is not a parent getting it wrong.
+        return fail(409, "no_pin", "Set a PIN first.")
     body = await request.json()
-    if not check_secret(str(body.get("password", "")), parent["password_hash"]):
+    if not check_secret(str(body.get("pin", "")), str(gate["pin_hash"])):
         attempts = store.gate_failed(parent["uid"])
-        return fail(401, "bad_password", f"That is not the password. Tries: {attempts}.")
+        return fail(401, "bad_pin", f"That is not the PIN. Tries: {attempts}.")
     store.gate_passed(parent["uid"])
     sid, ttl = store.open_gate_session(parent["uid"])
     response = JSONResponse({"ok": True, "expires_in_s": ttl})
