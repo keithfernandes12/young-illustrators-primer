@@ -378,7 +378,6 @@ async function paintReviews() {
       ),
     );
     card.append(body);
-    drawPictures(item, body);
 
     const feedback = el("textarea", {
       rows: 2,
@@ -425,6 +424,11 @@ async function paintReviews() {
       ),
     );
     holder.append(card);
+    /* Only now, with the card on the page: `drawPictures` stops when a row is no longer
+     * connected (the parent left or the queue repainted), so starting it before the card is
+     * attached made it stop before the first page -- no picture asked for, and not even the
+     * "not switched on" note. */
+    drawPictures(item, body);
   }
 }
 
