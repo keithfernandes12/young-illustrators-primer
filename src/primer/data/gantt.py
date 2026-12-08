@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -55,7 +55,7 @@ def _when(value: str | None) -> datetime | None:
     if not value:
         return None
     when = datetime.fromisoformat(value)
-    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
 
 
 def load_tasks(data: Any) -> list[Task]:
@@ -65,7 +65,7 @@ def load_tasks(data: Any) -> list[Task]:
         raise TypeError("expected a list of task instances, or an object with 'task_instances'")
     tasks = [Task(r["task_id"], r.get("state") or "none", _when(r.get("start_date")), _when(r.get("end_date")))
              for r in rows if r.get("map_index", -1) in (-1, None)]
-    never = datetime.max.replace(tzinfo=timezone.utc)
+    never = datetime.max.replace(tzinfo=UTC)
     return sorted(tasks, key=lambda t: (t.start or never, t.task_id))
 
 
