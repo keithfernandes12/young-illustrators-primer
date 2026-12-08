@@ -33,15 +33,12 @@ Settings (all deployment configuration, none from a request):
 
 **What protects the check, and how far each layer reaches.**
 
-1. Off unless every setting above is present; `infra/serving/service.yaml` ships them empty, so any
-   deployment must preserve the identity secret; never apply the incomplete service template.
-2. Named callers. The deployed gateway bypasses Cloud Run invoker IAM. Application token verification is
-   therefore the operator boundary. Project IAM also grants invocation to
-   wider than the operators: every project Owner and Editor, the default compute service account
-   among them. The route therefore verifies the ``Authorization: Bearer`` token itself (signature,
-   issuer, expiry, audience; `drawing.worker.google_token_verifier`) and admits only the listed
-   callers. Cloud Run passes that header through with its signature (it strips only
-   ``X-Serverless-Authorization``), so the check also holds if `yip-api` is later made public.
+1. Off unless configured explicitly. The service template ships empty check settings but omits the
+   deployed identity secret; never apply it directly to switch the check off.
+2. Named callers. The deployed gateway bypasses Cloud Run invoker IAM. The route verifies the
+   ``Authorization: Bearer`` token itself (signature, issuer, expiry, audience) and admits only
+   explicitly listed operators. A parent session does not authorize this route. Cloud Run passes
+   this header through with its signature; it strips ``X-Serverless-Authorization`` instead.
 3. One call at a time, **per instance**: a second request while a page is in flight gets 429.
 4. A call budget, **per instance**: after ``ILLUSTRATION_CHECK_MAX_CALLS`` worker calls (a timed-out
    call counts: its page may still be generated), every request gets 429.
@@ -49,8 +46,7 @@ Settings (all deployment configuration, none from a request):
 Layers 3 and 4 are in memory. They do not add up to a global limit: each `yip-api` instance has its
 own lock and budget, and an instance that starts after scale-down starts with a fresh budget.
 There is no hard global spend bound. Operator discipline requires a revision with
-``--max-instances 1``: make the
-call, then remove the settings. The worker's own limits (concurrency 1, max 1 instance) bound
+``--max-instances 1``: make one call, then remove the settings. The worker's own limits (concurrency 1, max 1 instance) bound
 concurrent GPU work, not the number of pages: Cloud Run queues extra requests and each one generates.
 """
 
