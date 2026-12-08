@@ -1772,7 +1772,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S7b-1 | merged | [#95](https://github.com/keithfernandes12/young-illustrators-primer/pull/95) | merged as `77347e7`; worker, routes and CUDA image; synthetic RTX smoke recorded below |
 | S7b-2 | merged; release acceptance open | [#96](https://github.com/keithfernandes12/young-illustrators-primer/pull/96) | merged as `7ff601c`; immutable package mirrored and checked; quality-approved registry publication awaits real evaluation |
 | S7b-3 | synthetic staging procedure verified; release gate open | [#97](https://github.com/keithfernandes12/young-illustrators-primer/pull/97) merged; [#117](https://github.com/keithfernandes12/young-illustrators-primer/pull/117) follow-up | RTX six-page sample 15 s, slowest page 8.228 s (n=6 nearest-rank p95, the cold first page); staging promotion/rollback verified with a drain step; quality/full-book acceptance and ongoing release budget open |
-| S7b-4 | adapter merged; integration open | [#119](https://github.com/keithfernandes12/young-illustrators-primer/pull/119) | merged 2026-12-06 UTC as `5b49da8`. RemoteIllustrator and canonical token audience tested; KAN-136 jobs/media, caller IAM and KAN-105 remain dependencies |
+| S7b-4 | adapter merged; integration open | [#119](https://github.com/keithfernandes12/young-illustrators-primer/pull/119) | merged 2026-12-06 UTC as `5b49da8`. RemoteIllustrator and canonical token audience tested; `yip-api@` holds `run.invoker` (read back 2026-12-07), but the deployed gateway is a placeholder image and `app.py` uses `FakeIllustrator`; KAN-136 jobs/media, a GPU route and KAN-105 remain dependencies |
 | S8 | not started | | |
 | S9 | in progress | KAN-136 | split into sub-slices (owner, 2026-12-07). **S9a** (gateway: `/healthz`, `/v1/books:dryRun`, `/v1/drawings` via the drawing worker; private deploy) in [#139](https://github.com/keithfernandes12/young-illustrators-primer/pull/139), stacked on #134. KAN-136 |
 | S10 | not started | | |
@@ -3375,6 +3375,18 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   and config as synthetic deployment evidence, not quality evaluation or retraining. PR #119 adds
   the remote Illustrator contract and canonical audience with an explicit Stage 6 callback;
   persistent gateway jobs/media and actual caller IAM remain KAN-136's integration work.
+- **2026-12-07 — S7b-4 endpoint state read back; the gateway call does not exist yet.** Agent run,
+  read-only (`gcloud run services describe`, IAM policies, request logs, Cloud Monitoring
+  `billable_instance_time`). `yip-illustrate` sends 100% of ordinary traffic to the CPU demo
+  `00001-6sw` (4 vCPU, `--allow-cpu`); the GPU revision `00009-kol` (image `b7949ef…`, one RTX PRO
+  6000, 20 vCPU/80 GiB, min 0/max 1) is ready with 0% and no tag, so no GPU route is reachable.
+  The only `roles/run.invoker` member is `yip-api@`, the gateway's runtime account, which settles
+  "actual caller IAM" above; unauthenticated requests get 403. But `yip-api` runs the placeholder
+  `us-docker.pkg.dev/cloudrun/container/hello` with no environment, and `serving/app.py` on `main`
+  (and #147) builds books with `FakeIllustrator`, so there is no gateway-to-worker call to test. No
+  inference was sent. Recorded spend against the $5 total is about $3.97 of compute (the $3.46
+  above, `00009-kol` 360 s ≈ $0.32, `00001-6sw` 360 s more ≈ $0.04, build `a3347d40` ≈ $0.15),
+  storage and logs excluded and not invoice-checked. Details in the runbook's "Live state".
 
 ## Open questions
 

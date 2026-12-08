@@ -2,7 +2,7 @@
 title: Deploy and verify the private illustration worker
 type: runbook
 created: 2026-12-05
-updated: 2026-12-06
+updated: 2026-12-07
 status: active
 author: Adit-Vakil
 jira: [KAN-42, KAN-94, KAN-105]
@@ -44,10 +44,38 @@ frontend's timeout. No complete request/response smoke PASS is recorded for it.
 
 Runtime access and the 30-day lifecycle for `illustration-staging/pages/` are configured. The
 latency log metric and a 2% server-error alert with an owner email channel are installed; notification
-delivery has not been tested. IAM contains no public invoker grant. Gateway invocation still needs
-the gateway's actual service-account identity. Quality validation, real retraining, a production
+delivery has not been tested. IAM contains no public invoker grant. The gateway's runtime account
+`yip-api@young-illustrators-primer.iam.gserviceaccount.com` now holds `roles/run.invoker` (see
+**Live state, 2026-12-07**). Quality validation, real retraining, a production
 release, and the recorded fresh-environment demonstration remain open. Synthetic staging promotion
 and rollback were subsequently verified as recorded below.
+
+## Live state, 2026-12-07
+
+Read back by an agent from read-only service and IAM descriptions, request logs and Cloud
+Monitoring. Nothing was sent to the worker, and nothing was changed.
+
+| Item | State |
+|---|---|
+| Ordinary traffic | 100% to `yip-illustrate-00001-6sw`, the CPU demo (4 vCPU, 16 GiB, `--allow-cpu`, 900 s timeout). Not a GPU endpoint. |
+| GPU revision | `yip-illustrate-00009-kol`, ready, 0% traffic, **no tag**: image `sha256:b7949ef…`, one `nvidia-rtx-pro-6000`, 20 vCPU, 80 GiB, no CPU throttling, concurrency 1, service and revision max 1, min 0, 300 s timeout, config `24a20f3f…`. |
+| Authentication | `roles/run.invoker` has one member, `serviceAccount:yip-api@…`, and no `allUsers`. Ingress is `all`, so authentication is the only boundary; the logs show unauthenticated `GET /` requests getting 403. |
+| Gateway | `yip-api` runs as `yip-api@…` but serves the placeholder image `us-docker.pkg.dev/cloudrun/container/hello`, with no environment. `src/primer/serving/app.py` on `main` (and in #147) passes `FakeIllustrator`; nothing constructs `RemoteIllustrator`. |
+| Gateway token | The operator account cannot impersonate `yip-api@` (its policy grants only `serviceAccountUser`), so a workstation cannot mint a token for the gateway identity. |
+| Last worker request | 2026-12-06 23:02 UTC, the `00009-kol` smoke. None has come from the gateway. |
+
+So the invoker grant is in place, but there is no gateway-to-worker call to test, and no GPU route
+for one to reach. Before an end-to-end check: deploy the real gateway image, construct
+`RemoteIllustrator` in the book consumer (KAN-136, below) and give the GPU revision a tag. Then
+make one synthetic page request as `yip-api@`.
+
+**Spend against the $5 total, from billed instance seconds:** the $3.464 recorded above, plus
+`00009-kol` 360 s at the RTX rate (about $0.32), 360 more seconds on `00001-6sw` (about $0.04) and
+build `a3347d40` (9 min 45 s on `E2_HIGHCPU_8`, about $0.15). That is **about $3.97, leaving about
+$1.03**. Revisions `00005` to `00008` billed nothing. Storage, logs and discounts are excluded, and the
+operator cannot read the billing account, so this is not an invoice. One GPU smoke billed 360 s
+(about $0.32) including the cold start, so the estimate covers about three attempts, with no
+margin for error in the estimate.
 
 ## Verified RTX staging canary
 
@@ -336,7 +364,7 @@ Cloud Run requires the canonical service URL as the ID-token audience even when 
 a traffic-tag URL ([service authentication](https://docs.cloud.google.com/run/docs/authenticating/service-to-service)).
 `PageClient.audience` defaults to its request URL for ordinary service calls; set it explicitly for
 a canary. Default token acquisition uses the consumer's attached service account, with no keys.
-Grant that actual account `roles/run.invoker` on the worker once the serving owner supplies it.
+That account is `yip-api@`, which holds `roles/run.invoker` on the worker (read back 2026-12-07).
 An interactive user's successful token smoke does not verify the future gateway's IAM.
 
 The gateway must persist the upload/job before dispatch, store each returned `image_ref`, and
