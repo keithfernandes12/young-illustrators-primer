@@ -12,6 +12,53 @@ from primer.illustration.model import DiffusersPipeline, IllustrationConfig, Mod
 from primer.illustration.retrain import require_breach, workflow
 
 
+def test_outer_deadline_kills_nested_training_child(monkeypatch):
+    import os
+    import selectors
+    import signal
+    import sys
+
+    from primer.illustration import retrain
+
+    if os.name != "posix":
+        with pytest.raises(RuntimeError, match="Linux training container"):
+            retrain.bounded_command(["never-launched"], check=True, timeout=1)
+        return
+    script = (
+        "import subprocess,sys,time; "
+        "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(600)']); "
+        "print(p.pid,flush=True); time.sleep(600)"
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-u", "-c", script], stdout=subprocess.PIPE, start_new_session=True
+    )
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ)
+            assert selector.select(timeout=5), "nested fixture never became ready"
+            assert int(process.stdout.readline()) > 0
+            original = retrain.subprocess.Popen
+
+            def owned(command, **kwargs):
+                assert kwargs["start_new_session"] is True
+                return process
+
+            monkeypatch.setattr(retrain.subprocess, "Popen", owned)
+            with pytest.raises(subprocess.TimeoutExpired):
+                retrain.bounded_command(["owned-ready-fixture"], check=True, timeout=0.05)
+            monkeypatch.setattr(retrain.subprocess, "Popen", original)
+            # A surviving child retains stdout; EOF proves the nested child was killed too.
+            assert selector.select(timeout=5), "optimizer child survived the outer timeout"
+            assert process.stdout.read() == b""
+    finally:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait(timeout=5)
+        process.stdout.close()
+
+
 def test_candidate_has_new_identity_and_old_baseline_stays_loadable(tmp_path):
     def download(repo, revision, patterns, target):
         prefix = "controlnet" if "control" in repo else "base"

@@ -10,6 +10,7 @@ import argparse
 import json
 import math
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -36,11 +37,32 @@ def require_breach(request: dict[str, Any]) -> None:
         raise ValueError("monitoring shifts must be positive finite measurements")
 
 
+def bounded_command(command: list[str], *, check: bool, timeout: float) -> None:
+    """Kill the owned process tree, including the optimizer child, on an outer deadline."""
+    if os.name != "posix":
+        raise RuntimeError(
+            "run retraining in the Linux training container; process-tree deadlines require POSIX"
+        )
+    process = subprocess.Popen(command, start_new_session=True)
+    try:
+        code = process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        # A training CLI itself owns a child. Killing only this parent leaves that optimizer alive.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()
+        raise
+    if check and code:
+        raise subprocess.CalledProcessError(code, command)
+
+
 def workflow(
     commands: list[list[str]],
     *,
     deadline: float,
-    runner: Callable[..., Any] = subprocess.run,
+    runner: Callable[..., Any] = bounded_command,
     clock: Callable[[], float] = time.monotonic,
 ) -> None:
     for command in commands:
