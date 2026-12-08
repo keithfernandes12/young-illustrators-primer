@@ -514,8 +514,9 @@ def create_app(
     @app.post("/v1/illustrations:check")
     async def illustrations_check(request: Request) -> JSONResponse:
         if check is None:
+            # Public readiness only: no caller configuration, data or worker call exists here.
             return fail(503, "illustrator_unavailable", "The illustration check is not switched on.")
-        # Who first, before anything can be spent: only the named callers, whoever IAM let through.
+        # The public gateway requires an independently verified, explicitly named operator.
         try:
             await run_in_threadpool(check.verify, request.headers.get("authorization", ""))
         except Unauthorized as error:

@@ -20,7 +20,8 @@
 # True when it was written, because no route in app.py read the session cookie. Now /v1/drawings
 # and /v1/books:dryRun both require a signed-in parent, and that landed *before* this line changed.
 # If anyone makes those routes open again, this comment is wrong and the service must go private
-# with them.
+# with them. The separate /v1/illustrations:check route requires a verified Google token
+# naming an explicitly configured operator; a parent session never authorizes GPU checks.
 #
 # Why public at all: the gateway serves `app/` itself, so a browser reaches it. A browser cannot
 # present a Google identity token, so Cloud Run's invoker check cannot be the boundary; the
@@ -83,6 +84,8 @@ spec:
               value: ""
             # The worker's canonical service URL; required when ILLUSTRATION_WORKER_URL is a tag URL.
             - name: ILLUSTRATION_WORKER_AUDIENCE
+              value: ""
+            - name: ILLUSTRATION_TIMEOUT_S
               value: ""
             - name: ILLUSTRATION_CONFIG_SHA256
               value: ""

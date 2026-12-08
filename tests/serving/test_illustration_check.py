@@ -33,7 +33,7 @@ from primer.serving.illustration import (
 SHA = "24a20f3ffe0e7e26881952b3e4bb2fe0d2f761058997eb1cb78cb749859cedc5"
 SERVICE = "https://yip-illustrate-test.a.run.app"
 TAGGED = "https://check---yip-illustrate-test.a.run.app"
-DRAWING = "gs://synthetic-models/illustration-staging/inputs/house.png"
+DRAWING = "gs://yip-models/illustration-staging/input/house.png"
 PAGE = "gs://synthetic-models/illustration-staging/pages/0f1e2d3c.png"
 TOKEN = "synthetic-identity-token"
 ENV = {
@@ -330,8 +330,14 @@ def test_without_settings_the_check_is_off_and_calls_nothing(monkeypatch):
         ({"ILLUSTRATION_WORKER_AUDIENCE": ""}, "required when ILLUSTRATION_WORKER_URL is a tag"),
         ({"ILLUSTRATION_WORKER_URL": "http://yip-illustrate-test.a.run.app"}, "HTTPS origin"),
         ({"ILLUSTRATION_WORKER_AUDIENCE": "https://svc.example/path"}, "HTTPS origin"),
-        ({"ILLUSTRATION_CHECK_DRAWING_REF": "file:///tmp/house.png"}, "gs://bucket/object"),
-        ({"ILLUSTRATION_CHECK_DRAWING_REF": "gs://bucket-only"}, "gs://bucket/object"),
+        (
+            {"ILLUSTRATION_CHECK_DRAWING_REF": "file:///tmp/house.png"},
+            "gs://yip-models/illustration-staging/input/",
+        ),
+        (
+            {"ILLUSTRATION_CHECK_DRAWING_REF": "gs://bucket-only"},
+            "gs://yip-models/illustration-staging/input/",
+        ),
         ({"ILLUSTRATION_WORKER_URL": ""}, "ILLUSTRATION_WORKER_URL is not"),
     ],
 )
@@ -403,8 +409,8 @@ def test_the_service_template_offers_every_setting_the_gateway_reads():
     template = yaml.safe_load(
         (Path(__file__).resolve().parents[2] / "infra/serving/service.yaml").read_text()
     )
-    env = {e["name"]: e["value"] for e in template["spec"]["template"]["spec"]["containers"][0]["env"]}
-    read = {name for name in ENV} - {"ILLUSTRATION_TIMEOUT_S"}  # the timeout has a default
+    env = {e["name"]: e.get("value") for e in template["spec"]["template"]["spec"]["containers"][0]["env"]}
+    read = set(ENV) | {"ILLUSTRATION_CHECK_MAX_CALLS"}
     assert read <= env.keys()
     assert all(env[name] == "" for name in read)
 
@@ -518,3 +524,17 @@ def test_a_persons_token_audience_may_be_an_oauth_client_id():
     env = {**ENV, "ILLUSTRATION_CHECK_AUDIENCE": "32555940559.apps.googleusercontent.com"}
     gateway(Worker(), env=env, verifiers=verifiers).post("/v1/illustrations:check")
     assert verifiers.built[0][0] == "32555940559.apps.googleusercontent.com"
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "gs://yip-user-content/drawings/child.png",
+        "gs://yip-models/illustration-staging/input/../private.png",
+        "gs://yip-models/illustration-staging/input/%2e%2e/private.png",
+        "gs://yip-models/illustration-staging/input/",
+    ],
+)
+def test_check_refuses_non_staging_or_noncanonical_drawings(reference):
+    with pytest.raises(ValueError, match="ILLUSTRATION_CHECK_DRAWING_REF"):
+        illustration_check_from({**ENV, "ILLUSTRATION_CHECK_DRAWING_REF": reference}, None)

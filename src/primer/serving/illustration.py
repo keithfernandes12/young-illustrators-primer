@@ -34,8 +34,9 @@ Settings (all deployment configuration, none from a request):
 **What protects the check, and how far each layer reaches.**
 
 1. Off unless every setting above is present; `infra/serving/service.yaml` ships them empty, so any
-   `services replace` from the template switches it off again.
-2. Named callers. Cloud Run IAM decides who reaches `yip-api` at all, and on this project that is
+   deployment must preserve the identity secret; never apply the incomplete service template.
+2. Named callers. The deployed gateway bypasses Cloud Run invoker IAM. Application token verification is
+   therefore the operator boundary. Project IAM also grants invocation to
    wider than the operators: every project Owner and Editor, the default compute service account
    among them. The route therefore verifies the ``Authorization: Bearer`` token itself (signature,
    issuer, expiry, audience; `drawing.worker.google_token_verifier`) and admits only the listed
@@ -46,8 +47,9 @@ Settings (all deployment configuration, none from a request):
    call counts: its page may still be generated), every request gets 429.
 
 Layers 3 and 4 are in memory. They do not add up to a global limit: each `yip-api` instance has its
-own lock and budget, and an instance that starts after scale-down starts with a fresh budget. The
-global bound is the deployment's: run the check on a revision with ``--max-instances 1``, make the
+own lock and budget, and an instance that starts after scale-down starts with a fresh budget.
+There is no hard global spend bound. Operator discipline requires a revision with
+``--max-instances 1``: make the
 call, then remove the settings. The worker's own limits (concurrency 1, max 1 instance) bound
 concurrent GPU work, not the number of pages: Cloud Run queues extra requests and each one generates.
 """
@@ -63,9 +65,9 @@ import urllib.error
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
-from primer._http import authenticated_transport, identity_token
+from primer._http import authenticated_transport, https_origin, identity_token
 from primer.drawing.interface import Character, FakeDrawingRecognizer
 from primer.drawing.worker import Verifier, google_token_verifier
 from primer.illustration.client import PageClient, RemoteIllustrator
@@ -209,6 +211,8 @@ class IllustrationCheck:
     gate: CallGate
 
 
+STAGING_INPUT_PREFIX = "gs://yip-models/illustration-staging/input/"
+
 _OAUTH_CLIENT_ID = re.compile(r"[0-9a-z-]+\.apps\.googleusercontent\.com")
 
 
@@ -221,13 +225,16 @@ def _check_audience_ok(audience: str) -> bool:
     """
     if _OAUTH_CLIENT_ID.fullmatch(audience):
         return True
-    parsed = urlparse(audience)
-    return parsed.scheme == "https" and bool(parsed.hostname) and parsed.path == "" and not parsed.query
+    try:
+        https_origin(audience, "ILLUSTRATION_CHECK_AUDIENCE")
+    except ValueError:
+        return False
+    return True
 
 
 def check_callers(raw: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """``ILLUSTRATION_CHECK_CALLERS`` split into (emails, numeric account ids)."""
-    entries = [entry.strip() for entry in raw.split(",") if entry.strip()]
+    entries = [entry.strip().casefold() for entry in raw.split(",") if entry.strip()]
     ids = tuple(entry for entry in entries if entry.isdigit())
     emails = tuple(entry for entry in entries if not entry.isdigit())
     if any("@" not in email for email in emails):
@@ -247,13 +254,19 @@ def illustration_check_from(
         return None
     parsed = urlparse(ref)
     if (
-        parsed.scheme != "gs"
+        not ref.startswith(STAGING_INPUT_PREFIX)
+        or not ref[len(STAGING_INPUT_PREFIX) :]
+        or any(part in {".", ".."} for part in unquote(parsed.path).split("/"))
+        or "\\" in unquote(parsed.path)
+        or parsed.scheme != "gs"
         or not parsed.netloc
         or not parsed.path.strip("/")
         or parsed.query
         or parsed.fragment
     ):
-        raise ValueError("ILLUSTRATION_CHECK_DRAWING_REF must be a gs://bucket/object reference")
+        raise ValueError(
+            "ILLUSTRATION_CHECK_DRAWING_REF must be under gs://yip-models/illustration-staging/input/"
+        )
     if illustrator is None:
         raise ValueError("ILLUSTRATION_CHECK_DRAWING_REF is set but ILLUSTRATION_WORKER_URL is not")
     emails, ids = check_callers(environ.get("ILLUSTRATION_CHECK_CALLERS", ""))

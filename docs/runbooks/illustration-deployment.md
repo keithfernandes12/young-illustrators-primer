@@ -371,26 +371,19 @@ passed; instance start plus weight hashing is unmeasured, and the worker's start
 worker with an authenticated `GET /readyz` on the tagged URL. Call the check once and do not retry a
 504: the worker (concurrency 1) still generates, stores and bills a page the gateway gave up on.
 
-**Who can invoke `yip-api`, read 2026-12-07.** The service has no invoker binding of its own;
-project roles grant invoke to one Owner and five Editors: four people and the project's **default
-compute service account**, so any workload running as that account too. Cloud Run IAM alone is
-therefore not "the operator". (`yip-api-deployer@` holds `roles/run.developer`, which has no invoke.)
+**Gateway access, verified 2026-12-08.** `invoker-iam-disabled: true` makes the gateway publicly reachable despite having no `allUsers` binding. The configured Google-token verifier is the operator check's authorization boundary; browser sessions do not authorize it. The disabled route intentionally returns 503 without authentication, reveals no drawing and performs no worker call.
 
 **What protects the check, and how far each layer reaches:**
 
 | Layer | Stops | Scope |
 |---|---|---|
-| Off by default | any call: the route answers 503 | every `services replace` from `infra/serving/service.yaml` ships the settings empty |
-| Named callers | everyone IAM admits who is not in `ILLUSTRATION_CHECK_CALLERS` (403, before anything is spent) | verified in the app from the `Authorization: Bearer` token (signature, issuer, expiry, audience; the drawing worker's `google_token_verifier`). Holds even if `yip-api` is made public. A token sent in `X-Serverless-Authorization` is refused: Cloud Run strips its signature |
+| Off by default | any call: the route answers 503 | settings must remain empty; never apply the incomplete template directly |
+| Named callers | everyone not in `ILLUSTRATION_CHECK_CALLERS` (403, before anything is spent) | verified in the app from the `Authorization: Bearer` token (signature, issuer, expiry, audience; the drawing worker's `google_token_verifier`). Required because `yip-api` is public. A token sent in `X-Serverless-Authorization` is refused: Cloud Run strips its signature |
 | One at a time | a second call while a page is in flight (429 `check_busy`) | **one `yip-api` instance**, in memory |
 | Call budget | calls after `ILLUSTRATION_CHECK_MAX_CALLS` (429 `check_spent`); a timed-out call counts | **one `yip-api` instance**, in memory; a new instance (after scale-down or a redeploy) starts a fresh budget |
 | Worker limits | more than one page generating at once | `yip-illustrate` concurrency 1, max 1 instance. Not a count: extra requests queue and each one generates |
 
-The in-memory layers are **not a global limit**. The global bound comes from how the check is run:
-a dedicated `yip-api` revision with `--max-instances 1`, reached only through its tag, with the
-settings removed again straight afterwards. Then at most `ILLUSTRATION_CHECK_MAX_CALLS` pages can be
-generated per instance that revision starts, and a person deciding to redeploy is the only way to
-get more.
+The in-memory layers are **not a global spend limit**, even with maximum one instance: restarts and scale-down replenish the budget. One operator makes one request and promptly removes the tags and settings. A persistent global counter is a follow-up; no automated retry is permitted.
 
 **Enabling it for one check** (a person; Keith or the deployer, after the budget decision):
 
@@ -405,9 +398,7 @@ get more.
 4. Call the check **once**: `curl -sS -X POST -H "Authorization: Bearer $(gcloud auth print-identity-token)" https://check---yip-api-gcrq5dtgma-uc.a.run.app/v1/illustrations:check`.
    Expect 200 with one `illustrations[0].image_ref` under `illustration-staging/pages/`; open that PNG.
    Do not retry a 504 or a 5xx; record the answer instead.
-5. Switch it off: remove both `check` tags, and redeploy `yip-api` from `infra/serving/service.yaml`
-   (settings empty) or with `--remove-env-vars` for all eight `ILLUSTRATION_*` names, restoring its
-   max instances. Record the result and the spend under **Live state**.
+5. Switch it off: remove both `check` tags. Following `serving-deployment.md`, deploy a fresh **no-traffic** gateway revision preserving the identity secret and database settings, remove all eight `ILLUSTRATION_*` settings, and restore maximum instances to 4. Never apply `infra/serving/service.yaml` directly: it omits the deployed identity secret and would break sign-in. Leave normal traffic on its previously verified revision; do not use `--to-latest`. Record the result and spend under **Live state**.
 
 Use the existing synthetic sketch, `ILLUSTRATION_CHECK_DRAWING_REF=gs://yip-models/illustration-staging/input/baseline-house.png`
 (5,304 bytes, created 2026-12-06; listed 2026-12-07, not downloaded). Never a child's drawing.
@@ -417,16 +408,13 @@ Use the existing synthetic sketch, `ILLUSTRATION_CHECK_DRAWING_REF=gs://yip-mode
 | Who | Needs | State |
 |---|---|---|
 | `yip-api@` (gateway) | `roles/run.invoker` on `yip-illustrate` only. It reads no object for the check: the worker reads the sketch, and the gateway passes back the page reference without opening it. | granted; read back 2026-12-07 |
-| `yip-illustrate@` (worker) | object read on `yip-models/models/illustration/` and `illustration-staging/input/`; object create on `illustration-staging/pages/`; bucket metadata/list for the FUSE model mount (`infra/illustration/bootstrap-runtime.sh`) | worked in the 2026-12-06 `00009-kol` smoke; current policy not read back (below) |
+| `yip-illustrate@` (worker) | object read on `yip-models/models/illustration/` and `illustration-staging/input/`; object create on `illustration-staging/pages/`; bucket metadata/list for the FUSE model mount (`infra/illustration/bootstrap-runtime.sh`) | worked in the 2026-12-06 `00009-kol` smoke; scoped bindings read back 2026-12-08 |
 | the person verifying the check | object read on the one returned `illustration-staging/pages/` object, to open the PNG | a person's own access |
 
 `yip-api@` needs no `yip-models` access until it scores judged books (pages and approved references)
-or serves page media; both wait on KAN-136 and the approval step. Agent sessions cannot read bucket
-IAM: the guard hook refuses `gcloud storage buckets get-iam-policy` ("changes the bucket; a person
-runs it"), so a person confirms the worker's bindings before the check.
+or serves page media; both wait on KAN-136 and the approval step. The current worker bucket policy was read back on 2026-12-08 without changing IAM.
 
-The product book route is not wired: `RemoteIllustrator` needs a durable `gs://` upload, and the
-gateway has no upload bucket yet (mvp-cloud-deploy S9b, KAN-136).
+The product book route still needs durable upload wiring. `gs://yip-user-content` now exists; Rishi's upload and asynchronous book PRs remain separate from this synthetic check.
 
 The bounded test's GPU tag is no longer configured. Recreate and verify a GPU canary with the
 approved image and budget before setting `ILLUSTRATION_WORKER_URL`; the current normal URL targets
