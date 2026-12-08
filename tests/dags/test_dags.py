@@ -108,5 +108,6 @@ def test_pipeline_params_and_concurrency(dagbag):
 
 def test_freeze_version_requires_a_tag(dagbag):
     dag = dagbag.get_dag("primer_freeze_version")
-    assert dag.task_ids == ["freeze"]
+    assert sorted(dag.task_ids) == ["bias_report", "freeze"]   # the report reads the version just frozen
+    assert dag.get_task("bias_report").upstream_task_ids == {"freeze"}
     assert "tag" in dag.params

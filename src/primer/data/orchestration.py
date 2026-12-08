@@ -136,3 +136,24 @@ def freeze_version(tag: str, message: str = "") -> dict[str, Any]:
     """Record a dataset version. DVC pointer files are refreshed separately, from a git clone."""
     version = create_version(Store(), tag, message, dvc=False)
     return {"tag": version["tag"], "datasets": {k: v["rows"] for k, v in version["datasets"].items()}}
+
+
+def bias_report_for_version(tag: str, store: Store | None = None) -> dict[str, Any]:
+    """Write the bias report for a frozen version to ``metadata/reports/bias/<tag>/``.
+
+    The freeze DAG runs this right after ``freeze_version``, so every version has its report. Airflow
+    has no git clone, so the report stays in the bucket until a person commits it to `reports/bias/`
+    (or runs ``primer-data bias-report --version <tag>``, which writes the same numbers).
+    """
+    import json
+
+    from primer.data import bias  # fairlearn and scikit-learn load only for this task
+
+    store = store or Store()
+    report = bias.build_report(store, version=tag)
+    prefix = f"{REPORTS_DIR}/bias/{tag}"
+    store.write_bytes(f"{prefix}/bias_report.md", bias.render_markdown(report).encode("utf-8"))
+    as_json = json.dumps(bias.report_to_json(report), indent=2, default=str) + "\n"
+    store.write_bytes(f"{prefix}/bias_report.json", as_json.encode("utf-8"))
+    log.info("Wrote the %s bias report to %s/%s", tag, store.uri, prefix)
+    return {"tag": tag, "report": store.url(f"{prefix}/bias_report.md")}

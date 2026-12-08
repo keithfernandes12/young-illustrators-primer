@@ -5,12 +5,16 @@ Records every file that currently makes up each processed dataset, with its
 exact object generation, in `metadata/versions/<tag>.json`. Versions are
 permanent: a tag that already exists fails the run.
 
-Trigger it by hand with a `tag` (e.g. `v1`) and a short `message`. Airflow has
-no git clone, so afterwards a person refreshes the DVC pointer files and tags
-the commit:
+Trigger it by hand with a `tag` (e.g. `v1`) and a short `message`. A second
+task then writes the version's bias report to
+`metadata/reports/bias/<tag>/bias_report.md` (and `.json`) in the bucket.
+
+Airflow has no git clone, so afterwards a person refreshes the DVC pointer
+files and the committed bias report, and tags the commit:
 
     primer-data dvc-pointers
-    git add data/*.dvc && git commit -m "chore(data): data version v1 (KAN-<n>)"
+    primer-data bias-report --version v1
+    git add data/*.dvc reports/bias && git commit -m "chore(data): data version v1 (KAN-<n>)"
     git tag data-v1
 """
 
@@ -48,7 +52,12 @@ def primer_freeze_version():
         params = get_current_context()["params"]
         return orchestration.freeze_version(params["tag"], params["message"])
 
-    freeze()
+    @task
+    def bias_report(frozen: dict) -> dict:
+        # Reads only the version just frozen, so the report matches it exactly.
+        return orchestration.bias_report_for_version(frozen["tag"])
+
+    bias_report(freeze())
 
 
 primer_freeze_version()
