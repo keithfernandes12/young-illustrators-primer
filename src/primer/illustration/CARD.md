@@ -1,7 +1,23 @@
 # Model card: illustration
 
-Pretrained baseline (KAN-42, plan slice S7a in `docs/plans/mvp-cloud-deploy.md`). Nothing is trained
-yet, and nothing is registered.
+Pretrained baseline (KAN-42, plan slice S7a in `docs/plans/mvp-cloud-deploy.md`). The deployed
+worker remains pretrained. S7c-1 adds local attention-LoRA training; a ten-step run proves
+optimization and export, not production quality. No LoRA model is registered or deployed.
+
+## Local LoRA wiring proof
+
+On 2026-12-07, source `940dd2e` completed ten rank-4 UNet attention-LoRA steps on MPS in
+83.518 seconds at 128px, learning rate 0.0001, seed 42. VAE, text encoder, ControlNet and base
+UNet weights stayed frozen. Eight licensed public v1.1 pages from eight books used the shared
+book split (four train, two validation, two test). Identical held-out noise/timesteps produced
+validation denoising MSE 0.459174 → 0.430419 and test MSE 0.397525 → 0.353948. These are
+denoising diagnostics, not character-consistency or generated-image quality measurements.
+
+Shared MLflow experiment `yip-illustration`, run `4c4356cda0634d13aa6eb9bea067f01c`, contains the
+settings, sanitized provenance, losses and exported safetensors. Adapter SHA256:
+`613adbaeae49f878d07a8703c652ac19803b0836239ac456f0501256697825b8`.
+The run is explicitly unselected and quality-unvalidated. Generated-page evaluation, approved
+release policy and candidate inference packaging remain S7c-2 work.
 
 | Field | Value |
 |---|---|
