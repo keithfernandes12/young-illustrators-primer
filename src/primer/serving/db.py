@@ -27,8 +27,17 @@ message: "the instance is set and the user is not" sends the next person to the 
 "connection refused to localhost:5433" sends them to the network. Note **when** it is found: the
 engine is built on the first call that needs it, by the deliberate laziness of
 `accounts.register`'s `engine` argument, and `/healthz` touches no database. So the startup probe
-passes and a parent's first request is what discovers it. That is the cost of being able to deploy
-a revision whose database is not ready yet, and it is why the message has to carry the answer.
+passes and a parent's first request is what discovers it, which is why the message has to carry
+the answer.
+
+**That laziness is inherited, and its stated reason does not hold.** `accounts.register` (#144)
+explains it as letting a revision start before its database is ready. `create_engine` does not
+connect — it parses the URL, imports the driver and builds a pool — so building eagerly would not
+have needed the database up either; it would only have moved *this* refusal to startup. And the
+same package argues the other way for its other dependencies: `app.py` builds the recogniser and
+the story writer eagerly, precisely so that a bad variable fails the startup probe rather than
+every request (review of #139, F1). One package, two rules. **KAN-256** settles it for all three,
+by giving the engine an owner — a lifespan hook — which is also where the connector gets closed.
 
 **Two drivers, which is a real cost and is deliberate.** The connector path uses `pg8000` — the
 driver Google documents for IAM authentication — while the local path keeps `psycopg`. Nothing

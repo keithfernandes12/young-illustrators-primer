@@ -832,11 +832,20 @@ is `primer.serving.db` (KAN-136). What the work exposed, in the order it hurt:
    starts eight threads behind a barrier against a deliberately slowed build.
 3. **The refusal is found on the first request, not at startup.** A half-filled configuration —
    the instance set, the IAM user not — raises rather than falling back to a laptop's database,
-   but `accounts.register` builds its engine lazily on purpose (so a revision can deploy before
-   its database is ready) and `/healthz` touches no database. So the startup probe passes either
-   way. What the refusal buys is the message, not the moment: "the instance is set and the user is
-   not" sends the next person to the deployment, where "connection refused to localhost:5433"
-   sends them to the network.
+   but `accounts.register` builds its engine lazily and `/healthz` touches no database. So the
+   startup probe passes either way. What the refusal buys is the message, not the moment: "the
+   instance is set and the user is not" sends the next person to the deployment, where "connection
+   refused to localhost:5433" sends them to the network.
+
+   **Correction, same day:** an earlier version of this entry defended that laziness as letting a
+   revision deploy before its database is ready. That is not true and is corrected rather than
+   deleted. `create_engine` does not connect — it parses the URL, imports the driver and builds a
+   pool — measured against an unroutable host, where it returned in 0.22 s. Building eagerly would
+   not have required the database to be up; it would only have moved this refusal to startup,
+   which is what review finding F1 on #139 asked for elsewhere in the same package: `app.py`
+   builds the recogniser and the story writer eagerly for exactly that reason, while its comment
+   at `app.py:391` gives the opposite rule for `accounts`. One package, two rules, and no owner
+   for the engine. **KAN-256** settles all three together by giving `yip-api` a lifespan hook.
 
 **2026-12-07 — the three values `infra/serving/service.yaml` carries were read back from the live
 instance**, not copied from this plan: `gcloud sql instances describe yip-db` gives connection name

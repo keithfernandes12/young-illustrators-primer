@@ -53,7 +53,10 @@ spec:
             # Setting the instance without the user makes `primer.serving.db` refuse, naming the
             # variable that is missing, rather than fall back to a laptop's database. It refuses
             # on the first request that touches the database, NOT at startup: the engine is built
-            # lazily and /healthz touches none, so the startup probe passes either way.
+            # lazily and /healthz touches none, so the startup probe passes either way. That is
+            # inherited laziness, not a property worth keeping -- building the engine eagerly
+            # would not need the database to be up, since create_engine does not connect -- and
+            # KAN-256 moves it into a lifespan hook.
             #
             # Deliberately NOT here: a Cloud SQL volume mount or the `cloudsql-instances`
             # annotation. Those are for the built-in socket, and the connector opens its own
