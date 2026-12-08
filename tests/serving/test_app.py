@@ -4,18 +4,23 @@ no model, no database."""
 from __future__ import annotations
 
 import base64
+import datetime as dt
+import hashlib
 import json
-import re
+import os
 import urllib.error
+import uuid
 from pathlib import Path
 
 import pytest
+import sqlalchemy as sa
 
 fastapi = pytest.importorskip("fastapi", reason="yip-api needs the `serving` (or `demo`) extra")
 from fastapi.testclient import TestClient  # noqa: E402
 
 from primer.drawing.interface import FakeDrawingRecognizer  # noqa: E402
 from primer.serving import app as app_module  # noqa: E402
+from primer.serving.objects import FakeObjectStore, StorageFailed  # noqa: E402
 from primer.story.writer import StoryGenerationError  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,14 +38,81 @@ SECRET = "SECRET-child-text"
 SIGNED_IN = "00000000-0000-4000-8000-00000000beef"
 
 
-def client(recognizer=None, logs=None, writer=None, session=lambda request: SIGNED_IN):
+#: Another parent, for the one question this route's authorisation turns on.
+OTHER_PARENT = "00000000-0000-4000-8000-00000000cafe"
+OTHER_CHILD = "00000000-0000-4000-8000-000000000002"
+
+
+class NoDatabase:
+    """Stands in for the engine in tests that must never reach it.
+
+    Not a convenience: `8d5a06a` fixed a signed-out caller getting a 500 because the database was
+    touched before the 401, and the drawing route must not undo that. A test that reaches this
+    fails loudly instead of quietly opening a connection.
+    """
+
+    def begin(self):
+        raise AssertionError("this request must not touch the database")
+
+
+def client(
+    recognizer=None,
+    logs=None,
+    writer=None,
+    session=lambda request: SIGNED_IN,
+    store=None,
+    engine=None,
+):
     made = app_module.create_app(
         recognizer=lambda: recognizer,
         dry_run_writer=lambda: writer,
         log=(logs.append if logs is not None else lambda record: None),
         session=session,
+        store=(lambda: FakeObjectStore()) if store is None else (lambda: store),
+        engine=(lambda: NoDatabase()) if engine is None else (lambda: engine),
     )
     return TestClient(made)
+
+
+@pytest.fixture
+def db(migrated, sqlite_engine):
+    """A migrated database holding two parents and a child each, all consent `active`.
+
+    Built by Alembic rather than `create_all`, for the reason `conftest` gives: the schema under
+    test is the one a deployment gets. Two families, because "another parent's child" is the case
+    this route's authorisation exists for and it cannot be tested with one.
+    """
+    engine = sqlite_engine(migrated)
+    moment = dt.datetime(2026, 12, 8, 12, 0, tzinfo=dt.UTC)
+    with engine.begin() as connection:
+        for uid, child_id in ((SIGNED_IN, CHILD), (OTHER_PARENT, OTHER_CHILD)):
+            connection.execute(
+                sa.text(
+                    "INSERT INTO parents (uid, status, policy_version, created_at)"
+                    " VALUES (:uid, 'active', 'v1', :moment)"
+                ),
+                {"uid": uid, "moment": moment},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO children"
+                    " (child_id, uid, nickname, avatar, theme, age, age_mode, consent_state,"
+                    " created_at)"
+                    " VALUES (:child_id, :uid, '', 'fox', 'forest', 5, 'learn_to_read',"
+                    " 'active', :moment)"
+                ),
+                {"child_id": child_id, "uid": uid, "moment": moment},
+            )
+    return engine
+
+
+def drawings_in(engine):
+    with engine.begin() as connection:
+        return connection.execute(
+            sa.text(
+                "SELECT drawing_id, child_id, image_object, content_hash, status FROM drawings"
+            )
+        ).all()
 
 
 def signed_out():
@@ -121,28 +193,36 @@ def post_drawing(c, body=None, child_id=CHILD):
     return c.post(url, json={"image": DATA_URL} if body is None else body)
 
 
-def test_a_drawing_returns_the_public_analysis_and_a_content_hash_id():
-    response = post_drawing(client(FakeDrawingRecognizer(label="dragon", also=("tree",))))
+def test_a_drawing_returns_the_public_analysis_and_an_opaque_id(db):
+    response = post_drawing(
+        client(FakeDrawingRecognizer(label="dragon", also=("tree",)), engine=db)
+    )
     assert response.status_code == 200
     body = response.json()
-    assert re.fullmatch(r"[0-9a-f]{32}", body["drawing_id"]), "a 128-bit hex content hash"
+    assert uuid.UUID(body["drawing_id"]), "the row's id, opaque"
     assert CHILD not in body["drawing_id"]
     assert [c["label"] for c in body["characters"]] == ["dragon", "tree"]
     for character in body["characters"]:
         assert set(character) == {"label", "confidence", "body_type", "candidates"}, "no private sheet"
 
 
-def test_the_drawing_id_names_the_image_not_the_request():
-    """Same bytes, same id (whichever child); other bytes, another id."""
-    c = client(FakeDrawingRecognizer())
+def test_the_drawing_id_no_longer_leaks_the_bytes(db):
+    """The id was a truncated content hash, so the same drawing always got the same id.
+
+    That made it a fingerprint: anyone holding a copy of a drawing could tell whether this child
+    had sent it. The row's uuid is random, so the same bytes twice give two ids -- and the thing
+    that *does* need to recognise a duplicate, `content_hash`, is in the row where the deletion
+    walk can reach it instead of in an answer to the browser.
+    """
+    c = client(FakeDrawingRecognizer(), engine=db)
     first = post_drawing(c).json()["drawing_id"]
-    again = post_drawing(c, child_id="someone-else").json()["drawing_id"]
-    other_url = "data:image/png;base64," + base64.b64encode(PNG + b"!").decode()
-    other = post_drawing(c, {"image": other_url}).json()["drawing_id"]
-    assert first == again and first != other
+    again = post_drawing(c).json()["drawing_id"]
+    assert first != again
+    hashes = {row.content_hash for row in drawings_in(db)}
+    assert hashes == {hashlib.sha256(PNG).hexdigest()}, "one full-length digest, recorded twice"
 
 
-def test_the_recogniser_receives_the_decoded_bytes():
+def test_the_recogniser_receives_the_decoded_bytes(db):
     seen = []
 
     class Recorder(FakeDrawingRecognizer):
@@ -150,13 +230,35 @@ def test_the_recogniser_receives_the_decoded_bytes():
             seen.append(image)
             return super().analyse(image)
 
-    post_drawing(client(Recorder()))
+    post_drawing(client(Recorder(), engine=db))
     assert seen == [PNG]
 
 
 def test_without_a_drawing_worker_the_route_is_off():
     response = post_drawing(client(None))
     assert response.status_code == 503 and response.json()["error"] == "recogniser_unavailable"
+
+
+def test_without_a_bucket_the_route_is_off_and_never_silently_forgets_the_drawing():
+    """An unset `DRAWINGS_BUCKET` must refuse, not recognise-and-discard."""
+    made = app_module.create_app(
+        recognizer=lambda: FakeDrawingRecognizer(),
+        session=lambda request: SIGNED_IN,
+        store=lambda: None,
+        engine=lambda: NoDatabase(),
+    )
+    response = post_drawing(TestClient(made))
+    assert response.status_code == 503 and response.json()["error"] == "recogniser_unavailable"
+
+
+def test_the_bucket_comes_from_the_environment(monkeypatch):
+    from primer.serving import objects
+
+    monkeypatch.delenv("DRAWINGS_BUCKET", raising=False)
+    assert objects.store_from(os.environ) is None
+    monkeypatch.setenv("DRAWINGS_BUCKET", "yip-user-content")
+    made = objects.store_from(os.environ)
+    assert made is not None and made.bucket_name == "yip-user-content"
 
 
 @pytest.mark.parametrize(
@@ -169,8 +271,8 @@ def test_without_a_drawing_worker_the_route_is_off():
         (["not", "an", "object"], CHILD, 400, "bad_image"),
     ],
 )
-def test_bad_drawing_requests_are_refused(body, child_id, status, error):
-    response = post_drawing(client(FakeDrawingRecognizer()), body, child_id)
+def test_bad_drawing_requests_are_refused(db, body, child_id, status, error):
+    response = post_drawing(client(FakeDrawingRecognizer(), engine=db), body, child_id)
     assert (response.status_code, response.json()["error"]) == (status, error)
 
 
@@ -189,10 +291,10 @@ class Refuses(FakeDrawingRecognizer):
         raise AssertionError("an oversized drawing must not reach the worker")
 
 
-def test_an_oversized_body_without_a_declared_length_is_refused_after_reading():
+def test_an_oversized_body_without_a_declared_length_is_refused_after_reading(db):
     """A chunked upload declares no length; the cap on what was read still holds."""
     over = b"x" * (app_module.MAX_BODY_BYTES + 1)
-    response = client(Refuses()).post(
+    response = client(Refuses(), engine=db).post(
         f"/v1/drawings?child_id={CHILD}",
         content=iter([over]),
         headers={"content-type": "application/json"},
@@ -200,11 +302,11 @@ def test_an_oversized_body_without_a_declared_length_is_refused_after_reading():
     assert (response.status_code, response.json()["error"]) == (413, "too_large")
 
 
-def test_a_decoded_image_over_the_workers_cap_is_refused_here():
+def test_a_decoded_image_over_the_workers_cap_is_refused_here(db):
     """Under the body cap, but over the worker's: refused before the call, as the worker would."""
     image = b"x" * (app_module.MAX_DRAWING_BYTES + 1)
     data_url = "data:image/png;base64," + base64.b64encode(image).decode()
-    response = post_drawing(client(Refuses()), {"image": data_url})
+    response = post_drawing(client(Refuses(), engine=db), {"image": data_url})
     assert (response.status_code, response.json()["error"]) == (413, "too_large")
 
 
@@ -212,6 +314,177 @@ def test_the_drawing_cap_is_the_workers():
     from primer.drawing import worker
 
     assert app_module.MAX_DRAWING_BYTES == worker.MAX_BODY_BYTES
+
+
+# ------------------------------------------------------- the drawing is kept (KAN-136, upload)
+
+
+def test_the_row_and_the_object_agree(db):
+    store = FakeObjectStore()
+    response = post_drawing(client(FakeDrawingRecognizer(label="dragon"), store=store, engine=db))
+    assert response.status_code == 200
+    rows = drawings_in(db)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row.drawing_id == response.json()["drawing_id"], "the id answered is the row's"
+    assert row.child_id == CHILD
+    assert row.status == "active"
+    assert row.content_hash == hashlib.sha256(PNG).hexdigest()
+    assert len(row.content_hash) == 64, "the full digest, not the old 32-character truncation"
+    # The object named by the row is the object in the bucket, and it holds the child's bytes.
+    assert set(store.objects) == {row.image_object}
+    assert store.objects[row.image_object] == ("image/png", PNG)
+
+
+def test_the_object_name_says_nothing_about_the_child(db):
+    store = FakeObjectStore()
+    post_drawing(client(FakeDrawingRecognizer(label="dragon"), store=store, engine=db))
+    name = drawings_in(db)[0].image_object
+    prefix, _, tail = name.partition("/")
+    assert prefix == "drawings"
+    assert uuid.UUID(tail), "a uuid, generated -- not derived from anything"
+    for secret in (CHILD, SIGNED_IN, "dragon", hashlib.sha256(PNG).hexdigest()):
+        assert secret not in name
+
+
+@pytest.mark.parametrize(
+    ("prefix", "expected"),
+    [
+        (b"\x89PNG\r\n\x1a\n", "image/png"),
+        (b"\xff\xd8\xff\xe0", "image/jpeg"),
+        (b"RIFF\x00\x00\x00\x00WEBP", "image/webp"),
+    ],
+)
+def test_the_content_type_is_sniffed_not_taken_on_trust(db, prefix, expected):
+    """The data URL always claims PNG here; the stored type follows the bytes."""
+    store = FakeObjectStore()
+    data = prefix + b"-the-rest-of-the-drawing"
+    url = "data:image/png;base64," + base64.b64encode(data).decode()
+    response = post_drawing(
+        client(FakeDrawingRecognizer(), store=store, engine=db), {"image": url}
+    )
+    assert response.status_code == 200
+    name = drawings_in(db)[0].image_object
+    assert store.objects[name][0] == expected
+
+
+def test_bytes_that_are_not_an_image_we_serve_are_refused(db):
+    """An SVG decodes fine and is an image to a browser -- and can carry script. Not stored."""
+    svg = b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>"
+    url = "data:image/svg+xml;base64," + base64.b64encode(svg).decode()
+    store = FakeObjectStore()
+    response = post_drawing(
+        client(FakeDrawingRecognizer(), store=store, engine=db), {"image": url}
+    )
+    assert (response.status_code, response.json()["error"]) == (400, "bad_image")
+    assert store.objects == {} and drawings_in(db) == []
+
+
+# ------------------------------------------------------------------------------ authorisation
+
+
+def test_another_parents_child_is_answered_exactly_as_one_that_does_not_exist(db):
+    """The rule this route exists to keep: parent A must not learn that B's child is real.
+
+    Status, body *and* headers, because a difference in any of them is the oracle.
+    """
+    c = client(FakeDrawingRecognizer(), engine=db)
+    theirs = post_drawing(c, child_id=OTHER_CHILD)
+    nobody = post_drawing(c, child_id="00000000-0000-4000-8000-00000000dead")
+    assert theirs.status_code == nobody.status_code == 404
+    assert theirs.json() == nobody.json()
+    ignore = {"date", "content-length", "server"}
+    assert {k: v for k, v in theirs.headers.items() if k.lower() not in ignore} == {
+        k: v for k, v in nobody.headers.items() if k.lower() not in ignore
+    }
+
+
+def test_a_drawing_for_another_parents_child_is_neither_stored_nor_recognised(db):
+    store = FakeObjectStore()
+    c = client(Refuses(), store=store, engine=db)
+    assert post_drawing(c, child_id=OTHER_CHILD).status_code == 404
+    assert store.objects == {}
+    assert drawings_in(db) == [], "no row, and none on the other family either"
+
+
+def test_a_child_whose_consent_is_not_active_is_refused_and_told_apart(db):
+    """Their own child, so naming the reason leaks nothing -- and the app must act on it."""
+    with db.begin() as connection:
+        connection.execute(
+            sa.text("UPDATE children SET consent_state = 'withdrawn' WHERE child_id = :c"),
+            {"c": CHILD},
+        )
+    store = FakeObjectStore()
+    response = post_drawing(client(Refuses(), store=store, engine=db))
+    assert (response.status_code, response.json()["error"]) == (403, "no_consent")
+    assert store.objects == {} and drawings_in(db) == []
+
+
+def test_a_signed_out_caller_never_reaches_the_database():
+    """`NoDatabase` raises if touched: the 401 must come first, as `8d5a06a` fixed."""
+    response = post_drawing(client(FakeDrawingRecognizer(), session=lambda request: None))
+    assert response.status_code == 401
+
+
+# --------------------------------------------------------------------- nothing is left behind
+
+
+def test_a_failed_upload_leaves_no_row(db):
+    store = FakeObjectStore()
+    store.put_fails = StorageFailed("the bucket said no")
+    response = post_drawing(client(FakeDrawingRecognizer(), store=store, engine=db))
+    assert (response.status_code, response.json()["error"]) == (503, "storage_unavailable")
+    assert drawings_in(db) == []
+
+
+def test_a_failed_insert_takes_the_object_back_out(db, monkeypatch):
+    """The orphan case: bytes in the bucket that no row names.
+
+    `children` is where the deletion walk starts, so an object no row points at is a child's
+    drawing that no deletion could ever find. The route cleans it up itself.
+    """
+    store = FakeObjectStore()
+
+    def no(*args, **kwargs):
+        raise sa.exc.OperationalError("INSERT", {}, Exception("disk full"))
+
+    monkeypatch.setattr(app_module, "record_drawing", no)
+    response = post_drawing(client(FakeDrawingRecognizer(), store=store, engine=db))
+    assert (response.status_code, response.json()["error"]) == (503, "storage_unavailable")
+    assert drawings_in(db) == []
+    assert len(store.deleted) == 1, "the object was taken back out"
+    assert store.objects == {}
+
+
+def test_a_cleanup_that_also_fails_is_still_a_503_and_logs_no_object_name(db, monkeypatch):
+    """Both failed. The caller's answer is unchanged, and the log must not name the orphan."""
+    logs = []
+    store = FakeObjectStore()
+    store.delete_fails = StorageFailed("the bucket said no twice")
+
+    def no(*args, **kwargs):
+        raise sa.exc.OperationalError("INSERT", {}, Exception("disk full"))
+
+    monkeypatch.setattr(app_module, "record_drawing", no)
+    response = post_drawing(client(FakeDrawingRecognizer(), store=store, engine=db, logs=logs))
+    assert response.status_code == 503
+    orphan = store.deleted[0]
+    assert orphan not in json.dumps(logs), "the one string that would find it in the bucket"
+    assert logs[-1]["error"] == "OperationalError+StorageFailed"
+
+
+def test_a_sleeping_recogniser_leaves_nothing_in_the_bucket(db):
+    """Recognise *then* store, so the commonest failure opens no orphan window at all."""
+    store = FakeObjectStore()
+
+    class Asleep(FakeDrawingRecognizer):
+        def analyse(self, image):
+            raise urllib.error.URLError("the laptop is asleep")
+
+    response = post_drawing(client(Asleep(), store=store, engine=db))
+    assert response.status_code == 503
+    assert store.objects == {} and store.deleted == [], "never uploaded, so nothing to clean up"
+    assert drawings_in(db) == []
 
 
 @pytest.mark.parametrize(
@@ -228,12 +501,12 @@ def test_the_drawing_cap_is_the_workers():
         (ValueError("the worker answered with a different model"), 502, "recogniser_error"),
     ],
 )
-def test_a_failing_worker_is_a_fixed_message_never_its_text(error, status, code):
+def test_a_failing_worker_is_a_fixed_message_never_its_text(db, error, status, code):
     class Down:
         def analyse(self, image):
             raise error
 
-    response = post_drawing(client(Down()))
+    response = post_drawing(client(Down(), engine=db))
     assert response.status_code == status
     assert response.json()["error"] == code
     assert "different model" not in response.text and "refused" not in response.text
@@ -248,7 +521,7 @@ def test_a_failing_worker_is_a_fixed_message_never_its_text(error, status, code)
         (ValueError(SECRET), "ValueError"),
     ],
 )
-def test_a_failing_worker_logs_its_type_never_its_text(error, logged):
+def test_a_failing_worker_logs_its_type_never_its_text(db, error, logged):
     """So a person can tell a refused connection or a TLS fault from a sleeping laptop (F10)."""
 
     class Down:
@@ -256,11 +529,11 @@ def test_a_failing_worker_logs_its_type_never_its_text(error, logged):
             raise error
 
     logs = []
-    post_drawing(client(Down(), logs))
+    post_drawing(client(Down(), logs, engine=db))
     assert logs[-1]["error"] == logged and SECRET not in json.dumps(logs)
 
 
-def test_an_unhandled_error_is_a_500_in_the_apps_shape_logged_by_type_only():
+def test_an_unhandled_error_is_a_500_in_the_apps_shape_logged_by_type_only(db):
     """Review of #139, F1: e.g. google.auth failing to mint a token. Not uvicorn's plain-text 500,
     and never the exception's text in the response or the log."""
 
@@ -269,7 +542,7 @@ def test_an_unhandled_error_is_a_500_in_the_apps_shape_logged_by_type_only():
             raise KeyError(SECRET)
 
     logs = []
-    response = post_drawing(client(Breaks(), logs))
+    response = post_drawing(client(Breaks(), logs, engine=db))
     assert response.status_code == 500
     assert set(response.json()) == {"error", "message"}
     assert SECRET not in response.text and SECRET not in json.dumps(logs)
@@ -288,9 +561,9 @@ def test_a_malformed_worker_url_fails_at_startup_not_per_request(monkeypatch):
 # --------------------------------------------------------------------------------- privacy
 
 
-def test_the_request_log_holds_no_body_label_query_or_id():
+def test_the_request_log_holds_no_body_label_query_or_id(db):
     logs = []
-    c = client(FakeDrawingRecognizer(label="dragon"), logs)
+    c = client(FakeDrawingRecognizer(label="dragon"), logs, engine=db)
     post_drawing(c)
     c.post("/v1/books:dryRun", json=FIXTURE)
     lines = json.dumps(logs)
@@ -329,7 +602,7 @@ def test_the_module_level_app_has_no_docs_routes():
     assert c.get("/docs").status_code == 404 and c.get("/openapi.json").status_code == 404
 
 
-def test_an_oversized_chunked_upload_stops_being_read_at_the_cap():
+def test_an_oversized_chunked_upload_stops_being_read_at_the_cap(db):
     """Refused as soon as the cap is passed, not after the whole body is buffered."""
     import asyncio
 
@@ -362,14 +635,15 @@ def test_an_oversized_chunked_upload_stops_being_read_at_the_cap():
     }
     app = app_module.create_app(
         session=lambda request: SIGNED_IN,
-        recognizer=lambda: Refuses(), log=lambda record: None
+        recognizer=lambda: Refuses(), log=lambda record: None,
+        store=lambda: FakeObjectStore(), engine=lambda: db,
     )
     asyncio.run(app(scope, receive, send))
     assert sent[0]["status"] == 413
     assert served <= app_module.MAX_BODY_BYTES // len(piece) + 2
 
 
-def test_a_caller_hanging_up_mid_upload_is_a_499_not_a_500():
+def test_a_caller_hanging_up_mid_upload_is_a_499_not_a_500(db):
     from starlette.requests import ClientDisconnect
 
     class HangsUp(FakeDrawingRecognizer):
@@ -377,7 +651,7 @@ def test_a_caller_hanging_up_mid_upload_is_a_499_not_a_500():
             raise ClientDisconnect()
 
     logs = []
-    response = post_drawing(client(HangsUp(), logs))
+    response = post_drawing(client(HangsUp(), logs, engine=db))
     assert response.status_code == 499
     assert (logs[-1]["status"], logs[-1]["error"]) == (499, "ClientDisconnect")
 

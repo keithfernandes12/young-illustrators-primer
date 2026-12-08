@@ -16,7 +16,14 @@ Three routes in this slice:
   to the drawing worker (S6m) through `RemoteRecognizer`. It returns the public projection of the
   analysis: ``{drawing_id, description, characters: [{label, confidence, body_type, candidates}]}``.
   The embedding, keypoints, crops and masks are the private sheet and never leave the server. Off
-  (503) unless ``DRAWING_WORKER_URL`` is set.
+  (503) unless ``DRAWING_WORKER_URL`` **and** ``DRAWINGS_BUCKET`` are both set.
+
+  The drawing is now **kept**: the bytes go to the drawings bucket under a generated name and the
+  `drawings` row records that name, the full sha256 and the public projection. ``drawing_id`` is
+  the row's uuid and is opaque -- it was a truncated content hash before this slice. The child is
+  checked against the signed-in parent first, and a child that is not theirs is answered exactly
+  as one that does not exist. **Consent to *store* is not checked** and is waived for the demo:
+  KAN-260.
 
 **The service is public, and the session is the boundary** (2026-12-08). It serves `app/` from
 this origin, so a browser reaches it, and a browser cannot present a Google identity token --
@@ -51,11 +58,13 @@ import json
 import os
 import time
 import urllib.error
+import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Final
 
+import sqlalchemy as sa
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -78,6 +87,7 @@ from primer.serving.accounts import register as register_accounts
 from primer.serving.answers import fail
 from primer.serving.book import STYLES, Book, build_book
 from primer.serving.gate import register as register_gate
+from primer.serving.objects import ObjectStore, StorageFailed, media_type_for, store_from
 from primer.speech.interface import FakeSpeechSynthesizer
 from primer.story.client import (
     StoryGenerationFailed,
@@ -223,14 +233,6 @@ def decode_data_url(value: str) -> bytes | None:
     return data or None
 
 
-def drawing_id_for(image: bytes) -> str:
-    """A content hash: it names the drawing without saying anything about the child.
-
-    Not persisted in this slice (no database yet); app-database S2b gives drawings real ids.
-    """
-    return hashlib.sha256(image).hexdigest()[:32]
-
-
 def remote_recognizer_from(environ: Mapping[str, str]) -> DrawingRecognizer | None:
     """`RemoteRecognizer` for ``DRAWING_WORKER_URL``, or None when it is unset (the route is off)."""
     url = environ.get("DRAWING_WORKER_URL", "").strip()
@@ -299,6 +301,72 @@ def signed_in_parent(request: Request) -> str | None:
     return signed_in(request, db_module.engine(), dt.datetime.now(dt.UTC))
 
 
+#: The prefix every drawing object is stored under. `objects.name_under` adds the uuid.
+DRAWINGS_PREFIX: Final = "drawings"
+
+
+def _default_engine() -> sa.Engine:
+    """The app database. Imported inside, for the reason `signed_in_parent` gives."""
+    from primer.serving import db as db_module
+
+    return db_module.engine()
+
+
+def child_consent(engine: sa.Engine, uid: str, child_id: str) -> str | None:
+    """The consent state of `child_id` **if it belongs to `uid`**, else None.
+
+    One query answers both questions on purpose. A child of another parent and a child that does
+    not exist must be indistinguishable to the caller, and the surest way to keep two answers
+    identical is to have only one of them: both arrive here as None. Were this two calls -- "does
+    it exist", then "is it yours" -- the first would answer for every parent's children, which is
+    exactly the cross-parent read the media route is built to prevent, moved to the write side.
+    """
+    with engine.begin() as connection:
+        row = connection.execute(
+            sa.text("SELECT consent_state FROM children WHERE child_id = :child_id AND uid = :uid"),
+            {"child_id": child_id, "uid": uid},
+        ).first()
+    return str(row[0]) if row is not None else None
+
+
+def record_drawing(
+    engine: sa.Engine,
+    *,
+    drawing_id: str,
+    child_id: str,
+    image_object: str,
+    content_hash: str,
+    analysis: dict[str, Any],
+    moment: dt.datetime,
+) -> None:
+    """Write the `drawings` row for an object already in the bucket.
+
+    Deliberately the last step, and deliberately its own function: the route has to survive this
+    failing after a successful upload, and a named function is something a test can make raise
+    without a broken database or a mock of SQLAlchemy.
+
+    `analysis` is the **public projection** only -- what `/v1/drawings` returns. The embedding,
+    keypoints, crops and masks belong in `drawing_sheets`, which this slice does not write.
+    """
+    with engine.begin() as connection:
+        connection.execute(
+            sa.text(
+                "INSERT INTO drawings"
+                " (drawing_id, child_id, image_object, content_hash, analysis, status, created_at)"
+                " VALUES (:drawing_id, :child_id, :image_object, :content_hash, :analysis,"
+                " 'active', :created_at)"
+            ),
+            {
+                "drawing_id": drawing_id,
+                "child_id": child_id,
+                "image_object": image_object,
+                "content_hash": content_hash,
+                "analysis": json.dumps(analysis),
+                "created_at": moment,
+            },
+        )
+
+
 def create_app(
     *,
     recognizer: Callable[[], DrawingRecognizer | None] | None = None,
@@ -308,6 +376,9 @@ def create_app(
     accounts: Callable[[FastAPI], None] | None = register_accounts,
     parent_gate: Callable[[FastAPI], None] | None = register_gate,
     session: Callable[[Request], str | None] = signed_in_parent,
+    store: Callable[[], ObjectStore | None] = lambda: store_from(os.environ),
+    engine: Callable[[], sa.Engine] | None = None,
+    now: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC),
     web_root: Path | None = APP_ROOT,
 ) -> FastAPI:
     """The app. ``recognizer`` builds the drawing recogniser (default: from ``DRAWING_WORKER_URL``).
@@ -321,9 +392,32 @@ def create_app(
     it off: every caller that leaves it alone gets the real check. `/v1/drawings` and
     `/v1/books:dryRun` both require it, which is what makes the service safe to expose to a
     browser -- see the note on the gate below.
+
+    ``store`` is where a drawing's bytes go (default: the bucket in ``DRAWINGS_BUCKET``), and
+    ``engine`` is the database its row is written to. Both are seams for the same reason
+    ``session`` is: the drawing route is now testable with no credentials, no network and no
+    bucket. An **unset** ``DRAWINGS_BUCKET`` makes the route answer 503, exactly as an unset
+    ``DRAWING_WORKER_URL`` does -- it never means "recognise the drawing but keep no copy", which
+    would be a gateway that looks healthy while losing every picture a child draws.
+
+    Like the recogniser, the store is built once here; unlike it, its *client* is built on the
+    first request (`objects.GcsObjectStore`), so absent credentials are a 503 rather than a
+    revision that fails its startup probe.
     """
     make_recognizer = recognizer or (lambda: remote_recognizer_from(os.environ))
     drawing_recognizer = make_recognizer()
+    drawing_store = store()
+    # The engine is built on first use, not here, and `held` keeps it to one. A signed-out caller
+    # must still get its 401 without the database being touched at all -- that is what `8d5a06a`
+    # fixed for the cookie check, and the drawing route must not undo it. `gate.register` holds
+    # its engine the same way.
+    make_engine = engine or _default_engine
+    held: dict[str, sa.Engine] = {}
+
+    def database() -> sa.Engine:
+        if "engine" not in held:
+            held["engine"] = make_engine()
+        return held["engine"]
     # Built once, for the reason the recogniser is: a malformed `STORY_WORKER_URL` then fails the
     # revision's startup probe instead of answering every dry run with a 500 (review of #139, F1).
     story_writer = dry_run_writer()
@@ -426,10 +520,15 @@ def create_app(
         # whether the recogniser is switched on. This route forwards a child's drawing to a paid
         # GPU worker, and it is the route every "never add allUsers" warning in this repository was
         # written about.
-        if await run_in_threadpool(session, request) is None:
+        parent = await run_in_threadpool(session, request)
+        if parent is None:
             return fail(401, "not_signed_in", "Sign in to continue.")
         recognizer = drawing_recognizer
         if recognizer is None:
+            return fail(503, "recogniser_unavailable", "Drawing recognition is not switched on.")
+        if drawing_store is None:
+            # No bucket configured. The same answer as no recogniser, and for the same reason: the
+            # route cannot do its job. It must not fall back to recognising and storing nothing.
             return fail(503, "recogniser_unavailable", "Drawing recognition is not switched on.")
         if not child_id:
             return fail(400, "no_child", "Say which child this drawing is for.")
@@ -438,7 +537,34 @@ def create_app(
         except ValueError:
             declared = 0
         if declared > MAX_BODY_BYTES:
+            # A header, so it costs nothing; checked before the database so an obviously oversized
+            # request is refused without a query.
             return fail(413, "too_large", "That drawing is too large.")
+        # Whose child this is: before a single byte of the body is read, and before the paid GPU
+        # worker is called. A child of another parent and a child that does not exist get the
+        # *same* answer, which is the write-side half of the rule the media route turns on.
+        try:
+            consent = await run_in_threadpool(child_consent, database(), parent, child_id)
+        except sa.exc.SQLAlchemyError as error:
+            request.state.error = type(error).__name__
+            return fail(503, "storage_unavailable", "That drawing could not be saved. Try again soon.")
+        if consent is None:
+            return fail(404, "no_child", "Say which child this drawing is for.")
+        if consent != "active":
+            # The parent's own child, so saying so leaks nothing to anyone else, and the app needs
+            # to tell them apart: this one is answered by finishing consent, not by trying again.
+            return fail(403, "no_consent", "That child's grown-up has not finished setting things up.")
+        # ---------------------------------------------------------------------------------
+        # CONSENT-TO-STORE IS WAIVED HERE -- KAN-260, a decision of 2026-12-08, not an oversight.
+        #
+        # `children.consent_state` is checked above; the `store_drawings` **scope** in `consents`
+        # is not, so a drawing is kept in the bucket even for a child whose parent allowed
+        # processing but not storage. Enforcing it is not a conditional around the upload: with
+        # the scope off, the brief requires the object to be deleted when the *review* is
+        # resolved -- approved or abandoned -- which needs a review lifecycle, a deletion worker
+        # and different consent copy. That is KAN-260, and none of it is needed for a demo whose
+        # drawings are synthetic or consented.
+        # ---------------------------------------------------------------------------------
         # Read in pieces and stop at the cap: a chunked upload declares no length, and `request.body()`
         # would buffer all of it before the check (review of #139, follow-up).
         pieces: list[bytes] = []
@@ -459,6 +585,12 @@ def create_app(
         if len(image) > MAX_DRAWING_BYTES:
             # Over the worker's own cap: the same answer the worker's 413 gets below.
             return fail(413, "too_large", "That drawing is too large.")
+        # What the bytes *are*, by their magic numbers, never by what the data URL claimed. The
+        # media route will hand this back to a browser as the object's content type, so a type
+        # taken on trust here becomes a type a browser is told to believe later.
+        media_type = media_type_for(image)
+        if media_type is None:
+            return fail(400, "bad_image", "That drawing did not arrive properly.")
         try:
             # The call blocks on the network; in the thread pool, a slow worker stalls only this request.
             analysis = await run_in_threadpool(recognizer.analyse, image)
@@ -490,7 +622,47 @@ def create_app(
         except ValueError as error:
             request.state.error = type(error).__name__
             return fail(502, "recogniser_error", "The drawing could not be recognised.")
-        return JSONResponse({"drawing_id": drawing_id_for(image), **analysis_view(analysis)})
+        view = analysis_view(analysis)
+        # **Recognise, then store, then record.** Nothing needs the bytes durable before
+        # recognition -- `analyse` takes them in memory -- and the recogniser runs on a member's
+        # laptop, so its 503 is the failure this route meets most often. Uploading first would
+        # open an orphan window on every one of those. This order leaves exactly one window, the
+        # insert below, and that one is cleaned up.
+        try:
+            image_object = await run_in_threadpool(drawing_store.put, DRAWINGS_PREFIX, media_type, image)
+        except StorageFailed as error:
+            # One named exception, because the store translates the client's own (`objects`).
+            request.state.error = type(error).__name__
+            return fail(503, "storage_unavailable", "That drawing could not be saved. Try again soon.")
+        drawing_id = str(uuid.uuid4())
+        try:
+            await run_in_threadpool(
+                record_drawing,
+                database(),
+                drawing_id=drawing_id,
+                child_id=child_id,
+                image_object=image_object,
+                # The **full** 64-character digest, which is what `drawings.content_hash` is
+                # specified as. The route used to answer with a 32-character truncation of this
+                # as the drawing's id; the row's uuid replaces it, and the id is now opaque.
+                content_hash=hashlib.sha256(image).hexdigest(),
+                analysis=view,
+                moment=now(),
+            )
+        except sa.exc.SQLAlchemyError as error:
+            request.state.error = type(error).__name__
+            # The bytes are in the bucket and no row names them: a child's drawing that the
+            # deletion walk, which starts at `children`, could never reach. Best effort, because
+            # the caller's answer is the same either way and a raise here would replace a
+            # recoverable orphan with a 500.
+            try:
+                await run_in_threadpool(drawing_store.delete, image_object)
+            except StorageFailed as cleanup:
+                # Both failed. The object name is deliberately *not* logged -- it is the one
+                # string that would let a reader of the logs find a child's drawing in the bucket.
+                request.state.error = f"{type(error).__name__}+{type(cleanup).__name__}"
+            return fail(503, "storage_unavailable", "That drawing could not be saved. Try again soon.")
+        return JSONResponse({"drawing_id": drawing_id, **view})
 
     # The account routes live in their own module: they are the only ones that handle a password,
     # and keeping that file small enough to read in one sitting is worth an import. `accounts`
