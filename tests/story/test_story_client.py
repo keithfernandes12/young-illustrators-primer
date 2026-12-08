@@ -59,6 +59,17 @@ def _writer(payload: dict[str, Any] | Exception, sent: list[Any] | None = None) 
 OK = {"status": "ok", "story": {"title": "Pip", "pages": ["one", "two"]}, "request_id": "r1"}
 
 
+def test_the_timeout_leaves_room_for_the_measured_generation() -> None:
+    """The service's author measures ~70 s on CPU, so the old 75 s budget was a coin flip.
+
+    Pinned because the number looks arbitrary and is not: nothing else in the request path
+    would fail if someone lowered it, until a demo lost half its stories.
+    """
+    sent: list[Any] = []
+    _writer(OK, sent).write(StoryRequest(prompt="a cat", age=5))
+    assert sent[0][1] >= 150
+
+
 # --- what it sends -----------------------------------------------------------------------
 
 
