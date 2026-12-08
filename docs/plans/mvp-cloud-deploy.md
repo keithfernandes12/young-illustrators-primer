@@ -110,6 +110,25 @@ Three names exist for the same role — `drawing/worker.py`, `illustration/worke
   rather than a step in this one. The correction is kept rather than tidied away: the map's whole
   purpose is to stop work starting on something that cannot finish, and it nearly failed at that
   on its first use.
+
+  > **Correction, 2026-12-08: the bucket exists now, and this note is half wrong.**
+  > `gcloud storage buckets describe gs://yip-user-content` returns it: `US-CENTRAL1`, with
+  > `public_access_prevention: enforced`, so it cannot be made world-readable even by accident.
+  > The sentence above says it does not exist, and that is the half to stop believing.
+  >
+  > **The other half still holds, and is now the whole blocker: there is no code.** Nothing under
+  > `src/primer/serving/` can write to a bucket — no `storage.Client`, no upload call, nothing but
+  > `app.py`'s docstring describing the intent. So S9b waits on an upload path on `/v1/drawings`
+  > and a media route to serve the bytes back, and no longer on anybody provisioning anything.
+  >
+  > Corrected here rather than rewritten above, for the reason the original note gives: this entry
+  > exists to stop work starting on something that cannot finish, and it is only worth that if it
+  > is kept true. It was wrong for one day.
+  >
+  > **The media route is the shared piece.** Narration needs it too — the CSP is
+  > `media-src 'self'` and `img-src 'self' data:`, so bytes must come from our own origin and a
+  > `gs://` URL must never reach the page. One route unblocks two stages, and neither half of it
+  > needs a model.
 - **S9d · Safety and readability.** Not a client slice: there is nothing to call. These are
   `mvp-cloud-deploy` S3 and S4, still "not started", and they are the two that decide whether a
   story reaches a child. In-process is likely right for both — they are small models beside a
@@ -2292,12 +2311,24 @@ rediscovered from scratch.
 with no infrastructure at all — which is how the image was smoke-tested locally. A real loss,
 accepted because a publicly reachable endpoint that generates text must know who is asking.
 
-**What it does not clear:** public is not "safe for real children's drawings". The old manifest
-header said "private until sessions *and consent* exist"; sessions now do, consent does not, and
-KAN-223 (does Cloud Run's request log keep `?child_id=`) is open. Real children's drawings stay
-gated on KAN-94 and KAN-223; until then only synthetic or the team's own go to a public `yip-api`.
+**Two gates, decided separately.** The old manifest header said "private until sessions *and
+consent* exist"; sessions now do, consent does not.
+
+- **Platform request log: accepted 2026-12-08** (owner decision, recorded via the session that asked).
+  Public means Cloud Run's own log records the full URL, `?child_id=` included. KAN-223 tracks
+  removing it. Defensible because `child_id` is an opaque 36-character id that identifies nothing
+  without the database and `children.nickname` never reaches a URL; and the application's own
+  logging stays as strict as it is (no bodies, labels, prompt, story, `child_id` or query string; the
+  route template, never the path; access log off) and is not to be loosened to match the platform's.
+- **Real children's drawings stay gated on KAN-94**, as this plan says throughout ("real children's
+  drawings before KAN-94", "only synthetic or consented drawings (KAN-94)"). Not a new decision,
+  and not repealed by the one above.
+
 Not in this change, and to be tracked: a per-caller throttle on the public sign-up and sign-in
-routes and on the paid ones, and tying `child_id` to the session's parent (the 2026-12-07 decision).
+routes and on the paid ones; tying `child_id` to the session's parent (the 2026-12-07 decision); and
+whether `dev.html` ("Model health", linked from three pages, reading `fixtures/stages.json`) belongs
+on a public origin at all -- the fix is to gate it behind the parent gate or unlink it, an `app/`
+change with a kids-ux dimension, not to 404 it by leaving it out of the image.
 
 
 

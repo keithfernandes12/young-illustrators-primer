@@ -11,6 +11,7 @@ claimed, so registering it too early silently swallows `/v1/...` and `/healthz`.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -96,7 +97,8 @@ def test_the_security_headers_are_on_the_api_too(client: TestClient) -> None:
 def test_the_security_headers_are_on_refusals_and_misses() -> None:
     """Errors too: a middleware that skipped `status >= 400` passed every other test (review F7).
 
-    401 is the gate, 404 is the static mount, 503 is the route's own "recogniser is off".
+    401 is the gate, 404 is the static mount, 503 is the route's own "recogniser is off", and
+    500 is a writer that raises (the app's own handler answers it, inside the middleware).
     """
     signed_out = TestClient(
         app_module.create_app(recognizer=lambda: None, session=lambda request: None)
@@ -104,7 +106,20 @@ def test_the_security_headers_are_on_refusals_and_misses() -> None:
     signed_in = TestClient(
         app_module.create_app(recognizer=lambda: None, session=lambda request: SIGNED_IN)
     )
+    class Exploding:
+        def write(self, request):
+            raise RuntimeError("boom")
+
+    failing = TestClient(
+        app_module.create_app(
+            recognizer=lambda: None,
+            session=lambda request: SIGNED_IN,
+            dry_run_writer=lambda: Exploding(),
+        )
+    )
+    dry_run = json.loads((ROOT / "tests" / "fixtures" / "smoke_book_request.json").read_text("utf-8"))
     answers = {
+        500: failing.post("/v1/books:dryRun", json=dry_run),
         401: signed_out.post("/v1/drawings", params={"child_id": "x"}, json={"image": "data:,"}),
         404: signed_in.get("/nothing-here.html"),
         503: signed_in.post("/v1/drawings", params={"child_id": "x"}, json={"image": "data:,"}),

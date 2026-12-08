@@ -26,9 +26,18 @@ if [[ "$SERVICE" == "yip-api" ]]; then
     echo "SMOKE_RESULT: FAIL"; exit 1
   fi
   BODY="$STATE_DIR/$SERVICE.smoke.json"   # per-service, inside the repo, not a shared /tmp name
-  code=$(curl -s -o "$BODY" -w '%{http_code}' "${AUTH[@]}" -H 'Content-Type: application/json' \
+  # Since #167 the dry run needs a signed-in parent. With no SMOKE_COOKIE the right answer is 401
+  # `not_signed_in`: the gate is closed, which is the thing a public service must prove. With
+  # SMOKE_COOKIE (the `yip_session` value of a verified parent, from the environment only) the
+  # dry run itself runs and must answer 200. The cookie is for a SMOKE_URL or a canary you own.
+  COOKIE=()
+  EXPECT=401
+  if [[ -n "${SMOKE_COOKIE:-}" ]]; then COOKIE=(-H "Cookie: yip_session=$SMOKE_COOKIE"); EXPECT=200; fi
+  code=$(curl -s -o "$BODY" -w '%{http_code}' "${AUTH[@]}" "${COOKIE[@]}" \
+         -H 'Content-Type: application/json' \
          -X POST --data @"$FIXTURE" "$URL/v1/books:dryRun" || echo 000)
-  echo "POST /v1/books:dryRun -> $code"; head -c 400 "$BODY"; echo
-  [[ "$code" == "200" ]] || ok=0
+  echo "POST /v1/books:dryRun -> $code (expected $EXPECT)"; head -c 400 "$BODY"; echo
+  [[ "$code" == "$EXPECT" ]] || ok=0
+  if [[ "$EXPECT" == "401" ]]; then grep -q '"not_signed_in"' "$BODY" || ok=0; fi
 fi
 if [[ $ok -eq 1 ]]; then echo "SMOKE_RESULT: PASS"; else echo "SMOKE_RESULT: FAIL"; exit 1; fi

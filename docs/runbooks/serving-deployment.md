@@ -320,14 +320,23 @@ a child's drawing to a paid GPU worker, and that is what the binding would expos
 IAM takes up to about two minutes to propagate. A request in the meantime answers with the same
 HTML 404 as an unauthorised one, so wait before concluding anything from a failure.
 
-**Public does not mean cleared for real children's drawings.** The old header on `service.yaml`
-said "private until sessions **and consent** exist". Sessions exist now; consent does not
-(`accounts.POLICY_VERSION` records which policy text was current, not that anyone agreed to it).
-KAN-223 is also open: Cloud Run's own request log may record `?child_id=` for `/v1/drawings`, and
-nobody has verified what it keeps. The plan already gates real children's drawings on KAN-94
-(`mvp-cloud-deploy`). Until both are settled, the only drawings sent to a public
-`yip-api` are **synthetic or the team's own**, never a real child's. That is a condition on use,
-not something the service enforces.
+**What going public changes for children's data: two separate gates, decided separately.**
+
+- **The platform request log: accepted, with a date.** On a public service Cloud Run's own request
+  log records the full URL, including `?child_id=` on `/v1/drawings`. The owner accepted that
+  knowingly on **2026-12-08** (owner decision, recorded via the session that asked), and **KAN-223 tracks removing it** rather than merely noting it. It is
+  defensible because `child_id` is an opaque 36-character id (`models.py`, `CHILD_ID`) that
+  identifies nothing without the database, and `children.nickname` never reaches a URL. **The
+  application's own logging is already right and must not be loosened to match the platform's:**
+  `app.py` never logs bodies, the drawing, labels, the prompt, the story, `child_id` or any query
+  string, its one log line carries the route template and never the path, and uvicorn's access log
+  is off. The gap is Cloud Run's log, which the application does not control.
+- **Real children's drawings: unchanged.** The plan has always gated them on KAN-94, the safety
+  check on generated illustrations ("real children's drawings before KAN-94", `mvp-cloud-deploy`);
+  no issue tracks consent on its own yet. Sessions exist now;
+  consent does not (`accounts.POLICY_VERSION` records which policy text was current, not that
+  anyone agreed to it). Making the service public is not a decision about either, and does not
+  repeal that gate.
 
 ## If something goes wrong
 
