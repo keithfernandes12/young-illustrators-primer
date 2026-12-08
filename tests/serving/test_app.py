@@ -107,12 +107,16 @@ def db(migrated, sqlite_engine):
 
 
 def drawings_in(engine):
+    """Every drawing row, read back through the mapped table.
+
+    Through the model rather than `sa.text`, so `analysis` arrives as the dict the column is
+    declared to hold. A raw text select would hand back whatever string the driver stored and
+    hide a double-encoded JSON column.
+    """
+    from primer.serving.models import Drawing
+
     with engine.begin() as connection:
-        return connection.execute(
-            sa.text(
-                "SELECT drawing_id, child_id, image_object, content_hash, status FROM drawings"
-            )
-        ).all()
+        return connection.execute(sa.select(Drawing)).all()
 
 
 def signed_out():
@@ -334,6 +338,21 @@ def test_the_row_and_the_object_agree(db):
     # The object named by the row is the object in the bucket, and it holds the child's bytes.
     assert set(store.objects) == {row.image_object}
     assert store.objects[row.image_object] == ("image/png", PNG)
+
+
+def test_the_row_keeps_the_public_projection_as_json_and_not_a_string(db):
+    """`analysis` is a JSON column, so it must come back a dict.
+
+    Written as a `json.dumps` string it would look identical on SQLite and be stored as a JSON
+    *string* by Postgres -- a difference no test here could see unless it reads the column back
+    through the mapped table, which `drawings_in` does.
+    """
+    response = post_drawing(client(FakeDrawingRecognizer(label="dragon"), engine=db))
+    row = drawings_in(db)[0]
+    assert isinstance(row.analysis, dict), "a dict, not a JSON-encoded string"
+    body = response.json()
+    assert row.analysis == {k: v for k, v in body.items() if k != "drawing_id"}
+    assert "embedding" not in json.dumps(row.analysis), "the private sheet is not in this row"
 
 
 def test_the_object_name_says_nothing_about_the_child(db):

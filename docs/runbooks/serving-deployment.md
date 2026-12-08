@@ -174,10 +174,24 @@ Check the state with the `get-iam-policy` command in prerequisite 1 rather than 
 
 `--set-env-vars` and `--set-secrets` set exactly what they list and clear the rest, so a variable
 added to the service some other way is dropped by the next deploy from this runbook. In particular
-`/v1/drawings` answers 503 until `DRAWING_WORKER_URL` is set (`primer/serving/app.py`; the worker
-and its tunnel are in `docs/runbooks/drawing-worker-setup.md`):
-append `,DRAWING_WORKER_URL=<url>` to the `--set-env-vars` list in this command, and keep it there on
-every later deploy.
+`/v1/drawings` answers 503 until **both** `DRAWING_WORKER_URL` and `DRAWINGS_BUCKET` are set
+(`primer/serving/app.py`; the worker and its tunnel are in `docs/runbooks/drawing-worker-setup.md`):
+append `,DRAWING_WORKER_URL=<url>,DRAWINGS_BUCKET=yip-user-content` to the `--set-env-vars` list in
+this command, and keep both there on every later deploy.
+
+`DRAWINGS_BUCKET` is where the child's drawing is kept, and the route refuses rather than
+recognise a drawing and store nothing, so a deploy that sets the worker but not the bucket turns
+drawings **off** — the 503 reads `recogniser_unavailable` either way, but the request log says
+`NoDrawingsBucket` when it is this one. The service account also needs object create **and
+delete** on the bucket; delete is not optional, because the route removes the object it just
+wrote if the database row fails, and without it a failed write leaves a child's drawing in the
+bucket that no deletion walk can reach:
+
+```
+gcloud storage buckets add-iam-policy-binding gs://yip-user-content \
+  --member=serviceAccount:yip-api@young-illustrators-primer.iam.gserviceaccount.com \
+  --role=roles/storage.objectAdmin --project=young-illustrators-primer
+```
 
 The numbers are not arbitrary and are not yours to tune here: `maxScale 4` with a pool of 2 per
 instance is what keeps the gateway inside `yip-db`'s connection budget (`app-database`, decision

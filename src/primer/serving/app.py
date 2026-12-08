@@ -87,6 +87,7 @@ from primer.serving.accounts import register as register_accounts
 from primer.serving.answers import fail
 from primer.serving.book import STYLES, Book, build_book
 from primer.serving.gate import register as register_gate
+from primer.serving.models import Drawing
 from primer.serving.objects import ObjectStore, StorageFailed, media_type_for, store_from
 from primer.speech.interface import FakeSpeechSynthesizer
 from primer.story.client import (
@@ -348,22 +349,22 @@ def record_drawing(
     `analysis` is the **public projection** only -- what `/v1/drawings` returns. The embedding,
     keypoints, crops and masks belong in `drawing_sheets`, which this slice does not write.
     """
+    # `sa.insert` on the mapped table, not `sa.text`, and `analysis` as a dict: the column is
+    # `JSON`, so SQLAlchemy serialises it for the dialect in hand. Passing a `json.dumps` string
+    # instead would be stored as a JSON *string* by Postgres while looking right on SQLite, which
+    # is the sort of difference a green test run here would not show. `accounts.py` writes
+    # `parents.display_order` the same way.
     with engine.begin() as connection:
         connection.execute(
-            sa.text(
-                "INSERT INTO drawings"
-                " (drawing_id, child_id, image_object, content_hash, analysis, status, created_at)"
-                " VALUES (:drawing_id, :child_id, :image_object, :content_hash, :analysis,"
-                " 'active', :created_at)"
-            ),
-            {
-                "drawing_id": drawing_id,
-                "child_id": child_id,
-                "image_object": image_object,
-                "content_hash": content_hash,
-                "analysis": json.dumps(analysis),
-                "created_at": moment,
-            },
+            sa.insert(Drawing).values(
+                drawing_id=drawing_id,
+                child_id=child_id,
+                image_object=image_object,
+                content_hash=content_hash,
+                analysis=analysis,
+                status="active",
+                created_at=moment,
+            )
         )
 
 
@@ -529,6 +530,9 @@ def create_app(
         if drawing_store is None:
             # No bucket configured. The same answer as no recogniser, and for the same reason: the
             # route cannot do its job. It must not fall back to recognising and storing nothing.
+            # The *log* says which of the two it was, because "the recogniser is off" would send
+            # an operator to the worker when the fix is one environment variable here.
+            request.state.error = "NoDrawingsBucket"
             return fail(503, "recogniser_unavailable", "Drawing recognition is not switched on.")
         if not child_id:
             return fail(400, "no_child", "Say which child this drawing is for.")
