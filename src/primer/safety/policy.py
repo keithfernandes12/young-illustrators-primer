@@ -29,6 +29,9 @@ from primer.safety.interface import SafetyVerdict
 DEFAULT_POLICY = Path(__file__).parent / "configs" / "policy.yaml"
 
 #: Copied from `primer.data.text._WORD`, as `primer.story.levels` copies it. A test pins them equal.
+#: A hyphen splits a word, so "wine-coloured" is `wine` + `coloured` and "gun-metal" is `gun` +
+#: `metal`. Any word listed here is therefore also refused inside a compound; list a word only if
+#: that is acceptable, and prefer a phrase.
 _WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*")
 
 #: The apostrophes a phrase may be written with. A policy file writes "don't"; a child's keyboard,

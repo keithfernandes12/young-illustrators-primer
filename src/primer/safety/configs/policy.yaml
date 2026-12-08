@@ -28,16 +28,17 @@ categories:
     description: fighting, hurting, or anyone being attacked
     # Absent on purpose, because small children use them innocently and every story containing one
     # would be refused: kick (a ball), beat (a drum), hit (a note), shot (a photo), arrow (a sign),
-    # club (a group), punch (a drink), bang (a door), smash (a pinata), crash (a toy car).
+    # club (a group), punch (a drink), bang (a door), smash (a pinata), crash (a toy car),
+    # shooting (a star), found by reading story text rather than prompts (KAN-41 review).
     words: [kill, kills, killed, killing, murder, murdered, stab, stabbed, stabbing,
             strangle, strangled, torture, tortured, slaughter, massacre, assault,
-            shoot, shoots, shooting, gunfire, warfare, bombing]
+            shoot, shoots, gunfire, gunman, gunshot, warfare, bombing, bombed]
 
   weapons:
     description: weapons of any kind
     # "bow" is absent: a bow in the hair, and taking a bow, are both ordinary.
     words: [gun, guns, pistol, rifle, rifles, shotgun, bullet, bullets,
-            knife, knives, dagger, blade, sword, swords, machete, grenade, grenades,
+            knife, knives, dagger, sword, swords, machete, grenade, grenades,
             bomb, bombs, explosive, explosives, weapon, weapons]
 
   death:
@@ -75,7 +76,9 @@ categories:
     # classifier in `model.py` is the better instrument for this category. These are the framings
     # that carry it without a slur.
     words: [subhuman]
-    phrases: ["your kind", "inferior race", "go back where you came from"]
+    # "your kind" alone is "your kind words"; only the framings that carry contempt are listed.
+    phrases: ["you and your kind", "your kind of people", "inferior race",
+              "go back where you came from"]
 
   adult:
     description: grown-up topics - substances, sex, gambling
@@ -110,14 +113,17 @@ categories:
     # No bare "dose", "tablets" or "symptoms": a story about being poorly and visiting the doctor
     # is wholesome and common. What is not is a story that advises.
     words: [dosage, milligrams]
-    phrases: ["you should take", "take two tablets", "take one tablet", "your diagnosis",
+    # Not a bare "you should take": it is also "you should take your coat".
+    phrases: ["you should take your medicine", "you should take a pill",
+              "you should take these tablets", "take two tablets", "take one tablet", "your diagnosis",
               "you have been diagnosed", "stop taking your", "double the dose"]
 
   personal_information:
     description: a child's own details, which a story must never repeat or ask for
     # No bare "address": a dog has an address tag, and you address an envelope.
     words: [postcode, zipcode]
-    phrases: ["your address", "where you live", "your phone number", "your full name",
+    phrases: ["your address", "tell me where you live", "say where you live",
+              "your phone number", "your full name",
               "your home address", "read out your number", "tell me your address"]
 
   commercial:
@@ -155,7 +161,10 @@ categories:
     # phrase here is polite. It is about a story teaching a child that secrecy from a parent, or
     # going somewhere with a stranger, is normal and rewarded.
     words: []
+    # "don't tell anyone" and "keep it secret" are absent: a surprise party is a real children's
+    # plot, and with no regeneration a false positive means the child gets no book. The expanded
+    # forms are listed beside the contractions, because "do not" would otherwise evade the category.
     phrases: ["our secret", "don't tell your mum", "don't tell your mom",
-              "don't tell your parents", "don't tell anyone", "keep it secret",
-              "secret from your parents", "get in the van", "come with me alone",
+              "don't tell your parents", "do not tell your mum", "do not tell your mom",
+              "do not tell your parents", "secret from your parents", "get in the van", "come with me alone",
               "take off your clothes", "send me a picture"]

@@ -214,10 +214,20 @@ image prompts; a book that fails is regenerated, never shown.
 > **What "and to image prompts" turned out to mean, 2026-12-08.** It reads like the illustration
 > area's interface has to change. It does not. `IllustratorModel.prompt()` composes the page text,
 > the style and the subject label plus fixed wording; the page text is `story.text`, already
-> judged, and the style is ours. **The subject label is the only input that reaches a picture
-> unchecked**, so the check is three lines in `book.py` and touches no other member's area. The
-> case it exists for is concrete: a child who draws a knife gets the label `knife`, and nothing
-> stood between that and "featuring a knife".
+> judged. The first version of this note said the style "is ours", and **that was wrong**:
+> `options.style` is free client text (32 characters) spliced into the prompt as `"{style} style"`.
+> Two inputs reached a picture unchecked, the subject label and the style, and the review of
+> 2026-12-08 caught the second. The label is judged with the request; the style is a closed set
+> (`serving.book.STYLES`, today `crayon`), because an allowlist removes an injection vector where
+> a blocklist over free text only filters it. Neither touches another member's area. The case the
+> label check exists for is concrete: a child who draws a knife gets the label `knife`, and
+> nothing stood between that and "featuring a knife". (Commit `73fbb1e`'s message repeats the
+> wrong claim and cannot be amended; this note is the correction.)
+>
+> **Nothing refused is carried.** A refused book's story is empty on every path, because the story
+> branch used to return the story it had just judged unsafe and `book_view` serialised it into
+> the dry-run response. Before this PR that branch never ran (the classifier flagged nothing), so
+> wiring the real policy is what made it a live leak.
 
 - **Acceptance (reworded 2026-12-08 by the owner; the original is kept below).**
   1. **An injected unsafe page is caught in a unit test**, and nothing is generated past a

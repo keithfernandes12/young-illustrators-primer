@@ -46,6 +46,12 @@ class Book:
         )
 
 
+#: The styles an illustrator is asked for. A closed set, not a classifier over free text: the style
+#: is spliced into the image prompt ("{style} style"), so an allowlist removes the injection
+#: vector instead of filtering it. New styles (the LoRA ones, KAN-42) are added here.
+STYLES: tuple[str, ...] = ("crayon",)
+
+
 def _refused(subject: Character, verdict: SafetyVerdict, description: str) -> Book:
     """A Book that says why it was refused and carries none of what was refused."""
     return Book(
@@ -93,6 +99,8 @@ def build_book(
     pictures and audio for text we have just judged unsafe costs money and creates artefacts of the
     thing we refused.
     """
+    if style not in STYLES:
+        raise ValueError(f"style must be one of {STYLES}")
     if not drawing_ref:
         # The illustrator needs a durable handle on the drawing, not only the bytes in this
         # process: a retry, a queue hop or an attribution all outlive the request.

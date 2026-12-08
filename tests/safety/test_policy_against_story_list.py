@@ -26,6 +26,8 @@ from primer.story.guardrails import load_avoid_list
 #: ages 3-8, where the story list is tuned for 3-5, so it is looser about ordinary childhood
 #: vocabulary that an older reader meets everywhere.
 DELIBERATELY_NOT_CARRIED: dict[str, str] = {
+    # Found by reading story text: "a shooting star". `shoot` and `shoots` stay refused.
+    "shooting": "a shooting star",
     # Conflict a picture book is built on, and resolves. "A pillow fight", "the knights went into
     # battle", "the volcano exploded". The story stage still refuses these for 3-5, which is where
     # the risk actually sits.

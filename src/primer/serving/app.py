@@ -45,7 +45,7 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
@@ -61,7 +61,7 @@ from primer.safety.interface import SafetyClassifier
 from primer.safety.model import SafetyClassifierModel
 from primer.serving.accounts import register as register_accounts
 from primer.serving.answers import fail
-from primer.serving.book import Book, build_book
+from primer.serving.book import STYLES, Book, build_book
 from primer.serving.gate import register as register_gate
 from primer.speech.interface import FakeSpeechSynthesizer
 from primer.story.client import (
@@ -106,6 +106,13 @@ class _Story(BaseModel):
 class _Options(BaseModel):
     model_config = ConfigDict(extra="ignore")
     style: str = Field(default="crayon", max_length=32)
+
+    @field_validator("style")
+    @classmethod
+    def _known_style(cls, value: str) -> str:
+        if value not in STYLES:
+            raise ValueError(f"style must be one of {STYLES}")
+        return value
     pages: int = Field(default=3, ge=1, le=12)
 
 
