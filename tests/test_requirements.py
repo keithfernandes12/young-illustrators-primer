@@ -83,10 +83,13 @@ def _dags_job_installs() -> list[str]:
 
 def test_the_dags_job_tests_what_the_airflow_image_installs():
     """The DAG tests run on the image's lock, so a passing job says something about the image."""
-    tag = re.search(r"^FROM apache/airflow:(\d+\.\d+\.\d+)-", DOCKERFILE.read_text(encoding="utf-8"), re.MULTILINE)
+    dockerfile = DOCKERFILE.read_text(encoding="utf-8")
+    tag = re.search(r"^FROM apache/airflow:(\d+\.\d+\.\d+)-", dockerfile, re.MULTILINE)
     assert tag
     installs = _dags_job_installs()
-    assert len(installs) == 3, f"expected the image's three installs (lock, package, dev tools), got {installs}"
+    assert len(installs) == 3, (
+        f"expected the image's three installs (lock, package, dev tools), got {installs}"
+    )
     image, package, dev = installs
     assert f'"apache-airflow=={tag[1]}" -r infra/airflow/requirements.txt' in image, \
         "install the image's lock under the image's Airflow version"
