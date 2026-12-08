@@ -224,10 +224,12 @@ image prompts; a book that fails is regenerated, never shown.
 > nothing stood between that and "featuring a knife". (Commit `73fbb1e`'s message repeats the
 > wrong claim and cannot be amended; this note is the correction.)
 >
-> **Nothing refused is carried.** A refused book's story is empty on every path, because the story
+> **Nothing is generated past a refusal, and a refused story is never carried.** A refused book's story is empty on every path, because the story
 > branch used to return the story it had just judged unsafe and `book_view` serialised it into
 > the dry-run response. Before this PR that branch never ran (the classifier flagged nothing), so
-> wiring the real policy is what made it a live leak.
+> wiring the real policy is what made it a live leak. The refused book still names the subject label
+> and the description, because the app has to say something and a label from a closed vocabulary is
+> not generated content; the guarantee is about the story, the pictures and the audio.
 
 - **Acceptance (reworded 2026-12-08 by the owner; the original is kept below).**
   1. **An injected unsafe page is caught in a unit test**, and nothing is generated past a
@@ -1906,14 +1908,27 @@ policy.** `serving/book.py` checks the request and the story against the 15-cate
 which is right for free text. The label is not free text: it comes from the recogniser's closed
 vocabulary, so the values that must never become a picture are few, known and enumerable, and
 `safety/labels.py` lists them (knife, dagger, machete, gun and the common firearms). A sword, a
-skeleton or a ghost is illustrated. The reasoning is the missing retry: there is no regeneration
+skeleton or a ghost is illustrated by *this check*. The reasoning is the missing retry: there is no regeneration
 (`story-generation-llm`, 2026-11-14), so a refused label is a child with no book, refused before a
 story is even written and without being told why. A four-year-old who draws a pirate's sword or a
 Halloween skeleton and gets a blank screen is a worse outcome than a cartoon sword. The policy is a
 floor for open text; the label list is a decision over a closed set; they are different
-instruments and the comment in `labels.py` says so. `test_a_sword_a_skeleton_and_a_ghost_are_
-illustrated` against `test_a_knife_or_a_gun_is_refused_by_the_label_list` is that decision, and is
-what fails if the label check is ever pointed back at the full policy.
+instruments and the comment in `labels.py` says so. `test_a_sword_label_is_not_refused_by_the_label_guard`
+against `test_a_knife_or_a_gun_is_refused_by_the_label_list` is that decision, and is what fails if
+the label check is ever pointed back at the full policy. Every label the recogniser found is
+judged, not only the main one (a knife drawn beside a cat is refused), and the recogniser's
+description is judged by the full policy, being free text that reaches the writer.
+
+**The limit, found by the follow-up review and measured: only `skeleton` and `ghost` are guaranteed
+a book.** The label is not only drawn, it is spoken into the story as its subject
+(`story/prompts.py`), and the story is then judged as free text by two independent lists, the
+story area's `avoid_list.yaml` (which lists `sword`) and this policy. With a writer that echoes the
+subject: sword refused, bomb refused, skeleton, ghost and cat complete. So a sword reaches a picture
+only if the story happens not to name it, which this slice does not control. Whether a drawn subject
+may be named by the story is the story area's decision, not this PR's: it would mean letting a
+weapon word through a guardrail that exists to refuse it, so it is filed with that owner rather
+than described here as deferred work. `test_what_a_label_gets_when_the_story_is_about_it` pins the
+table.
 
 **2026-12-08 (owner)** — **A false positive is a child with no book, so the policy is narrowed
 until it stops refusing ordinary stories, at the price of a lower catch rate.** The review found

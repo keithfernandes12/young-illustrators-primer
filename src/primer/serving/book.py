@@ -89,17 +89,19 @@ def build_book(
     too, for structure (KAN-42: ControlNet on the drawing, IP-Adapter on the character).
 
     Safety is checked **twice**, because the two checks catch different things. The request is
-    classified before anything is generated -- its prompt and its target words, and the subject
-    label against its own short list, because the label is the one recogniser output that reaches a
-    picture ("knife" becomes "featuring a knife"). An unsafe request that a writer happens to
-    render harmlessly is still a request we must not serve. The story is classified after, because
-    a harmless request does not guarantee harmless output.
+    classified before anything is generated -- its prompt and its target words, every label the
+    recogniser found against its own short list (a label reaches a picture: "knife" becomes
+    "featuring a knife"), and the recogniser's description, which is free text that reaches the
+    writer. An unsafe request that a writer happens to render harmlessly is still a request we must
+    not serve. The story is classified after, because a harmless request does not guarantee
+    harmless output.
 
-    A refusal returns a Book rather than raising, so the caller decides what to do, but nothing is
-    generated past the refusal and **nothing refused is carried in the Book**: its story is empty,
-    so a caller that serialises the book cannot hand the refused text to a client. Generating
-    pictures and audio for text we have just judged unsafe costs money and creates artefacts of the
-    thing we refused.
+    A refusal returns a Book rather than raising, so the caller decides what to do. **Nothing is
+    generated past the refusal**: no story for a refused request, and no illustrations or narration
+    for a refused story, which is what costs money and what a child would see. The Book's story is
+    always empty on a refusal, so a caller that serialises it cannot hand refused text to a client.
+    It still names the subject label and the description, because the app has to say something and
+    a label from a closed vocabulary is not generated content.
     """
     if style not in STYLES:
         raise ValueError(f"style must be one of {STYLES}")
@@ -120,11 +122,23 @@ def build_book(
         if verdict.flagged:
             return _refused(subject, verdict, analysis.description)
 
-    # The label is judged by its own short list, not the policy (`safety/labels.py`): it comes from a
-    # closed vocabulary, and a refusal means no book at all, so a sword is drawn and a knife is not.
-    label_verdict = (label_guard or LabelGuard()).check(subject.label)
-    if label_verdict.flagged:
-        return _refused(subject, label_verdict, analysis.description)
+    # Every label the recogniser found is judged by its own short list, not the policy
+    # (`safety/labels.py`): they come from a closed vocabulary, and a refusal means no book at all.
+    # Not only the main one: `analysis.characters` all reach the illustrator, so a knife drawn beside
+    # a cat would otherwise pass. A sword label is not refused here, but it is also spoken into the
+    # story as its subject, and the story is judged as free text, so it only gets a picture if the
+    # story does not name it.
+    guard = label_guard or LabelGuard()
+    for character in analysis.characters:
+        label_verdict = guard.check(character.label)
+        if label_verdict.flagged:
+            return _refused(subject, label_verdict, analysis.description)
+
+    # The description is model-written free text that reaches the writer's prompt, so it is judged as
+    # the request and the story are, by the policy.
+    description_verdict = classifier.check(analysis.description)
+    if description_verdict.flagged:
+        return _refused(subject, description_verdict, analysis.description)
 
     # The writer and the illustrator both need to know what the child actually drew.
     grounded = replace(
