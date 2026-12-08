@@ -194,7 +194,7 @@ pipeline with whatever components exist and writes the metrics JSON read by `gol
 model on handcrafted features) trained on the CLEAR corpus version already in the pipeline, on Vertex AI.
 
 - **Acceptance** — golden metrics `readability_rmse` < `fk_baseline_rmse` and `reading_level_within1` reported.
-- **Depends on** — S2. **Jira** — to create.
+- **Depends on** — S2. **Jira** — KAN-40.
 
 ### S4 · Safety gate v0
 
@@ -204,7 +204,7 @@ model on handcrafted features) trained on the CLEAR corpus version already in th
 image prompts; a book that fails is regenerated, never shown.
 
 - **Acceptance** — `safety_violations_golden == 0`; an injected unsafe page is caught in a unit test.
-- **Depends on** — S2. **Jira** — to create.
+- **Depends on** — S2. **Jira** — KAN-41.
 
 ### S5 · Story generation v0
 
@@ -1691,7 +1691,7 @@ real consistency callback is used.
   browser's `speechSynthesis` in `app/` is a stand-in that does not survive the first real book.
   Narration is stored under the `store_narration` consent scope; the child's own recorded voice is
   not stored at all, and the two must not be run together in the schema or in `speech/`.
-- **Depends on** — nothing. **Jira** — to create.
+- **Depends on** — nothing. **Jira** — KAN-43.
 
 ### S9 · Serving API
 
