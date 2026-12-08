@@ -1832,7 +1832,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | Slice | State | PR | Notes |
 |---|---|---|---|
 | S7c-1 | in review | [#160](https://github.com/keithfernandes12/young-illustrators-primer/pull/160) | real bounded UNet attention LoRA, licensed public pages pinned to v1.1, shared book splits, adapter export and MLflow. Ten real steps completed in 83.518 s; unselected and quality-unvalidated. KAN-42 |
-| S7c-2 | in progress | branch `feat/KAN-42-lora-evaluation` | paired generated-page diagnostics and checksummed adapter loading. Public-page reconstruction is gate-ineligible; book release quality and packaged candidate serving are not yet validated. KAN-42 |
+| S7c-2 | in progress | [#161](https://github.com/keithfernandes12/young-illustrators-primer/pull/161) | paired generated-page diagnostics and checksummed adapter loading. Public-page reconstruction is gate-ineligible; book release quality and packaged candidate serving are not yet validated. KAN-42 |
 | S7c-3 | not started | | drift-triggered training/validation workflow; no automatic production promotion. KAN-42 |
 | S1 | not started | | person-only apply. KAN-165 |
 | S2 | merged | [#11](https://github.com/keithfernandes12/young-illustrators-primer/pull/11) | golden set + runner + gate done on fakes; real-model evaluation still open. Unblocks S3–S6, S11 |
