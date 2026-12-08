@@ -289,8 +289,13 @@ def signed_in_parent(request: Request) -> str | None:
     `/healthz` path should pay for that.
     """
     from primer.serving import db as db_module
-    from primer.serving.accounts import signed_in
+    from primer.serving.accounts import AUTH_COOKIE, signed_in
 
+    # No cookie is "nobody", answered before anything reaches for the database: `db.engine()` below
+    # is evaluated before `signed_in` runs, so without this line a signed-out caller on a container
+    # with no database configured got a 500 instead of the 401 the runbook's checks wait for.
+    if not request.cookies.get(AUTH_COOKIE):
+        return None
     return signed_in(request, db_module.engine(), dt.datetime.now(dt.UTC))
 
 

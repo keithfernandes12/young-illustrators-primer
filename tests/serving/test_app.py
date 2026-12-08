@@ -676,6 +676,22 @@ def test_the_default_gate_reads_the_real_session(migrated, monkeypatch):
     assert real.post("/v1/books:dryRun", json=FIXTURE).status_code == 401
 
 
+def test_no_cookie_is_refused_without_touching_the_database(monkeypatch):
+    """Found by running the image: a bare container answered 500, because the engine was built
+    before the cookie was looked at. Signed-out must be 401 whatever the database is doing."""
+    from primer.serving import db
+
+    def unreachable():
+        raise AssertionError("the gate reached for the database with no cookie to look up")
+
+    monkeypatch.setattr(db, "engine", unreachable)
+    real = TestClient(app_module.create_app(recognizer=lambda: None))
+    refused = real.post("/v1/books:dryRun", json=FIXTURE)
+    assert refused.status_code == 401
+    assert refused.json()["error"] == "not_signed_in"
+    assert real.post("/v1/drawings", params={"child_id": CHILD}, json={"image": DATA_URL}).status_code == 401
+
+
 def test_a_forged_cookie_does_not_pass_the_default_gate(migrated, monkeypatch):
     monkeypatch.setenv("PRIMER_DATABASE_URL", migrated)
     real = TestClient(app_module.create_app(recognizer=lambda: None))
