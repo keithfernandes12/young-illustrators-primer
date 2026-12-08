@@ -396,7 +396,7 @@ young-illustrators-primer/
 ├── dashboards/tracker/         Streamlit tracker
 ├── app/                        the web app: child, parent and model-health screens (static HTML/CSS/JS)
 ├── tools/demo/                 demo harness: FastAPI + SQLite + model stand-ins behind app/
-├── infra/airflow/              Airflow image (Dockerfile) and its pinned lock (requirements.txt)
+├── infra/airflow/Dockerfile    Airflow image with the package installed
 ├── docker-compose.yaml         Airflow (local data by default)
 ├── docker-compose.gcs.yaml     override: write to the shared bucket
 ├── pyproject.toml              the package and its dependencies (source of truth)
