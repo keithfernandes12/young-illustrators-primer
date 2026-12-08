@@ -57,7 +57,7 @@ from primer.drawing.worker import MAX_BODY_BYTES as WORKER_MAX_BODY_BYTES
 from primer.drawing.worker import _stdout_log
 from primer.illustration.interface import FakeIllustrator
 from primer.readability.interface import FakeReadabilityScorer
-from primer.safety.interface import FakeSafetyClassifier
+from primer.safety.model import SafetyClassifierModel
 from primer.serving.accounts import register as register_accounts
 from primer.serving.answers import fail
 from primer.serving.book import Book, build_book
@@ -172,7 +172,10 @@ def dry_run_book(body: DryRunRequest, writer: StoryWriter | None = None) -> Book
         recognizer=FakeDrawingRecognizer(label=body.drawing.expected_label),
         writer=writer or FakeStoryWriter(pages=body.options.pages),
         scorer=FakeReadabilityScorer(),
-        classifier=FakeSafetyClassifier(),
+        # The real policy blocklist, not a Fake. Until this line the deployed demo ran
+        # `FakeSafetyClassifier()` with no markers -- a classifier that flags nothing -- so the
+        # safety check in `build_book` was a no-op in the one place it mattered (KAN-41).
+        classifier=SafetyClassifierModel(),
         illustrator=FakeIllustrator(),
         synthesizer=FakeSpeechSynthesizer(),
         style=body.options.style,

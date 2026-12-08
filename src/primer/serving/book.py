@@ -120,6 +120,25 @@ def build_book(
             description=analysis.description,
         )
 
+    # The third check, and the one the plan calls "image prompts". `IllustratorModel.prompt()`
+    # builds its prompt from the page text, the style and the subject label, plus fixed wording.
+    # The page text is `story.text`, already judged above, and the style is ours; the label is the
+    # only input that reaches a picture unchecked. It is a recogniser output, not a child's words,
+    # which is exactly why it needs judging here -- a child who draws a knife gets the label
+    # "knife", and nothing between the recogniser and "featuring a knife" would have stopped it.
+    label_verdict = classifier.check(subject.label)
+    if label_verdict.flagged:
+        return Book(
+            subject=subject,
+            story=story,
+            illustrations=(),
+            narration=(),
+            reading_level=scorer.grade(story.text),
+            consistency=0.0,
+            safety=label_verdict,
+            description=analysis.description,
+        )
+
     illustrations = tuple(
         illustrator.illustrate(
             index,
