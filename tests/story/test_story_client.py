@@ -59,6 +59,38 @@ def _writer(payload: dict[str, Any] | Exception, sent: list[Any] | None = None) 
 OK = {"status": "ok", "story": {"title": "Pip", "pages": ["one", "two"]}, "request_id": "r1"}
 
 
+def _sent_body(request: StoryRequest) -> dict[str, Any]:
+    sent: list[Any] = []
+    _writer(OK, sent).write(request)
+    return json.loads(sent[0][0].data.decode("utf-8"))
+
+
+def test_what_the_child_drew_reaches_the_worker() -> None:
+    """The product's whole premise, and it was silently dropped.
+
+    `yip-story`'s `StoryIn` has no `subject` field and Pydantic ignores extras, so setting
+    `StoryRequest.subject` changed nothing on the wire: a child drew an apple and read a story
+    about a mouse. `prompt` is the only free-text field the model writes from.
+    """
+    assert "apple" in _sent_body(StoryRequest(prompt="", age=5, subject="apple"))["prompt"]
+
+
+def test_the_parents_words_survive_the_subject() -> None:
+    """A rewrite puts the parent's request in `prompt`; it must not be thrown away."""
+    body = _sent_body(StoryRequest(prompt="make it kinder", age=5, subject="apple"))
+    assert "apple" in body["prompt"] and "make it kinder" in body["prompt"]
+
+
+def test_a_prompt_with_no_drawing_is_unchanged() -> None:
+    assert _sent_body(StoryRequest(prompt="a rainy day", age=5))["prompt"] == "a rainy day"
+
+
+def test_the_prompt_stays_inside_the_workers_limit() -> None:
+    """Over 500 the worker answers 422, which the gateway reports as a refusal."""
+    body = _sent_body(StoryRequest(prompt="x" * 900, age=5, subject="apple"))
+    assert len(body["prompt"]) == 500
+
+
 def test_the_timeout_leaves_room_for_the_measured_generation() -> None:
     """The service's author measures ~70 s on CPU, so the old 75 s budget was a coin flip.
 

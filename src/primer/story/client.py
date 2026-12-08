@@ -39,6 +39,10 @@ from primer.story.interface import Story, StoryRequest
 #: The route `story/serve.py` serves. One place, so a rename there is one change here.
 ROUTE = "/story"
 
+#: `StoryIn.prompt` in `story/serve.py`. Over this the worker answers 422, which the gateway
+#: would report as the story being refused rather than as a prompt this service built too long.
+PROMPT_MAX = 500
+
 #: Long enough for a cold Cloud Run instance to load the model and generate.
 #:
 #: **Was 75**, chosen to stay under the browser's own 90-second limit (`app/js/api.js`). That
@@ -48,6 +52,28 @@ ROUTE = "/story"
 #: which the service's author measures at about 70 seconds on CPU -- so a 75-second budget failed
 #: close to half of them. 180 leaves room for a cold start on top of that measurement.
 TIMEOUT_S = 180
+
+
+def _prompt_for(request: StoryRequest) -> str:
+    """The prompt the worker generates from, carrying what the child drew.
+
+    **`yip-story` has no field for the subject.** Its `StoryIn` (`story/serve.py`) takes `age`,
+    `target_words`, `prompt`, `character_name`, `setting` and `reading_level`, and Pydantic drops
+    anything else in silence. So a `StoryRequest.subject` set by the gateway reached this method
+    and went no further: a child drew an apple and got a story about a mouse, with nothing in any
+    log to say why.
+
+    `prompt` is the one free-text field the model writes from, so the subject goes there. The
+    worker's own input guard checks that text before generating, and the gateway has already
+    checked the subject by the time it arrives.
+
+    Bounded at the worker's own limit, because a 422 for a long prompt would read as a refusal.
+    """
+    about = f"a story about {request.subject}".strip() if request.subject else ""
+    asked = request.prompt.strip()
+    if about and asked:
+        return f"{about}. {asked}"[:PROMPT_MAX]
+    return (about or asked)[:PROMPT_MAX]
 
 
 class StoryUnavailable(RuntimeError):
@@ -122,7 +148,7 @@ class RemoteStoryWriter:
             {
                 "age": request.age,
                 "target_words": list(request.target_words),
-                "prompt": request.prompt,
+                "prompt": _prompt_for(request),
                 "character_name": request.character_name,
                 "setting": request.setting,
             }
