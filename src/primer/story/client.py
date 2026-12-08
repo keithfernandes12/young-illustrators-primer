@@ -39,9 +39,15 @@ from primer.story.interface import Story, StoryRequest
 #: The route `story/serve.py` serves. One place, so a rename there is one change here.
 ROUTE = "/story"
 
-#: Long enough for a cold Cloud Run instance to load the model and generate; short enough that a
-#: gateway request does not hang past the browser's own 90-second limit (`app/js/api.js`).
-TIMEOUT_S = 75
+#: Long enough for a cold Cloud Run instance to load the model and generate.
+#:
+#: **Was 75**, chosen to stay under the browser's own 90-second limit (`app/js/api.js`). That
+#: constraint has gone: `POST /v1/books` answers 202 and builds in a background thread, so no
+#: browser is waiting on this call and Cloud Run's request timeout (300 s on `yip-api`, 600 s on
+#: `yip-story`) never applies to the generation either. What is left is the generation itself,
+#: which the service's author measures at about 70 seconds on CPU -- so a 75-second budget failed
+#: close to half of them. 180 leaves room for a cold start on top of that measurement.
+TIMEOUT_S = 180
 
 
 class StoryUnavailable(RuntimeError):
