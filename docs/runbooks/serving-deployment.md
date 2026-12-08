@@ -168,8 +168,8 @@ Check the state with the `get-iam-policy` command in prerequisite 1 rather than 
 `--set-env-vars` and `--set-secrets` set exactly what they list and clear the rest, so a variable
 added to the service some other way is dropped by the next deploy from this runbook. In particular
 `/v1/drawings` answers 503 until `DRAWING_WORKER_URL` is set (`docs/runbooks/drawing-worker-setup.md`):
-add `--update-env-vars "DRAWING_WORKER_URL=<url>"` to this command, and repeat it on every later
-deploy.
+append `,DRAWING_WORKER_URL=<url>` to the `--set-env-vars` list in this command, and keep it there on
+every later deploy.
 
 The numbers are not arbitrary and are not yours to tune here: `maxScale 4` with a pool of 2 per
 instance is what keeps the gateway inside `yip-db`'s connection budget (`app-database`, decision

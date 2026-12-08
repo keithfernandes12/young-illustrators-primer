@@ -3,6 +3,10 @@
 #   gcloud run services replace infra/serving/service.yaml \
 #     --project=young-illustrators-primer --region=us-central1
 #
+# NOT YET: this manifest has no secretKeyRef for PRIMER_IDENTITY_API_KEY, so a revision made by
+# `replace` cannot sign anyone in, and it is an untested revision at 100% traffic. Deploy and promote
+# as docs/runbooks/serving-deployment.md says (KAN-259) until the manifest carries the secret.
+#
 # Replace IMAGE_TAG first. Fill in DRAWING_WORKER_URL with the drawing worker's tunnel address to
 # switch /v1/drawings on (docs/runbooks/drawing-worker-setup.md); left empty, that route answers 503.
 #
