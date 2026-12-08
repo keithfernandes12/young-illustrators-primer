@@ -629,6 +629,25 @@ safe way round to be wrong while no tenant exists to measure against.
 Telling them apart is how an address list gets confirmed, and no caller in this product has a use
 for the difference.
 
+
+**2026-12-07 (owner)** — **The instance, the IAM user and the database name are committed into
+`infra/serving/service.yaml`**, not supplied at deploy time. Decided on #152's second reviewer
+question. None of the three is a secret: the connection name and the database name are topology,
+and the IAM user is the service account the manifest already names in `serviceAccountName`, with
+`.gserviceaccount.com` removed — a reader who can see one can see the other. Reading them from the
+manifest is what makes a revision reproducible from the repository: the alternative spreads the
+deployed configuration between a file and whatever shell last ran, which is how two environments
+quietly stop matching. `where-secrets-live` is unaffected and the boundary it draws still holds —
+the API key stays in Secret Manager, and the database has no password to place anywhere, because
+IAM authentication replaced it.
+
+**What this does commit us to:** these values are now part of the change history, so moving the
+instance, renaming the database or pointing a second environment at its own instance is a pull
+request rather than a deploy flag. That is the intended cost while there is one environment. The
+moment a second one exists, this entry is the thing to revisit, and the shape to reach for is a
+per-environment manifest rather than unsetting them, because `primer.serving.db` refuses a
+half-filled configuration on purpose.
+
 ## Verified facts
 
 
@@ -809,6 +828,78 @@ is a bigger decision than the sweep. S3b recording its own `created_at` stands.
 **2026-12-06** — The provider's built-in email flows are **links**, not numeric codes, and Google
 sends them from its own infrastructure, so no transactional mail provider is needed. Checked
 against the provider's email-link and email-action-link documentation.
+
+
+**2026-12-07 — decision 2 is built, and three things were found building it.** The connector path
+is `primer.serving.db` (KAN-136). What the work exposed, in the order it hurt:
+
+1. **The deployed image had no Postgres driver of any kind.** `infra/serving/Dockerfile` installs
+   `.[serving]`, and that extra was `fastapi` and `uvicorn`. So every route merged in #144 and
+   #145 — sign-up, sign-in, `/v1/me`, the whole parent gate — could not have run in the deployed
+   gateway, and no test could have told us: the suite runs on SQLite and CI installs `demo`.
+   A slice that ends at a green suite does not end at a working service.
+2. **Two pools, not one, inside a single process.** `accounts.register` and `gate.register` each
+   memoise their engine, but each in its own closure, so a bare `db.engine()` was called twice and
+   built two pools, two sets of connections and two connectors. Decision 2's arithmetic counts one
+   pool per instance (2 × 4 × 2 = 16 of about 20); two pools make it 32, over the budget, and it
+   would have appeared as refused connections under load rather than anywhere a test looks.
+   `db.engine()` now caches one engine per process, and `tests/serving/test_db.py` pins it.
+   **That cache needs a lock, which is the same bug one layer down.** Both callers reach it from
+   `run_in_threadpool`, so the first two requests to a cold instance run it on different threads
+   at the same moment; unlocked, both see no cached engine and both build one, and each closure
+   keeps its own for the life of the process. A single-threaded test cannot see it, so the test
+   starts eight threads behind a barrier against a deliberately slowed build.
+3. **The refusal is found on the first request, not at startup.** A half-filled configuration —
+   the instance set, the IAM user not — raises rather than falling back to a laptop's database,
+   but `accounts.register` builds its engine lazily and `/healthz` touches no database. So the
+   startup probe passes either way. What the refusal buys is the message, not the moment: "the
+   instance is set and the user is not" sends the next person to the deployment, where "connection
+   refused to localhost:5433" sends them to the network.
+
+   **Correction, same day:** an earlier version of this entry defended that laziness as letting a
+   revision deploy before its database is ready. That is not true and is corrected rather than
+   deleted. `create_engine` does not connect — it parses the URL, imports the driver and builds a
+   pool — measured against an unroutable host, where it returned in 0.22 s. Building eagerly would
+   not have required the database to be up; it would only have moved this refusal to startup,
+   which is what review finding F1 on #139 asked for elsewhere in the same package: `app.py`
+   builds the recogniser and the story writer eagerly for exactly that reason, while its comment
+   at `app.py:391` gives the opposite rule for `accounts`. One package, two rules, and no owner
+   for the engine. **KAN-256** settles all three together by giving `yip-api` a lifespan hook.
+
+**2026-12-07 — the three values `infra/serving/service.yaml` carries were read back from the live
+instance**, not copied from this plan: `gcloud sql instances describe yip-db` gives connection name
+`young-illustrators-primer:us-central1:yip-db`, `POSTGRES_16`, `db-f1-micro`; `gcloud sql users
+list` shows `yip-api@young-illustrators-primer.iam` and `yip-migrate@young-illustrators-primer.iam`
+as `CLOUD_IAM_SERVICE_ACCOUNT`; `gcloud sql databases list` shows `primer`.
+
+**2026-12-07 — `yip-db` has a public IP (`34.66.253.78`, PRIMARY).** This matters because the
+Cloud SQL connector defaults to `ip_type=PUBLIC`: a private-only instance would need Serverless VPC
+Access and a VPC connector before Cloud Run could reach it at all, and neither exists. The public
+IP is not an exposure on its own — IAM database authentication and the instance's authorised
+networks still gate every connection — but **if anyone makes the instance private-only, the
+gateway stops being able to connect**, and that is the thing to remember rather than the address.
+
+**Correction, 2026-12-08:** the sentence above is wrong about authorised networks. `gcloud sql
+instances describe yip-db` shows **none configured**. What gates a public-IP connection is that,
+with none, direct TCP is refused and only the Auth Proxy or a language connector can get in —
+which is our path — together with IAM (`roles/cloudsql.client` on the service account) and IAM
+database authentication. So none should be added for the connector. (`gcloud sql connect` adds the
+caller's IP as an authorised network for the duration of the command and removes it afterwards, so
+seeing one on the instance mid-command does not contradict this.)
+
+**2026-12-08 — the instance accepts unencrypted connections.** `settings.ipConfiguration` reads
+`requireSsl: false` and `sslMode: ALLOW_UNENCRYPTED_AND_ENCRYPTED`. Our path is unaffected: the
+connector always brings its own TLS and client certificate. But the instance *would* accept a plain
+connection, a weaker posture than it needs for a database that will hold children's data. Owned by
+**KAN-258**, which sets `sslMode` to `ENCRYPTED_ONLY`. The stronger
+`TRUSTED_CLIENT_CERTIFICATE_REQUIRED` would suit the service, since the connector already presents
+a client certificate, but it breaks `gcloud sql connect`, which
+`docs/runbooks/app-database-identities.md` uses while the section 6 grants are unapplied; it is a
+later step once nothing needs manual `psql`. Not done in this branch, and nothing here depends on it.
+
+**2026-12-07 — `infra/serving/Dockerfile` runs `uvicorn --workers 1`.** Checked because the pool
+arithmetic assumes one process per instance; with `--workers N` the real number would be N times
+larger. One process, so the arithmetic holds as written.
 
 ## Open questions
 
