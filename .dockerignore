@@ -1,4 +1,6 @@
-# Keep the Airflow image build context to what infra/airflow/Dockerfile copies.
+# Keep the build context to what the images copy. `app` is NOT excluded: infra/serving/Dockerfile
+# copies the web app out of it (KAN-136). The Airflow image copies only pyproject.toml, README.md and
+# src, so a bigger context does not change it.
 .git
 .github
 .claude
@@ -11,7 +13,6 @@ docs
 notebooks
 dashboards
 tests
-app
 **/__pycache__
 **/*.egg-info
 .env

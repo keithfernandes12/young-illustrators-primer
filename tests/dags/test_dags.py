@@ -60,7 +60,47 @@ def test_check_data_runs_after_every_source(dagbag):
     check = dag.get_task("check_data")
     assert check.upstream_task_ids == {f"{key}.preprocess" for key in PIPELINE_SOURCES}
     assert check.trigger_rule == "all_done"     # profiles what exists even when a source failed
-    assert check.downstream_task_ids == set()   # a leaf: its failure fails the run
+    assert check.downstream_task_ids == {"bias_report"}
+
+
+def test_bias_report_runs_only_after_the_data_checks_pass(dagbag):
+    dag = dagbag.get_dag("primer_data_pipeline")
+    report = dag.get_task("bias_report")
+    assert report.upstream_task_ids == {"check_data"}
+    assert report.trigger_rule == "all_success"   # never reports on data that failed its schema
+
+
+def test_a_version_is_frozen_only_from_a_clean_run_given_a_tag(dagbag):
+    import re
+
+    dag = dagbag.get_dag("primer_data_pipeline")
+    gate, freeze = dag.get_task("freeze_requested"), dag.get_task("freeze_version")
+    assert gate.upstream_task_ids == {"summarize", "bias_report"}
+    assert gate.trigger_rule == "all_success"     # a failed source or data check means no version
+    assert freeze.upstream_task_ids == {"freeze_requested"} and freeze.downstream_task_ids == set()
+    # A failed check_data still fails the run: every task after it ends upstream_failed, down to this leaf.
+    assert all(dag.get_task(t).trigger_rule == "all_success" for t in ("bias_report", "freeze_requested",
+                                                                       "freeze_version"))
+
+    assert freeze.trigger_dag_id == "primer_freeze_version" and freeze.trigger_dag_id in dagbag.dag_ids
+    assert freeze.conf == {"tag": "{{ params.freeze_tag }}", "message": "{{ params.freeze_message }}"}
+    assert set(freeze.conf) == set(dagbag.get_dag("primer_freeze_version").params)
+
+    assert dag.params["freeze_tag"] == ""          # off unless asked for
+    pattern = dag.params.get_param("freeze_tag").schema["pattern"]
+    frozen = dagbag.get_dag("primer_freeze_version").params.get_param("tag").schema["pattern"]
+    for tag in ("v1", "v1.2", "v10.0.1"):
+        assert re.match(pattern, tag) and re.match(frozen, tag)
+    assert re.match(pattern, "")
+    assert not any(re.match(pattern, bad) for bad in ("1.2", "v1.", "data-v1", "v1 "))
+
+
+def test_the_freeze_gate_opens_only_for_a_tag(dagbag, monkeypatch):
+    callable_ = dagbag.get_dag("primer_data_pipeline").get_task("freeze_requested").python_callable
+    for tag, opens in (("", False), ("v1.2", True)):
+        monkeypatch.setitem(callable_.__globals__, "get_current_context",
+                            lambda tag=tag: {"params": {"freeze_tag": tag}})
+        assert callable_() is opens
 
 
 def test_failures_email_except_the_summary(dagbag):
