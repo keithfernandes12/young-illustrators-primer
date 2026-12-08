@@ -231,7 +231,7 @@ primer-data --data-uri .local-data sources              # list sources
 primer-data --data-uri .local-data run clear_corpus     # ingest + validate + preprocess one source
 ```
 
-Dependencies are declared in [`pyproject.toml`](pyproject.toml) (extras: `dev`, `demo`, `dvc`, `dashboard`, `db` and `serving`, plus one per model area: `drawing`, `sheet`, `consistency`, `illustration`, `story` and `speech`, and the story service's `story-serve` and `story-drift`). The main `ci.yml` test job installs `dev` and `demo` only; `checks-by-type.yml` installs each of the six model extras on CPU torch when its area changes and every Monday, see [`docs/engineering/ci.md`](docs/engineering/ci.md#checks-by-type). [`requirements.txt`](requirements.txt) pins every package (those dependencies plus the `dev` and `dvc` extras) to exact versions for Python 3.11+ on Linux, macOS and Windows, so another machine gets the same environment. A test fails if it falls out of step with `pyproject.toml`, and its header gives the command to regenerate it. The Airflow image pins `apache-airflow==3.3.2` in [`infra/airflow/Dockerfile`](infra/airflow/Dockerfile).
+Dependencies are declared in [`pyproject.toml`](pyproject.toml) (extras: `dev`, `demo`, `dvc`, `dashboard`, `db` and `serving`, plus one per model area: `drawing`, `sheet`, `consistency`, `illustration`, `story` and `speech`, and the story service's `story-serve` and `story-drift`). The main `ci.yml` test job installs `dev` and `demo` only; `checks-by-type.yml` installs each of the six model extras on CPU torch when its area changes and every Monday, see [`docs/engineering/ci.md`](docs/engineering/ci.md#checks-by-type). [`requirements.txt`](requirements.txt) pins every package (those dependencies plus the `dev` and `dvc` extras) to exact versions for Python 3.11+ on Linux, macOS and Windows, so another machine gets the same environment. A test fails if it falls out of step with `pyproject.toml`, and its header gives the command to regenerate it. The Airflow image ([`infra/airflow/Dockerfile`](infra/airflow/Dockerfile)) installs `apache-airflow==3.3.2` and its own lock, [`infra/airflow/requirements.txt`](infra/airflow/requirements.txt): the runtime dependencies resolved under Airflow 3.3.2's constraints for Python 3.12 on Linux, so two builds install the same packages. It has its own test and regeneration command too.
 
 ## 3. Data sources
 
@@ -250,6 +250,13 @@ Only open datasets, downloaded by code. Seven sources need no manual steps. Amat
 
 - **Incremental** sources continue where the last run stopped (position saved in `metadata/state/<source>.json`).
 - **Snapshot** sources re-download a fixed file or repo and make a new batch only when it changed; otherwise the run reports "nothing new" and skips.
+- **Pinned upstreams:** every source reads a fixed revision, so a fresh run downloads the same files as the last one:
+  - the CLEAR and sight-word files at a commit, not `main` or `master`;
+  - both picture-book repos at a commit each (`text_ref`, `image_ref`);
+  - TinyStories at a Hugging Face commit (`hf_revision`);
+  - Kuperman at an OSF file version.
+
+  Taking a newer upstream is a reviewed one-line change to `sources.yaml`, and `tests/data/test_pinned_sources.py` fails on a branch name. Quick, Draw! (a static Google bucket) and Amateur Drawings (keyed to the files' ETags) have no revision to pin.
 
 The registry with URLs, licenses and per-source settings is [`configs/sources.yaml`](configs/sources.yaml).
 

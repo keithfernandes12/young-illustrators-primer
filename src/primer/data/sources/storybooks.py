@@ -8,9 +8,12 @@ Both come from the Global Storybooks project's GitHub mirrors
     <image repo>/medium/0004/01.jpg, 02.jpg, ...      01 is the cover; an extra last image is a back cover
     <image repo>/metadata/0004.md                     (Pratham only) a description of each illustration
 
-These are snapshot sources keyed to the two repos' latest commits: a new batch
-is made only when either repo changes. Repo archives are streamed from GitHub
-straight into the bucket, so nothing is written to the local disk.
+These are snapshot sources keyed to the two repos' commits: a new batch is made
+only when either commit changes. ``sources.yaml`` pins each repo to a commit
+(``text_ref``, ``image_ref``), so every run reads the same files; moving to a newer
+commit is a reviewed change to those two lines. A ref that is a branch name instead
+is resolved to its latest commit through the GitHub API. Repo archives are streamed
+from GitHub straight into the bucket, so nothing is written to the local disk.
 
 Each batch produces two datasets:
 - ``storybook_pages``: one row per page with its text, illustration, and caption
@@ -42,6 +45,7 @@ LatestCommit = Callable[[str, str], str]
 RepoFiles = Callable[[str, str, Callable[[str], bool]], Iterator[tuple[str, bytes]]]
 
 WRITE_CHUNK = 200
+FULL_SHA = re.compile(r"[0-9a-f]{40}")
 STORY_FILENAME = re.compile(r"\d{4}_[^/]+\.md")  # e.g. 0004_goat-dog-and-cow.md
 
 
@@ -128,6 +132,10 @@ class Storybooks(Source):
         self.latest_commit = latest_commit or github_latest_commit
         self.repo_files = repo_files or github_repo_files
 
+    def commit(self, repo: str, ref: str) -> str:
+        """The commit ``ref`` names: itself when it is a full SHA (a pin), else a branch's latest."""
+        return ref if FULL_SHA.fullmatch(ref) else self.latest_commit(repo, ref)
+
     @property
     def language(self) -> str:
         return self.options.get("language", "en")
@@ -137,7 +145,8 @@ class Storybooks(Source):
     def ingest(self, run: StageRun, batch_size: int | None = None) -> bool:
         text_repo, image_repo = self.options["text_repo"], self.options["image_repo"]
         branch = self.options.get("branch", "master")
-        text_sha, image_sha = self.latest_commit(text_repo, branch), self.latest_commit(image_repo, branch)
+        text_sha = self.commit(text_repo, self.options.get("text_ref", branch))
+        image_sha = self.commit(image_repo, self.options.get("image_ref", branch))
 
         state = self.store.read_json(self.state_path, default={})
         run.records_in = 0

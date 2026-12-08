@@ -6,8 +6,8 @@
 # pyproject.toml is the source of truth. After changing its dependencies, regenerate with:
 #   uv pip compile pyproject.toml --extra dev --extra dvc --universal --python-version 3.11 \
 #     --no-header --annotation-style line -o requirements.txt
-# (then put this header back). The Airflow image installs from pyproject.toml on top of
-# apache-airflow==3.3.2, whose own constraints take precedence there.
+# (then put this header back). The Airflow image has its own lock, infra/airflow/requirements.txt,
+# resolved under apache-airflow==3.3.2's constraints; regenerate that one too.
 
 aiohappyeyeballs==2.7.1   # via aiohttp
 aiohttp==3.14.5           # via aiohttp-retry, fsspec, gcsfs
