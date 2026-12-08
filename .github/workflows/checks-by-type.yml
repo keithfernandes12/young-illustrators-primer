@@ -3,14 +3,14 @@ name: checks-by-type
 # Checks for the file types ci.yml does not cover: Dockerfiles and compose files, shell scripts,
 # YAML / JSON / DVC pointers, the workflows themselves, Airflow DAGs (which ci.yml skips because it
 # does not install Airflow), notebooks, and the per-area model extras that ci.yml never installs
-# (KAN-106). Terraform, Kubernetes manifests and a frontend under app/ get a job too, so the first
-# PR that adds one is checked without another CI change.
+# (KAN-106), and the Terraform in infra/. Kubernetes manifests and a frontend under app/ get a job
+# too, so the first PR that adds one is checked without another CI change.
 #
 # The `changes` job decides which file types a push touched; every other job runs only for its
 # own type. A scheduled run, a manual run (Actions -> checks-by-type -> Run workflow) and a change
 # to this file check everything, so a PR that edits this workflow runs every job it edits.
 #
-# Every job except `changes` is warn-only on PRs, pushes and manual runs, per
+# Every job except `changes` and `terraform` is warn-only on PRs, pushes and manual runs, per
 # docs/engineering/ci.md, principle 11: a failure shows on the PR but does not fail the run. On the
 # Monday run the same jobs fail the run, so a failure there notifies instead of passing silently.
 # These jobs are path-gated and some have matrix names, so none can be a required check itself: they
@@ -572,13 +572,15 @@ jobs:
           fi
           exit "$status"
 
-  # --- Not in the repository yet: checked from the first PR that adds them -----------------------
+  # --- Terraform (infra/, KAN-165): blocking, the one job here that is ----------------------------
+  # fmt and validate need no credentials, and the provider version is locked, so a failure is the
+  # PR's own (a registry outage is the exception): no continue-on-error. A red run does not stop a
+  # merge until a required check exists (ci-hardening S2), but it is no longer reported as a pass.
   terraform:
     needs: changes
     if: needs.changes.outputs.terraform == 'true' || needs.changes.outputs.all == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    continue-on-error: ${{ github.event_name != 'schedule' }}   # warn-only (principle 11)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
@@ -595,6 +597,7 @@ jobs:
             echo "::endgroup::"
           done
 
+  # --- Not in the repository yet: checked from the first PR that adds them -----------------------
   k8s:
     needs: changes
     if: needs.changes.outputs.k8s == 'true' || needs.changes.outputs.all == 'true'

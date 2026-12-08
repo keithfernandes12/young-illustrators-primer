@@ -1876,7 +1876,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 
 | Slice | State | PR | Notes |
 |---|---|---|---|
-| S1 | not started | | person-only apply. KAN-165 |
+| S1 | in progress | | `infra/*.tf` adopts the hand-made resources through import blocks (`infra/README.md`); a read-only plan on 2026-12-08 showed 103 to import, 0 to add, change or destroy. Not applied: the apply and the state backend are a person's. KAN-165 |
 | S2 | merged | [#11](https://github.com/keithfernandes12/young-illustrators-primer/pull/11) | golden set + runner + gate done on fakes; real-model evaluation still open. Unblocks S3–S6, S11 |
 | S3 | not started | | |
 | S4 | in progress | | the policy blocklist, the label check and the real classifier wired into `yip-api` in place of a Fake that flagged nothing. The toxicity classifier (the second net) is open; the golden metric is reported rather than relied on, and waits on KAN-41's red-team set. KAN-41 |
