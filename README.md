@@ -324,7 +324,10 @@ git add data/*.dvc && git commit -m "chore(data): data version v1.2 (KAN-<n>)" &
   | `v1` | none | all sources; **superseded** by `v1.1` (it kept 3 zero-height Amateur Drawings boxes, found in review) |
   | **`v1.1`** | **`data-v1.1`** | **current**: all eight sources, 2.65M rows, the one to train on |
 
-- Get a version back: `git checkout data-v1.1 && dvc pull data/drawings.dvc`, or in Python `read_dataset(..., version="v1.1")`.
+- Get a version back: `git checkout data-v1.1 && dvc pull data/drawings.dvc`, or in Python `read_dataset(..., version="v1.1")`. Both read the project bucket, so they need read access to `young-illustrators-primer` (team members have it).
+- **Without bucket access:**
+  - **See what a version holds.** Each `data/*.dvc` pointer in git lists every file of its dataset, with the file's size, etag and object version id. So `git checkout data-v1.1` shows exactly what `v1.1` contains, without downloading anything.
+  - **Build and freeze a version of your own.** Run the pipeline locally (section 2). Then, with the package installed (`pip install -e .`), freeze the local data with `primer-data --data-uri .local-data version v-local -m "my run"`, and read it back with `read_dataset("drawings", store=Store(".local-data"), version="v-local")`, where `Store` comes from `primer.data.storage`. A local root writes no DVC pointers. Local files have no object versions either, so a local version stays exact only while its batch files are kept in that folder.
 
 Details: [`src/primer/data/README.md`](src/primer/data/README.md) → Versions.
 
@@ -385,7 +388,7 @@ young-illustrators-primer/
 ├── configs/sources.yaml        dataset registry
 ├── configs/schemas/            per-dataset data contracts (Great Expectations)
 ├── data/*.dvc                  DVC pointers to versioned data (no data in git)
-├── tests/                      pytest: data/, dags/, agent_hooks/
+├── tests/                      pytest: one folder per package (data/, dags/, drawing/, story/, serving/, ...)
 ├── dashboards/tracker/         Streamlit tracker
 ├── app/                        the web app: child, parent and model-health screens (static HTML/CSS/JS)
 ├── tools/demo/                 demo harness: FastAPI + SQLite + model stand-ins behind app/
@@ -396,8 +399,15 @@ young-illustrators-primer/
 ├── requirements.txt            the same dependencies pinned to exact versions
 ├── reports/bias/               generated bias report
 ├── docs/                       scoping, engineering process, plans
-└── src/primer/{drawing,story,readability,illustration,speech,safety,serving}/   model packages (next)
+└── src/primer/{drawing,story,readability,illustration,speech,safety,serving}/   model packages
 ```
+
+**Compared with the course's suggested layout** (`dags/`, `data/`, `scripts/`, `logs/`, `tests/`, `dvc.yaml`):
+- **No `dvc.yaml` or `dvc.lock`.** Airflow runs the stages (section 5), not `dvc repro`. DVC only versions their outputs, through the `data/*.dvc` import-url pointers (section 6).
+- **`data/` holds only those pointers.** The data itself lives in the bucket, or in `.local-data/` for a local run.
+- **`scripts/` holds repo tooling, not pipeline steps:** the docs check, the PR-rule check, the duplicate scan, the open-questions audit, and the golden-scenario generator. The pipeline's code is the `primer.data` package, and its entry points are the DAGs and the `primer-data` CLI.
+- **`logs/` appears at runtime and is gitignored.** Airflow writes each task's log there. The pipeline's own record of every run is its run manifests in the data root (`metadata/runs/`, section 7).
+- **`notebooks/` is empty.** The analysis is in generated outputs instead: the bias report (`reports/bias/`) and the dataset profiles that `check_data` writes each run (`metadata/profiles/`, section 4).
 
 ## 11. Configuration and the shared bucket
 
