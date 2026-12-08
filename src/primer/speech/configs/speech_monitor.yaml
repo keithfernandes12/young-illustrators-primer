@@ -1,0 +1,52 @@
+# Drift, decay and retraining-request thresholds for the deployed read-aloud worker (KAN-196).
+# monitor.py reads this and validates every number (`load_rule`). On a model breach it emails the
+# owner a retraining request; nothing retrains or deploys by itself. Every number is a starting
+# point to revisit once real traffic exists.
+
+# The fewest scored requests either side before drift or decay is judged. Below 30 a two-sample
+# test has too little power.
+min_requests: 30
+# The fewest requests of any status before the operational checks (5xx, latency) are judged. Kept
+# apart from min_requests, so a window where every request failed is still an outage (Adit's review).
+min_requests_ops: 20
+# A rate limit needs at least this many events, so one runaway or one 5xx in 30 requests is never a
+# breach on its own (review of #115, F4).
+min_events: 3
+
+drift:
+  # Inputs children send, compared with the baseline window (`monitor.py baseline`). The heard-to-page
+  # ratio is the model's own output, so it is a decay check below, not drift (review of #115, F12).
+  features: [audio_s, page_words]
+  # Kolmogorov-Smirnov per feature.
+  p_value: 0.01
+  # Breach when every feature drifted: one alone is often a new kind of book.
+  drifted_share: 1.0
+
+decay:
+  # The runaway rate may rise this much over the baseline's own rate (review of #115, F5): an
+  # absolute limit taken from test clips would breach every day on a baseline that already had some.
+  max_runaway_rise: 0.02
+  # Absolute rise in the mean share of page words flagged misread. 0.15 is about one extra word per
+  # seven-word page.
+  max_misread_rate_rise: 0.15
+  # Absolute drop in the mean of words heard over page words: the model dropping words.
+  max_heard_ratio_drop: 0.2
+
+operations:
+  # An outage, not a model problem: reported, never a retraining request. Matches
+  # infra/speech/error-alert.json.
+  max_error_rate: 0.02
+  # A 30 s clip on 2 vCPU; above this a child waits too long for the next page.
+  max_p95_latency_ms: 15000
+
+holdout:
+  # A reproducibility check, not a decay check: production's pinned weights re-score the clips it was
+  # registered on (the evaluation config's own clip set), on the decoding stack the serving image pins
+  # (infra/speech/constraints.txt). Nothing is judged unless the scoring code and the data version
+  # match the registered run's (review of #116, F14); then a rise means the weights or the decoding
+  # stack changed (review of #115, F8). Children's speech changing does not show here.
+  max_wer_rise: 0.01
+
+request:
+  # A retraining request is emailed at most once per this many days while the breach lasts.
+  cooldown_days: 7

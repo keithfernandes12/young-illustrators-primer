@@ -1,0 +1,12 @@
+# gcloud logging metrics create asr_score_latency --config-from-file=infra/speech/latency-metric.yaml
+description: Read-aloud scoring time per request, in milliseconds (the worker's own measure)
+filter: >-
+  resource.type="cloud_run_revision" AND resource.labels.service_name="yip-asr"
+  AND jsonPayload.route="/v1/readings:score" AND jsonPayload.status=200
+metricDescriptor:
+  metricKind: DELTA
+  valueType: DISTRIBUTION
+  unit: ms
+valueExtractor: EXTRACT(jsonPayload.latency_ms)
+bucketOptions:
+  exponentialBuckets: {numFiniteBuckets: 20, growthFactor: 2.0, scale: 1.0}

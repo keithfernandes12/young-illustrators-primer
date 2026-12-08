@@ -1,5 +1,5 @@
-"""Helpers the standard-library HTTP workers share: hashing, JSON log lines, the background load,
-and a JSON reply.
+"""Helpers the standard-library HTTP workers and their monitors share: hashing, JSON log lines, the
+background load, a JSON reply, and the p95 of a latency window.
 
 The speech worker uses these. The illustration and drawing workers still carry their own copies
 (``scripts/scan_duplicates.py`` names them), and can switch to these without changing behaviour.
@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,14 @@ def start_daemon(target: Callable[[], object], name: str) -> threading.Thread:
     thread = threading.Thread(target=target, name=name, daemon=True)
     thread.start()
     return thread
+
+
+def p95(values: Sequence[float]) -> float | None:
+    """The 95th percentile by the nearest-rank method, or None for no values (a worker's latency)."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, math.ceil(0.95 * len(ordered)) - 1)]
 
 
 def send_json(handler: BaseHTTPRequestHandler, status: int, body: Any) -> None:

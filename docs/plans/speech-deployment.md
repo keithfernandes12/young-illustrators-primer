@@ -89,7 +89,7 @@ where those slices live. Jira: KAN-44 (the epic), with KAN-194 to KAN-197 as the
 *size: medium*
 
 Package the registered model, build the image, deploy a no-traffic canary, smoke-test it, and
-print the promotion command. Runbook: `docs/runbooks/speech-deployment.md` (added by S2).
+print the promotion command. Runbook: `docs/runbooks/speech-deployment.md` (added by S2). Promotion is two commands: Cloud Run's traffic, then MLflow's `production` alias (`register.py --promote`).
 
 - **Why separate**: it is the first slice that touches the cloud, so it needs a person's review of
   IAM and traffic apart from the worker's code.
@@ -116,8 +116,9 @@ register and prints the deploy command.
   separate decision from deploying, and it was changed in review (Decisions, 2026-12-07).
 - **Touches**: `src/primer/speech/{monitor,retrain}.py`, `src/primer/speech/configs/speech_monitor.yaml`
   and `docs/runbooks/speech-monitoring.md`.
-- **Acceptance**: a window with too few events reads INSUFFICIENT_DATA, not BREACH. Nothing in S3
-  deploys or moves traffic.
+- **Acceptance**: one runaway or one 5xx in 30 requests is not a breach; a window where every request
+  failed is an outage, not INSUFFICIENT_DATA; records of another model are left out. Nothing in S3
+  retrains by itself, deploys or moves traffic.
 - **Testing**: `tests/speech/test_speech_monitor.py` on fixture log entries with counts only.
   Lowering the minimum request count fails `test_too_few_requests_judge_nothing`; treating an
   outage as decay fails `test_an_outage_is_a_breach_but_never_a_retraining_request`.
@@ -148,9 +149,9 @@ The CI identity is bound to `refs/heads/main` only.
 | Slice | State | PR | Notes |
 |---|---|---|---|
 | S1 | in review | #113 | Fixes for Rutvij's F7 to F10 made 2026-12-07. |
-| S2 | in review | #114 | Revision `yip-asr-00003-rxc` serves 100% (promoted by Kush). |
-| S3 | in review | #115 | Being changed to email a retraining request (decision below). |
-| S4 | in review | #116 | The cloud half of `setup_ci.sh` has been run. |
+| S2 | in review | #114 | Revision `yip-asr-00003-rxc` serves 100% (promoted by Kush). Fixes for F8 to F11 and Adit's package staging made 2026-12-07; the script is now `deploy_asr.sh`. |
+| S3 | in review | #115 | Changed 2026-12-07: a model breach emails a request (with a 7-day cooldown), an outage never asks for retraining, and `retrain.py` stops after register. Fixes for F1 to F13 and Adit's 5xx check. |
+| S4 | in review | #116 | Fixes for F1 to F15 made 2026-12-07: a fail-closed gate, a main-only deployer, no retrain job. The cloud half of `setup_ci.sh` must be re-run for the main-only binding. Merges after S1 to S3. |
 
 ## Decisions
 
