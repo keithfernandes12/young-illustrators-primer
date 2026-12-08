@@ -8,6 +8,10 @@ Three routes in this slice:
 - ``POST /v1/books:dryRun`` -- `build_book` on the six areas' Fakes: the whole path, with no weights,
   no network and no child data. The body is `tests/fixtures/smoke_book_request.json`'s shape. It
   proves the gateway composes a book, and it is what `deploy-cloud-run`'s smoke test calls.
+  **Exception:** with ``STORY_WORKER_URL`` set the story comes from `yip-story` (a network call and
+  a model), and the answer's ``writer`` field says ``remote``. That story is about the prompt, not
+  the drawing: the worker has no field for the drawing's subject or description (KAN-136
+  follow-up).
 - ``POST /v1/drawings?child_id=`` -- the child's drawing (``{"image": <data URL>}``, `app/js/api.js`)
   to the drawing worker (S6m) through `RemoteRecognizer`. It returns the public projection of the
   analysis: ``{drawing_id, description, characters: [{label, confidence, body_type, candidates}]}``.
@@ -56,7 +60,13 @@ from primer.readability.interface import FakeReadabilityScorer
 from primer.safety.interface import FakeSafetyClassifier
 from primer.serving.book import Book, build_book
 from primer.speech.interface import FakeSpeechSynthesizer
-from primer.story.client import StoryRefused, StoryUnavailable, story_writer_from
+from primer.story.client import (
+    StoryGenerationFailed,
+    StoryRefused,
+    StoryRequestInvalid,
+    StoryUnavailable,
+    story_writer_from,
+)
 from primer.story.interface import FakeStoryWriter, StoryRequest, StoryWriter
 from primer.story.writer import StoryGenerationError
 
@@ -271,16 +281,24 @@ def create_app(
         except ValidationError:
             return fail(400, "bad_request", "That request is not a dry-run book request.")
         try:
-            book = dry_run_book(body, story_writer)
-        except StoryGenerationError as error:
+            # A remote writer blocks on a network call for up to 75 s; off the event loop, as
+            # `/v1/drawings` does, so `/healthz` and other requests are not stalled behind it.
+            book = await run_in_threadpool(dry_run_book, body, story_writer)
+        except (StoryGenerationError, StoryGenerationFailed) as error:
             request.state.error = type(error).__name__
             # KAN-121: no attempt passed the writer's checks. Generic outward; the report stays inside.
             return fail(502, "story_failed", "No story could be written for that request.")
         except StoryRefused as error:
             request.state.error = type(error).__name__
-            # The worker's own guard said no before generating. A product state, not a fault: the
-            # category travels, the words that triggered it never do.
+            # The worker's own guard said no before generating. A product state, not a fault. The
+            # category stays in `error.category` and is not logged or returned (the response is
+            # generic, the log line is the exception's type); the triggering words never travel.
             return fail(422, "story_refused", "That request cannot be made into a story.")
+        except StoryRequestInvalid as error:
+            request.state.error = type(error).__name__
+            # The worker takes a narrower range (age 3-5, 10 target words) than this gateway's
+            # model; a retry cannot succeed, so this is the caller's 422, not a 503.
+            return fail(422, "story_request_invalid", "The story service cannot take that request.")
         except StoryUnavailable as error:
             request.state.error = type(error).__name__
             return fail(503, "story_unavailable", "The story service is not answering just now.")

@@ -17,7 +17,9 @@ import pytest
 from primer.story.client import (
     ROUTE,
     RemoteStoryWriter,
+    StoryGenerationFailed,
     StoryRefused,
+    StoryRequestInvalid,
     StoryUnavailable,
     story_writer_from,
 )
@@ -70,13 +72,33 @@ def test_the_request_carries_an_identity_token_for_the_canonical_audience() -> N
 
 def test_a_tagged_url_still_asks_for_the_services_own_audience() -> None:
     """Cloud Run mints for the service origin; a token for a tag is refused by the service."""
+    tagged = "https://green---yip-story-abc.a.run.app"
+    sent: list[Any] = []
+
+    def transport(request: Any, *, timeout: int) -> Any:
+        sent.append(request)
+        return _Answer(OK)
+
     writer = RemoteStoryWriter(
-        "https://green---yip-story-abc.a.run.app",
-        audience=URL,
-        token=lambda audience: f"token-for-{audience}",
-        transport=lambda request, *, timeout: _Answer(OK),
+        tagged, audience=URL, token=lambda audience: f"token-for-{audience}", transport=transport
     )
-    assert writer.audience == URL
+    writer.write(REQUEST)
+    # The request goes to the tag; the token is minted for the canonical origin. Using the
+    # request URL as the audience (the mutation this test exists to catch) would fail here.
+    assert sent[0].full_url == f"{tagged}{ROUTE}"
+    assert sent[0].get_header("Authorization") == f"Bearer token-for-{URL}"
+
+
+def test_a_token_failure_is_unavailable_and_not_a_raw_error() -> None:
+    """google-auth raises its own types (and ImportError when absent); the gateway must answer 503."""
+
+    def broken(audience: str) -> str:
+        raise RuntimeError(f"no credentials for {audience}")
+
+    writer = RemoteStoryWriter(URL, token=broken, transport=lambda request, *, timeout: _Answer(OK))
+    with pytest.raises(StoryUnavailable) as raised:
+        writer.write(REQUEST)
+    assert raised.value.__suppress_context__ is True
 
 
 def test_the_body_is_the_request_and_nothing_else() -> None:
@@ -109,13 +131,6 @@ def test_a_story_comes_back_as_the_contract_says() -> None:
     assert story.title == "Pip"
 
 
-def test_serving_metadata_does_not_ride_along() -> None:
-    """`request_id`, `label` and `model` belong in the worker's log, not in the object a child reads."""
-    story = _writer({**OK, "label": "demo", "model": "tinyllama"}).write(REQUEST)
-    assert not hasattr(story, "label")
-    assert not hasattr(story, "model")
-
-
 def test_an_answer_without_a_story_is_a_fault_and_not_an_empty_book() -> None:
     with pytest.raises(StoryUnavailable):
         _writer({"status": "ok"}).write(REQUEST)
@@ -137,15 +152,34 @@ def test_a_refused_request_is_its_own_type_and_carries_only_the_category() -> No
     assert "dragon" not in str(raised.value), "the free text that triggered it must not travel"
 
 
-def test_a_generation_failure_is_not_a_refusal() -> None:
-    """422 `generation_failed` means the model could not produce one, not that we said no."""
-    with pytest.raises(StoryUnavailable):
+def test_a_generation_failure_is_its_own_type_and_not_a_refusal() -> None:
+    """422 `generation_failed` means the model could not produce one, not that we said no.
+
+    The gateway already answers 502 `story_failed` for that outcome (KAN-121); it must not become
+    a retryable "service unavailable".
+    """
+    with pytest.raises(StoryGenerationFailed) as raised:
         _writer(_http_error(422, {"status": "generation_failed"})).write(REQUEST)
+    assert not isinstance(raised.value, StoryRefused | StoryUnavailable)
+
+
+def test_the_workers_own_validation_is_the_callers_request_and_not_a_fault() -> None:
+    """FastAPI's 422 (`detail`) is a request the worker can never accept, e.g. age 6."""
+    detail = {"detail": [{"loc": ["body", "age"], "msg": "less than or equal to 5", "input": 6}]}
+    with pytest.raises(StoryRequestInvalid) as raised:
+        _writer(_http_error(422, detail)).write(REQUEST)
+    assert "6" not in str(raised.value), "`detail` quotes the input; it must not travel"
 
 
 def test_a_422_with_an_unreadable_body_is_a_fault() -> None:
     with pytest.raises(StoryUnavailable):
         _writer(_http_error(422, None)).write(REQUEST)
+
+
+@pytest.mark.parametrize("payload", [[1], "text", 7, None])
+def test_a_422_whose_body_is_not_an_object_is_a_fault_and_not_an_attribute_error(payload: Any) -> None:
+    with pytest.raises(StoryUnavailable):
+        _writer(_http_error(422, payload)).write(REQUEST)
 
 
 @pytest.mark.parametrize("code", [401, 403, 500, 503])

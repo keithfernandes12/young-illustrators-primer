@@ -10,8 +10,7 @@ canonical audience, redirects refused, and a bare HTTPS origin. The reasons are 
 **What this adapter deliberately does not do.**
 
 * **It does not retry.** The worker already retries internally (its `attempts` are in the
-  response), and a second request would start a second generation on a GPU that is busy with the
-  first. A caller that wants another story asks for one.
+  response), and a second request would start a second generation while the first is still running. A caller that wants another story asks for one.
 * **It does not interpret a refusal.** `yip-story` answers 422 `refused_input` when its own
   avoid-list guard refuses the request's free text, and that is a real product state, not a
   transport failure: `StoryRefused` carries the **category** and never the text, in the same way
@@ -49,6 +48,22 @@ class StoryUnavailable(RuntimeError):
 
     One type for every transport failure, carrying no response text: a worker's body can echo the
     prompt, and the prompt is a child's words.
+    """
+
+
+class StoryGenerationFailed(RuntimeError):
+    """The worker generated, and no attempt passed its checks (`generation_failed`, KAN-121).
+
+    The gateway answers 502 `story_failed` for this, the same as the in-process writer's
+    `StoryGenerationError`. It is not "the service is down", so a caller should not retry blindly.
+    """
+
+
+class StoryRequestInvalid(RuntimeError):
+    """The worker's own validation rejected the request (FastAPI's 422 with a `detail`).
+
+    The worker accepts a narrower range than the gateway (age 3-5, at most 10 target words), so
+    this is the caller's request, not a fault, and it will not succeed on a retry.
     """
 
 
@@ -95,14 +110,17 @@ class RemoteStoryWriter:
                 "setting": request.setting,
             }
         ).encode("utf-8")
+        try:
+            # Inside a `try`: a credentials or refresh failure is "the service is not answering",
+            # not a raw RuntimeError the gateway turns into a 500.
+            authorization = f"Bearer {self._token(self.audience)}"
+        except Exception:  # noqa: BLE001 - google-auth raises several unrelated types
+            raise StoryUnavailable("the story service could not be authenticated") from None
         call = Request(
             f"{self.url}{ROUTE}",
             data=body,
             method="POST",
-            headers={
-                "content-type": "application/json",
-                "authorization": f"Bearer {self._token(self.audience)}",
-            },
+            headers={"content-type": "application/json", "authorization": authorization},
         )
         try:
             with self._transport(call, timeout=self._timeout_s) as answer:
@@ -132,9 +150,17 @@ def _from_status(error: HTTPError) -> RuntimeError:
             # A malformed body is a fault, not a refusal. `json.JSONDecodeError` is a ValueError;
             # a half-sent body raises OSError when read.
             return StoryUnavailable("the story service answered 422 without a reason")
+        if not isinstance(payload, dict):
+            return StoryUnavailable("the story service answered 422 without a reason")
         if payload.get("status") == "refused_input":
             # The category only. `serve.py` is careful never to log the word; so is this.
             return StoryRefused(str(payload.get("category") or "unknown"))
+        if payload.get("status") == "generation_failed":
+            return StoryGenerationFailed("the story service could not generate a story")
+        if "detail" in payload:
+            # FastAPI's own validation answer. Its `detail` quotes the offending input, so it is
+            # never carried.
+            return StoryRequestInvalid("the story service rejected the request's shape")
         return StoryUnavailable("the story service could not generate a story")
     return StoryUnavailable(f"the story service answered {error.code}")
 

@@ -4,7 +4,7 @@
 without changing the book code. Each call sends the drawing's bytes as the request body (never in a
 URL) with an identity token for the worker's audience, and refuses redirects, so a token is never
 forwarded to another origin. The identity-token and no-redirect transport are the illustration
-client's (`primer.illustration.client`), reused rather than copied.
+shared transport's (`primer._http`), reused rather than copied.
 """
 
 from __future__ import annotations
@@ -14,9 +14,8 @@ from collections.abc import Callable
 from typing import Any
 from urllib.request import Request
 
-# `_origin` is private to illustration's client, but it is the one HTTPS-origin check the two clients
-# share; this module already imports that client's token and transport. Imported rather than copied,
-# so the two cannot drift (review of #134, F6). Making it public is the illustration owner's change.
+# The token, no-redirect transport and HTTPS-origin check every worker client shares live in
+# `primer._http`, so no area reaches into another's private names (review of #134, F6).
 from primer._http import authenticated_transport, https_origin, identity_token
 from primer.drawing.interface import DrawingAnalysis
 from primer.drawing.wire import from_wire

@@ -371,7 +371,7 @@ def test_a_caller_hanging_up_mid_upload_is_a_499_not_a_500():
 
 
 def _dry_run_body() -> dict:
-    """The smallest request `/v1/books:dryRun` accepts, built from the model so it cannot drift."""
+    """A request `/v1/books:dryRun` accepts, with a prompt of its own ("dragon") unlike `FIXTURE`'s."""
     return {
         "request_id": "r1",
         "child": {"age": 4},
@@ -425,12 +425,91 @@ def test_a_refusal_from_the_worker_is_422_and_quotes_nothing() -> None:
 
     writer = _ScriptedWriter(error=StoryRefused("avoid_list"))
     client = TestClient(app_module.create_app(recognizer=lambda: None, dry_run_writer=lambda: writer))
-    answer = client.post("/v1/books:dryRun", json=FIXTURE)
+    answer = client.post("/v1/books:dryRun", json=_dry_run_body())
 
     assert answer.status_code == 422
     assert answer.json()["error"] == "story_refused"
-    assert "dragon" not in answer.text
-    assert "avoid_list" not in answer.text, "the category is for our logs, not for the caller"
+    assert "dragon" not in answer.text, "the prompt must not be echoed back"
+    assert "avoid_list" not in answer.text, "the category is not returned to the caller"
+
+
+def test_a_generation_failure_from_the_worker_is_the_existing_502() -> None:
+    """KAN-121's `story_failed`, not a second code for the same outcome."""
+    from primer.story.client import StoryGenerationFailed
+
+    writer = _ScriptedWriter(error=StoryGenerationFailed("no attempt passed"))
+    client = TestClient(app_module.create_app(recognizer=lambda: None, dry_run_writer=lambda: writer))
+    answer = client.post("/v1/books:dryRun", json=FIXTURE)
+
+    assert answer.status_code == 502
+    assert answer.json()["error"] == "story_failed"
+
+
+def test_a_request_the_worker_cannot_take_is_a_422_and_not_a_retryable_503() -> None:
+    from primer.story.client import StoryRequestInvalid
+
+    writer = _ScriptedWriter(error=StoryRequestInvalid("rejected"))
+    client = TestClient(app_module.create_app(recognizer=lambda: None, dry_run_writer=lambda: writer))
+    answer = client.post("/v1/books:dryRun", json=FIXTURE)
+
+    assert answer.status_code == 422
+    assert answer.json()["error"] == "story_request_invalid"
+
+
+def test_story_worker_url_in_the_environment_reaches_the_dry_run(monkeypatch) -> None:
+    """The S9c wiring itself: the default `dry_run_writer` reads the environment.
+
+    Every other test injects a writer, so changing the default to `lambda: None` passed them all.
+    """
+    from primer.story.client import RemoteStoryWriter
+    from primer.story.interface import Story
+
+    seen: list[str] = []
+
+    def write(self, request):
+        seen.append(self.url)
+        return Story(pages=("from the env writer",), title="Env")
+
+    monkeypatch.setenv("STORY_WORKER_URL", "https://yip-story-abc123-uc.a.run.app")
+    monkeypatch.setattr(RemoteStoryWriter, "write", write)
+    client = TestClient(app_module.create_app(recognizer=lambda: None))
+    payload = client.post("/v1/books:dryRun", json=FIXTURE).json()
+
+    assert payload["writer"] == "remote"
+    assert payload["book"]["story"]["pages"] == ["from the env writer"]
+    assert seen == ["https://yip-story-abc123-uc.a.run.app"]
+
+
+def test_a_slow_worker_does_not_hold_up_the_event_loop() -> None:
+    """The worker call blocks for up to 75 s; it must run off the loop so `/healthz` still answers."""
+    import threading
+
+    entered, release = threading.Event(), threading.Event()
+
+    class Slow(_ScriptedWriter):
+        def write(self, request):
+            entered.set()
+            release.wait(5)
+            return super().write(request)
+
+    app = app_module.create_app(recognizer=lambda: None, dry_run_writer=lambda: Slow())
+    with TestClient(app) as client:  # one portal, so both requests share one event loop
+        book: list[int] = []
+        caller = threading.Thread(
+            target=lambda: book.append(client.post("/v1/books:dryRun", json=FIXTURE).status_code)
+        )
+        caller.start()
+        try:
+            assert entered.wait(5)
+            probe: list[int] = []
+            prober = threading.Thread(target=lambda: probe.append(client.get("/healthz").status_code))
+            prober.start()
+            prober.join(2)
+            assert probe == [200], "/healthz was stalled behind the blocking writer call"
+        finally:
+            release.set()
+            caller.join(10)
+    assert book == [200]
 
 
 def test_an_unreachable_worker_is_503_and_not_a_500() -> None:
