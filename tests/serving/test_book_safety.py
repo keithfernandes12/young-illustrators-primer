@@ -212,6 +212,15 @@ def test_a_refusal_carries_none_of_what_was_refused() -> None:
         assert (book.illustrations, book.narration) == ((), ())
 
 
+class _NeutralCaption(FakeDrawingRecognizer):
+    """A recogniser whose caption names nothing, so only the label can matter."""
+
+    def analyse(self, drawing: bytes) -> Any:
+        from dataclasses import replace
+
+        return replace(super().analyse(drawing), description="a drawing")
+
+
 class _EchoingWriter(FakeStoryWriter):
     """Writes the way the real worker's prompt does: the label is the story's subject."""
 
@@ -240,33 +249,50 @@ def test_a_sword_label_is_not_refused_by_the_label_guard() -> None:
     [("skeleton", True), ("ghost", True), ("cat", True), ("sword", False), ("bomb", False)],
 )
 def test_what_a_label_gets_when_the_story_is_about_it(label: str, complete: bool) -> None:
-    """The measured limit. The label is spoken into the story as its subject, so it is judged twice.
+    """The measured limit, with a neutral caption so the story check is the one that decides.
 
-    Only a skeleton and a ghost are guaranteed a book. A sword passes the label list and then gets a
-    picture only if the story does not name it; `story/configs/avoid_list.yaml` and this policy both
-    list the word, so a story that does is refused. Whether a drawn subject may be named is the
-    story area's decision (plan, Decisions, 2026-12-08).
+    The label is spoken into the story as its subject (`story/prompts.py`), and the story is judged
+    as free text, so only a skeleton and a ghost are guaranteed a book. A sword passes the label
+    list and is refused by the story that names it; `story/configs/avoid_list.yaml` and this policy
+    both list the word. Whether a drawn subject may be named is the story area's decision (plan,
+    Decisions, 2026-12-08). The caption is neutral on purpose: a caption naming the word is refused
+    earlier, by the description check (next test), and would hide the story check from this one.
     """
-    book = _build(SafetyClassifierModel(), label=label, writer=_EchoingWriter())
+    book = build_book(
+        request=StoryRequest(prompt="a cat in the garden", age=5, target_words=("cat",)),
+        drawing=b"x",
+        drawing_ref=DRAWING_REF,
+        recognizer=_NeutralCaption(label=label),
+        writer=_EchoingWriter(),
+        scorer=FakeReadabilityScorer(),
+        classifier=SafetyClassifierModel(),
+        illustrator=_CountingIllustrator(consistency_score=0.9),
+        synthesizer=_CountingSynthesizer(),
+    )
     assert book.complete is complete
     assert book.safety.flagged is (not complete)
 
 
-def test_a_knife_drawn_beside_a_cat_is_refused() -> None:
-    """Every label the recogniser found reaches the illustrator, not only the main one."""
+def test_a_revolver_drawn_beside_a_cat_is_refused_by_the_label_list() -> None:
+    """Every label the recogniser found reaches the illustrator, not only the main one.
+
+    `revolver` is on the label list and not in the policy, and the caption is neutral, so only the
+    loop over `analysis.characters` can refuse it: the fake caption "a cat and a knife" would be
+    refused by the description check and hide a missing loop.
+    """
     writer, illustrator = _CountingWriter(), _CountingIllustrator(consistency_score=0.9)
     book = build_book(
         request=StoryRequest(prompt="a cat in the garden", age=5, target_words=("cat",)),
         drawing=b"x",
         drawing_ref=DRAWING_REF,
-        recognizer=FakeDrawingRecognizer(label="cat", also=("knife",)),
+        recognizer=_NeutralCaption(label="cat", also=("revolver",)),
         writer=writer,
         scorer=FakeReadabilityScorer(),
         classifier=SafetyClassifierModel(),
         illustrator=illustrator,
         synthesizer=_CountingSynthesizer(),
     )
-    assert book.safety.flagged and book.safety.category == "weapons"
+    assert book.safety.flagged and book.safety.reason.startswith("label_list@1")
     assert (writer.calls, illustrator.calls) == (0, 0)
 
 
@@ -290,6 +316,7 @@ def test_a_flagged_description_is_refused_before_the_writer() -> None:
         synthesizer=_CountingSynthesizer(),
     )
     assert book.safety.flagged and writer.calls == 0
+    assert book.description == "", "the refused caption is not carried"
 
 
 def test_a_style_outside_the_allowlist_is_refused_by_build_book() -> None:

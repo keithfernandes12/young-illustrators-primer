@@ -125,9 +125,9 @@ def build_book(
     # Every label the recogniser found is judged by its own short list, not the policy
     # (`safety/labels.py`): they come from a closed vocabulary, and a refusal means no book at all.
     # Not only the main one: `analysis.characters` all reach the illustrator, so a knife drawn beside
-    # a cat would otherwise pass. A sword label is not refused here, but it is also spoken into the
-    # story as its subject, and the story is judged as free text, so it only gets a picture if the
-    # story does not name it.
+    # a cat would otherwise pass. A sword label is not refused here, but the book can still be
+    # refused by the description (a caption naming a sword) or by the story (which is told the label
+    # as its subject): whichever names a policy word first. See the plan, Decisions, 2026-12-08.
     guard = label_guard or LabelGuard()
     for character in analysis.characters:
         label_verdict = guard.check(character.label)
@@ -138,7 +138,8 @@ def build_book(
     # the request and the story are, by the policy.
     description_verdict = classifier.check(analysis.description)
     if description_verdict.flagged:
-        return _refused(subject, description_verdict, analysis.description)
+        # Not carried: the caption is the text just refused.
+        return _refused(subject, description_verdict, "")
 
     # The writer and the illustrator both need to know what the child actually drew.
     grounded = replace(

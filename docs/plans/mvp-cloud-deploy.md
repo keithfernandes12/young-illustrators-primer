@@ -1919,16 +1919,31 @@ the label check is ever pointed back at the full policy. Every label the recogni
 judged, not only the main one (a knife drawn beside a cat is refused), and the recogniser's
 description is judged by the full policy, being free text that reaches the writer.
 
-**The limit, found by the follow-up review and measured: only `skeleton` and `ghost` are guaranteed
-a book.** The label is not only drawn, it is spoken into the story as its subject
-(`story/prompts.py`), and the story is then judged as free text by two independent lists, the
-story area's `avoid_list.yaml` (which lists `sword`) and this policy. With a writer that echoes the
-subject: sword refused, bomb refused, skeleton, ghost and cat complete. So a sword reaches a picture
-only if the story happens not to name it, which this slice does not control. Whether a drawn subject
-may be named by the story is the story area's decision, not this PR's: it would mean letting a
-weapon word through a guardrail that exists to refuse it, so it is filed with that owner rather
-than described here as deferred work. `test_what_a_label_gets_when_the_story_is_about_it` pins the
-table.
+**The limit, found by the follow-up reviews and measured: only `skeleton` and `ghost` are guaranteed
+a book.** A sword label passes the label list and is then refused by whichever of two later checks
+names a policy word first. The label is spoken into the story as its subject (`story/prompts.py`),
+and the story is judged as free text by two independent lists, the story area's `avoid_list.yaml`
+(which lists `sword`) and this policy. **And the recogniser's caption is judged by the full policy
+before the writer**, so a caption that names a sword refuses the book earlier still. With a neutral
+caption and a writer that echoes the subject: sword refused, bomb refused, skeleton, ghost and cat
+complete. So a sword reaches a picture only if neither the caption nor the story names it, which
+this slice does not control.
+
+**The caption check is wider than the label.** With the real policy, "a drawing of a pirate with a
+sword", "a knight with a sword and shield" and "the dog is dead" are all refused, whatever the label
+is, so a knight drawing can get no book because of its caption. That follows the owner's answer
+that the description is free text judged like the request and the story, and it cuts against the
+same owner's point that a false positive is a child with no book, so it is recorded here as an open
+question for them: full policy on captions, or the label list? Nothing measured yet says what real
+captions look like (`drawing/sheet.py` captions with Florence-2; `drawing/model.py` leaves the
+description empty, which makes the check inert), so a caption false-positive corpus belongs before
+the check goes live on a real captioner.
+
+Whether a drawn subject may be named by the story is the story area's decision, not this PR's: it
+would mean letting a weapon word through a guardrail that exists to refuse it, so it is filed with
+that owner rather than described here as deferred work.
+`test_what_a_label_gets_when_the_story_is_about_it` pins the story half of the table with a
+neutral caption, and `test_a_flagged_description_is_refused_before_the_writer` the caption half.
 
 **2026-12-08 (owner)** — **A false positive is a child with no book, so the policy is narrowed
 until it stops refusing ordinary stories, at the price of a lower catch rate.** The review found
@@ -1943,7 +1958,8 @@ anyone` (a surprise party is a real children's plot) are gone; `your kind`, `you
 ("don't tell your mum / mom / parents") stay in `personal_safety`. The owner accepted the lower
 catch rate explicitly. Two things are not fixed and are stated instead: a hyphen splits a word, so
 a listed word still fires inside a compound (a comment now says so where the matcher is), and
-every repro is in `tests/safety/test_policy.py`. The matcher also now expands a contraction, so
+every repro is in `tests/safety/test_policy.py` except the two hyphenated compounds, which are
+the known false positives and are stated, not pinned. The matcher also now expands a contraction, so
 "don't tell your mum" and "do not tell your mum" are one phrase written once; the expanded form
 had evaded the category entirely.
 
