@@ -187,7 +187,8 @@ def _numbers(prefix: str, values: Mapping[str, Any], into: dict[str, float]) -> 
 def run_tags(
     result: Mapping[str, Any], candidate: Mapping[str, Any], owner: str, batch: str = "unbatched"
 ) -> dict[str, str]:
-    """The seven convention tags, plus what the run is, whether a gate may read it, and what it is comparable with.
+    """The seven convention tags, plus what the run is, whether a gate may read it, and what it is
+    comparable with.
 
     ``gate_eligible`` is always false: the shared contract has no ASR key yet (KAN-114), so no gate
     reads these numbers. ``git_dirty`` is "unknown" when git could not tell, never "none".
@@ -393,7 +394,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--sensitivity-on",
         default=None,
-        help="run the sensitivity analysis on this candidate instead of the selected one (it must be in the batch)",
+        help=(
+            "run the sensitivity analysis on this candidate instead of the selected one "
+            "(it must be in the batch)"
+        ),
     )
     parser.add_argument("--smoke", action="store_true", help="fake recogniser, synthetic clips, no download")
     parser.add_argument(

@@ -50,8 +50,10 @@ STORY_FILENAME = re.compile(r"\d{4}_[^/]+\.md")  # e.g. 0004_goat-dog-and-cow.md
 
 
 def github_latest_commit(repo: str, branch: str) -> str:
-    request = urllib.request.Request(f"https://api.github.com/repos/{repo}/commits/{branch}",
-                                     headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
+    request = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/commits/{branch}",
+        headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"},
+    )
     with urllib.request.urlopen(request, timeout=60) as response:
         return json.load(response)["sha"]
 
@@ -158,9 +160,17 @@ class Storybooks(Source):
         prefix = self.raw_prefix(run.batch_id)
         lang = self.language
         log.info("Downloading %s stories from %s@%s", lang, text_repo, text_sha[:7])
-        texts = dict(self.repo_files(  # story files only; skips README.md and the like
-            text_repo, text_sha,
-            lambda p: p.count("/") == 1 and p.startswith(f"{lang}/") and bool(STORY_FILENAME.fullmatch(p[len(lang) + 1:]))))
+        texts = dict(
+            self.repo_files(  # story files only; skips README.md and the like
+                text_repo,
+                text_sha,
+                lambda p: (
+                    p.count("/") == 1
+                    and p.startswith(f"{lang}/")
+                    and bool(STORY_FILENAME.fullmatch(p[len(lang) + 1 :]))
+                ),
+            )
+        )
         story_ids = {p.split("/")[1][:4] for p in texts}
         self.store.write_many({f"{prefix}/text/{p.split('/')[1]}": data for p, data in texts.items()})
 
@@ -207,8 +217,10 @@ class Storybooks(Source):
     def _books(self, batch_id: str) -> list[dict]:
         prefix = self.raw_prefix(batch_id)
         texts = self.store.read_many(self.store.glob(f"{prefix}/text/*.md"))
-        captions = {p.rsplit("/", 1)[-1][:4]: parse_captions(d.decode("utf-8"))
-                    for p, d in self.store.read_many(self.store.glob(f"{prefix}/image_metadata/*.md")).items()}
+        captions = {
+            p.rsplit("/", 1)[-1][:4]: parse_captions(d.decode("utf-8"))
+            for p, d in self.store.read_many(self.store.glob(f"{prefix}/image_metadata/*.md")).items()
+        }
         images: dict[str, list[str]] = {}
         for path in self.store.glob(f"{prefix}/images/*/*.jpg"):
             _, story_id, name = path.rsplit("/", 2)
@@ -249,12 +261,20 @@ class Storybooks(Source):
             # A few mirrored stories are just a title and credits; preprocessing skips them.
             checks.max_ratio("empty_stories", books, lambda b: not b["pages"], 0.02),
             checks.max_ratio("missing_credits", books, lambda b: not b["credits"].get("license"), 0.05),
-            checks.max_ratio(f"language_is_{lang}", books,
-                             lambda b: b["credits"].get("language", lang) != lang, 0.02),
-            Check("image_coverage", image_share >= 0.9, f"{image_share:.1%} of stories have images (minimum 90%)"),
-            Check("page_image_alignment", aligned_share >= 0.85,
-                  f"{aligned_share:.1%} of illustrated stories line up with their pages (minimum 85%); "
-                  + ", ".join(f"{k}: {v}" for k, v in Counter(b["alignment"] for b in books).most_common())),
+            checks.max_ratio(
+                f"language_is_{lang}", books, lambda b: b["credits"].get("language", lang) != lang, 0.02
+            ),
+            Check(
+                "image_coverage",
+                image_share >= 0.9,
+                f"{image_share:.1%} of stories have images (minimum 90%)",
+            ),
+            Check(
+                "page_image_alignment",
+                aligned_share >= 0.85,
+                f"{aligned_share:.1%} of illustrated stories line up with their pages (minimum 85%); "
+                + ", ".join(f"{k}: {v}" for k, v in Counter(b["alignment"] for b in books).most_common()),
+            ),
         ]
 
     # -------------------------------------------------------------- preprocess
@@ -281,19 +301,28 @@ class Storybooks(Source):
             ]))
             n_pages = len(book["pages"])
             for number, (text, image) in enumerate(zip(book["pages"], book["page_images"]), start=1):
-                pages.append({
-                    "record_id": record_id(self.key, f"{book['story_id']}:{number}"),
-                    "book_id": book_id, "title": book["title"],
-                    "page_number": number, "n_pages": n_pages,
-                    "text": text, "word_count": word_count(text),
-                    "image_uri": self.store.url(f"{prefix}/images/{book['story_id']}/{image}") if image else None,
-                    "image_caption": book["captions"].get(image) if image else None,
-                    "image_alignment": book["alignment"],
-                    "author": credits.get("text"), "illustrator": credits.get("illustration"),
-                    "translator": credits.get("translation"),
-                    "language": credits.get("language", self.language),
-                    "license": book_license, "attribution": attribution,
-                })
+                pages.append(
+                    {
+                        "record_id": record_id(self.key, f"{book['story_id']}:{number}"),
+                        "book_id": book_id,
+                        "title": book["title"],
+                        "page_number": number,
+                        "n_pages": n_pages,
+                        "text": text,
+                        "word_count": word_count(text),
+                        "image_uri": self.store.url(f"{prefix}/images/{book['story_id']}/{image}")
+                        if image
+                        else None,
+                        "image_caption": book["captions"].get(image) if image else None,
+                        "image_alignment": book["alignment"],
+                        "author": credits.get("text"),
+                        "illustrator": credits.get("illustration"),
+                        "translator": credits.get("translation"),
+                        "language": credits.get("language", self.language),
+                        "license": book_license,
+                        "attribution": attribution,
+                    }
+                )
             full_text = "\n\n".join(book["pages"])
             stories.append({
                 "record_id": record_id(self.key, book["story_id"]),

@@ -40,10 +40,16 @@ def _config(key, **ingest):
 
 
 def _tinystories(store):
-    stories = [{"text": f"Story {i}: once upon a time a small cat named Tom found a red ball "
-                        f"in the garden and played with it all day long until the sun went down."}
-               for i in range(60)]
-    return TinyStories(_config("tinystories"), store, fetch=lambda offset, limit: stories[offset:offset + limit])
+    stories = [
+        {
+            "text": f"Story {i}: once upon a time a small cat named Tom found a red ball "
+            f"in the garden and played with it all day long until the sun went down."
+        }
+        for i in range(60)
+    ]
+    return TinyStories(
+        _config("tinystories"), store, fetch=lambda offset, limit: stories[offset : offset + limit]
+    )
 
 
 def _clear(store):
@@ -149,7 +155,9 @@ def test_the_same_run_checked_as_the_shared_dataset_still_fails(tmp_path, monkey
     report = profiling.check_datasets(store, run_id="quick", save=False, shared=True,
                                       datasets=("word_lists", "stories_text"))
 
-    errors = {(a["dataset"], a["check"], a["column"]) for a in report["anomalies"] if a["severity"] == "error"}
+    errors = {
+        (a["dataset"], a["check"], a["column"]) for a in report["anomalies"] if a["severity"] == "error"
+    }
     assert ("stories_text", ROW_FLOOR, None) in errors
     assert ("word_lists", ROW_FLOOR, None) in errors
     assert ("stories_text", NOT_NULL, "title") in errors           # TinyStories has no titles

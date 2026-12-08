@@ -344,7 +344,9 @@ def test_characters_come_back_most_confident_first_not_largest_first(config, dra
 
     analysis = built.analyse(drawing)
 
-    assert encoder.boxes == [(0, 0, 20, 40), (24, 20, 16, 20)], "detected largest first: the person, then the dog"
+    assert encoder.boxes == [(0, 0, 20, 40), (24, 20, 16, 20)], (
+        "detected largest first: the person, then the dog"
+    )
     assert [c.body_type for c in analysis.characters] == [BodyType.CREATURE, BodyType.HUMANOID]
     assert analysis.main.body_type is BodyType.CREATURE, "the dog is the confident one, and the subject"
     assert analysis.characters[0].confidence > analysis.characters[1].confidence
@@ -461,7 +463,9 @@ def test_the_cutout_rounds_the_box_outward_and_leaves_the_drawing_untouched():
     crop, _ = cutouts(image, mask, (2.4, 2.6, 5.2, 5.9), min_share=0.0)
 
     assert crop.shape == (4, 4, 3), "floor of the top-left, ceil of the bottom-right: x 2..6, y 2..6"
-    assert np.array_equal(image, before), "whitening the crop must not whiten the drawing the next character is scored on"
+    assert np.array_equal(image, before), (
+        "whitening the crop must not whiten the drawing the next character is scored on"
+    )
     assert (crop[0] == 255).all()
 
 
@@ -625,7 +629,9 @@ def test_a_config_file_with_an_unknown_or_missing_key_is_refused(tmp_path):
     extra = tmp_path / "extra.yaml"
     extra.write_text(yaml.safe_dump({**shipped, "surprise": 1}), encoding="utf-8")
     short = tmp_path / "short.yaml"
-    short.write_text(yaml.safe_dump({k: v for k, v in shipped.items() if k != "containment"}), encoding="utf-8")
+    short.write_text(
+        yaml.safe_dump({k: v for k, v in shipped.items() if k != "containment"}), encoding="utf-8"
+    )
 
     with pytest.raises(ValueError, match=r"unknown \['surprise'\]"):
         sheet.SheetConfig.from_yaml(extra)

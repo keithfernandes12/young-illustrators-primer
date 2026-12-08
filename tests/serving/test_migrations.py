@@ -55,7 +55,8 @@ def test_the_migrated_schema_matches_the_models(migrated: str) -> None:
     engine = sa.create_engine(migrated)
     with engine.connect() as connection:
         context = MigrationContext.configure(
-            connection, opts={"compare_type": True, "compare_server_default": True, "target_metadata": Base.metadata}
+            connection,
+            opts={"compare_type": True, "compare_server_default": True, "target_metadata": Base.metadata},
         )
         differences = compare_metadata(context, Base.metadata)
     engine.dispose()

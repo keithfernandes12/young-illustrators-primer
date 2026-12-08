@@ -185,7 +185,9 @@ def api_method(args: list[str]) -> str:
     Short flags may carry their value attached (`-XPOST`, `-fref=main`), which `flag_values` and
     `has_flag` do not read, so they are checked here as well.
     """
-    methods = flag_values(args, {"-X", "--method"}) + [a[2:] for a in args if a.startswith("-X") and len(a) > 2]
+    methods = flag_values(args, {"-X", "--method"}) + [
+        a[2:] for a in args if a.startswith("-X") and len(a) > 2
+    ]
     if methods:
         return methods[-1].upper()
     attached = any(a[:2] in ("-f", "-F") and len(a) > 2 for a in args)
@@ -240,7 +242,10 @@ def check_gh(args: list[str], cwd: str) -> str | None:
         if ENVIRONMENT_API.search(path):
             return ENVIRONMENT_REFUSAL
     if top == "issue" and sub == "create":
-        return "GitHub Issues are not used here; Jira project KAN is the tracker. Ask the person before creating a Jira issue."
+        return (
+            "GitHub Issues are not used here; Jira project KAN is the tracker. "
+            "Ask the person before creating a Jira issue."
+        )
     if top == "pr" and sub == "merge":
         return ("Agents never merge pull requests. Leave the PR with the `needs-reviewer` label; "
                 "the person who owns the work merges it once an independent review round has every "
@@ -251,12 +256,18 @@ def check_gh(args: list[str], cwd: str) -> str | None:
 
 
 def check_pr_create(args: list[str], cwd: str) -> str | None:
-    usage = ("Use: gh pr create --draft --label agent-authored --label needs-reviewer "
-             "--title \"type(scope): summary (KAN-<n>)\" --body-file <file from .github/pull_request_template.md>")
+    usage = (
+        "Use: gh pr create --draft --label agent-authored --label needs-reviewer "
+        '--title "type(scope): summary (KAN-<n>)" --body-file <file from .github/pull_request_template.md>'
+    )
     if has_flag(args, "--body", "-b"):
         return "Write the PR body from the template into a file and pass --body-file, not --body.\n" + usage
     if not has_flag(args, "--draft", "-d"):
-        return "Open pull requests as drafts (--draft). Mark ready after `ruff check .`, `mypy src` and `pytest` pass.\n" + usage
+        return (
+            "Open pull requests as drafts (--draft). Mark ready after `ruff check .`, `mypy src` and "
+            "`pytest` pass.\n"
+            + usage
+        )
     body_files = flag_values(args, {"--body-file", "-F"})
     if not body_files or body_files[0] == "-":
         return "Pass the PR body as a file with --body-file.\n" + usage
@@ -267,12 +278,17 @@ def check_pr_create(args: list[str], cwd: str) -> str | None:
     except OSError:
         return f"The --body-file {body_files[0]!r} could not be read.\n" + usage
     if not JIRA_KEY.search(body):
-        return "The PR body must link a Jira issue key (KAN-<n>). Ask the person which issue this is.\n" + usage
+        return (
+            "The PR body must link a Jira issue key (KAN-<n>). Ask the person which issue this is.\n" + usage
+        )
     labels = {name.strip() for value in flag_values(args, {"--label", "-l"}) for name in value.split(",")}
     if "agent-authored" not in labels:
         return "PRs opened by an agent carry --label agent-authored.\n" + usage
     if "needs-reviewer" not in labels and not flag_values(args, {"--reviewer", "-r"}):
-        return "Assign a reviewer (--reviewer) or add --label needs-reviewer so a review round can claim it.\n" + usage
+        return (
+            "Assign a reviewer (--reviewer) or add --label needs-reviewer so a review round can claim it.\n"
+            + usage
+        )
     return None
 
 
@@ -314,16 +330,22 @@ def check_git(args: list[str], cwd: str, branch_of: Callable[[str], str]) -> str
 
 
 def check_primer(args: list[str], inline_env: dict[str, str], environ: dict[str, str]) -> str | None:
-    words, _ = positionals(args, {"--data-uri", "--sources-file", "--batch-size", "--batch", "-m", "--message"})
+    words, _ = positionals(
+        args, {"--data-uri", "--sources-file", "--batch-size", "--batch", "-m", "--message"}
+    )
     if not words or words[0] not in PRIMER_WRITE_COMMANDS:
         return None
     uri = (flag_values(args, {"--data-uri"}) or [None])[0]
     uri = uri or inline_env.get("PRIMER_DATA_URI") or environ.get("PRIMER_DATA_URI") or ""
     if not uri or uri.lower().startswith(("gs://", "gcs://")):
         target = uri or "the shared bucket gs://young-illustrators-primer-data (the default)"
-        return (f"This would write to {target}. Run it locally: "
-                "`primer-data --data-uri .local-data " + " ".join(words) + "` (the flag goes before the command). "
-                "A person runs bucket writes themselves with `! primer-data ...`. See " + DATA_RULES + ".")
+        return (
+            f"This would write to {target}. Run it locally: "
+            "`primer-data --data-uri .local-data "
+            + " ".join(words)
+            + "` (the flag goes before the command). "
+            "A person runs bucket writes themselves with `! primer-data ...`. See " + DATA_RULES + "."
+        )
     return None
 
 
@@ -351,8 +373,17 @@ def check_gcloud(args: list[str]) -> str | None:
         return "`gcloud ... delete` is for a person to run."
     if words[0] == "storage":
         rest = words[1:]
-        if rest and rest[0] in ("buckets", "objects") and len(rest) > 1 and rest[1] != "list" and rest[1] != "describe":
-            return f"`gcloud storage {' '.join(rest[:2])}` changes the bucket; a person runs it. See {DATA_RULES}."
+        if (
+            rest
+            and rest[0] in ("buckets", "objects")
+            and len(rest) > 1
+            and rest[1] != "list"
+            and rest[1] != "describe"
+        ):
+            return (
+                f"`gcloud storage {' '.join(rest[:2])}` changes the bucket; a person runs it. "
+                f"See {DATA_RULES}."
+            )
         return check_gsutil(rest)
     return None
 
@@ -422,8 +453,10 @@ def check_command(command: str, cwd: str, environ: dict[str, str] | None = None,
         elif prog == "dvc":
             words = positionals(args, set())[0]
             if words and words[0] in DVC_BLOCKED:
-                reason = (f"`dvc {words[0]}` writes to or deletes from the shared DVC remote; a person runs it "
-                          "(see the freeze-dataset-version skill).")
+                reason = (
+                    f"`dvc {words[0]}` writes to or deletes from the shared DVC remote; a person runs it "
+                    "(see the freeze-dataset-version skill)."
+                )
         if reason:
             return reason
     return None

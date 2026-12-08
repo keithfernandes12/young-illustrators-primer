@@ -1,4 +1,5 @@
-"""Evaluate the speech model. CLI: --model <candidate> --out metrics.json [--config --split --max-clips --baseline].
+"""Evaluate the speech model. CLI: --model <candidate> --out metrics.json [--config --split --max-clips
+    --baseline].
 
 Writes the shape in ``primer.evaluation.contract``: ``overall`` carries this stage's metrics,
 ``baseline`` is what the model must beat and is never omitted, ``slices`` carries the per-slice

@@ -30,7 +30,7 @@ FAKE_GH = """#!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
 [[ "$*" == "api repos/o/r/environments/yip-story" && -n "$ENVIRONMENT_JSON" ]] || { echo "gh: HTTP 404" >&2; exit 1; }
 echo "$ENVIRONMENT_JSON"
-"""
+"""  # noqa: E501
 
 USERS = [{"type": "User", "reviewer": {"login": "DiyaKaswa11"}},
          {"type": "User", "reviewer": {"login": "keithfernandes12"}}]
@@ -170,7 +170,8 @@ def test_the_deploy_tests_run_what_the_image_ships_and_fail_on_a_skip():
 
 
 def test_a_retrain_that_times_out_is_emailed():
-    """Keith's review of 080dd69: a job that reaches timeout-minutes is cancelled, and `failure()` is false."""
+    """Keith's review of 080dd69: a job that reaches timeout-minutes is cancelled, and `failure()` is
+    false."""
     retrain = yaml.safe_load(WORKFLOW.with_name("story-monitor.yml").read_text())["jobs"]["retrain"]
     [step] = [s for s in retrain["steps"] if s.get("name") == "Email — retrain failed"]
     assert step["if"] == "failure() || cancelled()"

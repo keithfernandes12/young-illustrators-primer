@@ -96,7 +96,9 @@ def request_record(
         "latency_s": round(latency_s, 3),
     }
     if refused_category is not None:
-        record.update({"status": "refused_input", "refused_category": refused_category, "severity": "WARNING"})
+        record.update(
+            {"status": "refused_input", "refused_category": refused_category, "severity": "WARNING"}
+        )
     elif report is not None:
         record.update(outcome_fields(request, report))
         record["severity"] = "INFO" if report.ok else "WARNING"

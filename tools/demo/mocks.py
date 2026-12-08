@@ -24,7 +24,7 @@ never be exercised:
 **The theme is not an argument to anything in this file**, and that is a rule rather than an
 oversight: brief section 9 makes the theme a presentation setting that never reaches the writer or
 the illustrator. If a theme slug ever appears below, the boundary has been broken.
-"""
+"""  # noqa: E501
 
 from __future__ import annotations
 

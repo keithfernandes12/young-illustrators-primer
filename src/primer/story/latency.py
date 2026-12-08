@@ -1,7 +1,8 @@
 """Measure the story writer's CPU latency, to choose what fits Cloud Run CPU (DEPLOY.md, "Model choice").
 
     python -m primer.story.latency --threads 4 --requests 5 --out .local-data/story/latency.json
-    python -m primer.story.latency --url https://<canary-url> --requests 5 --out .local-data/story/latency_cloudrun.json
+    python -m primer.story.latency --url https://<canary-url> --requests 5 --out
+        .local-data/story/latency_cloudrun.json
 
 Runs the first N validation requests through each pinned model on **CPU only**, with torch limited to
 `--threads` (Cloud Run's vCPU count), at the serving settings in `story_serve.yaml`, and reports per
@@ -55,8 +56,12 @@ class TimedBackend:
 
 def summary(values: list[float]) -> dict[str, float]:
     ordered = sorted(values)
-    return {"n": len(values), "mean_s": round(statistics.fmean(values), 2), "median_s": round(statistics.median(values), 2),
-            "max_s": round(ordered[-1], 2)}
+    return {
+        "n": len(values),
+        "mean_s": round(statistics.fmean(values), 2),
+        "median_s": round(statistics.median(values), 2),
+        "max_s": round(ordered[-1], 2),
+    }
 
 
 def identity_token() -> str:
@@ -75,8 +80,15 @@ def measure_url(url: str, requests: list[Any], token: str) -> dict[str, Any]:
     headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
     for item in requests:
         r = item.to_request()
-        body = json.dumps({"age": r.age, "target_words": list(r.target_words), "reading_level": r.reading_level,
-                           "character_name": r.character_name, "setting": r.setting}).encode()
+        body = json.dumps(
+            {
+                "age": r.age,
+                "target_words": list(r.target_words),
+                "reading_level": r.reading_level,
+                "character_name": r.character_name,
+                "setting": r.setting,
+            }
+        ).encode()
         req = urllib.request.Request(f"{url.rstrip('/')}/story", data=body, method="POST", headers=headers)
         start = time.perf_counter()
         try:
@@ -87,14 +99,22 @@ def measure_url(url: str, requests: list[Any], token: str) -> dict[str, Any]:
         wall.append(time.perf_counter() - start)
         served.append(float(payload.get("latency_s", 0.0)))
         statuses.append(str(payload.get("status")))
-        print(f"request {len(wall)}/{len(requests)} {statuses[-1]} served {served[-1]:.1f}s wall {wall[-1]:.1f}s",
-              flush=True)
+        print(
+            f"request {len(wall)}/{len(requests)} {statuses[-1]} served {served[-1]:.1f}s wall "
+            f"{wall[-1]:.1f}s",
+            flush=True,
+        )
     health = urllib.request.Request(f"{url.rstrip('/')}/health", headers=headers)
     with urllib.request.urlopen(health, timeout=60) as resp:
         info = json.loads(resp.read())
-    return {"url": url, "served": {k: info.get(k) for k in ("model", "model_revision", "label", "max_attempts")},
-            "per_story_served": summary(served), "per_story_wall": summary(wall),
-            "success": statuses.count("ok"), "statuses": statuses}
+    return {
+        "url": url,
+        "served": {k: info.get(k) for k in ("model", "model_revision", "label", "max_attempts")},
+        "per_story_served": summary(served),
+        "per_story_wall": summary(wall),
+        "success": statuses.count("ok"),
+        "statuses": statuses,
+    }
 
 
 def url_run(result: dict[str, Any], owner: str, sha: str, data_version: str,
@@ -118,7 +138,8 @@ def url_run(result: dict[str, Any], owner: str, sha: str, data_version: str,
 
 def log_url_result(path: Path, tracking_uri: str, owner: str, data_version: str, requests_file: Path,
                    logger_for: Any = None) -> str:
-    """Log a saved `--url` result to MLflow (the shared server, through the IAP tunnel). Returns the run id."""
+    """Log a saved `--url` result to MLflow (the shared server, through the IAP tunnel). Returns the run
+    id."""
     from primer.story.grid import MlflowLogger, git_sha, requests_tags
 
     result = json.loads(path.read_text(encoding="utf-8"))
@@ -130,16 +151,23 @@ def log_url_result(path: Path, tracking_uri: str, owner: str, data_version: str,
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--requests", type=int, default=5)
-    parser.add_argument("--requests-file", type=Path, default=Path(".local-data/story/validation_requests.jsonl"))
+    parser.add_argument(
+        "--requests-file", type=Path, default=Path(".local-data/story/validation_requests.jsonl")
+    )
     parser.add_argument("--models", nargs="*", help="default: every pinned model")
     parser.add_argument("--out", type=Path, default=Path(".local-data/story/latency.json"))
     parser.add_argument("--url", help="measure a deployed yip-story (its canary or service URL) instead")
     parser.add_argument("--log", type=Path, help="log a saved --url result to MLflow instead of measuring")
-    parser.add_argument("--mlflow-uri", default="http://localhost:5000",
-                        help="with --log: the tracking server (default: the shared one, through the IAP tunnel)")
+    parser.add_argument(
+        "--mlflow-uri",
+        default="http://localhost:5000",
+        help="with --log: the tracking server (default: the shared one, through the IAP tunnel)",
+    )
     parser.add_argument("--owner", help="with --log: GitHub username, for the `owner` tag")
     parser.add_argument("--data-version", help="with --log: the data version the requests were built from")
     args = parser.parse_args(argv)
@@ -155,7 +183,11 @@ def main(argv: list[str] | None = None) -> int:
         result = measure_url(args.url, read_requests(args.requests_file)[: args.requests], identity_token())
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-        print(json.dumps({k: result[k] for k in ("served", "per_story_served", "per_story_wall", "success")}, indent=2))
+        print(
+            json.dumps(
+                {k: result[k] for k in ("served", "per_story_served", "per_story_wall", "success")}, indent=2
+            )
+        )
         return 0
 
     import torch
@@ -164,8 +196,13 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_serve_config(env={})
     models = pinned_models(Path(__file__).parent / "configs" / "story_grid.yaml")
     requests = read_requests(args.requests_file)[: args.requests]
-    report: dict[str, Any] = {"threads": args.threads, "machine": platform.platform(), "processor": platform.processor(),
-                              "settings": cfg.describe(), "models": {}}
+    report: dict[str, Any] = {
+        "threads": args.threads,
+        "machine": platform.platform(),
+        "processor": platform.processor(),
+        "settings": cfg.describe(),
+        "models": {},
+    }
     for name in args.models or list(models):
         model = HFChatBackend(models[name], device="cpu")
         load_start = time.perf_counter()

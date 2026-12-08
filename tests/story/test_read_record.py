@@ -39,7 +39,7 @@ case "$*" in
   "builds submit"*|"run deploy"*|"run services update"*) echo "MUST NOT RUN" >&2; exit 0 ;;
 esac
 exit 0
-"""
+"""  # noqa: E501
 
 
 def fake_env(tmp_path: Path, describe: str, cp_fails: bool = False) -> tuple[dict[str, str], Path]:
@@ -58,12 +58,20 @@ def fake_env(tmp_path: Path, describe: str, cp_fails: bool = False) -> tuple[dic
     return env, log
 
 
-def read(tmp_path: Path, describe: str, cp_fails: bool = False) -> tuple[subprocess.CompletedProcess[str], Path]:
+def read(
+    tmp_path: Path, describe: str, cp_fails: bool = False
+) -> tuple[subprocess.CompletedProcess[str], Path]:
     env, _ = fake_env(tmp_path, describe, cp_fails)
     out = tmp_path / "record.json"
     out.write_text("stale")  # a leftover from an earlier run must not survive as the answer
-    result = subprocess.run([BASH, str(DEPLOY / "read_record.sh"), RECORD, "young-illustrators-primer", str(out)],
-                            capture_output=True, text=True, env=env, timeout=60, check=False)
+    result = subprocess.run(
+        [BASH, str(DEPLOY / "read_record.sh"), RECORD, "young-illustrators-primer", str(out)],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+        check=False,
+    )
     return result, out
 
 
@@ -81,7 +89,9 @@ def test_no_record_yet_is_none_and_leaves_no_file(tmp_path):
     assert not out.exists()
 
 
-@pytest.mark.parametrize(("describe", "cp_fails"), [("403", False), ("creds", False), ("project", False), ("ok", True)])
+@pytest.mark.parametrize(
+    ("describe", "cp_fails"), [("403", False), ("creds", False), ("project", False), ("ok", True)]
+)
 def test_a_record_that_cannot_be_read_stops_the_caller(tmp_path, describe, cp_fails):
     result, out = read(tmp_path, describe, cp_fails)
     assert result.returncode == 1
@@ -100,7 +110,9 @@ def run_bootstrap(tmp_path: Path, describe: str) -> tuple[subprocess.CompletedPr
 def test_deploy_serves_the_recorded_choice(tmp_path):
     result, _ = run_bootstrap(tmp_path, "ok")
     assert result.returncode == 0, result.stderr
-    assert "STORY_MODEL=Qwen/Qwen2.5-0.5B-Instruct" in result.stdout and "STORY_TEMPERATURE=0.3" in result.stdout
+    assert (
+        "STORY_MODEL=Qwen/Qwen2.5-0.5B-Instruct" in result.stdout and "STORY_TEMPERATURE=0.3" in result.stdout
+    )
 
 
 def test_deploy_without_a_record_serves_the_config_choice(tmp_path):

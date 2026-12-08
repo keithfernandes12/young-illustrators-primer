@@ -190,7 +190,9 @@ def characters_in(
     ]
     # `_area(b) > 0` as well as the share: a box wholly outside the drawing clips to a reversed
     # rectangle of zero area, which `min_area = 0` would otherwise keep and crash on later.
-    big = [(label, b) for label, b in clipped if _area(b) > 0 and _area(b) >= config.min_area * width * height]
+    big = [
+        (label, b) for label, b in clipped if _area(b) > 0 and _area(b) >= config.min_area * width * height
+    ]
     kept: list[tuple[str | None, Box]] = []
     for label, box in sorted(big, key=lambda item: _area(item[1]), reverse=True):
         if all(_inside(box, outer) < config.containment for _, outer in kept):
@@ -363,13 +365,17 @@ class CharacterSheetRecognizer:
 
     def _sheet(self, index: int, image: bytes, pixels: RGB, label: str | None, box: Box) -> Character:
         x0, y0, x1, y1 = box
-        ranked = _step("score", lambda: self.recognizer.character(image, box=(x0, y0, x1 - x0, y1 - y0)), index)
+        ranked = _step(
+            "score", lambda: self.recognizer.character(image, box=(x0, y0, x1 - x0, y1 - y0)), index
+        )
         body_type = body_type_of(label, self.config)
         mask = _step("segment", lambda: self.models.segment(pixels, box), index)
         crop, inside = cutouts(pixels, mask, box, min_share=self.config.min_mask_share)
         keypoints = (
             keypoints_in(
-                _step("pose", lambda: self.models.pose(pixels, box), index), box, self.config.keypoint_threshold
+                _step("pose", lambda: self.models.pose(pixels, box), index),
+                box,
+                self.config.keypoint_threshold,
             )
             if body_type is BodyType.HUMANOID
             else ()

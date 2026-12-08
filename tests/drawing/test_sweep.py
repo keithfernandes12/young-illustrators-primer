@@ -358,7 +358,8 @@ def test_a_trial_whose_log_failed_after_training_is_run_again_not_reused(run):
 
 
 def test_a_sweep_that_died_mid_trial_does_not_reuse_that_trials_record(run):
-    """The parent can die after `train.json` is written and before it is logged: the marker is already there."""
+    """The parent can die after `train.json` is written and before it is logged: the marker is already
+    there."""
     go, out = run
     go(FakeTrain())
     marker = out / "trials" / f"lr3e-06-wd0-s0{sweep.UNLOGGED}"

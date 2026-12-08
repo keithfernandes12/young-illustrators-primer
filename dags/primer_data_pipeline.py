@@ -129,7 +129,9 @@ def primer_data_pipeline():
         states = ti.get_task_states(dag_id=ti.dag_id, run_ids=[run_id]).get(run_id, {})
         report = orchestration.summarize(run_id, orchestration.source_outcomes(states))
         if report["failed"]:
-            failed = ", ".join(f"{k} ({report['sources'][k]['stage'] or 'upstream'})" for k in report["failed"])
+            failed = ", ".join(
+                f"{k} ({report['sources'][k]['stage'] or 'upstream'})" for k in report["failed"]
+            )
             raise SourcesFailed(f"Sources failed: {failed}. Report: {report['report_uri']}")
         return report
 

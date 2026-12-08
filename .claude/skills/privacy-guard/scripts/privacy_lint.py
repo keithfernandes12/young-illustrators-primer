@@ -19,7 +19,10 @@ import re
 import sys
 from pathlib import Path
 
-PII = r"(child_?name|first_?name|last_?name|full_?name|e_?mail|phone|address|birth_?date|\bdob\b|transcript|audio_bytes|raw_audio|drawing_bytes|image_bytes|raw_drawing)"
+PII = (
+    r"(child_?name|first_?name|last_?name|full_?name|e_?mail|phone|address|birth_?date|\bdob\b|"
+    r"transcript|audio_bytes|raw_audio|drawing_bytes|image_bytes|raw_drawing)"
+)
 PII_RE = re.compile(PII, re.IGNORECASE)
 
 # Call targets that send data somewhere it will be kept: logs, traces, experiment tracking.
@@ -43,7 +46,8 @@ TEXT_RULES = [
     (
         "hardcoded-secret",
         re.compile(
-            r"(AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_\-]{35}|-----BEGIN (RSA |EC )?PRIVATE KEY-----|sk-[A-Za-z0-9]{32,})"
+            r"(AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_\-]{35}|-----BEGIN (RSA |EC )?PRIVATE KEY-----|"
+            r"sk-[A-Za-z0-9]{32,})"
         ),
     ),
 ]

@@ -64,7 +64,9 @@ def upload(tmp_path, child_style_sketch) -> str:
 
 
 def _worker(tmp_path: Path, logs: list[dict], pipeline=None, *, load=lambda: None, **kwargs) -> Worker:
-    model = IllustratorModel(tmp_path / "pages", pipeline=pipeline or RecordingPipeline(), new_id=lambda: "fixed")
+    model = IllustratorModel(
+        tmp_path / "pages", pipeline=pipeline or RecordingPipeline(), new_id=lambda: "fixed"
+    )
     return Worker(model, ModelVersion.from_yaml(), load, log=logs.append, **kwargs)
 
 
@@ -81,7 +83,12 @@ def _post(worker: Worker, body: object) -> tuple[int, dict]:
 
 
 def _page(drawing_ref: str, /, **overrides) -> dict:
-    return {"page_index": 2, "page_text": PAGE_TEXT, "drawing_ref": drawing_ref, "subject": "dragon"} | overrides
+    return {
+        "page_index": 2,
+        "page_text": PAGE_TEXT,
+        "drawing_ref": drawing_ref,
+        "subject": "dragon",
+    } | overrides
 
 
 # --- health and readiness -------------------------------------------------------------------------
@@ -182,7 +189,9 @@ def test_pages_go_to_a_gs_prefix_when_the_worker_writes_to_one(tmp_path, logs, u
         gs_writer=lambda uri, data: written.__setitem__(uri, data),
         new_id=lambda: "fixed",
     )
-    worker = Worker(model, ModelVersion.from_yaml(), lambda: None, allowed_schemes=("gs", "file"), log=logs.append)
+    worker = Worker(
+        model, ModelVersion.from_yaml(), lambda: None, allowed_schemes=("gs", "file"), log=logs.append
+    )
     worker.load()
 
     status, body = _post(worker, _page(upload))
@@ -337,7 +346,9 @@ def test_probes_are_not_logged_even_while_they_answer_503(tmp_path, logs, ready)
 
 def test_the_model_version_changes_with_any_change_to_the_config(tmp_path):
     changed = tmp_path / "illustration.yaml"
-    changed.write_text(CONFIG_PATH.read_text(encoding="utf-8").replace("steps: 25", "steps: 4"), encoding="utf-8")
+    changed.write_text(
+        CONFIG_PATH.read_text(encoding="utf-8").replace("steps: 25", "steps: 4"), encoding="utf-8"
+    )
 
     assert ModelVersion.from_yaml(changed).config_sha256 != ModelVersion.from_yaml().config_sha256
     assert ModelVersion.from_yaml(changed).base_revision == ModelVersion.from_yaml().base_revision
@@ -499,7 +510,8 @@ def test_a_caller_that_never_sends_its_body_is_cut_off(ready):
     try:
         with socket.create_connection(server.server_address, timeout=5) as client:
             client.sendall(
-                f"POST {ROUTE_ILLUSTRATE} HTTP/1.1\r\nHost: x\r\nContent-Length: {MAX_BODY_BYTES * 2}\r\n\r\n".encode()
+                f"POST {ROUTE_ILLUSTRATE} HTTP/1.1\r\nHost: x\r\nContent-Length: "
+                f"{MAX_BODY_BYTES * 2}\r\n\r\n".encode()
             )
             started = time.monotonic()
             try:

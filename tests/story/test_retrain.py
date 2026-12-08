@@ -52,7 +52,9 @@ def test_production_defaults_to_the_serving_config_and_a_record_overrides_it(tmp
 
 
 def test_production_is_always_a_grid_point(tmp_path):
-    config = retrain_config(GRID, MONITOR, {"model": LARGE, "temperature": 0.5, "max_new_tokens": 300}, tmp_path)
+    config = retrain_config(
+        GRID, MONITOR, {"model": LARGE, "temperature": 0.5, "max_new_tokens": 300}, tmp_path
+    )
     assert 0.5 in config.raw["grid"]["temperature"] and 300 in config.raw["grid"]["max_new_tokens"]
     assert config.raw["max_requests"] == MONITOR["retrain"]["max_requests"]
     with pytest.raises(ValueError, match="not pinned"):
@@ -127,8 +129,9 @@ def test_too_few_requests_or_words_proposes_nothing_however_large_the_gain():
     assert reasons[0].startswith("only 10 requests") and reasons[1].startswith("only 25 target words")
     # 20 requests of 2 words clear the request floor but not the 60-word one.
     two = [[f"r{i}", 2, 1] for i in range(20)]
-    decision, reasons, _ = compare({**better, "words": [[r, 2, 2] for r, _, _ in two]}, {**PROD, "words": two},
-                                RULE, SETTINGS)
+    decision, reasons, _ = compare(
+        {**better, "words": [[r, 2, 2] for r, _, _ in two]}, {**PROD, "words": two}, RULE, SETTINGS
+    )
     assert decision == "keep" and reasons == ["only 40 target words measured < 60: a gain could be noise"]
 
 

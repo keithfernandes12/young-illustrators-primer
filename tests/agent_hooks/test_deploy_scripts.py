@@ -152,7 +152,9 @@ def test_the_canary_fails_closed_when_the_service_cannot_be_described():
 
 def test_the_canary_records_the_revision_it_tagged():
     assert "tagged_revision" in CANARY.read_text(encoding="utf-8")
-    assert "tagged_revision()" in COMMON.read_text(encoding="utf-8").replace("tagged_revision() {", "tagged_revision()")
+    assert "tagged_revision()" in COMMON.read_text(encoding="utf-8").replace(
+        "tagged_revision() {", "tagged_revision()"
+    )
 
 
 def test_promote_targets_the_tested_revision_not_the_latest():
@@ -253,9 +255,11 @@ def test_promote_stops_when_the_canary_lookup_fails(tmp_path):
     bin_dir.mkdir()
     log = tmp_path / "gcloud.log"
     fake = bin_dir / "gcloud"
-    fake.write_text('#!/usr/bin/env bash\necho "$*" >> "$GCLOUD_LOG"\n'
-                    '[[ "$*" == *"services describe"* ]] && { echo "ERROR: PERMISSION_DENIED" >&2; exit 1; }\n'
-                    "exit 0\n")
+    fake.write_text(
+        '#!/usr/bin/env bash\necho "$*" >> "$GCLOUD_LOG"\n'
+        '[[ "$*" == *"services describe"* ]] && { echo "ERROR: PERMISSION_DENIED" >&2; exit 1; }\n'
+        "exit 0\n"
+    )
     fake.chmod(0o755)
     result = subprocess.run(
         [BASH, str(PROMOTE), "yip-story", "yip-story-00002-abc"],

@@ -152,7 +152,9 @@ def run(scenarios: list[Scenario], components: FakeComponents) -> dict[str, Any]
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--split", default="golden", choices=["golden"], help="which split to run")
     parser.add_argument(
         "--fake-models",

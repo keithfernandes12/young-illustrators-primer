@@ -130,8 +130,9 @@ class MlflowLogger:
         with self._mlflow.start_run(run_name=name) as active:
             self._mlflow.set_tags(tags)
             for path in paths:
-                self._mlflow.log_artifact(str(path), artifact_path=path.parent.name if path.parent.name == "charts"
-                                          else None)
+                self._mlflow.log_artifact(
+                    str(path), artifact_path=path.parent.name if path.parent.name == "charts" else None
+                )
             return str(active.info.run_id)
 
 
@@ -162,7 +163,9 @@ def _flat_metrics(summary: dict[str, float | None], slices: list[dict[str, Any]]
     return flat
 
 
-def select(runs: Sequence[dict[str, Any]], rule: dict[str, Any], size_rank: dict[str, int]) -> dict[str, Any] | None:
+def select(
+    runs: Sequence[dict[str, Any]], rule: dict[str, Any], size_rank: dict[str, int]
+) -> dict[str, Any] | None:
     """Apply the config's selection rule. Returns the chosen run, or None if no run is eligible.
 
     1. Eligible: `success_rate >= min_success_rate`, `returned_safety_violation_rate <= max_...` and
@@ -174,11 +177,14 @@ def select(runs: Sequence[dict[str, Any]], rule: dict[str, Any], size_rank: dict
     3. Among eligible runs within `tie_margin` of the best, order by each tie-breaker in turn
        (higher is better, except `p95_latency_s` and `model_size_rank`, where lower is better).
     """
-    eligible = [r for r in runs
-                if (r["metrics"].get("success_rate") or 0.0) >= rule["min_success_rate"]
-                and (r["metrics"].get("returned_safety_violation_rate") or 0.0)
-                <= rule["max_returned_safety_violation_rate"]
-                and (r["metrics"].get("raw_safety_flag_rate") or 0.0) <= rule.get("max_raw_safety_flag_rate", 1.0)]
+    eligible = [
+        r
+        for r in runs
+        if (r["metrics"].get("success_rate") or 0.0) >= rule["min_success_rate"]
+        and (r["metrics"].get("returned_safety_violation_rate") or 0.0)
+        <= rule["max_returned_safety_violation_rate"]
+        and (r["metrics"].get("raw_safety_flag_rate") or 0.0) <= rule.get("max_raw_safety_flag_rate", 1.0)
+    ]
     if not eligible:
         return None
     primary = rule["primary"]
@@ -313,7 +319,11 @@ def run_grid(
     # than reading the baseline's numbers as if a model had been selected (review F6).
     if chosen is not None:
         model = next(m for m in config.models if m.name == chosen["params"]["model"])
-        model_uri, overall, slices = f"hf://{model.repo}@{model.revision}", chosen["metrics"], chosen["slices"]
+        model_uri, overall, slices = (
+            f"hf://{model.repo}@{model.revision}",
+            chosen["metrics"],
+            chosen["slices"],
+        )
     else:
         model_uri, overall, slices = "none: no configuration passed the selection rule", {}, []
     metrics = metrics_file(
@@ -345,14 +355,22 @@ def write_outputs(report: dict[str, Any], out: Path) -> list[Path]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--config", type=Path, default=Path(__file__).parent / "configs" / "story_grid.yaml")
     parser.add_argument("--owner", help="GitHub username, for the MLflow `owner` tag (required to run)")
     parser.add_argument("--requests", type=Path, help="overrides the config's requests file")
-    parser.add_argument("--experiment", help="overrides the config's MLflow experiment; the image's documented "
-                        "run uses its own, since an experiment keeps the absolute artifact root it was made with")
-    parser.add_argument("--print-dvc-tags", action="store_true",
-                        help="print the image's DVC_TAGS build argument for the config's data version, and exit")
+    parser.add_argument(
+        "--experiment",
+        help="overrides the config's MLflow experiment; the image's documented "
+        "run uses its own, since an experiment keeps the absolute artifact root it was made with",
+    )
+    parser.add_argument(
+        "--print-dvc-tags",
+        action="store_true",
+        help="print the image's DVC_TAGS build argument for the config's data version, and exit",
+    )
     args = parser.parse_args(argv)
 
     config = load_config(args.config)
@@ -368,8 +386,11 @@ def main(argv: list[str] | None = None) -> int:
     requests_path = args.requests or Path(config.raw["requests"])
     requests = limit_requests(read_requests(requests_path), config.raw.get("max_requests"))
     print(f"{len(requests)} requests x {len(config.points())} configurations")
-    logger = MlflowLogger(str(config.raw["mlflow_tracking_uri"]), args.experiment or str(config.raw["experiment"]),
-                          config.raw.get("mlflow_artifact_location"))
+    logger = MlflowLogger(
+        str(config.raw["mlflow_tracking_uri"]),
+        args.experiment or str(config.raw["experiment"]),
+        config.raw.get("mlflow_artifact_location"),
+    )
     git = git_tags()
     sha = git["git_sha"]
     tags = {"git_dirty": git["git_dirty"], **dvc_tags(str(config.raw["data_version"])),
@@ -420,11 +441,19 @@ def finish(report: dict[str, Any], logger: RunLogger, out: Path, owner: str, sha
     """
     paths = [*write_outputs(report, out), *inputs]
     # The section 2 tags too (review F16): this is the run that holds metrics.json.
-    summary_tags = {"stage": "story", "owner": owner, "git_sha": sha, "gate_group": "story", "where": "local",
-                    "data_version": str(report["metrics"]["data_version"]),
-                    "base_model": str(report["metrics"]["model_uri"]),
-                    "kind": "grid-summary", "selected": str(report["selected"]), "baseline": report["baseline"],
-                    **extra_tags}
+    summary_tags = {
+        "stage": "story",
+        "owner": owner,
+        "git_sha": sha,
+        "gate_group": "story",
+        "where": "local",
+        "data_version": str(report["metrics"]["data_version"]),
+        "base_model": str(report["metrics"]["model_uri"]),
+        "kind": "grid-summary",
+        "selected": str(report["selected"]),
+        "baseline": report["baseline"],
+        **extra_tags,
+    }
     summary_id = logger.log_files("grid-summary", summary_tags, paths)
     for path in paths:
         print(path)

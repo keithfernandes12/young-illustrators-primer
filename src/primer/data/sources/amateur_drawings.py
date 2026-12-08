@@ -305,13 +305,18 @@ class AmateurDrawings(Source):
         run.checks += [
             checks.count_between("images", len(images), self.options.get("min_images", 1)),
             checks.required_fields(images, ["id", "file_name", "width", "height"], name="image_fields"),
-            checks.required_fields(annotations, ["id", "image_id", "bbox", "keypoints", "segmentation", "area"],
-                                   name="annotation_fields"),
+            checks.required_fields(
+                annotations,
+                ["id", "image_id", "bbox", "keypoints", "segmentation", "area"],
+                name="annotation_fields",
+            ),
             checks.unique(images, "id", name="unique_image_id"),
             checks.unique(annotations, "id", name="unique_annotation_id"),       # record_id comes from it
             checks.unique(annotations, "image_id", name="one_annotation_per_image"),  # dedupe assumes it
             Check("annotations_match_images", orphans == 0, f"{orphans:,} annotations for unknown images"),
-            checks.max_ratio("image_file_missing", images, missing_file, self.options.get("max_missing", 0.005)),
+            checks.max_ratio(
+                "image_file_missing", images, missing_file, self.options.get("max_missing", 0.005)
+            ),
             checks.max_ratio("empty_image_file", list(files.values()), lambda f: f["bytes"] == 0, 0.001),
             checks.max_ratio("image_size_unreadable", list(files.values()), lambda f: pixel_size(f) is None,
                              0.001),

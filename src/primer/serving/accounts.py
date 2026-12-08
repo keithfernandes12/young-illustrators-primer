@@ -301,7 +301,9 @@ def register(
 POLICY_VERSION = "v1"
 
 
-def session_of(request: Request, engine: sa.Engine, moment: dt.datetime) -> sa.Row[str, dt.datetime, dt.datetime] | None:
+def session_of(
+    request: Request, engine: sa.Engine, moment: dt.datetime
+) -> sa.Row[str, dt.datetime, dt.datetime] | None:
     """The live session behind the cookie (`uid`, `created_at`), or None.
 
     Public because the gate needs the same answer: a second copy of "is this session still good"

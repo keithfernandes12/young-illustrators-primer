@@ -124,7 +124,9 @@ def check_document(path: Path, root: Path, slugs: set[str]) -> list[str]:
     for key in ("related", "supersedes", "superseded_by"):
         for target in as_list(meta.get(key)):
             if str(target) not in slugs:
-                problems.append(f"{rel}: `{key}` names {target!r}, which is not the bare slug of a document in docs/")
+                problems.append(
+                    f"{rel}: `{key}` names {target!r}, which is not the bare slug of a document in docs/"
+                )
     if meta.get("status") == "superseded" and not meta.get("superseded_by"):
         problems.append(f"{rel}: a superseded document must name its successor in `superseded_by`")
     return problems

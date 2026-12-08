@@ -30,15 +30,32 @@ def png(width=50, height=100, body=b""):
 
 
 def coco(n_images=4, **overrides):
-    images = [{"id": i, "width": 100, "height": 200, "file_name": f"amateur_drawings/{i % 2}/{i}.png", "license": 1}
-              for i in range(n_images)]
-    annotations = [{"id": i, "image_id": i, "category_id": 1, "segmentation": [[1, 2, 3, 4, 5, 6]],
-                    "area": 50.5, "bbox": [1.5, 2.0, 30.0, 40.0], "iscrowd": 0,
-                    # Drawing 1 has 12 hidden joints: valid COCO, below the old inferred floor of 15.3
-                    "keypoints": keypoints(5 if i == 1 else 17), "num_keypoints": 17}
-                   for i in range(n_images)]
-    data = {"info": {}, "categories": [], "images": images, "annotations": annotations,
-            "licenses": [{"id": 1, "name": "Attribution-NonCommercial License"}]}
+    images = [
+        {"id": i, "width": 100, "height": 200, "file_name": f"amateur_drawings/{i % 2}/{i}.png", "license": 1}
+        for i in range(n_images)
+    ]
+    annotations = [
+        {
+            "id": i,
+            "image_id": i,
+            "category_id": 1,
+            "segmentation": [[1, 2, 3, 4, 5, 6]],
+            "area": 50.5,
+            "bbox": [1.5, 2.0, 30.0, 40.0],
+            "iscrowd": 0,
+            # Drawing 1 has 12 hidden joints: valid COCO, below the old inferred floor of 15.3
+            "keypoints": keypoints(5 if i == 1 else 17),
+            "num_keypoints": 17,
+        }
+        for i in range(n_images)
+    ]
+    data = {
+        "info": {},
+        "categories": [],
+        "images": images,
+        "annotations": annotations,
+        "licenses": [{"id": 1, "name": "Attribution-NonCommercial License"}],
+    }
     data.update(overrides)
     return data
 
@@ -111,7 +128,12 @@ def test_end_to_end(store, batch_ids):
     assert first["image_uri"] == store.url(f"{raw}/amateur_drawings/0/0.png")
     assert (first["width"], first["height"]) == (50, 100)                    # the PNG's own size
     assert (first["original_width"], first["original_height"]) == (100, 200)  # as uploaded
-    assert (first["bbox_x"], first["bbox_y"], first["bbox_width"], first["bbox_height"]) == (1.5, 2.0, 30.0, 40.0)
+    assert (first["bbox_x"], first["bbox_y"], first["bbox_width"], first["bbox_height"]) == (
+        1.5,
+        2.0,
+        30.0,
+        40.0,
+    )
     assert json.loads(first["keypoints"])[0] == [10, 20, 2] and len(json.loads(first["keypoints"])) == 17
     assert df["n_keypoints"].tolist() == [17, 5]
     # A hidden joint passes validate and preprocess, so the committed contract must accept it too (KAN-90).

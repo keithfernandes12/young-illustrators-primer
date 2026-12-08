@@ -145,9 +145,15 @@ def test_partly_refused_recipients_are_logged(smtp, monkeypatch, caplog):
 
 def test_task_failure_callback_emails_the_failure(smtp, monkeypatch):
     configure(monkeypatch)
-    ti = SimpleNamespace(dag_id="primer_data_pipeline", task_id="quickdraw.validate", try_number=1,
-                         log_url="http://localhost:8080/log")
-    alerts.notify_task_failure({"ti": ti, "run_id": "manual__1", "exception": ValueError("3 rows without ids")})
+    ti = SimpleNamespace(
+        dag_id="primer_data_pipeline",
+        task_id="quickdraw.validate",
+        try_number=1,
+        log_url="http://localhost:8080/log",
+    )
+    alerts.notify_task_failure(
+        {"ti": ti, "run_id": "manual__1", "exception": ValueError("3 rows without ids")}
+    )
     [msg] = smtp.sent
     assert msg["Subject"] == "[primer] Task failed: primer_data_pipeline.quickdraw.validate"
     body = msg.get_content()
