@@ -74,6 +74,28 @@ def test_the_airflow_image_installs_only_its_lock_under_one_airflow_version():
         "install the package with --no-deps, or pip may resolve versions the lock doesn't hold"
 
 
+def _dags_job_installs() -> list[str]:
+    """The ``pip install`` commands of checks-by-type.yml's dags job, in order."""
+    workflow = (ROOT / ".github" / "workflows" / "checks-by-type.yml").read_text(encoding="utf-8")
+    job = workflow.split("\n  dags:\n", 1)[1].split("\n  # ---", 1)[0]
+    return [line.split("- run: ", 1)[1] for line in job.splitlines() if "- run: pip install" in line]
+
+
+def test_the_dags_job_tests_what_the_airflow_image_installs():
+    """The DAG tests run on the image's lock, so a passing job says something about the image."""
+    tag = re.search(r"^FROM apache/airflow:(\d+\.\d+\.\d+)-", DOCKERFILE.read_text(encoding="utf-8"), re.MULTILINE)
+    assert tag
+    installs = _dags_job_installs()
+    assert len(installs) == 3, f"expected the image's three installs (lock, package, dev tools), got {installs}"
+    image, package, dev = installs
+    assert f'"apache-airflow=={tag[1]}" -r infra/airflow/requirements.txt' in image, \
+        "install the image's lock under the image's Airflow version"
+    assert f"constraints-{tag[1]}/constraints-3.12.txt" in image
+    assert package == "pip install --no-deps -e .", "the package goes in with --no-deps, as in the image"
+    assert f'"apache-airflow=={tag[1]}"' in dev and "--constraint infra/airflow/requirements.txt" in dev, \
+        "the dev tools must not move a locked package"
+
+
 MEASURED_TRANSFORMERS = "5.23.0"
 
 

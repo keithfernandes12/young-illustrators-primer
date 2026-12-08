@@ -379,12 +379,13 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      # The package's runtime dependencies under Airflow's constraints, so pandas, fsspec, grpcio and
-      # the rest resolve to the versions the apache/airflow base image ships (infra/airflow/Dockerfile
-      # installs `-e .` on top of that constrained set). Then the dev tools, which the image does
-      # not have; pip keeps the installed versions wherever they satisfy them.
-      - run: pip install "apache-airflow==3.3.2" -e . --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.3.2/constraints-3.12.txt"
-      - run: pip install "apache-airflow==3.3.2" -e ".[dev]"
+      # What infra/airflow/Dockerfile installs: Airflow under its own constraints (the base image's
+      # packages), the image's lock infra/airflow/requirements.txt, then the package with --no-deps.
+      # So the DAG tests run on the exact versions the image ships. Then the dev tools, which the
+      # image does not have, constrained to the lock so they can't move a locked package.
+      - run: pip install "apache-airflow==3.3.2" -r infra/airflow/requirements.txt --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.3.2/constraints-3.12.txt"
+      - run: pip install --no-deps -e .
+      - run: pip install "apache-airflow==3.3.2" -e ".[dev]" --constraint infra/airflow/requirements.txt
       - run: python -c "import airflow; print(airflow.__version__)"
       # Airflow 3's DagBag.get_dag reads the metadata database, which the compose stack creates and
       # a bare runner does not: without this every test after the import check fails with
