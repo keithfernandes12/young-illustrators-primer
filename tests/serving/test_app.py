@@ -552,3 +552,44 @@ def test_the_writer_is_built_once_and_not_per_request() -> None:
     client.post("/v1/books:dryRun", json=FIXTURE)
     client.post("/v1/books:dryRun", json=FIXTURE)
     assert len(built) == 1
+
+
+# ------------------------------------------------------------------- the real safety classifier
+
+
+def _fixture_with(**changes):
+    body = {**FIXTURE, **changes}
+    return body
+
+
+def test_a_dry_run_for_a_drawn_knife_is_refused_and_carries_no_story():
+    """The gateway's own classifier is the real policy, not a Fake that flags nothing (KAN-41)."""
+    body = _fixture_with(drawing={**FIXTURE["drawing"], "expected_label": "knife"})
+    book = client().post("/v1/books:dryRun", json=body).json()["book"]
+    assert book["complete"] is False
+    assert book["safety"]["flagged"] is True and book["safety"]["category"] == "weapons"
+    assert book["story"]["pages"] == []
+    assert book["illustrations"] == [] and book["narration"] == []
+
+
+def test_a_refused_target_word_is_never_echoed_back():
+    body = _fixture_with(story={**FIXTURE["story"], "target_words": ["sword"]})
+    book = client().post("/v1/books:dryRun", json=body).json()["book"]
+    assert book["safety"]["flagged"] is True
+    assert "sword" not in str(book["story"]) and book["story"]["pages"] == []
+
+
+def test_the_classifier_is_built_when_the_app_is_made_not_per_request(monkeypatch):
+    built = []
+    real = app_module.SafetyClassifierModel
+
+    def counting():
+        built.append(1)
+        return real()
+
+    monkeypatch.setattr(app_module, "SafetyClassifierModel", counting)
+    c = client()
+    assert len(built) == 1
+    c.post("/v1/books:dryRun", json=FIXTURE)
+    c.post("/v1/books:dryRun", json=FIXTURE)
+    assert len(built) == 1

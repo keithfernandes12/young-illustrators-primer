@@ -9,6 +9,8 @@ writes an audio file of the page we just judged unsafe, is not a refusal.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from primer.drawing.interface import FakeDrawingRecognizer
@@ -25,33 +27,33 @@ DRAWING_REF = "gs://yip-drawings/test/cat.png"
 class _CountingIllustrator(FakeIllustrator):
     """A FakeIllustrator that records whether it was asked for anything."""
 
-    def __init__(self, **kwargs: object) -> None:
-        super().__init__(**kwargs)  # type: ignore[arg-type]
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
         self.calls = 0
 
-    def illustrate(self, *args: object, **kwargs: object):  # type: ignore[no-untyped-def]
+    def illustrate(self, *args: Any, **kwargs: Any) -> Any:
         self.calls += 1
-        return super().illustrate(*args, **kwargs)  # type: ignore[arg-type]
+        return super().illustrate(*args, **kwargs)
 
 
 class _CountingSynthesizer(FakeSpeechSynthesizer):
-    def __init__(self, **kwargs: object) -> None:
-        super().__init__(**kwargs)  # type: ignore[arg-type]
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
         self.calls = 0
 
-    def speak(self, *args: object, **kwargs: object):  # type: ignore[no-untyped-def]
+    def speak(self, *args: Any, **kwargs: Any) -> Any:
         self.calls += 1
-        return super().speak(*args, **kwargs)  # type: ignore[arg-type]
+        return super().speak(*args, **kwargs)
 
 
 class _CountingWriter(FakeStoryWriter):
-    def __init__(self, **kwargs: object) -> None:
-        super().__init__(**kwargs)  # type: ignore[arg-type]
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
         self.calls = 0
 
-    def write(self, *args: object, **kwargs: object):  # type: ignore[no-untyped-def]
+    def write(self, *args: Any, **kwargs: Any) -> Any:
         self.calls += 1
-        return super().write(*args, **kwargs)  # type: ignore[arg-type]
+        return super().write(*args, **kwargs)
 
 
 class _FlagLabelOnly:
@@ -71,7 +73,7 @@ def request_for_a_cat() -> StoryRequest:
     return StoryRequest(prompt="a cat in the garden", age=5, target_words=("cat",))
 
 
-def _build(classifier, label="cat", **spies):  # type: ignore[no-untyped-def]
+def _build(classifier: Any, label: str = "cat", **spies: Any) -> Any:
     return build_book(
         request=StoryRequest(prompt="a cat in the garden", age=5, target_words=("cat",)),
         drawing=b"not-a-real-png",
@@ -147,28 +149,64 @@ def test_a_refused_story_is_never_illustrated_or_narrated() -> None:
     assert (illustrator.calls, synthesizer.calls) == (0, 0)
 
 
-def test_a_refused_label_is_never_illustrated() -> None:
-    """The third check, which is new: the subject label is the one image-prompt input not covered.
+def test_a_refused_label_writes_nothing_and_draws_nothing() -> None:
+    """The label is judged with the request, before any writer call.
 
-    `IllustratorModel.prompt()` composes the page text, the style and the label. The page text was
-    judged above and the style is ours, so the label is what could otherwise reach a picture
-    unchecked -- a child who draws a knife gets the label "knife".
+    `IllustratorModel.prompt()` composes the page text, the style and the label, so a child who
+    draws a knife (label "knife") would otherwise reach "featuring a knife". The label is known
+    right after recognition, so a refusal costs no writer call either.
     """
-    illustrator, synthesizer = (
+    writer, illustrator, synthesizer = (
+        _CountingWriter(),
         _CountingIllustrator(consistency_score=0.9),
         _CountingSynthesizer(),
     )
     book = _build(
         _FlagLabelOnly("knife"),
         label="knife",
+        writer=writer,
         illustrator=illustrator,
         synthesizer=synthesizer,
     )
     assert book.safety.flagged
     assert book.safety.category == "weapons"
-    assert (illustrator.calls, synthesizer.calls) == (0, 0)
-    # The story survived the first two checks, so it exists; it is simply never drawn.
-    assert book.story.text
+    assert (writer.calls, illustrator.calls, synthesizer.calls) == (0, 0, 0)
+
+
+def test_a_refused_target_word_is_judged_before_the_writer() -> None:
+    """`target_words` are client strings that reach the writer; each is judged on its own."""
+    writer = _CountingWriter()
+    book = build_book(
+        request=StoryRequest(prompt="a cat in the garden", age=5, target_words=("cat", "sword")),
+        drawing=b"not-a-real-png",
+        drawing_ref=DRAWING_REF,
+        recognizer=FakeDrawingRecognizer(label="cat"),
+        writer=writer,
+        scorer=FakeReadabilityScorer(grade_value=1.2),
+        classifier=FakeSafetyClassifier(unsafe_markers=("sword",)),
+        illustrator=_CountingIllustrator(consistency_score=0.9),
+        synthesizer=_CountingSynthesizer(),
+    )
+    assert book.safety.flagged
+    assert writer.calls == 0
+
+
+def test_a_refusal_carries_none_of_what_was_refused() -> None:
+    """Whichever check refused, the Book's story is empty: nothing refused can be serialised."""
+    written = FakeStoryWriter().write(
+        StoryRequest(prompt="a cat in the garden", age=5, target_words=("cat",))
+    )
+    marker = written.text.split()[0]
+    for classifier, label in (
+        (FakeSafetyClassifier(unsafe_markers=("garden",)), "cat"),  # the request
+        (FakeSafetyClassifier(unsafe_markers=(marker,)), "cat"),  # the story
+        (_FlagLabelOnly("knife"), "knife"),  # the label
+    ):
+        book = _build(classifier, label=label)
+        assert book.safety.flagged
+        assert book.story.pages == ()
+        assert book.story.text == ""
+        assert (book.illustrations, book.narration) == ((), ())
 
 
 def test_the_label_check_does_not_refuse_an_ordinary_label() -> None:

@@ -46,6 +46,20 @@ class Book:
         )
 
 
+def _refused(subject: Character, verdict: SafetyVerdict, description: str) -> Book:
+    """A Book that says why it was refused and carries none of what was refused."""
+    return Book(
+        subject=subject,
+        story=Story(),
+        illustrations=(),
+        narration=(),
+        reading_level=0.0,
+        consistency=0.0,
+        safety=verdict,
+        description=description,
+    )
+
+
 def build_book(
     *,
     request: StoryRequest,
@@ -67,14 +81,17 @@ def build_book(
     too, for structure (KAN-42: ControlNet on the drawing, IP-Adapter on the character).
 
     Safety is checked **twice**, because the two checks catch different things. The request is
-    classified before anything is generated -- the contract is to refuse unsafe requests, and an
-    unsafe prompt that a writer happens to render harmlessly is still a request we must not serve.
-    The story is classified after, because a harmless request does not guarantee harmless output.
+    classified before anything is generated -- its prompt, its target words and the subject label,
+    which is the one recogniser output that reaches both the writer and a picture ("knife" becomes
+    "featuring a knife"). An unsafe request that a writer happens to render harmlessly is still a
+    request we must not serve. The story is classified after, because a harmless request does not
+    guarantee harmless output.
 
     A refusal returns a Book rather than raising, so the caller decides what to do, but nothing is
-    generated past the refusal: no story for a refused request, and no illustrations or narration
-    for a refused story. Generating pictures and audio for text we have just judged unsafe costs
-    money and creates artefacts of the thing we refused.
+    generated past the refusal and **nothing refused is carried in the Book**: its story is empty,
+    so a caller that serialises the book cannot hand the refused text to a client. Generating
+    pictures and audio for text we have just judged unsafe costs money and creates artefacts of the
+    thing we refused.
     """
     if not drawing_ref:
         # The illustrator needs a durable handle on the drawing, not only the bytes in this
@@ -86,18 +103,13 @@ def build_book(
     if subject is None:
         raise ValueError("the recognizer returned no characters")
 
-    request_verdict = classifier.check(request.prompt)
-    if request_verdict.flagged:
-        return Book(
-            subject=subject,
-            story=Story(),
-            illustrations=(),
-            narration=(),
-            reading_level=0.0,
-            consistency=0.0,
-            safety=request_verdict,
-            description=analysis.description,
-        )
+    # Every client string that reaches the writer, and the recogniser's label that reaches both the
+    # writer and the illustrator, is judged before anything is generated. Each is judged on its own:
+    # joining them would let a phrase match across the seam between two unrelated strings.
+    for text in (request.prompt, *request.target_words, subject.label):
+        verdict = classifier.check(text)
+        if verdict.flagged:
+            return _refused(subject, verdict, analysis.description)
 
     # The writer and the illustrator both need to know what the child actually drew.
     grounded = replace(
@@ -109,35 +121,7 @@ def build_book(
     story = writer.write(grounded)
     story_verdict = classifier.check(story.text)
     if story_verdict.flagged:
-        return Book(
-            subject=subject,
-            story=story,
-            illustrations=(),
-            narration=(),
-            reading_level=scorer.grade(story.text),
-            consistency=0.0,
-            safety=story_verdict,
-            description=analysis.description,
-        )
-
-    # The third check, and the one the plan calls "image prompts". `IllustratorModel.prompt()`
-    # builds its prompt from the page text, the style and the subject label, plus fixed wording.
-    # The page text is `story.text`, already judged above, and the style is ours; the label is the
-    # only input that reaches a picture unchecked. It is a recogniser output, not a child's words,
-    # which is exactly why it needs judging here -- a child who draws a knife gets the label
-    # "knife", and nothing between the recogniser and "featuring a knife" would have stopped it.
-    label_verdict = classifier.check(subject.label)
-    if label_verdict.flagged:
-        return Book(
-            subject=subject,
-            story=story,
-            illustrations=(),
-            narration=(),
-            reading_level=scorer.grade(story.text),
-            consistency=0.0,
-            safety=label_verdict,
-            description=analysis.description,
-        )
+        return _refused(subject, story_verdict, analysis.description)
 
     illustrations = tuple(
         illustrator.illustrate(
