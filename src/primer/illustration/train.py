@@ -120,6 +120,7 @@ def main(argv: list[str] | None = None) -> int:
                 print("tracking cleanup deferred; the timed-out run must not be selected", file=sys.stderr)
             print("training process exceeded its wall-clock cap; no release is permitted", file=sys.stderr)
             return 124
+    configured_max_steps = settings.max_steps
     if args.smoke:
         settings = replace(settings, max_steps=1)
     out = output_directory(args.out)
@@ -135,29 +136,29 @@ def main(argv: list[str] | None = None) -> int:
     from primer.illustration.lora_backend import LoraBackend
 
     sha, dirty = git_state(Path(__file__).resolve().parents[3])
-    with tracked_run(experiment="yip-illustration", run_name="KAN-42 style LoRA train", tags={}) as run:
-        mlflow.set_tags(
-            {
-                "stage": "illustration",
-                "owner": args.owner,
-                "data_version": dataset.data_version,
-                "git_sha": sha,
-                "git_dirty": str(dirty),
-                "base_model": config.base_model,
-                "gate_group": "illustration",
-                "where": "local",
-                "evaluation_kind": "train",
-                "selected": "false",
-                "quality_validated": "false",
-                "training_kind": "lora",
-            }
-        )
+    tags = {
+        "stage": "illustration",
+        "owner": args.owner,
+        "data_version": dataset.data_version,
+        "git_sha": sha,
+        "git_dirty": str(dirty),
+        "base_model": config.base_model,
+        "gate_group": "illustration",
+        "where": os.environ.get("YIP_WHERE", "local"),
+        "evaluation_kind": "train",
+        "selected": "false",
+        "quality_validated": "false",
+        "training_kind": "lora",
+    }
+    with tracked_run(experiment="yip-illustration", run_name="KAN-42 style LoRA train", tags=tags) as run:
         mlflow.log_params(
             {
                 **asdict(settings),
                 "dataset_fingerprint": dataset.fingerprint,
                 "base_config_sha256": version.config_sha256,
                 "latent_encoding": "posterior_mean",
+                "configured_max_steps": configured_max_steps,
+                "smoke": args.smoke,
             }
         )
         out.mkdir(parents=True, exist_ok=False)
@@ -191,11 +192,12 @@ def main(argv: list[str] | None = None) -> int:
             "dataset_fingerprint": dataset.fingerprint,
             "steps": record["steps"],
             "completed": record["completed"],
+            "smoke": args.smoke,
+            "configured_max_steps": configured_max_steps,
             "weights_changed": changed,
             "quality_validated": False,
             "mlflow_run_id": run.info.run_id,
         }
-        (out / "adapter.json").write_text(json.dumps(metadata, indent=2) + "\n")
         record.update(
             settings=asdict(settings),
             device=backend.device,
@@ -215,7 +217,10 @@ def main(argv: list[str] | None = None) -> int:
                 "optimizer_steps": record["steps"],
             }
         )
+        # Publish eligibility only after all tracking writes succeed.
         mlflow.log_artifacts(str(out))
+        mlflow.log_dict(metadata, "adapter.json")
+        (out / "adapter.json").write_text(json.dumps(metadata, indent=2) + "\n")
         print(
             json.dumps(
                 {

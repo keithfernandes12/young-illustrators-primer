@@ -353,7 +353,7 @@ No automatic generation retry is supplied: a timed-out call may already have sto
 Illustration is pretrained. Monitoring can detect aggregate quality decay or changed input shape,
 but does not establish ground-truth accuracy. Actual retraining needs a team-owned fine-tuning
 pipeline (for example style LoRA), a frozen licensed dataset, an approved held-out evaluation and
-candidate-vs-production comparison. `train.py` and `evaluate.py` remain stubs. Keep this requirement
+candidate-vs-production comparison. `train.py` now performs bounded LoRA optimization; generated-book release validation remains pending. `evaluate.py` in this training slice is not a release evaluator. Keep this requirement
 open until real training, evaluation, notification and redeployment have been implemented and
 observed. Configuration tuning is not training. Agent sessions cannot launch cloud training under
 the current ADR; a person launches the job. Do not demonstrate a fake run as completion.
@@ -372,3 +372,5 @@ A failed canary keeps existing traffic. A failed release check blocks promotion.
 versions, output buckets or service revisions to recover a test. Stop further compute when the test
 budget is exhausted and ask the owner to remove unused billable resources or apply retention.
 Cloud Build's timeout bounds compute; retained images/logs/storage have separate ongoing charges.
+
+Training precision: the bounded local evidence used fp32 on Apple MPS. NVIDIA peak VRAM was not measured; an 8 GB CUDA claim is not established. Measure peak allocation in the person-run CUDA reproduction before selecting training hardware.

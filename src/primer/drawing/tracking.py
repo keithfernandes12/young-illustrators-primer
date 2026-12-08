@@ -373,6 +373,11 @@ def tracked_run(*, experiment: str, run_name: str, tags: Mapping[str, str]):
     KAN-42's diffusion trainer cannot use the drawing-specific metric builders in ``log_run``.
     Both paths share this lifecycle instead of adding another MLflow run-start site.
     """
+    from primer._conventions import REQUIRED_TAGS
+
+    missing = REQUIRED_TAGS - tags.keys()
+    if missing:
+        raise ValueError(f"missing required tracking tags: {sorted(missing)}")
     import mlflow
 
     mlflow.set_experiment(experiment)

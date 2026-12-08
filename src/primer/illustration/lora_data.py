@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import yaml
 
@@ -55,7 +56,7 @@ class LoraTrainConfig:
     @classmethod
     def from_yaml(cls, path: Path) -> LoraTrainConfig:
         raw = yaml.safe_load(path.read_text()) or {}
-        if not {"max_steps", "wall_clock_minutes"} <= raw.keys():
+        if not isinstance(raw, dict) or not {"max_steps", "wall_clock_minutes"} <= raw.keys():
             raise ValueError("training requires both max_steps and wall_clock_minutes before reading data")
         return cls(**raw)
 
@@ -134,6 +135,8 @@ def read_lora_dataset(path: Path, expected_version: str) -> LoraDataset:
             )
         if not re.fullmatch(r"[a-f0-9]{64}", row.image_sha256):
             raise ValueError("every image requires a full content SHA256")
+        if raw["kind"] == "synthetic" and urlparse(row.image_ref).scheme != "file":
+            raise ValueError("synthetic training requires locally reviewed file:// inputs")
         if raw["kind"] == "public-storybook" and row.license not in ("CC-BY", "CC0", "Public Domain"):
             raise ValueError("public training requires an approved permissive license")
         if row.split != split_of(book_key(row.source, row.book_id)):
