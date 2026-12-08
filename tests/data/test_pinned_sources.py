@@ -117,5 +117,7 @@ def test_ingest_downloads_the_pinned_commits_and_skips_them_next_run(store):
     assert fetched == [("o/text", text_pin), ("o/images", image_pin)]
     assert store.read_json(source.state_path)["text_sha"] == text_pin
 
-    assert source.ingest(StageRun(store, "storyweaver", "ingest", "20261207T000001Z")) is False   # unchanged pins
+    assert (
+        source.ingest(StageRun(store, "storyweaver", "ingest", "20261207T000001Z")) is False
+    )  # unchanged pins
     assert len(fetched) == 2

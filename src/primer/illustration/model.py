@@ -287,7 +287,9 @@ class IllustratorModel:
         # construction, rather than after the first page has spent its GPU time.
         self.output_prefix: str | None = None
         self.output_dir: Path | None = None
-        scheme = urlparse(str(output_dir)).scheme if isinstance(output_dir, str) and "://" in output_dir else ""
+        scheme = (
+            urlparse(str(output_dir)).scheme if isinstance(output_dir, str) and "://" in output_dir else ""
+        )
         if scheme == "gs":
             self.output_prefix = str(output_dir).rstrip("/")
         elif scheme == "file":
@@ -327,7 +329,9 @@ class IllustratorModel:
         characters: tuple[Character, ...] = (),
     ) -> Illustration:
         """One page, conditioned on the sketch. ``characters`` is unused until IP-Adapter lands."""
-        return self.render(page_index, page_text, style, subject, drawing_ref, sketch, characters).illustration
+        return self.render(
+            page_index, page_text, style, subject, drawing_ref, sketch, characters
+        ).illustration
 
     def render(
         self,
@@ -412,7 +416,9 @@ class IllustratorModel:
         pages = sorted(illustrations, key=lambda illustration: illustration.page_index)
         if not references or not pages:
             # No embedder is loaded for a book that cannot be judged.
-            return ConsistencyResult(score=0.0, identity=tuple(0.0 for _ in pages), cohesion=None, judged=False)
+            return ConsistencyResult(
+                score=0.0, identity=tuple(0.0 for _ in pages), cohesion=None, judged=False
+            )
         scorer = self._scorer
         if scorer is None:
             from primer.illustration.consistency.embedders import default_scorer

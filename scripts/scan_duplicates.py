@@ -154,7 +154,8 @@ def blind_spots(name: str, tree: ast.Module, required: frozenset[str] = REQUIRED
                 yield Finding(
                     "git-rev-parse",
                     where,
-                    "reads the commit by hand (SHARED_GIT in src/primer/_conventions.py is the shared helper)",
+                    "reads the commit by hand (SHARED_GIT in src/primer/_conventions.py is the shared "
+                    "helper)",
                 )
         if isinstance(node, ast.ImportFrom) and node.module == "mlflow":
             for alias in node.names:
@@ -353,7 +354,8 @@ def load_baseline(path: Path) -> dict[str, Accepted]:
 
 
 def write_baseline(path: Path, findings: list[Finding], old: dict[str, Accepted]) -> dict[str, Accepted]:
-    """Accept every finding that is not S1-known, counted per fingerprint; keep each entry's key and reason."""
+    """Accept every finding that is not S1-known, counted per fingerprint; keep each entry's key and
+    reason."""
     counts = Counter(f.fingerprint() for f in findings if not f.known)
     accepted = {
         fp: Accepted(n, old[fp].tracked, old[fp].reason) if fp in old else Accepted(n, "", "")

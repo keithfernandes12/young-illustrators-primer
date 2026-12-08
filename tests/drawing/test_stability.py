@@ -365,7 +365,9 @@ def test_the_stability_cli_carries_the_box_the_licence_and_the_label_through(mon
     _, out = run_cli(tmp_path)
 
     result = json.loads(out.read_text(encoding="utf-8"))
-    assert world.boxes[:4] == [None, None, None, BOX], "(x, y, width, height), and only the last variant crops"
+    assert world.boxes[:4] == [None, None, None, BOX], (
+        "(x, y, width, height), and only the last variant crops"
+    )
     assert result["license"] == [LICENCE] and result["attribution"] == [CREDIT]
     labels = DrawingConfig.from_yaml().labels()
     assert labels[5] != labels[0]

@@ -114,12 +114,17 @@ class Source(ABC):
         prefix = self.raw_prefix(run.batch_id)
         for name, data in files.items():
             self.store.write_bytes(f"{prefix}/{name}", data)
-        self.store.write_json(f"{prefix}/_batch.json", {
-            "batch_id": run.batch_id,
-            "files": {n: {"bytes": len(d), "sha256": hashlib.sha256(d).hexdigest()} for n, d in files.items()},
-            "fetched_at": datetime.now(UTC).isoformat(),
-            **details,
-        })
+        self.store.write_json(
+            f"{prefix}/_batch.json",
+            {
+                "batch_id": run.batch_id,
+                "files": {
+                    n: {"bytes": len(d), "sha256": hashlib.sha256(d).hexdigest()} for n, d in files.items()
+                },
+                "fetched_at": datetime.now(UTC).isoformat(),
+                **details,
+            },
+        )
         self.store.write_json(self.state_path, {"sha256": sha, "latest_batch": run.batch_id})
         run.output_uri = self.store.url(prefix)
         return True

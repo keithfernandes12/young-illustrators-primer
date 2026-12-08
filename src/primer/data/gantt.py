@@ -63,8 +63,11 @@ def load_tasks(data: Any) -> list[Task]:
     rows = data.get("task_instances", data) if isinstance(data, dict) else data
     if not isinstance(rows, list):
         raise TypeError("expected a list of task instances, or an object with 'task_instances'")
-    tasks = [Task(r["task_id"], r.get("state") or "none", _when(r.get("start_date")), _when(r.get("end_date")))
-             for r in rows if r.get("map_index", -1) in (-1, None)]
+    tasks = [
+        Task(r["task_id"], r.get("state") or "none", _when(r.get("start_date")), _when(r.get("end_date")))
+        for r in rows
+        if r.get("map_index", -1) in (-1, None)
+    ]
     never = datetime.max.replace(tzinfo=UTC)
     return sorted(tasks, key=lambda t: (t.start or never, t.task_id))
 
@@ -139,28 +142,41 @@ def to_svg(tasks: list[Task], title: str = "") -> str:
     ran = [t for t in tasks if t.start and t.end]
     origin = min(t.start for t in ran if t.start)
     total = max(s["wall_seconds"], 1.0)
-    order = sorted({t.group for t in ran}, key=lambda g: min(t.start for t in ran if t.group == g and t.start))
+    order = sorted(
+        {t.group for t in ran}, key=lambda g: min(t.start for t in ran if t.group == g and t.start)
+    )
     rows = [t for g in order for t in ran if t.group == g]
     label_w, chart_w, row_h, top = 230, 760, 18, 44
     height = top + row_h * len(rows) + 40
     width = label_w + chart_w + 20
-    out = [(f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
-            f'font-family="sans-serif" font-size="11">'),
-           f'<rect width="{width}" height="{height}" fill="#ffffff"/>',
-           f'<text x="10" y="18" font-size="14" font-weight="bold">{escape(title or "DAG run")}</text>',
-           (f'<text x="10" y="34" fill="#555">wall {_fmt(s["wall_seconds"])} · serial {_fmt(s["serial_seconds"])} · '
-            f'slowest group {escape(s["slowest_group"])}</text>')]
+    out = [
+        (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+            f'font-family="sans-serif" font-size="11">'
+        ),
+        f'<rect width="{width}" height="{height}" fill="#ffffff"/>',
+        f'<text x="10" y="18" font-size="14" font-weight="bold">{escape(title or "DAG run")}</text>',
+        (
+            f'<text x="10" y="34" fill="#555">wall {_fmt(s["wall_seconds"])} · serial '
+            f'{_fmt(s["serial_seconds"])} · '
+            f"slowest group {escape(s['slowest_group'])}</text>"
+        ),
+    ]
     x = width - 10
     for state in sorted({t.state for t in ran}, reverse=True):         # a legend of the states drawn
         x -= 7 * len(state) + 26
-        out.append(f'<rect x="{x}" y="9" width="10" height="10" fill="{STATE_COLOURS.get(state, OTHER_COLOUR)}"/>')
+        out.append(
+            f'<rect x="{x}" y="9" width="10" height="10" fill="{STATE_COLOURS.get(state, OTHER_COLOUR)}"/>'
+        )
         out.append(f'<text x="{x + 14}" y="18" fill="#555">{escape(state)}</text>')
     step = _tick(total)
     tick = 0.0
     while tick <= total + 1e-9:
         x = label_w + chart_w * tick / total
         out.append(f'<line x1="{x:.1f}" y1="{top - 4}" x2="{x:.1f}" y2="{height - 30}" stroke="#e0e0e0"/>')
-        out.append(f'<text x="{x:.1f}" y="{height - 16}" text-anchor="middle" fill="#555">{_fmt(tick)}</text>')
+        out.append(
+            f'<text x="{x:.1f}" y="{height - 16}" text-anchor="middle" fill="#555">{_fmt(tick)}</text>'
+        )
         tick += step
     for i, t in enumerate(rows):
         y = top + i * row_h
@@ -168,7 +184,9 @@ def to_svg(tasks: list[Task], title: str = "") -> str:
         x0 = label_w + chart_w * (t.start - origin).total_seconds() / total
         w = max(chart_w * (t.seconds or 0.0) / total, 1.0)
         weight = ' font-weight="bold"' if t.group == s["slowest_group"] else ""
-        out.append(f'<text x="{label_w - 6}" y="{y + 12}" text-anchor="end"{weight}>{escape(t.task_id)}</text>')
+        out.append(
+            f'<text x="{label_w - 6}" y="{y + 12}" text-anchor="end"{weight}>{escape(t.task_id)}</text>'
+        )
         colour = STATE_COLOURS.get(t.state, OTHER_COLOUR)
         out.append(f'<rect x="{x0:.1f}" y="{y + 2}" width="{w:.1f}" height="{row_h - 5}" fill="{colour}">'
                    f'<title>{escape(t.task_id)}: {t.state}, {_fmt(t.seconds)}</title></rect>')

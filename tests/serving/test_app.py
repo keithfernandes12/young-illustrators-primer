@@ -12,11 +12,11 @@ from pathlib import Path
 import pytest
 
 fastapi = pytest.importorskip("fastapi", reason="yip-api needs the `serving` (or `demo`) extra")
-from fastapi.testclient import TestClient
+from fastapi.testclient import TestClient  # noqa: E402
 
-from primer.drawing.interface import FakeDrawingRecognizer
-from primer.serving import app as app_module
-from primer.story.writer import StoryGenerationError
+from primer.drawing.interface import FakeDrawingRecognizer  # noqa: E402
+from primer.serving import app as app_module  # noqa: E402
+from primer.story.writer import StoryGenerationError  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = json.loads((ROOT / "tests" / "fixtures" / "smoke_book_request.json").read_text(encoding="utf-8"))

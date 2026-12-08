@@ -39,7 +39,9 @@ class RecordingLogger:
         self.runs: list[dict] = []
 
     def log_run(self, name, tags, params, metrics, artifact):
-        self.runs.append({"name": name, "tags": tags, "params": params, "metrics": metrics, "artifact": artifact})
+        self.runs.append(
+            {"name": name, "tags": tags, "params": params, "metrics": metrics, "artifact": artifact}
+        )
         return f"run-{len(self.runs)}"
 
     def log_files(self, name, tags, paths):
@@ -54,10 +56,23 @@ def small_config(**overrides) -> GridConfig:
     return GridConfig(raw)
 
 
-REQUESTS = [ValidationRequest(request_id=f"r{i}", book_key=f"tinystories/{i}", source="tinystories", age=3 + i % 3,
-                              target_words=("ball", "cat"), character_name=None, setting="the park",
-                              reading_level=0.5, book_level=2.0, level_source="fk_formula@1", license="x", attribution="y")
-            for i in range(4)]
+REQUESTS = [
+    ValidationRequest(
+        request_id=f"r{i}",
+        book_key=f"tinystories/{i}",
+        source="tinystories",
+        age=3 + i % 3,
+        target_words=("ball", "cat"),
+        character_name=None,
+        setting="the park",
+        reading_level=0.5,
+        book_level=2.0,
+        level_source="fk_formula@1",
+        license="x",
+        attribution="y",
+    )
+    for i in range(4)
+]
 
 
 def backend_for(spec):
@@ -80,7 +95,15 @@ def test_the_shipped_config_is_well_formed():
 
 def test_every_grid_point_is_one_tagged_run():
     logger = RecordingLogger()
-    report = run_grid(small_config(), REQUESTS, backend_for, logger, owner="tester", sha="abc1234", clock=itertools.count().__next__)
+    report = run_grid(
+        small_config(),
+        REQUESTS,
+        backend_for,
+        logger,
+        owner="tester",
+        sha="abc1234",
+        clock=itertools.count().__next__,
+    )
     assert len(logger.runs) == 4  # 2 models x 2 temperatures x 1 token budget
     for run in logger.runs:
         assert REQUIRED_TAGS <= set(run["tags"]), REQUIRED_TAGS - set(run["tags"])
@@ -94,7 +117,15 @@ def test_every_grid_point_is_one_tagged_run():
 
 def test_the_rule_prefers_fewer_retries_when_inclusion_ties():
     """Both stubs reach 100% inclusion; the 1.5B never needs a retry, so the first tie-breaker picks it."""
-    report = run_grid(small_config(), REQUESTS, backend_for, RecordingLogger(), owner="t", sha="s", clock=itertools.count().__next__)
+    report = run_grid(
+        small_config(),
+        REQUESTS,
+        backend_for,
+        RecordingLogger(),
+        owner="t",
+        sha="s",
+        clock=itertools.count().__next__,
+    )
     assert report["selected"].startswith("qwen2.5-1.5b")
     assert report["baseline"] == "qwen2.5-0.5b-instruct-t0.7-n64"
     metrics = report["metrics"]
@@ -114,9 +145,14 @@ SIZES = {"small": 0, "big": 1}
 
 
 def test_the_primary_metric_wins_outside_the_tie_margin():
-    chosen = select([run("a", "small", target_word_inclusion=0.90), run("b", "big", target_word_inclusion=0.95,
-                                                                         first_attempt_valid_json_rate=0.0)],
-                    RULE, SIZES)
+    chosen = select(
+        [
+            run("a", "small", target_word_inclusion=0.90),
+            run("b", "big", target_word_inclusion=0.95, first_attempt_valid_json_rate=0.0),
+        ],
+        RULE,
+        SIZES,
+    )
     assert chosen["name"] == "b"
 
 
@@ -133,21 +169,47 @@ def test_the_smaller_model_wins_a_complete_tie():
 
 
 def test_a_baseline_outside_the_grid_is_an_error():
-    config = small_config(baseline={"model": "qwen2.5-0.5b-instruct", "temperature": 0.1, "max_new_tokens": 64})
+    config = small_config(
+        baseline={"model": "qwen2.5-0.5b-instruct", "temperature": 0.1, "max_new_tokens": 64}
+    )
     with pytest.raises(ValueError, match="baseline"):
-        run_grid(config, REQUESTS, backend_for, RecordingLogger(), owner="t", sha="s", clock=itertools.count().__next__)
+        run_grid(
+            config,
+            REQUESTS,
+            backend_for,
+            RecordingLogger(),
+            owner="t",
+            sha="s",
+            clock=itertools.count().__next__,
+        )
 
 
 def test_sensitivity_spreads():
-    runs = [{"params": {"model": "a", "temperature": 0.3, "max_new_tokens": 64}, "metrics": {"success_rate": 1.0}},
-            {"params": {"model": "a", "temperature": 0.7, "max_new_tokens": 64}, "metrics": {"success_rate": 0.6}}]
+    runs = [
+        {
+            "params": {"model": "a", "temperature": 0.3, "max_new_tokens": 64},
+            "metrics": {"success_rate": 1.0},
+        },
+        {
+            "params": {"model": "a", "temperature": 0.7, "max_new_tokens": 64},
+            "metrics": {"success_rate": 0.6},
+        },
+    ]
     spread = explain(runs)
     assert spread["temperature"]["success_rate"] == 0.4
     assert spread["model"]["success_rate"] is None, "one value cannot have a spread"
 
 
 def test_outputs_are_written(tmp_path):
-    report = run_grid(small_config(), REQUESTS, backend_for, RecordingLogger(), owner="t", sha="s", clock=itertools.count().__next__)
+    report = run_grid(
+        small_config(),
+        REQUESTS,
+        backend_for,
+        RecordingLogger(),
+        owner="t",
+        sha="s",
+        clock=itertools.count().__next__,
+    )
     written = write_outputs(report, tmp_path)
     metrics = json.loads((tmp_path / "metrics.json").read_text())
     assert metrics["stage"] == "story" and "target_word_inclusion" in metrics["overall"]
@@ -162,7 +224,15 @@ def test_charts_are_drawn_when_matplotlib_is_installed(tmp_path):
     )
     from primer.story.charts import write_charts
 
-    report = run_grid(small_config(), REQUESTS, backend_for, RecordingLogger(), owner="t", sha="s", clock=itertools.count().__next__)
+    report = run_grid(
+        small_config(),
+        REQUESTS,
+        backend_for,
+        RecordingLogger(),
+        owner="t",
+        sha="s",
+        clock=itertools.count().__next__,
+    )
     paths = write_charts(report["runs"], tmp_path)
     assert [p.name for p in paths] == ["comparison.png", "temperature_sweep.png"]
     assert all(p.stat().st_size > 0 for p in paths)
@@ -170,9 +240,13 @@ def test_charts_are_drawn_when_matplotlib_is_installed(tmp_path):
 
 def test_importing_the_story_area_loads_no_ml_framework():
     """Weights and heavy libraries load lazily: serving imports every area, and so do these tests."""
-    code = ("import sys, primer.story.model, primer.story.grid, primer.story.writer, primer.story.interface; "
-            "print(sorted(m for m in ('torch', 'transformers', 'mlflow', 'matplotlib') if m in sys.modules))")
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=120)
+    code = (
+        "import sys, primer.story.model, primer.story.grid, primer.story.writer, primer.story.interface; "
+        "print(sorted(m for m in ('torch', 'transformers', 'mlflow', 'matplotlib') if m in sys.modules))"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=120
+    )
     assert out.stdout.strip() == "[]"
 
 
@@ -181,9 +255,13 @@ def test_the_request_path_does_not_import_primer_data():
 
     Only the modules serving would load -- not grid or data, which are offline and do import it.
     """
-    code = ("import sys, primer.story.model, primer.story.writer, primer.story.interface, primer.story.checks; "
-            "print(sorted(m for m in sys.modules if m == 'primer.data' or m.startswith('primer.data.')))")
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=120)
+    code = (
+        "import sys, primer.story.model, primer.story.writer, primer.story.interface, primer.story.checks; "
+        "print(sorted(m for m in sys.modules if m == 'primer.data' or m.startswith('primer.data.')))"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=120
+    )
     assert out.stdout.strip() == "[]"
 
 
@@ -200,7 +278,9 @@ def test_no_eligible_run_leaves_overall_empty_and_exits_non_zero(tmp_path):
     config = small_config()
     config.raw["selection"] = config.raw["selection"] | {"min_success_rate": 1.01}  # nothing can pass
     logger = RecordingLogger()
-    report = run_grid(config, REQUESTS, backend_for, logger, owner="t", sha="s", clock=itertools.count().__next__)
+    report = run_grid(
+        config, REQUESTS, backend_for, logger, owner="t", sha="s", clock=itertools.count().__next__
+    )
     assert report["selected"] is None
     assert report["metrics"]["overall"] == {}
     assert "target_word_inclusion" in report["metrics"]["not_measured"]
@@ -354,8 +434,12 @@ def test_git_wins_over_a_baked_value_where_git_can_answer(tmp_path, monkeypatch)
     for args in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "data"], ["tag", "data-v9.9"]):
         subprocess.run([*git, *args], cwd=repo, check=True, capture_output=True)
     monkeypatch.setattr(grid, "ROOT", repo)
-    monkeypatch.setenv("PRIMER_DVC_TAGS", json.dumps({"data_version": "v9.9", "dvc/word_lists": "000000000000",
-                                                      "dvc/stories_text": "111111111111"}))
+    monkeypatch.setenv(
+        "PRIMER_DVC_TAGS",
+        json.dumps(
+            {"data_version": "v9.9", "dvc/word_lists": "000000000000", "dvc/stories_text": "111111111111"}
+        ),
+    )
     tags = dvc_tags("v9.9")
     assert tags["dvc/word_lists"] == hashlib.sha1(pointer).hexdigest()[:12]   # git answered: git's value
     assert tags["dvc/stories_text"] == "111111111111"   # git could not (no pointer at the tag): the baked one
@@ -483,7 +567,8 @@ def test_a_store_whose_artifact_root_is_elsewhere_stops_the_grid_at_start(tmp_pa
 @pytest.mark.parametrize(("argv", "expected"), [([], "yip-story"), (["--experiment", "yip-story-image"],
                                                                      "yip-story-image")])
 def test_main_logs_to_the_experiment_named_on_the_command_line(tmp_path, monkeypatch, argv, expected):
-    """PR #124 review F3: the image's documented run passes --experiment so its artifact root stays in the mount."""
+    """PR #124 review F3: the image's documented run passes --experiment so its artifact root stays in the
+    mount."""
     import yaml
 
     from primer.story import grid

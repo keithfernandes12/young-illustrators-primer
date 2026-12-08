@@ -1,6 +1,7 @@
 """Register a speech candidate in the MLflow Model Registry, and move or roll back its aliases.
 
-    python -m primer.speech.register --run-id RUN [--allow-below-target] [--alias candidate|production --confirm]
+    python -m primer.speech.register --run-id RUN [--allow-below-target] [--alias candidate|production
+        --confirm]
     python -m primer.speech.register --rollback --confirm
 
 What gets registered is the frozen *configuration* -- ``recognizer.json``: checkpoint, revision and
@@ -95,7 +96,10 @@ def beats_production(
         return f"asr_misread_f1 {f1} drops more than {rule['max_f1_drop']} below production's {old_f1}"
     runaway, old_runaway = candidate.get("asr_runaway_rate"), production.get("asr_runaway_rate")
     if runaway is not None and old_runaway is not None and runaway - old_runaway > rule["max_runaway_rise"]:
-        return f"asr_runaway_rate {runaway} rises more than {rule['max_runaway_rise']} above production's {old_runaway}"
+        return (
+            f"asr_runaway_rate {runaway} rises more than {rule['max_runaway_rise']} "
+            f"above production's {old_runaway}"
+        )
     gap, old_gap = candidate.get(GAP), production.get(GAP)
     if gap is not None and old_gap is not None and gap - old_gap > rule["max_gap_widen"]:
         return f"{GAP} {gap} is more than {rule['max_gap_widen']} wider than production's {old_gap}"
@@ -169,7 +173,8 @@ def champion_metrics(client: Any, run: Any, production: Any) -> tuple[dict[str, 
     """Production's metrics measured the way the candidate's were, and which run they came from.
 
     Production's own run is used when it was scored on the same ``data_version`` with the same
-    ``scoring_sha256`` and on the same clips (``same_clips``). Otherwise the candidate's ``batch`` is searched for a run of production's
+    ``scoring_sha256`` and on the same clips (``same_clips``). Otherwise the candidate's ``batch`` is
+    searched for a run of production's
     configuration (``train.py`` re-measures the deployed model alongside the candidates). Otherwise
     there is nothing fair to compare with, and None says so.
     """

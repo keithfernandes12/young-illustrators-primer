@@ -43,6 +43,11 @@ THREE = [[[0, 255], [0, 255]], [[0, 255], [128, 128]], [[20, 40], [200, 220]]]
 ONE = [[[0, 255], [255, 0]]]
 
 
+def constant_scores(image, prompts):
+    """A model that scores every image the same: the first prompt high, the rest low."""
+    return [0.9] + [0.1] * (len(prompts) - 1)
+
+
 class InkScorer:
     """Label 0 scores by ink mass, so less ink pushes it down the ranking; the rest are fixed.
 
@@ -166,11 +171,10 @@ def test_top3_share_sorts_the_drops_and_leaves_negative_ones_out():
 
 
 def test_top3_share_is_undefined_when_no_patch_lowers_the_confidence():
-    constant = lambda image, prompts: [0.9] + [0.1] * (len(prompts) - 1)
 
-    assert occlusion(render_strokes(THREE, RENDER), 0, constant, PROMPTS, RENDER)["top3_share"] is None
+    assert occlusion(render_strokes(THREE, RENDER), 0, constant_scores, PROMPTS, RENDER)["top3_share"] is None
 
-    result = measure(drawings(), constant, PROMPTS, prompt_sets={}, seed=0, occlude=5)
+    result = measure(drawings(), constant_scores, PROMPTS, prompt_sets={}, seed=0, occlude=5)
     summary = result["occlusion"]
 
     assert summary["drawings"] == 3
@@ -192,12 +196,11 @@ def test_the_occlusion_summary_reports_the_median_inked_patches_and_undefined_sh
 
 
 def test_the_median_inked_patch_count_is_the_median_not_the_maximum():
-    constant = lambda image, prompts: [0.9] + [0.1] * (len(prompts) - 1)
     short, medium, full = (
         Drawing(name, [[[0, end], [128, 128]]], 0) for name, end in (("s", 60), ("m", 130), ("f", 255))
     )
 
-    summary = measure([short, medium, full], constant, PROMPTS, prompt_sets={}, occlude=5)["occlusion"]
+    summary = measure([short, medium, full], constant_scores, PROMPTS, prompt_sets={}, occlude=5)["occlusion"]
     counts = [summary["maps"][name]["inked_patches"] for name in ("s", "m", "f")]
 
     assert counts[0] < counts[1] < counts[2], "three different spreads, so median != max"
@@ -205,18 +208,16 @@ def test_the_median_inked_patch_count_is_the_median_not_the_maximum():
 
 
 def test_only_the_first_occlude_correct_drawings_are_occluded():
-    constant = lambda image, prompts: [0.9] + [0.1] * (len(prompts) - 1)
 
-    summary = measure(drawings(), constant, PROMPTS, prompt_sets={}, occlude=1)["occlusion"]
+    summary = measure(drawings(), constant_scores, PROMPTS, prompt_sets={}, occlude=1)["occlusion"]
 
     assert summary["drawings"] == len(summary["maps"]) == 1
 
 
 def test_a_blank_canvas_has_no_max_drop_rather_than_a_zero():
     blank = np.full((RENDER.size, RENDER.size), RENDER.background, dtype=np.uint8)
-    constant = lambda image, prompts: [0.9] + [0.1] * (len(prompts) - 1)
 
-    result = occlusion(blank, 0, constant, PROMPTS, RENDER)
+    result = occlusion(blank, 0, constant_scores, PROMPTS, RENDER)
 
     assert result["inked_patches"] == 0 and result["max_drop"] is None and result["top3_share"] is None
 

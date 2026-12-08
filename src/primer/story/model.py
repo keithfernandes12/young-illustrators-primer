@@ -58,7 +58,9 @@ class HFChatBackend:
         tokenizer = AutoTokenizer.from_pretrained(self.spec.repo, revision=self.spec.revision)
         # Typed as Any like `self._model`: with transformers installed, its stubs mistype `.to(device)`,
         # and CI (which does not install it) never sees them.
-        model: Any = AutoModelForCausalLM.from_pretrained(self.spec.repo, revision=self.spec.revision, dtype=dtype)
+        model: Any = AutoModelForCausalLM.from_pretrained(
+            self.spec.repo, revision=self.spec.revision, dtype=dtype
+        )
         model.to(device).eval()
         self.device, self._tokenizer, self._model = device, tokenizer, model
 
@@ -87,7 +89,9 @@ class HFChatBackend:
 class StoryWriterModel:
     """The production story implementation. Satisfies ``interface.StoryWriter``."""
 
-    def __init__(self, spec: ModelSpec, settings: GenerationSettings | None = None, max_attempts: int = 3) -> None:
+    def __init__(
+        self, spec: ModelSpec, settings: GenerationSettings | None = None, max_attempts: int = 3
+    ) -> None:
         self._writer = LLMStoryWriter(
             backend=HFChatBackend(spec), settings=settings or GenerationSettings(), max_attempts=max_attempts
         )

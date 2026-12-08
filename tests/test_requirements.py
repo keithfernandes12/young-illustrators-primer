@@ -1,4 +1,5 @@
-"""requirements.txt and the Airflow image's lock stay in step with pyproject.toml; the drawing extras pin transformers."""
+"""requirements.txt and the Airflow image's lock stay in step with pyproject.toml; the drawing extras pin
+transformers."""
 
 import re
 import tomllib
@@ -39,7 +40,9 @@ def test_requirements_pin_every_declared_dependency_within_its_range():
     for declared in project["dependencies"] + extras["dev"] + extras["dvc"]:
         req = Requirement(declared)
         name = canonicalize_name(req.name)
-        assert name in pins, f"{req.name} is in pyproject.toml but not pinned in requirements.txt: regenerate it"
+        assert name in pins, (
+            f"{req.name} is in pyproject.toml but not pinned in requirements.txt: regenerate it"
+        )
         for version in pins[name]:
             assert req.specifier.contains(version, prereleases=True), \
                 f"requirements.txt pins {req.name}=={version}, outside pyproject.toml's {req.specifier}"
@@ -50,7 +53,9 @@ def test_the_airflow_lock_pins_every_runtime_dependency_within_its_range():
     for declared in _project()["dependencies"]:
         req = Requirement(declared)
         name = canonicalize_name(req.name)
-        assert name in pins, f"{req.name} is a runtime dependency but not in {AIRFLOW_LOCK.name}: regenerate it"
+        assert name in pins, (
+            f"{req.name} is a runtime dependency but not in {AIRFLOW_LOCK.name}: regenerate it"
+        )
         [version] = pins[name]                      # one Linux image, so one version
         assert req.specifier.contains(version, prereleases=True), \
             f"the Airflow lock pins {req.name}=={version}, outside pyproject.toml's {req.specifier}"
@@ -78,10 +83,13 @@ def _dags_job_installs() -> list[str]:
 
 def test_the_dags_job_tests_what_the_airflow_image_installs():
     """The DAG tests run on the image's lock, so a passing job says something about the image."""
-    tag = re.search(r"^FROM apache/airflow:(\d+\.\d+\.\d+)-", DOCKERFILE.read_text(encoding="utf-8"), re.MULTILINE)
+    dockerfile = DOCKERFILE.read_text(encoding="utf-8")
+    tag = re.search(r"^FROM apache/airflow:(\d+\.\d+\.\d+)-", dockerfile, re.MULTILINE)
     assert tag
     installs = _dags_job_installs()
-    assert len(installs) == 3, f"expected the image's three installs (lock, package, dev tools), got {installs}"
+    assert len(installs) == 3, (
+        f"expected the image's three installs (lock, package, dev tools), got {installs}"
+    )
     image, package, dev = installs
     assert f'"apache-airflow=={tag[1]}" -r infra/airflow/requirements.txt' in image, \
         "install the image's lock under the image's Airflow version"

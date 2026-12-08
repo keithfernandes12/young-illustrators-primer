@@ -40,7 +40,9 @@ def has_commit(sha: str, cwd: Path = ROOT) -> bool:
                           capture_output=True, check=False).returncode == 0
 
 
-def commit_subjects(base: str, head: str, cwd: Path = ROOT, exempt_tip: str | None = PRE_FORMAT_TIP) -> list[str]:
+def commit_subjects(
+    base: str, head: str, cwd: Path = ROOT, exempt_tip: str | None = PRE_FORMAT_TIP
+) -> list[str]:
     """Subjects of the PR's own commits, leaving out ``exempt_tip`` and its ancestors if present."""
     cmd = ["git", "log", "--no-merges", "--format=%s", f"{base}..{head}"]
     if exempt_tip and has_commit(exempt_tip, cwd):

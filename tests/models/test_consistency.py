@@ -134,12 +134,28 @@ def books(n_books: int = 40, pages_per_book: int = 4, sources: tuple[str, ...] =
             uri = f"memory://book{book}/page{page}.png"
             noise = rng.integers(256, size=8)
             images[uri] = picture(*palette, size=96) + bytes(int(value) for value in noise)
-            rows.append({"source": sources[book % len(sources)], "book_id": str(book), "page_number": page + 1,
-                         "language": "English" if book % 4 else "Kiswahili", "image_uri": uri})
+            rows.append(
+                {
+                    "source": sources[book % len(sources)],
+                    "book_id": str(book),
+                    "page_number": page + 1,
+                    "language": "English" if book % 4 else "Kiswahili",
+                    "image_uri": uri,
+                }
+            )
     # A page with no illustration, and a book with only one, are both unusable for pairs.
-    rows.append({"source": "asb", "book_id": "0", "page_number": 99, "language": "English", "image_uri": None})
-    rows.append({"source": "asb", "book_id": "lonely", "page_number": 1, "language": "English",
-                 "image_uri": "memory://lonely.png"})
+    rows.append(
+        {"source": "asb", "book_id": "0", "page_number": 99, "language": "English", "image_uri": None}
+    )
+    rows.append(
+        {
+            "source": "asb",
+            "book_id": "lonely",
+            "page_number": 1,
+            "language": "English",
+            "image_uri": "memory://lonely.png",
+        }
+    )
     images["memory://lonely.png"] = picture(1)
     return pd.DataFrame(rows), images
 
@@ -411,8 +427,12 @@ def test_slice_metric_names_have_no_colon_or_equals():
 
 
 def test_two_sources_that_clean_to_one_name_are_refused():
-    report = {"selected": "x", "slices": [], "sensitivity": {"a:b": {"roc_auc": 0.5}, "a_b": {"roc_auc": 0.6}},
-              "candidates": {"x": {"threshold": 0.9, "val": {}, "test": {}}}}
+    report = {
+        "selected": "x",
+        "slices": [],
+        "sensitivity": {"a:b": {"roc_auc": 0.5}, "a_b": {"roc_auc": 0.6}},
+        "candidates": {"x": {"threshold": 0.9, "val": {}, "test": {}}},
+    }
     with pytest.raises(ValueError, match="both be logged"):
         exp.candidate_metrics(report, "x")
 
@@ -498,7 +518,8 @@ def test_register_cli_needs_confirm_to_move_production():
         register.main(["--run-id", "r", "--alias", "production"])
 
 
-# ------------------------------------------------------------------ #111 review (F3): a rollback that rolls back
+# ------------------------------------------------------------------ #111 review (F3): a rollback that
+# rolls back
 
 
 class _FakeClient:
@@ -617,7 +638,11 @@ def _registry_mlflow(monkeypatch, tmp_path, calls, exists=False):
     exceptions = types.ModuleType("mlflow.exceptions")
     exceptions.MlflowException = _RegistryError
     mlflow.tracking, mlflow.exceptions = tracking, exceptions
-    for name, module in (("mlflow", mlflow), ("mlflow.tracking", tracking), ("mlflow.exceptions", exceptions)):
+    for name, module in (
+        ("mlflow", mlflow),
+        ("mlflow.tracking", tracking),
+        ("mlflow.exceptions", exceptions),
+    ):
         monkeypatch.setitem(sys.modules, name, module)
 
 

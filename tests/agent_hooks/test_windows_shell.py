@@ -59,7 +59,13 @@ def test_the_wsl_side_is_not_claimed_as_verified():
 
 def test_guard_bash_refuses_merge_from_powershell():
     payload = {"tool_name": "PowerShell", "tool_input": {"command": "gh pr merge 3"}, "cwd": str(REPO_ROOT)}
-    result = subprocess.run([sys.executable, str(REPO_ROOT / ".claude" / "hooks" / "guard_bash.py")],
-                            input=json.dumps(payload), capture_output=True, text=True, timeout=30, check=False)
+    result = subprocess.run(
+        [sys.executable, str(REPO_ROOT / ".claude" / "hooks" / "guard_bash.py")],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
     assert result.returncode == 2, result
     assert "Agents never merge" in result.stderr

@@ -169,8 +169,12 @@ def create_app(
     @app.post("/story")
     def story(body: StoryIn) -> Any:
         request = StoryRequest(
-            prompt=body.prompt, age=body.age, target_words=tuple(w.strip() for w in body.target_words if w.strip()),
-            character_name=body.character_name, setting=body.setting, reading_level=body.reading_level,
+            prompt=body.prompt,
+            age=body.age,
+            target_words=tuple(w.strip() for w in body.target_words if w.strip()),
+            character_name=body.character_name,
+            setting=body.setting,
+            reading_level=body.reading_level,
         )
         request_id = uuid.uuid4().hex
         start = clock()

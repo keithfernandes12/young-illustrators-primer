@@ -1,6 +1,7 @@
 """Sensitivity analysis for the drawing stage (KAN-38, slice S6f).
 
-    python -m primer.drawing.sensitivity --version v1.1 --split val --sample 2000 --out sens.json [--mlflow --owner NAME]
+    python -m primer.drawing.sensitivity --version v1.1 --split val --sample 2000 --out sens.json
+        [--mlflow --owner NAME]
 
 How far the recogniser's answer moves when the **drawing** changes, and how far it moves when the
 **inference-time setting** changes. These are the inputs `docs/engineering/model-development.md`

@@ -1,4 +1,5 @@
-"""The writer's retry rules: invalid JSON, a missing target word, or a failed safety check -- and nothing else."""
+"""The writer's retry rules: invalid JSON, a missing target word, or a failed safety check -- and nothing
+else."""
 
 from __future__ import annotations
 

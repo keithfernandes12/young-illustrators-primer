@@ -11,19 +11,26 @@ from primer.data import bias
 
 # ------------------------------------------------------------------ gender
 
-@pytest.mark.parametrize("text, swapped", [
-    ("Tom saw her ball. He gave it to her.", "Lily saw his ball. She gave it to him."),
-    ("She hugged her mom and Lily smiled.", "He hugged his dad and Tom smiled."),
-    ("HE ran to the King.", "SHE ran to the Queen."),
-    ("The cat sat on the mat.", "The cat sat on the mat."),
-    # possessives and contractions: the name or pronoun before the apostrophe still swaps
-    ("Tom was sad. Tom's mom hugged him. He's happy now.", "Lily was sad. Lily's dad hugged her. She's happy now."),
-    ("Lily's dog barked. She'd run home.", "Tom's dog barked. He'd run home."),
-    # "his"/"hers" without a following noun
-    ("The ball is his.", "The ball is hers."),
-    ("She said it was hers.", "He said it was his."),
-    ("Ms Brown and Mrs Lee", "Mr Brown and Mr Lee"),
-])
+
+@pytest.mark.parametrize(
+    "text, swapped",
+    [
+        ("Tom saw her ball. He gave it to her.", "Lily saw his ball. She gave it to him."),
+        ("She hugged her mom and Lily smiled.", "He hugged his dad and Tom smiled."),
+        ("HE ran to the King.", "SHE ran to the Queen."),
+        ("The cat sat on the mat.", "The cat sat on the mat."),
+        # possessives and contractions: the name or pronoun before the apostrophe still swaps
+        (
+            "Tom was sad. Tom's mom hugged him. He's happy now.",
+            "Lily was sad. Lily's dad hugged her. She's happy now.",
+        ),
+        ("Lily's dog barked. She'd run home.", "Tom's dog barked. He'd run home."),
+        # "his"/"hers" without a following noun
+        ("The ball is his.", "The ball is hers."),
+        ("She said it was hers.", "He said it was his."),
+        ("Ms Brown and Mrs Lee", "Mr Brown and Mr Lee"),
+    ],
+)
 def test_gender_swap(text, swapped):
     assert bias.gender_swap(text) == swapped
 
@@ -45,7 +52,9 @@ def test_names_count_only_when_capitalised():
 
 
 def test_balance_by_swap_reaches_parity_and_marks_copies():
-    stories = pd.DataFrame({"text": ["He ran fast. He won."] * 6 + ["She sang. She smiled."] * 2 + ["A cat sat."]})
+    stories = pd.DataFrame(
+        {"text": ["He ran fast. He won."] * 6 + ["She sang. She smiled."] * 2 + ["A cat sat."]}
+    )
     out = bias.balance_by_swap(stories, by=None)
     assert (out["lead"] == "male").sum() == (out["lead"] == "female").sum() == 6
     assert out["augmented"].sum() == 4
@@ -100,8 +109,8 @@ def test_mae_gap_ignores_slices_too_small_to_judge():
     out = bias.readability_baseline_by_slice(clear)
     big = out["era"].loc[["1900–1949", "2000+"], "mae"]
     assert out["era_mae_gap"] == pytest.approx(big.max() - big.min())
-    assert out["era_mae_gap_all_slices"] > out["era_mae_gap"] + 1      # the unknown slice dominates the raw gap
-    assert out["category_mae_gap"] is None                              # one genre: nothing to compare
+    assert out["era_mae_gap_all_slices"] > out["era_mae_gap"] + 1  # the unknown slice dominates the raw gap
+    assert out["category_mae_gap"] is None  # one genre: nothing to compare
 
 
 # ------------------------------------------------------------------ mitigations
