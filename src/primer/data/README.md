@@ -100,7 +100,9 @@ strata pooled, and the Amateur Drawings figures by size, capture, page shape and
 
 - **Versioned.** `--version <tag>` reads a frozen version, and the committed report uses one
   (`v1.1`). The freeze DAG writes each new version's report to `metadata/reports/bias/<tag>/`;
-  commit it to `reports/bias/` with the DVC pointers.
+  commit it to `reports/bias/` with the DVC pointers. The pipeline DAG's `bias_report` task also
+  writes one for every run that passes `check_data`, of the live data, to
+  `metadata/reports/bias/runs/<run_id>/`.
 - **The country cap** is the one drawing training applies, read from `max_country_share` in
   `src/primer/drawing/configs/drawing_train_candidate.yaml`, so the two can't drift apart. A test
   fails if the committed report's static text and the generator's disagree.
@@ -170,7 +172,8 @@ Every processed record keeps its `license` and `attribution`.
    (25 distinct values) is a **warning**.
 
 In Airflow, `check_data` runs this after every source: errors fail the run, warnings don't. Both are
-emailed (see `alerts.py` and `PRIMER_ALERT_EMAILS` in `.env.example`), as is any failed task.
+sent by email and to Slack (see `alerts.py`, and `PRIMER_ALERT_EMAILS` and `PRIMER_SLACK_WEBHOOK_URL`
+in `.env.example`), as is any failed task.
 
 **Long text is never loaded whole** (KAN-91). A text column averaging over 200 characters is read
 in batches instead (50,000 rows, though pyarrow may decode a whole row group at once). In `v1.1` that is `stories_text.text`, `readability.text`,

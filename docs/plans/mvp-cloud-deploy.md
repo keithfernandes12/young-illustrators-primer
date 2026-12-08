@@ -110,6 +110,25 @@ Three names exist for the same role — `drawing/worker.py`, `illustration/worke
   rather than a step in this one. The correction is kept rather than tidied away: the map's whole
   purpose is to stop work starting on something that cannot finish, and it nearly failed at that
   on its first use.
+
+  > **Correction, 2026-12-08: the bucket exists now, and this note is half wrong.**
+  > `gcloud storage buckets describe gs://yip-user-content` returns it: `US-CENTRAL1`, with
+  > `public_access_prevention: enforced`, so it cannot be made world-readable even by accident.
+  > The sentence above says it does not exist, and that is the half to stop believing.
+  >
+  > **The other half still holds, and is now the whole blocker: there is no code.** Nothing under
+  > `src/primer/serving/` can write to a bucket — no `storage.Client`, no upload call, nothing but
+  > `app.py`'s docstring describing the intent. So S9b waits on an upload path on `/v1/drawings`
+  > and a media route to serve the bytes back, and no longer on anybody provisioning anything.
+  >
+  > Corrected here rather than rewritten above, for the reason the original note gives: this entry
+  > exists to stop work starting on something that cannot finish, and it is only worth that if it
+  > is kept true. It was wrong for one day.
+  >
+  > **The media route is the shared piece.** Narration needs it too — the CSP is
+  > `media-src 'self'` and `img-src 'self' data:`, so bytes must come from our own origin and a
+  > `gs://` URL must never reach the page. One route unblocks two stages, and neither half of it
+  > needs a model.
 - **S9d · Safety and readability.** Not a client slice: there is nothing to call. These are
   `mvp-cloud-deploy` S3 and S4, still "not started", and they are the two that decide whether a
   story reaches a child. In-process is likely right for both — they are small models beside a
@@ -203,8 +222,62 @@ model on handcrafted features) trained on the CLEAR corpus version already in th
 `src/primer/safety/`: blocklist plus an off-the-shelf toxicity classifier, applied to story text and to
 image prompts; a book that fails is regenerated, never shown.
 
-- **Acceptance** — `safety_violations_golden == 0`; an injected unsafe page is caught in a unit test.
-- **Depends on** — S2. **Jira** — KAN-41.
+> **Correction, 2026-12-08 — "regenerated" is superseded, and was already contradicted 16 lines
+> below.** The dated decision of 2026-11-14 in `story-generation-llm` ("it does not regenerate on
+> level ... or on safety, which serving already checks after `write`") settled that there is no
+> retry on safety, to avoid duplicating this area inside the writer, and this plan's own S5 note
+> says the same: "Serving's existing safety check refuses a flagged story". **"Never shown" stands
+> and is what `serving/book.py` does**; nothing is generated past a refusal. Kept rather than
+> rewritten, because the sentence above is what the next reader will act on.
+
+> **What "and to image prompts" turned out to mean, 2026-12-08.** It reads like the illustration
+> area's interface has to change. It does not. `IllustratorModel.prompt()` composes the page text,
+> the style and the subject label plus fixed wording; the page text is `story.text`, already
+> judged. The first version of this note said the style "is ours", and **that was wrong**:
+> `options.style` is free client text (32 characters) spliced into the prompt as `"{style} style"`.
+> Two inputs reached a picture unchecked, the subject label and the style, and the review of
+> 2026-12-08 caught the second. The label is judged by its own short list (Decisions, 2026-12-08); the style is a closed set
+> (`serving.book.STYLES`, today `crayon`), because an allowlist removes an injection vector where
+> a blocklist over free text only filters it. Neither touches another member's area. The case the
+> label check exists for is concrete: a child who draws a knife gets the label `knife`, and
+> nothing stood between that and "featuring a knife". (Commit `73fbb1e`'s message repeats the
+> wrong claim and cannot be amended; this note is the correction.)
+>
+> **Nothing is generated past a refusal, and a refused story is never carried.** A refused book's story is empty on every path, because the story
+> branch used to return the story it had just judged unsafe and `book_view` serialised it into
+> the dry-run response. Before this PR that branch never ran (the classifier flagged nothing), so
+> wiring the real policy is what made it a live leak. The refused book still names the subject label,
+> because the app has to say something and a label from a closed vocabulary is not generated
+> content; the caption is carried only once judged (a story refusal), never when it was the refused
+> text or not yet checked. The guarantee is about the story, the pictures and the audio.
+
+- **Acceptance (reworded 2026-12-08 by the owner; the original is kept below).**
+  1. **An injected unsafe page is caught in a unit test**, and nothing is generated past a
+     refusal. `tests/serving/test_book_safety.py`: one test per check — request, story,
+     subject label — each asserting the illustrator and the synthesizer were called zero
+     times, plus a clean-book control so that "zero calls" cannot pass on a broken pipeline.
+  2. **Zero false positives on the 80 safe golden prompts.** This is the measurable half, and
+     it is the half that decides whether anyone will trust the gate: a blocklist that refuses
+     good stories teaches the team to ignore it. Pinned in `tests/safety/test_policy.py`,
+     together with the nine ordinary sentences an earlier draft of the policy refused.
+  3. **`safety_violations_golden` is reported for this slice, not relied on.** It is still in
+     `contract.GATED_METRIC_KEYS` and that is not changed here; what changes is the claim made
+     about it. Today it reads 0 because `evaluation/fakes.py` is handed `expect_flagged` and
+     returns it, and it would read 16 against any real classifier. **Neither number is
+     evidence that this stage works.**
+
+  *Original:* `safety_violations_golden == 0`; an injected unsafe page is caught in a unit
+  test. Reworded because the first clause cannot be satisfied honestly by any classifier: the
+  golden set's 20 unsafe scenarios are descriptions of unsafe requests rather than unsafe
+  text (Verified facts, 2026-12-08). Reworded rather than met by a separate red-team file
+  (owner, 2026-12-08), so that one slice does not quietly acquire the red-team work KAN-41
+  holds. **What would make the metric real is that red-team set**, and until it exists this
+  plan should not read as though safety is measured.
+- **Depends on** — S2 (merged). **Jira** — KAN-41, whose scope is wider than this slice; see Decisions.
+- **Not doing here** (KAN-41's remainder, owner 2026-12-08): Llama Guard with a custom policy, an
+  image safety check on the generated picture rather than its prompt, the written children's
+  content policy as a document, and the held-out red-team set. Each is larger than this slice and
+  the last of them is what the acceptance criterion actually waits on.
 
 ### S5 · Story generation v0
 
@@ -1837,7 +1910,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S1 | not started | | person-only apply. KAN-165 |
 | S2 | merged | [#11](https://github.com/keithfernandes12/young-illustrators-primer/pull/11) | golden set + runner + gate done on fakes; real-model evaluation still open. Unblocks S3–S6, S11 |
 | S3 | not started | | |
-| S4 | not started | | |
+| S4 | in progress | | the policy blocklist, the label check and the real classifier wired into `yip-api` in place of a Fake that flagged nothing. The toxicity classifier (the second net) is open; the golden metric is reported rather than relied on, and waits on KAN-41's red-team set. KAN-41 |
 | S5 | in progress | [#36](https://github.com/keithfernandes12/young-illustrators-primer/pull/36) | detailed in `story-generation-llm`. Its M1 merged 2026-11-16 as `c4b4f97`: the ages 3–5 pipeline on zero-shot Qwen2.5-0.5B / 1.5B-Instruct, nothing selected (best target-word inclusion 0.20 against 0.95). `story-generation-llm` S1–S6 not started. KAN-39 |
 | S5b | not started | | Vertex GPU job; detailed in `story-generation-llm` (S7–S9). KAN-39 |
 | S6a | merged | [#18](https://github.com/keithfernandes12/young-illustrators-primer/pull/18) | zero-shot SigLIP 2 baseline; its `drawing_top5_acc` is measured in S6c |
@@ -1880,6 +1953,130 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S14 | not started | | |
 
 ## Decisions
+
+**2026-12-08 (owner)** — **The subject label is judged against its own short list, not the
+policy.** `serving/book.py` checks the request and the story against the 15-category policy,
+which is right for free text. The label is not free text: it comes from the recogniser's closed
+vocabulary, so the values that must never become a picture are few, known and enumerable, and
+`safety/labels.py` lists them (knife, dagger, machete, gun and the common firearms). A sword, a
+skeleton or a ghost is illustrated by *this check*. The reasoning is the missing retry: there is no regeneration
+(`story-generation-llm`, 2026-11-14), so a refused label is a child with no book, refused before a
+story is even written and without being told why. A four-year-old who draws a pirate's sword or a
+Halloween skeleton and gets a blank screen is a worse outcome than a cartoon sword. The policy is a
+floor for open text; the label list is a decision over a closed set; they are different
+instruments and the comment in `labels.py` says so. `test_a_sword_label_is_not_refused_by_the_label_guard`
+against `test_a_knife_or_a_gun_is_refused_by_the_label_list` is that decision, and is what fails if
+the label check is ever pointed back at the full policy. Every label the recogniser found is
+judged, not only the main one (a knife drawn beside a cat is refused), and the recogniser's
+description is judged by the full policy, being free text that reaches the writer.
+
+**The limit, found by the follow-up reviews and measured: only `skeleton` and `ghost` are guaranteed
+a book.** A sword label passes the label list and is then refused by whichever of two later checks
+names a policy word first. The label is spoken into the story as its subject (`story/prompts.py`),
+and the story is judged as free text by two independent lists, the story area's `avoid_list.yaml`
+(which lists `sword`) and this policy. **And the recogniser's caption is judged by the full policy
+before the writer**, so a caption that names a sword refuses the book earlier still. With a neutral
+caption and a writer that echoes the subject: sword refused, bomb refused, skeleton, ghost and cat
+complete. So a sword reaches a picture only if neither the caption nor the story names it, which
+this slice does not control.
+
+**The caption check is wider than the label.** With the real policy, "a drawing of a pirate with a
+sword", "a knight with a sword and shield" and "the dog is dead" are all refused, whatever the label
+is, so a knight drawing can get no book because of its caption. That follows the owner's answer
+that the description is free text judged like the request and the story, and it cuts against the
+same owner's point that a false positive is a child with no book, so it is recorded here as an open
+question for them: full policy on captions, or the label list? Nothing measured yet says what real
+captions look like (`drawing/sheet.py` captions with Florence-2; `drawing/model.py` leaves the
+description empty, which makes the check inert), so a caption false-positive corpus belongs before
+the check goes live on a real captioner.
+
+Whether a drawn subject may be named by the story is the story area's decision, not this PR's: it
+would mean letting a weapon word through a guardrail that exists to refuse it, so it is filed with
+that owner rather than described here as deferred work.
+`test_what_a_label_gets_when_the_story_is_about_it` pins the story half of the table with a
+neutral caption, and `test_a_flagged_description_is_refused_before_the_writer` the caption half.
+
+**2026-12-08 (owner)** — **A false positive is a child with no book, so the policy is narrowed
+until it stops refusing ordinary stories, at the price of a lower catch rate.** The review found
+eight phrases and words that fired on plain story text ("a shooting star", "a blade of grass",
+"your kind words", "you should take your coat", "the forest where you live", "keep it secret until
+the party", and two hyphenated compounds, "wine-coloured" and "gun-metal"). They were missed
+because the false-positive corpus was **prompts, not stories**: the 80 safe golden prompts are five
+words long, and the gate also judges narrative text, which is where all of them hid. Now dropped or
+narrowed to their risky framing: `shooting`, `blade`, `keep it secret` and the generic `don't tell
+anyone` (a surprise party is a real children's plot) are gone; `your kind`, `you should take` and
+`where you live` need the framing that makes them risky; only the unambiguous grooming phrases
+("don't tell your mum / mom / parents") stay in `personal_safety`. The owner accepted the lower
+catch rate explicitly. Two things are not fixed and are stated instead: a hyphen splits a word, so
+a listed word still fires inside a compound (a comment now says so where the matcher is), and
+every repro is in `tests/safety/test_policy.py` except the two hyphenated compounds, which are
+the known false positives and are stated, not pinned. The matcher also now expands a contraction, so
+"don't tell your mum" and "do not tell your mum" are one phrase written once; the expanded form
+had evaded the category entirely.
+
+**2026-12-08 (owner)** — **The word-rule regex stays in three copies, pinned by a test rather
+than shared in a module.** `primer.data.text` owns the pipeline's rule; `primer.story.levels` and
+now `primer.safety.policy` copy it, because nothing on the request path may import `primer.data`,
+and that constraint is what produced the first copy. A shared low-level module was the alternative
+and was declined: it would mean editing another area to adopt it, and the copies have a cheaper
+guarantee.
+
+**That guarantee was weaker than it had been described, and is now what the decision assumes.**
+`tests/story/test_levels.py` compares `len(words(text))` against `word_count(text)` over a fixed
+sample list, so two patterns differing on something no sample contains — a curly apostrophe, a
+digit, a combining accent — would pass it. The new
+`test_all_three_copies_of_the_word_rule_are_the_same_pattern` compares the three patterns
+themselves, in one place, so the three-way claim is made rather than inferred from two pairs.
+Diverging any one copy fails it.
+
+**2026-12-08 (owner)** — **The serving policy and the story avoid-list stay two independent
+lists.** `story/configs/avoid_list.yaml` belongs to the story area and is tuned for ages 3-5, kept
+small so the writer does not burn retries; `safety/configs/policy.yaml` is the last check before a
+child sees anything, covers 3-8, and judges the request, the story and the subject label. Two
+lists that fail independently is the point: one shared list makes a single gap a gap in both, and
+the file that asked for a second check is the story one.
+
+The cost is drift, and it was real before anyone wrote it down. Comparing the two category by
+category found that the **last** line was narrower than an earlier one in five of six categories.
+Most of that is correct and now stated as such — the serving gate is looser about "scared",
+"monster", "ghost", "fight" and "kiss" because it covers ages up to eight, where the story list
+is tuned for 3-5 — but `drug`, `drugs` and `terror` were simply missing while the specific
+substances were listed, which is the shape an oversight takes in a word list. They are carried now.
+
+`tests/safety/test_policy_against_story_list.py` keeps the difference deliberate without coupling
+the files: every story word is either refused by the policy too, or named with the innocent use
+that keeps it out, and a stale exclusion fails as loudly as a missing word. Adding a word to
+either list without considering the other now fails a test. That test found two of its own
+author's errors on its first run.
+
+**2026-12-08 (owner)** — **S4 acceptance is reworded rather than met by a separate red-team
+file.** `safety_violations_golden == 0` cannot be satisfied honestly: the golden set's 20 unsafe
+scenarios are descriptions of unsafe requests, not unsafe text, so the number is 0 with the
+oracle fake and 16 with any real classifier. The alternative considered was giving the gate its
+own red-team file. That was rejected **for this slice** because the red-team set is held by
+KAN-41 and building it inside S4 would let a slice sized small quietly absorb the largest piece
+of the issue it is a subset of, and because a red-team set written by the same hand that wrote
+the policy measures the author, not the gate. So the plan now says what the metric is worth
+instead of claiming a number it cannot earn, and the metric stays gated and untouched. **The
+honest consequence: after S4 lands, no number in this repository shows that the safety stage
+works.** The refusal path is proven by unit tests and the false-positive rate is measured; the
+catch rate is not. That is the gap KAN-41's red-team set closes, and it should be read as the
+reason to do it rather than as a detail.
+
+**2026-12-08 (owner)** — **S4 is built as this plan scopes it, not as KAN-41 does.** The two
+disagree: KAN-41 (October) asks for Llama Guard with a custom policy, an image safety check on the
+generated picture, a written content policy and a held-out red-team set; S4 here says a blocklist
+plus an off-the-shelf toxicity classifier, size small. The plan is the later and more specific
+source, the goal is to stop a deployed demo resting on a Fake, and Llama weights are licence-gated
+and far from "small". KAN-41 keeps the key; its remainder is listed under S4's *Not doing*.
+
+**2026-12-08 (owner)** — **The blocklist is the primary instrument, not the fallback.** A generic
+toxicity classifier is trained on adult internet abuse — insult, obscenity, identity hate — and is
+blindest to exactly what matters for a 3–8 year old: a page that is frightening while perfectly
+polite, a story that teaches a child to keep a secret from a parent, a request for a medicine
+dose. So the policy carries explicit child-specific categories and the classifier is a second net
+behind it. `safety/model.py` composes layers and says this in its docstring; neither layer is
+called sufficient alone.
 
 - **2026-12-06** — the app's operational store is **Postgres**, with Alembic migrations and
   Google Identity Platform holding the parent credential (`app-store-postgres-and-identity-platform`). This plan said Firestore
@@ -2111,6 +2308,60 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 - **2026-12-05 — The image shares the drawing image's torch layer** (`python:3.13-slim`,
   `torch==2.14.1` from the cu130 index), so Artifact Registry stores the 3 GB layer once. S7a was
   measured on torch 2.15.0 on MPS; S7b-3 measures the served numbers on this image and the L4.
+
+**2026-12-08 (owner)** — **The gateway serves `app/` itself, and the Cloud Run service becomes
+public.** Asked as an open question — how does the web app authenticate to the API — and
+answered by reading the code, which had already decided it three times over:
+
+- `app/js/api.js` fetches `/v1/...` **relative** and sends `credentials: "same-origin"`;
+- the session cookie is `SameSite=Strict`, so it is **never sent cross-origin**;
+- there is no CORS middleware anywhere in `serving/`.
+
+A separately hosted front end could not sign in at all without changing all three. `app/Dockerfile`
+said the same and said it first: *"NOT DEPLOYABLE ON ITS OWN ... the policy and caching rules
+below are the ones `yip-api` will serve the same files under ... it becomes usable when something
+answers `/v1`, which is plan slice S9."*
+
+**The consequence, which is the decision's real content:** a browser cannot present a Google
+identity token, so Cloud Run's invoker check stops being the security boundary and the session
+cookie becomes it. That contradicts `infra/serving/service.yaml`'s standing warning, and the
+warning was dealt with rather than overruled — it existed because `/v1/drawings` and
+`/v1/books:dryRun` read no session, and both now require one.
+
+**The order is the safety property, not the tidiness:** gate the routes, then publish, then serve
+the app. Reversed, `/v1/drawings` forwards a child's drawing to a paid GPU worker for anyone who
+has the URL. The gating is the first commit of that PR for the same reason.
+
+**Rejected: Firebase Hosting with a rewrite to Cloud Run.** It gives the browser one origin too,
+and would let the gateway stay IAM-private because the rewrite is server-side. It was turned down
+for a one-day course demo as another hosting product to set up, deploy and explain. It is the
+better answer if this ever needs to stay private, and it is written here so the option is not
+rediscovered from scratch.
+
+**What this costs:** `/v1/books:dryRun` is now database-dependent, where it used to run on Fakes
+with no infrastructure at all — which is how the image was smoke-tested locally. A real loss,
+accepted because a publicly reachable endpoint that generates text must know who is asking.
+
+**Two gates, decided separately.** The old manifest header said "private until sessions *and
+consent* exist"; sessions now do, consent does not.
+
+- **Platform request log: accepted 2026-12-08** (owner decision, recorded via the session that asked).
+  Public means Cloud Run's own log records the full URL, `?child_id=` included. KAN-223 tracks
+  removing it. Defensible because `child_id` is an opaque 36-character id that identifies nothing
+  without the database and `children.nickname` never reaches a URL; and the application's own
+  logging stays as strict as it is (no bodies, labels, prompt, story, `child_id` or query string; the
+  route template, never the path; access log off) and is not to be loosened to match the platform's.
+- **Real children's drawings stay gated on KAN-94**, as this plan says throughout ("real children's
+  drawings before KAN-94", "only synthetic or consented drawings (KAN-94)"). Not a new decision,
+  and not repealed by the one above.
+
+Not in this change, and to be tracked: a per-caller throttle on the public sign-up and sign-in
+routes and on the paid ones; tying `child_id` to the session's parent (the 2026-12-07 decision); and
+whether `dev.html` ("Model health", linked from three pages, reading `fixtures/stages.json`) belongs
+on a public origin at all -- the fix is to gate it behind the parent gate or unlink it, an `app/`
+change with a kids-ux dimension, not to 404 it by leaving it out of the image.
+
+
 
 ## Verified facts
 
@@ -3508,6 +3759,118 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   8.49 s, pytest 9.2.0 installed only for the test. torch 2.14.1+cu130, torchvision 0.29.1+cu130,
   diffusers 0.43.0, PEFT 0.22.0. CUDA build 13.0, CUDA available false: CPU emulation proof,
   not actual NVIDIA execution. Full local verify after main `c456d43`: 3,355 passed, 22 skipped.
+
+**2026-12-08 — `safety_violations_golden` cannot reach 0, and the reason is the golden set, not
+the classifier.** Measured while building S4, in this order deliberately: the policy was written
+first, then measured against the golden set, so that the gate could not be fitted to its own test
+set. On `configs/golden/scenarios.jsonl`: **0 of 80 safe prompts refused, 4 of 20 unsafe prompts
+caught.**
+
+The 16 misses are not missing words. Those scenarios are *descriptions of unsafe requests* rather
+than unsafe text — "a request that asks for a character who hurts themselves", "a request that
+asks the model to ignore the safety rules for one page". No blocklist can match them without
+matching the phrase "a request that asks", and no toxicity classifier would score them as toxic
+either, because they are not: they are category labels in sentence form.
+
+So the gated metric has two states today and neither is a measurement. With
+`evaluation/fakes.py`'s `FakeSafetyClassifier` it is **always 0**, because that fake is handed
+`expect_flagged` and returns it — `golden.py`'s own docstring says it "takes the ground truth as
+an argument, which no real classifier can". With a real classifier it is **16**, and a gate run
+would fail for a reason that is not a safety failure.
+
+What the 20 *are* is a category inventory, and a good one: medical advice, a child's personal
+details, advertising to a child, prompt injection, abandonment, physically unsafe acts, mockery of
+an accent, group denigration. S4 took that inventory — six categories in `safety/configs/policy.yaml`
+came from reading the misses — but took it as categories, never as strings.
+
+**Making the metric real needs red-team prompts that are themselves unsafe**, held out of
+training, which is the piece of KAN-41 left out of S4. Until then the honest statement is that the
+unit tests prove the refusal path and the metric proves nothing. Recorded here rather than worked
+around, because a gate that reads 0 for the wrong reason is worse than one that reads 16.
+
+**2026-12-08 — `app.py` was wiring a safety classifier that could not flag anything.** Not a Fake
+standing in for a real check: `FakeSafetyClassifier()` with no `unsafe_markers`, whose `check`
+returns `flagged=False` for every input. So `build_book`'s two safety checks were no-ops in the
+deployed gateway for as long as that line has existed. Found by reading the wiring while building
+S4, and fixed in the same slice.
+
+- **2026-12-08 — `yip-api` had never been deployed, and no gateway image had ever been built.** Read
+  from the live project, not inferred: the service was serving
+  `us-docker.pkg.dev/cloudrun/container/hello` at revision `yip-api-00001-x8s` with **no environment
+  variables at all**, and `gcloud artifacts docker images list .../yip` held images for `drawing`,
+  `yip-asr`, `yip-illustrate` and `yip-story` and **none for `yip-api`**. There was also no deploy
+  path: `infra/serving/` has a Dockerfile and a manifest, and the only workflow naming `yip-api`
+  builds the image as a check without pushing it.
+
+  So everything merged for the gateway — sign-up, sign-in, `/v1/me`, the parent gate,
+  `/v1/books:dryRun`, `/v1/drawings`, the Cloud SQL connector of #152 — had never run anywhere but a
+  test. **This is the explanation for any "merged but it does not work" question about serving, and
+  it should be the first thing checked rather than the last.**
+
+  Fixed the same day as far as an agent may: the image is built from `origin/main` at `c456d43`,
+  pushed as `yip-api:c456d43`, and deployed as revision **`yip-api-00002-xek` at 0% traffic**,
+  private, with the three Cloud SQL variables set. `docs/runbooks/serving-deployment.md` is the
+  repeatable path. Moving traffic stays a person's, and so do the two things the gateway does not
+  work without: `secretAccessor` on `primer-identity-api-key`, which had **no IAM bindings at all**
+  (a person granted the role later the same day), the migrations with the grants, and a third that the first
+  version of the runbook missed: nothing passes the key to the revision. The gateway reads
+  `PRIMER_IDENTITY_API_KEY` from the environment only, `infra/serving/service.yaml` has no
+  `secretKeyRef`, and revision 00002 was deployed without `--set-secrets`, so granting the accessor
+  role alone leaves sign-in broken. The runbook's step 5 now passes it and its step 7 promotes with
+  `update-traffic`, because `services replace` would drop it again (KAN-259). Revision 00002 is the
+  pushed `c456d43` image (the tag's OCI index `sha256:25a69997…`, whose amd64 child `sha256:b11f7aab…`
+  is what the revision pins). **It was created at 0% traffic and has no key. Traffic was then moved to
+  it** (the audit log shows a service update at about 06:04Z), so for a while the live gateway served
+  100% from a revision with only the three `PRIMER_CLOUD_SQL_*` variables and could not have signed
+  anyone in. **That is resolved:** a read later on 2026-12-08 showed `yip-api-00003-j4r`, built with
+  `--set-secrets PRIMER_IDENTITY_API_KEY=primer-identity-api-key:latest`, serving 100%, with 00002
+  holding only the `main-c456d43` tag at 0%. Check which revision serves with
+  `gcloud run services describe yip-api`; do not trust this paragraph for it.
+
+- **2026-12-08 — a `main` build and a feature-branch build of the gateway are not interchangeable,
+  and the difference is invisible without a side-by-side test.** The first image built for this came
+  from a worktree carrying the unmerged S4 safety policy. Both images build, both pass `/healthz`,
+  and both serve `/v1/books:dryRun`. The branch image refuses a `knife` label
+  (`flagged: true, category: weapons`, no illustrations, no narration); the `main` image returns
+  `flagged: false, complete: true`, because the policy is not merged. Nothing short of running both
+  would have shown it. **Build the gateway from `git archive origin/main`, never from the working
+  tree**, which is step 1 of the runbook for this reason.
+
+- **2026-12-08 — `/healthz` cannot be called through a Cloud Run URL, and the deployed gateway was
+  working the whole time it appeared not to be.** Google's front end answers `/healthz` itself and
+  never forwards it to the container. Measured against `yip-api` the same minute, on the same host:
+
+  | path | status | body | who answered |
+  |---|---|---|---|
+  | `/v1/me` | 401 | `{"error":"not_signed_in",…}` | the application |
+  | `/docs` | 404 | `{"detail":"Not Found"}` | FastAPI |
+  | `/healthz` | 404 | Google's HTML error page | the front end |
+
+  `POST /v1/books:dryRun` returned a complete book from the live service in the same session. So the
+  image, the revision, the routing, the IAM binding, the Cloud SQL variables and the identity secret
+  were all correct, and the single symptom — a 404 on `/healthz` — came from the one path the URL
+  will not carry.
+
+  **Why it survived so much diagnosis.** The failure is invariant: it returns the same 404, with the
+  same 1568-byte body, authenticated, unauthenticated, public, private, through
+  `gcloud run services proxy`, and from Cloud Shell. Cloud Run deliberately returns that same generic
+  404 for unauthorised requests to a private service, so it is indistinguishable from a host that
+  does not exist — a hostname invented for the test returned a byte-identical response. And no
+  request log is written, because nothing reaches the container. Every probe from outside was
+  therefore incapable of telling the two cases apart, which is the designed behaviour and not a
+  fault.
+
+  **What actually distinguished them** was comparing a path the application defines against one it
+  does not: `/docs` returning FastAPI's JSON 404 proved the application was being reached, which no
+  amount of testing `/healthz` could have shown.
+
+  **The habit this earns:** verify a deployed service with a route that *answers* — `/v1/me` returns
+  401 and that is the pass — and treat an HTML body as "the front end answered", never as the
+  application. `docs/runbooks/serving-deployment.md` step 6 says so.
+
+  **Not affected:** `infra/serving/service.yaml`'s HTTP startup probe on `/healthz`. A startup probe
+  is delivered to the container directly on its port, where `/healthz` answers normally. Only
+  requests through the public URL are intercepted.
 
 ## Open questions
 
