@@ -65,51 +65,94 @@ class _Opener:
         raise AssertionError("the creator must not run until something connects")
 
 
+class _Asked:
+    """What `create_engine` was asked for, without a driver being installed to answer.
+
+    `create_engine` imports the DBAPI while it builds the engine, so a test that builds a real
+    Postgres engine needs `psycopg` or `pg8000` present. CI installs `.[dev,demo]` and neither is
+    in those extras, so such a test passes on a developer's machine and fails in CI -- which is
+    how this class came to exist. These tests are about the *configuration* handed to SQLAlchemy,
+    not about connecting, so they read the call rather than the engine it would return. The one
+    test that does want a real engine uses SQLite, whose driver is in the standard library.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[tuple, dict]] = []
+
+    def __call__(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+        return _NotAnEngine(len(self.calls))
+
+    @property
+    def url(self) -> str:
+        return self.calls[-1][0][0]
+
+    @property
+    def options(self) -> dict:
+        return self.calls[-1][1]
+
+
+class _NotAnEngine:
+    """Stands where an Engine would be. Distinct per call, so identity tests still mean something."""
+
+    def __init__(self, nth: int) -> None:
+        self.nth = nth
+        self.disposed = 0
+
+    def dispose(self) -> None:
+        self.disposed += 1
+
+
+@pytest.fixture
+def asked(monkeypatch: pytest.MonkeyPatch) -> _Asked:
+    """Record what `primer.serving.db` asks `create_engine` for, and build nothing."""
+    recorder = _Asked()
+    monkeypatch.setattr(db, "create_engine", recorder)
+    return recorder
+
+
 def _deployed(**extra: str) -> dict[str, str]:
     return {db.INSTANCE_ENV: INSTANCE, db.IAM_USER_ENV: IAM_USER, **extra}
 
 
-def test_a_configured_instance_takes_the_connector_path() -> None:
-    """`postgresql+pg8000` with no host in the URL: the connection comes from the creator."""
-    made = db.engine(connect=_Opener(), environ=_deployed())
-    assert made.url.drivername == "postgresql+pg8000"
-    assert made.url.host is None
-    made.dispose()
+def test_a_configured_instance_takes_the_connector_path(asked: _Asked) -> None:
+    """`postgresql+pg8000` with no host: every connection comes from the creator, not the URL."""
+    db.engine(connect=_Opener(), environ=_deployed())
+    assert asked.url == "postgresql+pg8000://"
+    assert callable(asked.options["creator"])
 
 
-def test_the_pool_is_the_size_the_decision_names() -> None:
+def test_the_pool_is_the_size_the_decision_names(asked: _Asked) -> None:
     """25 connections on a db-f1-micro, about 20 for the application: see decision 2's arithmetic.
 
     Asserted here because the numbers are a decision, not a default — raise them and the sizing
     stops being true while every docstring still claims it.
     """
-    made = db.engine(connect=_Opener(), environ=_deployed())
-    assert made.pool.size() == db.POOL_SIZE == 2
-    assert made.pool._max_overflow == db.MAX_OVERFLOW == 0
-    assert made.pool._recycle == db.POOL_RECYCLE_S
+    db.engine(connect=_Opener(), environ=_deployed())
+    assert asked.options["pool_size"] == db.POOL_SIZE == 2
+    assert asked.options["max_overflow"] == db.MAX_OVERFLOW == 0
+    assert asked.options["pool_recycle"] == db.POOL_RECYCLE_S
+    assert asked.options["pool_pre_ping"] is True
     assert db.POOL_RECYCLE_S < 3600, "an IAM token lasts an hour; a pooled connection must not"
-    made.dispose()
 
 
-def test_the_creator_asks_for_iam_authentication() -> None:
+def test_the_creator_asks_for_iam_authentication(asked: _Asked) -> None:
     """The property the whole decision rests on: no password is read, because the token is one."""
     opener = _Opener()
-    made = db.engine(connect=opener, environ=_deployed())
+    db.engine(connect=opener, environ=_deployed())
     with pytest.raises(AssertionError):
-        made.connect()
+        asked.options["creator"]()
     (args, kwargs) = opener.calls[0]
     assert args == (INSTANCE, "pg8000")
     assert kwargs == {"user": IAM_USER, "db": db.DEFAULT_DATABASE, "enable_iam_auth": True}
-    made.dispose()
 
 
-def test_the_database_can_be_named() -> None:
+def test_the_database_can_be_named(asked: _Asked) -> None:
     opener = _Opener()
-    made = db.engine(connect=opener, environ=_deployed(**{db.DATABASE_ENV: "other"}))
+    db.engine(connect=opener, environ=_deployed(**{db.DATABASE_ENV: "other"}))
     with pytest.raises(AssertionError):
-        made.connect()
+        asked.options["creator"]()
     assert opener.calls[0][1]["db"] == "other"
-    made.dispose()
 
 
 def test_an_instance_without_a_user_refuses_rather_than_falling_back() -> None:
@@ -126,10 +169,10 @@ def test_an_explicit_url_wins_over_a_configured_instance() -> None:
     made.dispose()
 
 
-def test_no_instance_means_the_url_path() -> None:
-    made = db.engine(environ={})
-    assert made.url.drivername.startswith("postgresql+psycopg")
-    made.dispose()
+def test_no_instance_means_the_url_path(asked: _Asked) -> None:
+    db.engine(environ={})
+    assert asked.url == db.LOCAL_URL
+    assert asked.options == {"pool_pre_ping": True}
 
 
 def test_an_empty_instance_is_treated_as_unset() -> None:
@@ -157,7 +200,7 @@ def test_importing_the_module_needs_no_google_package() -> None:
 # --- one engine per process, which is what makes the pool arithmetic true -------------------
 
 
-def test_a_bare_call_gives_the_same_engine_every_time() -> None:
+def test_a_bare_call_gives_the_same_engine_every_time(asked: _Asked) -> None:
     """`accounts.register` and `gate.register` each call this, each memoising in its own closure.
 
     Two engines would mean two pools, and decision 2's budget counts one: `pool_size` 2 across
@@ -185,22 +228,20 @@ def test_both_registrations_fall_back_to_this_module() -> None:
         assert "db_module.engine" in inspect.getsource(register)
 
 
-def test_a_named_url_is_never_the_shared_engine() -> None:
+def test_a_named_url_is_never_the_shared_engine(asked: _Asked) -> None:
     """A caller that names a database means that database -- Alembic and every test rely on it."""
     named = db.engine("sqlite+pysqlite:///:memory:")
     assert named is not db.engine()
-    named.dispose()
 
 
-def test_an_injected_connector_is_never_the_shared_engine() -> None:
+def test_an_injected_connector_is_never_the_shared_engine(asked: _Asked) -> None:
     """Otherwise a test's fake opener would be cached into the next test's engine."""
     made = db.engine(connect=_Opener(), environ=_deployed())
     assert made is not db.engine()
-    made.dispose()
 
 
 def test_two_first_requests_at_once_still_build_one_engine(
-    monkeypatch: pytest.MonkeyPatch,
+    asked: _Asked, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The shape a cold instance actually meets, and the one a single-threaded test cannot see.
 
@@ -246,7 +287,8 @@ def test_two_first_requests_at_once_still_build_one_engine(
     assert all(made is got[0] for made in got)
 
 
-def test_reset_drops_the_shared_engine() -> None:
+def test_reset_drops_the_shared_engine(asked: _Asked) -> None:
     first = db.engine()
     db.reset()
+    assert first.disposed == 1, "reset must dispose the engine it drops, not only forget it"
     assert db.engine() is not first
