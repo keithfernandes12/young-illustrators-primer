@@ -1,15 +1,46 @@
-# Cloud Run service for yip-api (KAN-136, mvp-cloud-deploy S9a). A person deploys it:
+# Cloud Run service for yip-api (KAN-136, mvp-cloud-deploy S9a).
+#
+# DO NOT APPLY THIS YET. This manifest has no secretKeyRef for PRIMER_IDENTITY_API_KEY, so a revision
+# made by `gcloud run services replace infra/serving/service.yaml` cannot sign anyone in, and it is
+# an untested revision at 100% traffic. Deploy and promote as docs/runbooks/serving-deployment.md
+# says (KAN-259) until the manifest carries the secret. Once it does, a person applies it with
 #
 #   gcloud run services replace infra/serving/service.yaml \
 #     --project=young-illustrators-primer --region=us-central1
 #
-# Replace IMAGE_TAG first. Fill in DRAWING_WORKER_URL with the drawing worker's tunnel address to
-# switch /v1/drawings on (docs/runbooks/drawing-worker-setup.md); left empty, that route answers 503.
+# after replacing IMAGE_TAG. The runbook says where DRAWING_WORKER_URL goes (the drawing worker's
+# tunnel address, docs/runbooks/drawing-worker-setup.md); left empty, /v1/drawings answers 503.
 #
-# PRIVATE until sessions and consent exist (app-database S3b/S4). `services replace` grants no
-# invoker, and nobody should add `allUsers` here: /v1/drawings would otherwise let anyone send
-# images to the drawing worker. Call it with an identity token:
-#   curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" "$URL/healthz"
+# PUBLIC, deliberately, from 2026-12-08 (mvp-cloud-deploy, decision of that date). The earlier
+# text here said the opposite, and the reason it gave has been dealt with rather than overruled:
+#
+#   "nobody should add `allUsers` here: /v1/drawings would otherwise let anyone send images to
+#   the drawing worker."
+#
+# True when it was written, because no route in app.py read the session cookie. Now /v1/drawings
+# and /v1/books:dryRun both require a signed-in parent, and that landed *before* this line changed.
+# If anyone makes those routes open again, this comment is wrong and the service must go private
+# with them.
+#
+# Why public at all: the gateway serves `app/` itself, so a browser reaches it. A browser cannot
+# present a Google identity token, so Cloud Run's invoker check cannot be the boundary; the
+# session cookie is. `app/js/api.js` fetches /v1/... relative and the cookie is SameSite=Strict,
+# so a separately hosted front end could not authenticate at all.
+#
+# `services replace` grants no invoker, so the binding is a person's step, after this is deployed:
+#   gcloud run services add-iam-policy-binding yip-api --region=$YIP_REGION \
+#     --member=allUsers --role=roles/run.invoker
+#
+# TWO GATES, DECIDED SEPARATELY. The text this replaced said "private until sessions AND consent
+# exist"; sessions exist now, consent does not.
+#  - Request log: ACCEPTED on 2026-12-08 (owner decision, recorded via the session that asked). Cloud Run's own
+#    log records the full URL, `?child_id=` included; KAN-223 tracks removing it. child_id is an
+#    opaque id and the app's own logging never records it or any query string; do not loosen that.
+#  - Real children's drawings stay gated on KAN-94, as mvp-cloud-deploy has always said. Going
+#    public does not repeal it, and accounts.POLICY_VERSION does not record consent.
+#
+# Do not verify with /healthz: Google's front end answers that path itself and never forwards it.
+# Use /v1/me, where 401 is the pass (docs/runbooks/serving-deployment.md).
 apiVersion: serving.knative.dev/v1
 kind: Service
 metadata:
