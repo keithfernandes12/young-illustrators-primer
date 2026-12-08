@@ -45,7 +45,7 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
@@ -57,10 +57,11 @@ from primer.drawing.worker import MAX_BODY_BYTES as WORKER_MAX_BODY_BYTES
 from primer.drawing.worker import _stdout_log
 from primer.illustration.interface import FakeIllustrator
 from primer.readability.interface import FakeReadabilityScorer
-from primer.safety.interface import FakeSafetyClassifier
+from primer.safety.interface import SafetyClassifier
+from primer.safety.model import SafetyClassifierModel
 from primer.serving.accounts import register as register_accounts
 from primer.serving.answers import fail
-from primer.serving.book import Book, build_book
+from primer.serving.book import STYLES, Book, build_book
 from primer.serving.gate import register as register_gate
 from primer.speech.interface import FakeSpeechSynthesizer
 from primer.story.client import (
@@ -107,6 +108,13 @@ class _Options(BaseModel):
     style: str = Field(default="crayon", max_length=32)
     pages: int = Field(default=3, ge=1, le=12)
 
+    @field_validator("style")
+    @classmethod
+    def _known_style(cls, value: str) -> str:
+        if value not in STYLES:
+            raise ValueError(f"style must be one of {STYLES}")
+        return value
+
 
 class DryRunRequest(BaseModel):
     """`tests/fixtures/smoke_book_request.json`'s shape; extra fields are ignored."""
@@ -151,7 +159,11 @@ def book_view(book: Book) -> dict[str, Any]:
     }
 
 
-def dry_run_book(body: DryRunRequest, writer: StoryWriter | None = None) -> Book:
+def dry_run_book(
+    body: DryRunRequest,
+    writer: StoryWriter | None = None,
+    classifier: SafetyClassifier | None = None,
+) -> Book:
     """`build_book` on the areas' Fakes, except the writer when one is configured.
 
     The composition is the point, and it does not change: the same six stages in the same order.
@@ -172,7 +184,10 @@ def dry_run_book(body: DryRunRequest, writer: StoryWriter | None = None) -> Book
         recognizer=FakeDrawingRecognizer(label=body.drawing.expected_label),
         writer=writer or FakeStoryWriter(pages=body.options.pages),
         scorer=FakeReadabilityScorer(),
-        classifier=FakeSafetyClassifier(),
+        # The real policy blocklist, not a Fake. Until this line the deployed demo ran
+        # `FakeSafetyClassifier()` with no markers -- a classifier that flags nothing -- so the
+        # safety check in `build_book` was a no-op in the one place it mattered (KAN-41).
+        classifier=classifier or SafetyClassifierModel(),
         illustrator=FakeIllustrator(),
         synthesizer=FakeSpeechSynthesizer(),
         style=body.options.style,
@@ -234,6 +249,9 @@ def create_app(
     # Built once, for the reason the recogniser is: a malformed `STORY_WORKER_URL` then fails the
     # revision's startup probe instead of answering every dry run with a 500 (review of #139, F1).
     story_writer = dry_run_writer()
+    # Built here, not per request: a malformed policy.yaml must fail the revision's startup probe,
+    # as a bad writer configuration does, and not the first child's request (KAN-41).
+    safety_classifier = SafetyClassifierModel()
     app = FastAPI(title="yip-api", docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -283,7 +301,7 @@ def create_app(
         try:
             # A remote writer blocks on a network call for up to 75 s; off the event loop, as
             # `/v1/drawings` does, so `/healthz` and other requests are not stalled behind it.
-            book = await run_in_threadpool(dry_run_book, body, story_writer)
+            book = await run_in_threadpool(dry_run_book, body, story_writer, safety_classifier)
         except (StoryGenerationError, StoryGenerationFailed) as error:
             request.state.error = type(error).__name__
             # KAN-121: no attempt passed the writer's checks. Generic outward; the report stays inside.
