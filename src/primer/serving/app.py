@@ -42,14 +42,17 @@ import time
 import urllib.error
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict
-from typing import Any
+from pathlib import Path
+from typing import Any, Final
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
+from primer._webheaders import SECURITY_HEADERS
 from primer.drawing.interface import Character, DrawingAnalysis, DrawingRecognizer, FakeDrawingRecognizer
 
 # `_stdout_log` is the drawing worker's one-line JSON logger, borrowed (a private name) so a third
@@ -215,6 +218,18 @@ def remote_recognizer_from(environ: Mapping[str, str]) -> DrawingRecognizer | No
 # ------------------------------------------------------------------------------------- app
 
 
+#: Where `app/` lives in the image. `infra/serving/Dockerfile` copies it to `/work/app`, and this
+#: file sits at `/work/src/primer/serving/app.py`, so three parents up is `/work`. Serving the web
+#: app from the gateway is what gives the browser one origin: `app/js/api.js` fetches `/v1/...`
+#: relative, and the session cookie is `SameSite=Strict`, so a separately hosted front end could
+#: not authenticate at all (`mvp-cloud-deploy`, decision of 2026-12-08).
+APP_ROOT: Final[Path | None] = (
+    (Path(__file__).resolve().parents[3] / "app")
+    if (Path(__file__).resolve().parents[3] / "app" / "index.html").is_file()
+    else None
+)
+
+
 def signed_in_parent(request: Request) -> str | None:
     """The uid of the signed-in parent, or None, read from the session cookie.
 
@@ -237,6 +252,7 @@ def create_app(
     accounts: Callable[[FastAPI], None] | None = register_accounts,
     parent_gate: Callable[[FastAPI], None] | None = register_gate,
     session: Callable[[Request], str | None] = signed_in_parent,
+    web_root: Path | None = APP_ROOT,
 ) -> FastAPI:
     """The app. ``recognizer`` builds the drawing recogniser (default: from ``DRAWING_WORKER_URL``).
 
@@ -421,10 +437,27 @@ def create_app(
     # and keeping that file small enough to read in one sitting is worth an import. `accounts`
     # builds its provider and engine lazily, so a missing environment variable fails the first
     # request that needs one rather than the startup probe for every route.
+    @app.middleware("http")
+    async def _security_headers(request: Request, call_next: Any) -> Response:
+        """The same headers nginx and the demo harness send, from one source.
+
+        Applied to every response, API included: `connect-src 'self'` is the runtime half of the
+        privacy rule, and a JSON error page is as good a place to start a leak as an HTML one.
+        """
+        response = await call_next(request)
+        response.headers.update(SECURITY_HEADERS)
+        return response
+
     if accounts is not None:
         accounts(app)
     if parent_gate is not None:
         parent_gate(app)
+
+    # Mounted LAST, and that is load-bearing: a mount at "/" matches anything no earlier route
+    # claimed, so registering it before the API would shadow /v1/... and /healthz. html=True makes
+    # a directory request serve index.html, which is what the app's multi-page links expect.
+    if web_root is not None:
+        app.mount("/", StaticFiles(directory=web_root, html=True), name="app")
 
     return app
 

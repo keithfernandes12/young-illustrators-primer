@@ -19,6 +19,13 @@ COPY pyproject.toml README.md ./
 COPY src ./src
 RUN pip install --no-cache-dir ".[serving]"
 
+# The web app, served by the gateway itself so the browser has one origin: `app/js/api.js` fetches
+# /v1/... relative, and the session cookie is SameSite=Strict, so a separately hosted front end
+# could not authenticate at all. Copied AFTER the install on purpose -- these files change far more
+# often than the dependencies, and this way editing a stylesheet does not rebuild the install layer.
+# `primer.serving.app.APP_ROOT` looks for /work/app and serves nothing when it is absent.
+COPY app ./app
+
 ARG GIT_SHA=unknown
 ENV PRIMER_GIT_SHA=${GIT_SHA} \
     PYTHONUNBUFFERED=1 \

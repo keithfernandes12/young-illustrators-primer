@@ -31,7 +31,7 @@ def nginx_conf() -> str:
 
 def _add_header(conf: str, name: str) -> str:
     """The value nginx sends for `name`, with its quoting and line folding removed."""
-    match = re.search(rf'add_header\s+{re.escape(name)}\s+"(.*?)"\s*always;', conf, re.S)
+    match = re.search(rf'add_header\s+{re.escape(name)}\s+"(.*?)"\s*always;', conf, re.DOTALL)
     assert match, f"{name} is not set in {NGINX.name}"
     return " ".join(match.group(1).split())
 
@@ -59,7 +59,7 @@ def test_the_nginx_cache_rule_means_what_cache_control_means(nginx_conf: str) ->
     inherited from the server block, which would silently drop the CSP from exactly the HTML
     responses that need it.
     """
-    assert re.search(r"^\s*expires\s+-1;", nginx_conf, re.M), "expected `expires -1;`"
+    assert re.search(r"^\s*expires\s+-1;", nginx_conf, re.MULTILINE), "expected `expires -1;`"
     assert CACHE_CONTROL == "no-cache"
 
 
