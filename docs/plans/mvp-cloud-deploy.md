@@ -50,6 +50,73 @@ deliberately small v0: the bar is "end-to-end and measured", not "best model".
 - **Test plan** — unit tests per area with fake models; `golden-gate` on the golden split for model
   quality; `deploy-cloud-run` smoke test for the deployed path.
 
+## What must be running to build one book
+
+`build_book` (`src/primer/serving/book.py`) takes **six** stages, and the question "what do we need
+running to show a child drawing and a story coming back?" had no single answer until this section.
+The facts were spread across S3, S4, S5, S7b, S8, S9a, the drawing worker's runbook and the open
+speech and story pull requests, which is how a demonstration discovers a gap on the morning.
+
+Read as of 2026-12-07, from the tree rather than from the slices that promised it.
+
+| Stage | Implementation | Service | Client for `yip-api` | What `yip-api` uses today |
+|---|---|---|---|---|
+| Drawing recogniser | real (SigLIP 2, tuned candidate) | `yip-drawing`, a member's GPU behind a tunnel (owner, 2026-12-07) | `drawing/client.py` | the real one, when `DRAWING_WORKER_URL` is set |
+| Illustrator | real (SD 1.5 + ControlNet) | `yip-illustrate` on Cloud Run (no GPU route is live: a CPU demo revision serves; a one-page GPU canary smoke passed, per the README and the deployment runbook) | `illustration/client.py` | **the Fake** — the client exists and nothing calls it |
+| Story writer | real, demo-grade (`story_serve.yaml`: best available, **not gate-passing**) | `yip-story` on Cloud Run (`story/serve.py`; tooling in #104, live revision deployed by hand) | **none** | the Fake |
+| Safety classifier | **none** — `safety/model.py` is an 18-line stub that raises `NotImplementedError` | — | **none** | the Fake |
+| Readability scorer | **none** — `readability/model.py` is the same stub | — | **none** | the Fake |
+| Speech synthesiser | **none** — S8 not started; the owner chose Piper or Kokoro on CPU Cloud Run (2026-12-07) | `yip-tts`, named and not built | **none** | the Fake |
+
+**The headline is the fourth and fifth rows.** A book reaches a child today only because Fakes stand
+in for the two gates that would refuse it: nothing scores a story's reading level and nothing checks
+it for safety. `/v1/books:dryRun` is honest about running on Fakes; what is easy to miss is that two
+of those Fakes have no real counterpart anywhere, so there is no switch to flip later.
+
+**Four of six stages have no client**, so even where a model exists, `yip-api` cannot call it. The
+illustrator is the sharpest case: the client is written, tested and merged, and the gateway still
+injects `FakeIllustrator`.
+
+### The calling convention, which is decided and was not written down
+
+`src/primer/illustration/client.py` settled it when it reached a private Cloud Run service, and the
+drawing client imports its `authenticated_transport` and `identity_token`. A new client does the
+same rather than inventing its own transport (moving them to a shared module is a follow-up):
+
+- **A Google-signed identity token per call**, for the service's **canonical audience** — the
+  service origin, not the tagged URL a revision may be reached at.
+- **Redirects refused** (`_NoRedirect`): a redirect that forwarded the token to another origin
+  would hand that origin a credential.
+- **The caller is `yip-api`'s service account**, holding `run.invoker` on the worker, which holds
+  no `allUsers` invoker of its own.
+- **Bytes stay out of the browser's reach**: when the payload is bytes (an image), a worker returns an object reference, and `yip-api`
+  serves the bytes through its own authenticated media route. A `gs://` URL never reaches an
+  `img.src`.
+
+Three names exist for the same role — `drawing/worker.py`, `illustration/worker.py`,
+`story/serve.py`. Not worth a rename on its own; worth knowing before a fourth invents a fourth.
+
+### What this makes buildable, in order
+
+- **S9c · A story client.** First, because it is the only one that can be. `yip-story` is deployed
+  and has no caller; a story needs only text, and `dry_run_book` already takes an injected writer.
+  Its model is demo-grade and says so in `story_serve.yaml`, which is a reason to wire it and see,
+  rather than a reason to wait. **In review in [#147](https://github.com/keithfernandes12/young-illustrators-primer/pull/147), not on `main`.**
+- **S9b · Wire the illustrator.** *Not buildable yet, and this section said otherwise when it was
+  written on 2026-12-07.* `RemoteIllustrator` refuses anything but a durable `gs://` handle — it is
+  an asynchronous worker and in-memory bytes must not cross the boundary — while the gateway has no
+  bucket code at all and `gs://yip-user-content` does not exist. So the illustrator waits on a
+  person creating a bucket and on `/v1/drawings` uploading to it, which is a slice of its own
+  rather than a step in this one. The correction is kept rather than tidied away: the map's whole
+  purpose is to stop work starting on something that cannot finish, and it nearly failed at that
+  on its first use.
+- **S9d · Safety and readability.** Not a client slice: there is nothing to call. These are
+  `mvp-cloud-deploy` S3 and S4, still "not started", and they are the two that decide whether a
+  story reaches a child. In-process is likely right for both — they are small models beside a
+  diffusion worker — which makes them cheaper than they look.
+- **S9e · Narration.** S8, decided and unstarted. Blocked in practice: `src/primer/speech/` has
+  eleven distinct files in flight across #113–#115 (nine new, two modified).
+
 ## Slices
 
 ### S1 · GCP foundation in Terraform
@@ -1774,7 +1841,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S7b-3 | synthetic staging procedure verified; release gate open | [#97](https://github.com/keithfernandes12/young-illustrators-primer/pull/97) merged; [#117](https://github.com/keithfernandes12/young-illustrators-primer/pull/117) follow-up | RTX six-page sample 15 s, slowest page 8.228 s (n=6 nearest-rank p95, the cold first page); staging promotion/rollback verified with a drain step; quality/full-book acceptance and ongoing release budget open |
 | S7b-4 | adapter merged; integration open | [#119](https://github.com/keithfernandes12/young-illustrators-primer/pull/119) | merged 2026-12-06 UTC as `5b49da8`. RemoteIllustrator and canonical token audience tested; KAN-136 jobs/media, caller IAM and KAN-105 remain dependencies |
 | S8 | not started | | |
-| S9 | in progress | KAN-136 | split into sub-slices (owner, 2026-12-07). **S9a** (gateway: `/healthz`, `/v1/books:dryRun`, `/v1/drawings` via the drawing worker; private deploy) in [#139](https://github.com/keithfernandes12/young-illustrators-primer/pull/139), stacked on #134. KAN-136 |
+| S9 | in progress | KAN-136 | split into sub-slices (owner, 2026-12-07). **S9a** (gateway: `/healthz`, `/v1/books:dryRun`, `/v1/drawings` via the drawing worker; private deploy) merged in [#139](https://github.com/keithfernandes12/young-illustrators-primer/pull/139) as `4fe2fb5`. **S9b–S9e** are named in "What must be running to build one book"; S9c (the story client, #147) goes first, because S9b needs a `gs://` drawing handle the gateway cannot yet produce. KAN-136 |
 | S10 | not started | | |
 | S11 | not started | | |
 | S12 | not started | | |
