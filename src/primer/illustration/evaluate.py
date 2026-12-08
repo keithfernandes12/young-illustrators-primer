@@ -14,14 +14,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-from PIL import Image, ImageFilter
-
 from primer._git import git_state
 from primer.drawing.tracking import tracked_run
 from primer.evaluation import contract
 from primer.illustration.adapter import load_adapter, open_adapter
 from primer.illustration.artifact import _sha256, open_model
+from primer.illustration.lora_backend import edge_control
 from primer.illustration.lora_data import LoraDataset, read_lora_dataset
 from primer.illustration.model import DiffusersPipeline, GenerationRequest
 from primer.illustration.train import output_directory
@@ -84,17 +82,6 @@ def evaluate_pairs(
         "slices": slices,
         "samples": samples,
     }
-
-
-def edge_control(data: bytes, size: int) -> Image.Image:
-    with Image.open(io.BytesIO(data)) as opened:
-        edge = opened.convert("L").resize((size, size)).filter(ImageFilter.FIND_EDGES)
-    pixels = np.asarray(edge).copy()
-    pixels[[0, -1], :] = 0
-    pixels[:, [0, -1]] = 0
-    if not (pixels > 32).any():
-        raise ValueError("evaluation image has no control edges")
-    return Image.fromarray((pixels > 32).astype(np.uint8) * 255).convert("RGB")
 
 
 def main(argv: list[str] | None = None) -> int:

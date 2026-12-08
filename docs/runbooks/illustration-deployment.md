@@ -2,7 +2,7 @@
 title: Deploy and verify the private illustration worker
 type: runbook
 created: 2026-12-05
-updated: 2026-12-06
+updated: 2026-12-07
 status: active
 author: Adit-Vakil
 jira: [KAN-42, KAN-94, KAN-105]
@@ -353,10 +353,50 @@ No automatic generation retry is supplied: a timed-out call may already have sto
 Illustration is pretrained. Monitoring can detect aggregate quality decay or changed input shape,
 but does not establish ground-truth accuracy. Actual retraining needs a team-owned fine-tuning
 pipeline (for example style LoRA), a frozen licensed dataset, an approved held-out evaluation and
-candidate-vs-production comparison. `train.py` and `evaluate.py` remain stubs. Keep this requirement
-open until real training, evaluation, notification and redeployment have been implemented and
+candidate-vs-production comparison. `train.py` now performs bounded real UNet LoRA optimization;
+`evaluate.py` compares paired public-page reconstructions with pinned CLIP, but deliberately emits
+no gated book-consistency score. The measured ten-step training and two-page comparison are
+recorded in `src/primer/illustration/CARD.md`, with shared MLflow run IDs. Keep the full requirement
+open until approved quality evaluation, notification and redeployment have been implemented and
 observed. Configuration tuning is not training. Agent sessions cannot launch cloud training under
 the current ADR; a person launches the job. Do not demonstrate a fake run as completion.
+
+### Bounded local LoRA reproduction
+
+1. In a fresh Python 3.13 environment, install `pip install -e '.[dev,illustration,illustration-train]'`.
+   Connect to the existing shared MLflow server as documented in `mlflow-server.md`, then set
+   `MLFLOW_TRACKING_URI` to that connection. No second tracking server is needed.
+2. Prepare an offline base package using the earlier packaging steps. Prepare a manifest whose
+   `data_version` is the frozen version, `kind` is `public-storybook`, and `examples` each contain
+   `book_id`, `source`, shared `split`, readable `image_ref`, full `image_sha256`, caption,
+   permissive license and attribution. The trainer refuses missing splits and cross-split identical
+   images; all books use `primer.data.splits`. These inputs are required external artifacts,
+   not downloaded or synthesized by the trainer. Preserve their provenance when replicating.
+3. Run training with explicit paths and a new output directory:
+   ```bash
+   python -m primer.illustration.train --manifest /data/pages.json --data-version v1.1 \
+     --weights-dir /data/base-package --train-config /data/bounded-training.yaml \
+     --out /data/lora-run --owner YOUR_OWNER --device cuda
+   ```
+   The configuration requires `max_steps` and `wall_clock_minutes` (at most 30). `--smoke` means
+   one actual optimizer step. Exit 124 means process deadline exceeded: never select that run.
+4. Evaluate with the same manifest/package and a new output directory:
+   ```bash
+   python -m primer.illustration.evaluate --model /data/base-package --adapter /data/lora-run \
+     --manifest /data/pages.json --data-version v1.1 --split test \
+     --out /data/lora-evaluation --owner YOUR_OWNER --device cuda
+   ```
+   It checks adapter bytes and base identity before loading, generates baseline/candidate pairs with
+   identical seeds/prompts/outlines, saves PNGs locally, and logs the measured report to MLflow.
+   Expect `gate_eligible: false`: reference-derived public-page reconstruction is not the approved
+   book benchmark and must not be passed to `register.py` as a real release evaluation.
+
+The CUDA build recipe is `docker build --platform linux/amd64 --target training
+-f src/primer/illustration/Dockerfile -t illustration-training .` from the repository root. Run the
+same commands in that image with `--gpus all` and `/data` mounted; manifest `file://` references must
+name container-visible paths. The local proof used MPS, not this CUDA target. Build/execution of the
+training target and person-run Vertex reproduction remain unverified; default CI builds the serving
+target. Do not claim a registered cloud training run based on the laptop proof.
 
 ## Fresh-environment video, 5–10 minutes
 

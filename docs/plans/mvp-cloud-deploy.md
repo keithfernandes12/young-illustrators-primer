@@ -2114,6 +2114,14 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 
 ## Verified facts
 
+- **2026-12-07 — S7c-2 paired reconstruction proof:** source `8207b2d`, exported adapter
+  `613adbae…25b8`, two public test-book pages, 512px, 25 steps, seeds 42/43. Baseline and LoRA
+  received identical captions/reference-derived outlines. Pinned CLIP B/32 reference similarity
+  averaged 0.8155 baseline and 0.82805 candidate; shared MLflow run
+  `581477e59acd49e5aefcb28dd23f68b1`. Four PNGs were generated locally. This diagnostic is
+  gate-ineligible: not independent sketch preservation, parent-approved character consistency,
+  generated-book quality or a production model selection.
+
 - **2026-12-07 — S7c-1 local training proof:** source `940dd2e`, ten rank-4 LoRA steps on MPS,
   128px, seed 42, learning rate 0.0001, eight licensed public v1.1 pages split by book 4/2/2.
   Completed in 83.518 s. Adapter tensors changed and safetensors read back equal; base components
