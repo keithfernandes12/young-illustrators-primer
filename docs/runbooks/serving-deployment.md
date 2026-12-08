@@ -183,14 +183,25 @@ this command, and keep both there on every later deploy.
 recognise a drawing and store nothing, so a deploy that sets the worker but not the bucket turns
 drawings **off** — the 503 reads `recogniser_unavailable` either way, but the request log says
 `NoDrawingsBucket` when it is this one. The service account also needs object create **and
-delete** on the bucket; delete is not optional, because the route removes the object it just
-wrote if the database row fails, and without it a failed write leaves a child's drawing in the
-bucket that no deletion walk can reach:
+delete** on the bucket. Delete is not optional: if the database row cannot be written after the
+upload, the route removes the object it just wrote, and without delete a failed write leaves a
+child's drawing in the bucket that no deletion walk can reach. That cleanup is **best effort**,
+not a guarantee: it runs whatever the failure was, but if the delete fails too the object stays,
+and the log says `…+StorageFailed` (never the object's name). It also errs towards deleting: if a
+commit's acknowledgement is lost after the server committed, the object goes and the drawing will
+not load, which is recoverable; an object no row names is not.
+
+No predefined role is create-and-delete only. Read on 2026-12-08 with `gcloud iam roles describe`,
+`roles/storage.objectUser` has object create, delete, get, list, update, move and restore;
+`roles/storage.objectAdmin` adds the object IAM and retention permissions (`getIamPolicy`,
+`setIamPolicy`, `setRetention`, `overrideUnlockedRetention`), which this service has no use for.
+`objectUser` is the narrower fit, and it includes `get`, which the media route that serves the
+bytes back will need:
 
 ```
 gcloud storage buckets add-iam-policy-binding gs://yip-user-content \
   --member=serviceAccount:yip-api@young-illustrators-primer.iam.gserviceaccount.com \
-  --role=roles/storage.objectAdmin --project=young-illustrators-primer
+  --role=roles/storage.objectUser --project=young-illustrators-primer
 ```
 
 The numbers are not arbitrary and are not yours to tune here: `maxScale 4` with a pool of 2 per

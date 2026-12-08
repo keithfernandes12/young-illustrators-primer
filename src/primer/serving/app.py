@@ -550,6 +550,10 @@ def create_app(
         try:
             consent = await run_in_threadpool(child_consent, database(), parent, child_id)
         except sa.exc.SQLAlchemyError as error:
+            # Only SQLAlchemy's own errors are 503 here. A fault raised by the Cloud SQL connector
+            # (`db.py` builds the engine with `creator=`) arrives unwrapped and is a 500, at this
+            # call and at `record_drawing` alike, until KAN-256 gives the engine an owner and maps
+            # them. Nothing is stored yet at this point, so nothing is left behind.
             request.state.error = type(error).__name__
             return fail(503, "storage_unavailable", "That drawing could not be saved. Try again soon.")
         if consent is None:
@@ -630,8 +634,9 @@ def create_app(
         # **Recognise, then store, then record.** Nothing needs the bytes durable before
         # recognition -- `analyse` takes them in memory -- and the recogniser runs on a member's
         # laptop, so its 503 is the failure this route meets most often. Uploading first would
-        # open an orphan window on every one of those. This order leaves exactly one window, the
-        # insert below, and that one is cleaned up.
+        # open an orphan window on every one of those. This order leaves one window, the insert
+        # below, and a failure there is cleaned up on a best-effort basis (see the `finally`):
+        # best effort, because the delete can fail too and nothing here can fix that.
         try:
             image_object = await run_in_threadpool(drawing_store.put, DRAWINGS_PREFIX, media_type, image)
         except StorageFailed as error:
@@ -639,6 +644,12 @@ def create_app(
             request.state.error = type(error).__name__
             return fail(503, "storage_unavailable", "That drawing could not be saved. Try again soon.")
         drawing_id = str(uuid.uuid4())
+        # "We saw the insert return", not "the row is certainly committed": if a COMMIT's
+        # acknowledgement is lost the driver raises after the server committed, and cleanup would
+        # then remove an object behind a real row. That is the right side to err on -- a drawing
+        # that will not load is recoverable, and a later delete of a name already gone is quiet --
+        # where an object no row names is the one case nothing can ever find.
+        recorded = False
         try:
             await run_in_threadpool(
                 record_drawing,
@@ -653,19 +664,25 @@ def create_app(
                 analysis=view,
                 moment=now(),
             )
+            recorded = True
         except sa.exc.SQLAlchemyError as error:
             request.state.error = type(error).__name__
-            # The bytes are in the bucket and no row names them: a child's drawing that the
-            # deletion walk, which starts at `children`, could never reach. Best effort, because
-            # the caller's answer is the same either way and a raise here would replace a
-            # recoverable orphan with a 500.
-            try:
-                await run_in_threadpool(drawing_store.delete, image_object)
-            except StorageFailed as cleanup:
-                # Both failed. The object name is deliberately *not* logged -- it is the one
-                # string that would let a reader of the logs find a child's drawing in the bucket.
-                request.state.error = f"{type(error).__name__}+{type(cleanup).__name__}"
             return fail(503, "storage_unavailable", "That drawing could not be saved. Try again soon.")
+        finally:
+            if not recorded:
+                # In a `finally`, so it runs whatever failed and however: a SQLAlchemy error, the
+                # Cloud SQL connector's own faults (an `OSError` raised inside `creator=` is not
+                # wrapped by SQLAlchemy), a cancellation when the client disconnects. The bytes are
+                # in the bucket and no row names them -- a child's drawing the deletion walk, which
+                # starts at `children`, could never reach. Best effort, and bounded: the caller's
+                # answer is what the exception already decided, and a raise here would replace it.
+                # The tuple is what `GcsObjectStore.delete` can let out; the object name is
+                # deliberately *not* logged, as the one string that finds a drawing in the bucket.
+                try:
+                    await run_in_threadpool(drawing_store.delete, image_object)
+                except (StorageFailed, OSError, ImportError) as cleanup:
+                    first = getattr(request.state, "error", "Unrecorded")
+                    request.state.error = f"{first}+{type(cleanup).__name__}"
         return JSONResponse({"drawing_id": drawing_id, **view})
 
     # The account routes live in their own module: they are the only ones that handle a password,

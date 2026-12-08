@@ -14,10 +14,13 @@ Three rules shape everything here, and none of them is a style preference:
   and nothing here hands out a signed URL. The bytes come back through the gateway's own media
   route, because the app's CSP is `img-src 'self' data:` and a `storage.googleapis.com` URL would
   not render (`app/nginx.conf.template`).
-- **`google.cloud.storage` is imported lazily**, inside `GcsObjectStore`, never at module level.
-  CI installs `.[dev,demo]`, which does not have it, and `tests/serving/test_db.py` has an AST
-  test that fails if anything in this package imports `google` at the top. `db.py`'s `_connector`
-  is the same pattern.
+- **`google.cloud.storage` is imported lazily**, inside `GcsObjectStore`, never at module level,
+  for two reasons. `tests/serving/test_db.py` has an AST test that fails if anything in this
+  package imports `google` at the top, and the client is built on the first request, so a
+  container with no credentials answers 503 instead of failing its startup probe. (The package
+  *is* installed wherever the tests run -- `gcsfs` is a core dependency and requires it -- so
+  `tests/serving/test_objects.py` exercises the adapter against a fake client and the real
+  exception classes.) `db.py`'s `_connector` is the same pattern.
 
 `FakeObjectStore` is not a test helper that happens to live here: `create_app` takes the store as
 a seam exactly as it takes `session` and `recognizer`, so the route can be exercised with no
@@ -26,19 +29,27 @@ credentials and no network.
 
 from __future__ import annotations
 
+import contextlib
+import threading
 import uuid
+from collections.abc import Callable
 from typing import Any, Protocol
 
-#: What `/v1/drawings` will accept, by magic bytes rather than by anything the caller claims.
+#: What `/v1/drawings` will accept, by magic bytes rather than by anything the caller claims, as
+#: one table: each entry is a test on the leading bytes and the type it earns.
+#:
 #: The app draws on a canvas and sends PNG (`app/js/kid.js`); JPEG and WebP are here because a
 #: photographed drawing is the obvious next source and refusing it would be a surprise.
 #:
 #: The media route serves what was sniffed here, so an entry in this table is also a promise about
 #: what a browser will be told an object is. Keep it to image types a browser renders inertly:
-#: SVG is **deliberately absent**, because it is a document that can carry script.
-MEDIA_TYPES: tuple[tuple[bytes, str], ...] = (
-    (b"\x89PNG\r\n\x1a\n", "image/png"),
-    (b"\xff\xd8\xff", "image/jpeg"),
+#: SVG is **deliberately absent**, because it is a document that can carry script. WebP needs a
+#: second look -- the magic is `RIFF....WEBP`, so the four size bytes sit in the middle and a plain
+#: prefix match cannot see it -- which is why entries are predicates rather than prefixes.
+MEDIA_TYPES: tuple[tuple[Callable[[bytes], bool], str], ...] = (
+    (lambda data: data.startswith(b"\x89PNG\r\n\x1a\n"), "image/png"),
+    (lambda data: data.startswith(b"\xff\xd8\xff"), "image/jpeg"),
+    (lambda data: len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP", "image/webp"),
 )
 
 #: `drawings.image_object` is `String(255)`; a prefix plus a uuid is nowhere near it, but a name
@@ -47,16 +58,10 @@ NAME_MAX = 255
 
 
 def media_type_for(data: bytes) -> str | None:
-    """The media type of `data` by its magic bytes, or None if it is not one we accept.
-
-    WebP needs a second look: the magic is `RIFF....WEBP`, so the four size bytes sit in the
-    middle and a plain prefix match cannot see it.
-    """
-    for magic, media_type in MEDIA_TYPES:
-        if data.startswith(magic):
+    """The media type of `data` by its magic bytes, or None if it is not one we accept."""
+    for matches, media_type in MEDIA_TYPES:
+        if matches(data):
             return media_type
-    if len(data) >= 12 and data.startswith(b"RIFF") and data[8:12] == b"WEBP":
-        return "image/webp"
     return None
 
 
@@ -75,13 +80,17 @@ def name_under(prefix: str) -> str:
 
 
 class StorageFailed(Exception):
-    """The store could not do what was asked. Raised **by the store, never by its client**.
+    """The store could not do what was asked. Raised **by the store**, not by its client.
 
-    This exists so that `app.py` can catch something it can name. The Google client's exceptions
-    live under `google.api_core` and `google.auth`, which are imported lazily here because CI does
-    not install them -- so a caller that wanted to catch them by name would have to import them at
-    module level and undo that. Translating here keeps the vendor's exception types inside the one
-    class that knows about the vendor, and keeps `except Exception` out of the route.
+    This exists so that `app.py` can catch something it can name: the Google client's exceptions
+    live under `google.api_core` and `google.auth`, which are imported lazily here, so a caller that
+    wanted them by name would have to import them at module level. Translating here keeps the
+    vendor's exception types inside the one class that knows about the vendor.
+
+    It is raised for everything `GcsObjectStore` is known to let out -- the API's errors, the
+    credential errors, socket faults, a corrupted upload and a missing client library -- and the
+    message never carries the object name or the client's own text, which includes the request URL
+    and so the name. A fault outside that list is a bug and surfaces as one.
     """
 
 
@@ -96,7 +105,9 @@ class ObjectStore(Protocol):
     def put(self, prefix: str, media_type: str, data: bytes) -> str:
         """Store `data` under a fresh name below `prefix`, and return the name.
 
-        Raises `StorageFailed` and nothing else the caller is expected to handle.
+        Raises `StorageFailed` and nothing else the caller is expected to handle. When it raises,
+        it has already made a best effort to leave nothing behind under the name it generated, so
+        the caller, which never learns that name, has nothing to clean up.
         """
         ...
 
@@ -149,44 +160,74 @@ class GcsObjectStore:
     def __init__(self, bucket: str, client: Any | None = None) -> None:
         self.bucket_name = bucket
         self._client = client
+        # Two first requests can arrive together; one client is enough (`db.py` does the same for
+        # the engine, review of #152).
+        self._lock = threading.Lock()
 
     def _bucket(self) -> Any:
-        if self._client is None:
-            # Lazy, and never at module level: see this module's docstring.
-            from google.cloud import storage
+        with self._lock:
+            if self._client is None:
+                # Lazy, and never at module level: see this module's docstring.
+                from google.cloud import storage
 
-            self._client = storage.Client()
-        return self._client.bucket(self.bucket_name)
+                self._client = storage.Client()
+            client = self._client
+        return client.bucket(self.bucket_name)
+
+    @staticmethod
+    def _vendor_errors() -> tuple[type[BaseException], ...]:
+        """What the client is known to raise, imported here for the reason above.
+
+        `DataCorruption` is a plain `Exception` (the upload's checksum is verified), so neither
+        `GoogleAPIError` nor `OSError` would catch it. A missing client library is the same kind of
+        fault as missing credentials -- the environment, not the request -- so it is translated too.
+        """
+        try:
+            from google.api_core import exceptions
+            from google.auth import exceptions as auth
+            from google.resumable_media import DataCorruption
+        except ImportError as error:  # pragma: no cover - the package is a core dependency
+            raise StorageFailed("the storage client is not installed") from error
+        return (exceptions.GoogleAPIError, auth.GoogleAuthError, DataCorruption, OSError)
 
     def put(self, prefix: str, media_type: str, data: bytes) -> str:
-        from google.api_core import exceptions
-        from google.auth import exceptions as auth
-
         name = name_under(prefix)
+        failed = False
         try:
             blob = self._bucket().blob(name)
             # `if_generation_match=0` makes the write fail rather than overwrite, should a uuid
             # ever repeat. Nothing is lost if it does: the caller sees the failure and no row is
             # written, where a silent overwrite would replace one child's drawing with another's.
             blob.upload_from_string(data, content_type=media_type, if_generation_match=0)
-        except (exceptions.GoogleAPIError, auth.GoogleAuthError, OSError) as error:
-            # Named here, where the lazy import has already happened. `OSError` covers the socket
-            # faults the client lets through. The name is **not** in the message: it would put a
-            # pointer to a child's drawing into whatever logs the exception.
-            raise StorageFailed("the drawing could not be stored") from error
+        except self._vendor_errors():
+            failed = True
+        if failed:
+            # An upload can land server-side while the client times out, and the caller never
+            # learns the name, so the object is taken back out here, where the name is known.
+            # Best effort: the failure being reported is the upload's. If this fails too, the
+            # object stays, which is the one case nothing here can fix.
+            with contextlib.suppress(StorageFailed):
+                self.delete(name)
+            # Raised **outside** the `except` above, so it carries no `__cause__`: the client's
+            # exception text includes the request URL, and the URL includes the object name, the
+            # one string that must never reach a log (`illustration/sketch.py:load_drawing` does
+            # the same for the same reason).
+            raise StorageFailed("the drawing could not be stored")
         return name
 
     def delete(self, name: str) -> None:
         from google.api_core import exceptions
-        from google.auth import exceptions as auth
 
+        failed = False
         try:
             self._bucket().blob(name).delete()
         except exceptions.NotFound:
             # Already gone is the outcome this method is for.
             return
-        except (exceptions.GoogleAPIError, auth.GoogleAuthError, OSError) as error:
-            raise StorageFailed("the drawing could not be removed") from error
+        except self._vendor_errors():
+            failed = True
+        if failed:
+            raise StorageFailed("the drawing could not be removed")
 
 
 def store_from(environ: Any, prefix_var: str = "DRAWINGS_BUCKET") -> GcsObjectStore | None:

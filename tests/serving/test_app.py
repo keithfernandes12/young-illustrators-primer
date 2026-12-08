@@ -245,14 +245,19 @@ def test_without_a_drawing_worker_the_route_is_off():
 
 def test_without_a_bucket_the_route_is_off_and_never_silently_forgets_the_drawing():
     """An unset `DRAWINGS_BUCKET` must refuse, not recognise-and-discard."""
+    logs = []
     made = app_module.create_app(
         recognizer=lambda: FakeDrawingRecognizer(),
         session=lambda request: SIGNED_IN,
         store=lambda: None,
         engine=lambda: NoDatabase(),
+        log=logs.append,
     )
     response = post_drawing(TestClient(made))
     assert response.status_code == 503 and response.json()["error"] == "recogniser_unavailable"
+    # The log says which of the two it was: "the recogniser is off" would send an operator to the
+    # worker when the fix is one environment variable here.
+    assert logs[-1]["error"] == "NoDrawingsBucket"
 
 
 def test_the_bucket_comes_from_the_environment(monkeypatch):
@@ -490,6 +495,49 @@ def test_a_cleanup_that_also_fails_is_still_a_503_and_logs_no_object_name(db, mo
     orphan = store.deleted[0]
     assert orphan not in json.dumps(logs), "the one string that would find it in the bucket"
     assert logs[-1]["error"] == "OperationalError+StorageFailed"
+
+
+def test_a_failure_that_is_not_sqlalchemys_still_takes_the_object_back_out(db, monkeypatch):
+    """The Cloud SQL engine is built with `creator=`, and SQLAlchemy does not wrap what raises there.
+
+    An `OSError` from the connector's credential refresh is not a `SQLAlchemyError`, so cleanup
+    keyed on that type left the bytes in the bucket with no row (review of #170, F1). The route
+    answers 500 -- mapping it is KAN-256 -- but the object must go either way.
+    """
+    store = FakeObjectStore()
+
+    def no(*args, **kwargs):
+        raise OSError("the connector could not refresh its credential")
+
+    monkeypatch.setattr(app_module, "record_drawing", no)
+    unwrapped = TestClient(
+        client(FakeDrawingRecognizer(), store=store, engine=db).app, raise_server_exceptions=False
+    )
+    assert post_drawing(unwrapped).status_code == 500
+    assert drawings_in(db) == []
+    assert len(store.deleted) == 1 and store.objects == {}
+
+
+def test_a_cleanup_that_fails_in_its_own_way_does_not_hide_the_original_failure(db, monkeypatch):
+    """Whatever `delete` raises, the caller still gets the answer the insert's failure decided."""
+    store = FakeObjectStore()
+    store.delete_fails = OSError("the bucket is unreachable")
+    logs = []
+
+    def no(*args, **kwargs):
+        raise sa.exc.OperationalError("INSERT", {}, Exception("disk full"))
+
+    monkeypatch.setattr(app_module, "record_drawing", no)
+    response = post_drawing(client(FakeDrawingRecognizer(), store=store, engine=db, logs=logs))
+    assert (response.status_code, response.json()["error"]) == (503, "storage_unavailable")
+    assert logs[-1]["error"] == "OperationalError+OSError"
+    assert store.deleted[0] not in json.dumps(logs)
+
+
+def test_a_successful_drawing_is_not_cleaned_up(db):
+    store = FakeObjectStore()
+    assert post_drawing(client(FakeDrawingRecognizer(), store=store, engine=db)).status_code == 200
+    assert store.deleted == [] and len(store.objects) == 1
 
 
 def test_a_sleeping_recogniser_leaves_nothing_in_the_bucket(db):

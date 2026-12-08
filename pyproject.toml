@@ -65,8 +65,10 @@ demo = ["fastapi>=0.110", "uvicorn>=0.29", "httpx>=0.27"]
 # could not have run in it. The `pg8000` extra brings the driver Google documents for IAM.
 #
 # `google-cloud-storage` is the drawings bucket (`primer/serving/objects.py`). It is imported
-# lazily, inside `GcsObjectStore`, so ci.yml's test job -- which installs `demo`, not this --
-# still runs the drawing tests against the fake store with the package absent.
+# lazily, inside `GcsObjectStore`, so the client is built on the first request (absent credentials
+# are a 503, not a failed startup probe) and `tests/serving/test_db.py`'s AST test holds. It is
+# installed wherever the tests run -- `gcsfs`, a core dependency, requires it -- and listed here
+# because the image installs this extra and nothing else.
 serving = [
     "fastapi>=0.110",
     "uvicorn>=0.29",
