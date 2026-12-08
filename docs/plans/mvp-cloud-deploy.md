@@ -3466,10 +3466,15 @@ version of the runbook missed: nothing passes the key to the revision. The gatew
 `PRIMER_IDENTITY_API_KEY` from the environment only, `infra/serving/service.yaml` has no
 `secretKeyRef`, and revision 00002 was deployed without `--set-secrets`, so granting the accessor
 role alone leaves sign-in broken. The runbook's step 5 now passes it and its step 7 promotes with
-`update-traffic`, because `services replace` would drop it again (KAN-259). Revision 00002 is not
-serving
-(0% traffic) and has no key; it is the pushed `c456d43` image (the tag's OCI index
-`sha256:25a69997…`, whose amd64 child `sha256:b11f7aab…` is what the revision pins).
+`update-traffic`, because `services replace` would drop it again (KAN-259). Revision 00002 is the
+pushed `c456d43` image (the tag's OCI index `sha256:25a69997…`, whose amd64 child `sha256:b11f7aab…`
+is what the revision pins). **It was created at 0% traffic and has no key, and it is no longer at
+0%:** traffic was moved to it on 2026-12-08 (the audit log shows a service update at about 06:04Z), and a read of the
+service later that day showed `yip-api-00002-xek` at 100% with only the three `PRIMER_CLOUD_SQL_*`
+variables. So the live gateway cannot sign anyone in until a revision built by the runbook's step 5
+replaces it (or traffic goes back to 00001, Google's placeholder, which loses everything). Check
+which revision serves with `gcloud run services describe yip-api`; do not trust this paragraph for
+it.
 
 **2026-12-08 — a `main` build and a feature-branch build of the gateway are not interchangeable,
 and the difference is invisible without a side-by-side test.** The first image built for this came

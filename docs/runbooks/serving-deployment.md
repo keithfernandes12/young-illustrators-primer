@@ -160,14 +160,15 @@ gcloud run deploy yip-api --project "$YIP_SHARED_PROJECT" --region "$YIP_REGION"
 It prints the revision name and `serving 0 percent of traffic`, plus a tag URL of the shape
 `https://main-<sha>---yip-api-<hash>-uc.a.run.app`.
 
-Until a person has done prerequisite 1 this command fails on the `--set-secrets` line, which is the
-check working: leaving the flag out would give a revision that starts and cannot sign anyone in.
+Until a person has done prerequisite 1 this command fails or gives a revision that never becomes
+ready, which is the check working: leaving the flag out would give a revision that starts and cannot sign anyone in.
 Check the state with the `get-iam-policy` command in prerequisite 1 rather than assuming it.
 `infra/serving/service.yaml` carries no `secretKeyRef`, which is why step 7 below does not use it.
 
 `--set-env-vars` and `--set-secrets` set exactly what they list and clear the rest, so a variable
 added to the service some other way is dropped by the next deploy from this runbook. In particular
-`/v1/drawings` answers 503 until `DRAWING_WORKER_URL` is set (`docs/runbooks/drawing-worker-setup.md`):
+`/v1/drawings` answers 503 until `DRAWING_WORKER_URL` is set (`primer/serving/app.py`; the worker
+and its tunnel are in `docs/runbooks/drawing-worker-setup.md`):
 append `,DRAWING_WORKER_URL=<url>` to the `--set-env-vars` list in this command, and keep it there on
 every later deploy.
 
@@ -210,7 +211,9 @@ variables as the manifest does, but it has the platform default TCP startup prob
 manifest sets an HTTP `/healthz` one, and it lacks the manifest's empty `DRAWING_*` variables. The follow-up is
 to make the manifest the single source (a canary variant of it, or a check that the flags match it)
 and give it the secret (KAN-259). A `Ready` revision proves neither the secret nor the database,
-because `/healthz` touches neither: the same trap as "merged but it does not work", a step later.
+because `/healthz` touches neither: revision `yip-api-00002-xek` was `Ready` and, on 2026-12-08,
+serving 100% of traffic with no key. It is the same trap as "merged but it does not work", a step
+later.
 
 ## If something goes wrong
 
@@ -225,7 +228,7 @@ because `/healthz` touches neither: the same trap as "merged but it does not wor
 - **Sign-in fails.** Two different causes, and they look alike. If the logs say
   `IdentityNotConfigured`, the revision has no `PRIMER_IDENTITY_API_KEY`: prerequisite 3 (it was
   deployed without `--set-secrets`, or promoted through `services replace`). If the revision
-  would not deploy at all complaining about the secret, prerequisite 1.
+  failed to deploy, or never became ready, and the logs complain about the secret, prerequisite 1.
 - **The first database request fails and `/healthz` is fine.** Expected if prerequisites are not
   done: the engine is built on the first request that needs it, not at startup, so a half-filled
   configuration passes the startup probe and fails later (`primer/serving/db.py`, and KAN-256,
