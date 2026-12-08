@@ -88,6 +88,7 @@ from primer.serving.answers import fail
 from primer.serving.book import STYLES, Book, build_book
 from primer.serving.gate import register as register_gate
 from primer.serving.library import register as register_library
+from primer.serving.media import register as register_media
 from primer.serving.models import Drawing
 from primer.serving.objects import ObjectStore, StorageFailed, media_type_for, store_from
 from primer.speech.interface import FakeSpeechSynthesizer
@@ -378,6 +379,7 @@ def create_app(
     accounts: Callable[[FastAPI], None] | None = register_accounts,
     parent_gate: Callable[[FastAPI], None] | None = register_gate,
     library: Callable[[FastAPI], None] | None = register_library,
+    media: Callable[..., None] | None = register_media,
     session: Callable[[Request], str | None] = signed_in_parent,
     store: Callable[[], ObjectStore | None] = lambda: store_from(os.environ),
     engine: Callable[[], sa.Engine] | None = None,
@@ -721,6 +723,10 @@ def create_app(
     # After the gate, because adding a profile needs it open, and before any catch-all mount.
     if library is not None:
         library(app)
+    # The drawing a book was built from, served back to the child's own screen. Given the same
+    # store the upload route uses, so one bucket setting governs both halves.
+    if media is not None:
+        media(app, store=lambda: drawing_store)
 
     # Mounted LAST, and that is load-bearing: a mount at "/" matches anything no earlier route
     # claimed, so registering it before the API would shadow /v1/... and /healthz. html=True makes

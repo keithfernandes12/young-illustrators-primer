@@ -95,11 +95,15 @@ class StorageFailed(Exception):
 
 
 class ObjectStore(Protocol):
-    """Put bytes under a generated name, and take them away again.
+    """Put bytes under a generated name, read them back, and take them away again.
 
     `put` generates the name rather than accepting one, so no caller can pass something derived
     from the child. `delete` is not an afterthought: it is how the route cleans up an object whose
     row never got written, which would otherwise be child data no deletion walk could ever find.
+
+    `get` takes a name the **caller already proved** it may read. Nothing here checks ownership:
+    a store cannot know whose drawing this is. `media.py` answers that question against the
+    database first and only then asks for the bytes, which is why this takes a plain name.
     """
 
     def put(self, prefix: str, media_type: str, data: bytes) -> str:
@@ -108,6 +112,15 @@ class ObjectStore(Protocol):
         Raises `StorageFailed` and nothing else the caller is expected to handle. When it raises,
         it has already made a best effort to leave nothing behind under the name it generated, so
         the caller, which never learns that name, has nothing to clean up.
+        """
+        ...
+
+    def get(self, name: str) -> bytes | None:
+        """The bytes stored under `name`, or None when there is no such object.
+
+        None rather than an exception, because "the row says there is a drawing and the bucket
+        says there is not" is a state the product has on purpose: a withdrawn drawing leaves the
+        book standing. Raises `StorageFailed` for a store that is there and will not answer.
         """
         ...
 
@@ -130,6 +143,7 @@ class FakeObjectStore:
         self.objects: dict[str, tuple[str, bytes]] = {}
         #: Set to a `StorageFailed` to make the next call fail, as the real store would.
         self.put_fails: Exception | None = None
+        self.get_fails: Exception | None = None
         self.delete_fails: Exception | None = None
         self.deleted: list[str] = []
 
@@ -139,6 +153,12 @@ class FakeObjectStore:
         name = name_under(prefix)
         self.objects[name] = (media_type, data)
         return name
+
+    def get(self, name: str) -> bytes | None:
+        if self.get_fails is not None:
+            raise self.get_fails
+        found = self.objects.get(name)
+        return None if found is None else found[1]
 
     def delete(self, name: str) -> None:
         self.deleted.append(name)
@@ -214,6 +234,25 @@ class GcsObjectStore:
             # the same for the same reason).
             raise StorageFailed("the drawing could not be stored")
         return name
+
+    def get(self, name: str) -> bytes | None:
+        from google.api_core import exceptions
+
+        failed = False
+        try:
+            return bytes(self._bucket().blob(name).download_as_bytes())
+        except exceptions.NotFound:
+            # The row outlives the object by design (`Drawing.image_object`, and a book survives
+            # the withdrawal of its drawing), so this is an answer, not a fault.
+            return None
+        except self._vendor_errors():
+            failed = True
+        if failed:
+            # Raised outside the `except`, so it carries no `__cause__`: the client's message
+            # includes the request URL, and the URL includes the object name. Same reason as
+            # `put` above.
+            raise StorageFailed("the drawing could not be read")
+        return None  # pragma: no cover - unreachable; `failed` is the only way out of the try
 
     def delete(self, name: str) -> None:
         from google.api_core import exceptions

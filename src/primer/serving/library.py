@@ -53,6 +53,7 @@ from primer.serving import sessions
 from primer.serving.accounts import AUTH_COOKIE, signed_in
 from primer.serving.answers import fail, read_json
 from primer.serving.gate import GATE_COOKIE, open_for
+from primer.serving.media import drawing_ref, owned_drawing
 from primer.serving.models import (
     AGE_MODES,
     CONSENT_SCOPES,
@@ -159,13 +160,20 @@ class Grant(BaseModel):
 
 
 class NewBook(BaseModel):
-    """What `kid.js` sends to start a book. `drawing_id`, `character_name`, `pages` and the rest of
-    what the harness reads are ignored for now (the drawing is not linked to the book yet)."""
+    """What `kid.js` sends to start a book.
+
+    `drawing_id` is **a claim**, not a fact: it arrives in a request body, so it is checked
+    against this child before it is written. `character_name`, `pages` and the rest of what the
+    harness reads are still ignored.
+    """
 
     model_config = ConfigDict(extra="ignore")
 
     subject: str = Field(default="", max_length=SUBJECT_MAX)
     prompt: str = Field(default="", max_length=PROMPT_MAX)
+    #: A uuid4 hex digest, which is what `/v1/drawings` returns. Bounded so a long string never
+    #: reaches the query.
+    drawing_id: str = Field(default="", max_length=64)
 
 
 class Changes(BaseModel):
@@ -528,6 +536,10 @@ def register(
                 return fail(404, "no_child", "No such profile.")
             if child.consent_state != "active":
                 return fail(403, "no_consent", "A grown-up has not finished setting this up yet.")
+            if body.drawing_id and not owned_drawing(connection, uid, child_id, body.drawing_id):
+                # Another child's drawing, or one that was never issued. The same answer either
+                # way: being refused differently would tell a caller that a drawing exists.
+                return fail(404, "no_drawing", "No such drawing.")
             building = connection.execute(
                 sa.select(sa.func.count())
                 .select_from(Book)
@@ -557,7 +569,10 @@ def register(
                 sa.insert(Book).values(
                     book_id=book_id,
                     child_id=child_id,
-                    drawing_id=None,
+                    # Checked against this child above. Null when the page sent none, which
+                    # is a legal book: a drawing is what a book is *about*, and a book
+                    # outlives its drawing being withdrawn.
+                    drawing_id=body.drawing_id or None,
                     created_at=moment,
                     status="refused" if refused else "building",
                     # `draft` until a parent reviews it. Also what the schema requires of a book
@@ -637,7 +652,7 @@ def register(
             "narration": [],
             "reading_level": row.reading_level,
             "consistency": row.consistency,
-            "drawing_ref": None,
+            "drawing_ref": drawing_ref(row.drawing_id),
             "created_at": when(row.created_at),
             # A parent's free text about their child's story, so it is stripped for anyone who
             # is not behind the gate -- which, on a family tablet, is the child.
@@ -704,10 +719,10 @@ def register(
                     "review_state": row.review_state,
                     "status": row.status,
                     "title": None if pending else row.title,
-                    # Both need the drawing and the cover to be stored objects, which is the
-                    # upload slice. `library.js` renders a tile without either.
+                    # A cover is still nobody's job to generate; the drawing is the child's
+                    # own, served back by `media.py`.
                     "thumb_ref": None,
-                    "drawing_ref": None,
+                    "drawing_ref": drawing_ref(row.drawing_id),
                     "approved_at": when(row.approved_at),
                     "page_count": 0 if pending else row.page_count,
                     "rating": row.rating,
