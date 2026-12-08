@@ -36,7 +36,8 @@ where those slices live. Jira: KAN-44 (the epic), with KAN-194 to KAN-197 as the
   - The score body is JSON with exactly `page_index` (0 to 31), `page_text` (at most 2000
     characters) and `audio_wav_base64`: a WAV or FLAC clip of at most 1 MiB and 30 s, sampled at
     8 to 48 kHz. Stereo is mixed to mono. The body is at most
-    1.5 MiB.
+    1.5 MiB. The caller (the app or `yip-api`) sends 16 kHz mono 16-bit WAV, so 30 s fits in
+    1 MiB (Decisions, 2026-12-08). A 48 kHz clip is still accepted, but only up to about 11 s.
   - `/ready` stays at 503 until the weights load and match `manifest.json`. That file must list
     every file under `weights/`, and an unlisted file fails the load.
   - Each request writes one JSON line to stdout. A scored request carries `route`, `status`,
@@ -161,6 +162,16 @@ The CI identity is bound to `refs/heads/main` only.
   promote environment sets `prevent_self_review`. Decided by Kush (#116-F2, F7).
 - **2026-12-07**: the hash, JSON log line, background load and JSON reply move to
   `primer/_serving.py` instead of a fourth copy (#113-F8). Illustration and drawing can switch later.
+- **2026-12-08**: the clip travels in the request body, is scored in memory and is discarded. That
+  is an accepted exception to the inputs-by-reference rule, because a `gs://` reference would mean
+  storing a child's voice, which the privacy rules forbid. Decided by Keith (owner).
+- **2026-12-08**: the worker's limits stay at 1 MiB and 30 s, at 8 to 48 kHz. The caller (the app
+  or `yip-api`) downmixes to 16 kHz mono 16-bit WAV before sending, which fits about 32 s in
+  1 MiB at the rate Whisper uses anyway. Raising the cap to fit 48 kHz WAV (about 3 MiB) and
+  requiring FLAC were both considered and rejected: the first costs memory per request and a worker
+  change, and the second needs an encoder in the browser and still may not reach 30 s. Decided by
+  Keith (owner). Nothing on `main` records audio yet, so this is the contract the recording code
+  must follow.
 
 ## Verified facts
 
@@ -174,11 +185,10 @@ The CI identity is bound to `refs/heads/main` only.
 
 ## Open questions
 
-- **The clip cap and the request body (needs owner: Keith).** 1 MiB is about 10.9 s of 48 kHz
-  mono 16-bit WAV, and 5.5 s in stereo, not the 30 s the cap allows. Browsers record at 48 kHz by
-  default. Recommended: yip-api downsamples to 16 kHz mono (about 32 s in 1 MiB) or sends FLAC,
-  and keeps the audio in the body rather than a bucket reference. The team decides; the worker
-  limits stay as they are until then.
+- ~~**The clip cap and the request body (needs owner: Keith).**~~ **Resolved 2026-12-08** (see
+  Decisions): the audio stays in the body, and the caller sends 16 kHz mono WAV. 1 MiB is about
+  10.9 s of 48 kHz mono 16-bit WAV, and 5.5 s in stereo, not the 30 s the cap allows, and browsers
+  record at 48 kHz by default.
 
 ## Out of scope
 
