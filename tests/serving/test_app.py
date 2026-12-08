@@ -516,6 +516,30 @@ def test_an_unreachable_worker_is_503_and_not_a_500() -> None:
     assert answer.json()["error"] == "story_unavailable"
 
 
+def test_a_credentials_fault_is_logged_by_class_name_and_never_by_message() -> None:
+    """A broken service-account setup must read differently from a sleeping worker in the log."""
+    from primer.story.client import StoryUnavailable
+
+    secret = "token-for-someone-else-s3cret"
+    logs: list[dict] = []
+    error = StoryUnavailable("could not be authenticated", reason="DefaultCredentialsError")
+    answer = client(logs=logs, writer=_ScriptedWriter(error=error)).post("/v1/books:dryRun", json=FIXTURE)
+
+    assert answer.status_code == 503
+    assert logs[-1]["error"] == "StoryUnavailable:DefaultCredentialsError"
+    assert secret not in answer.text and secret not in str(logs)
+
+
+def test_an_unreachable_worker_is_logged_without_a_reason() -> None:
+    from primer.story.client import StoryUnavailable
+
+    logs: list[dict] = []
+    client(logs=logs, writer=_ScriptedWriter(error=StoryUnavailable("down"))).post(
+        "/v1/books:dryRun", json=FIXTURE
+    )
+    assert logs[-1]["error"] == "StoryUnavailable"
+
+
 def test_the_writer_is_built_once_and_not_per_request() -> None:
     """#139's F1 again: a malformed URL must fail the startup probe, not every request."""
     built: list[int] = []

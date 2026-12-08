@@ -49,7 +49,16 @@ class StoryUnavailable(RuntimeError):
 
     One type for every transport failure, carrying no response text: a worker's body can echo the
     prompt, and the prompt is a child's words.
+
+    `reason` is the *class name* of the underlying failure, when there is one, and nothing else: it
+    is what lets a broken service-account setup (`DefaultCredentialsError`) be told apart in the
+    gateway's log from a worker that is asleep, while a credential message, which can hold
+    secrets, never travels.
     """
+
+    def __init__(self, message: str, reason: str | None = None) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 class StoryGenerationFailed(RuntimeError):
@@ -116,8 +125,10 @@ class RemoteStoryWriter:
             # Inside a `try`: a credentials or refresh failure is "the service is not answering",
             # not a raw RuntimeError the gateway turns into a 500.
             authorization = f"Bearer {self._token(self.audience)}"
-        except Exception:  # noqa: BLE001 - google-auth raises several unrelated types
-            raise StoryUnavailable("the story service could not be authenticated") from None
+        except Exception as error:  # noqa: BLE001 - google-auth raises several unrelated types
+            raise StoryUnavailable(
+                "the story service could not be authenticated", reason=type(error).__name__
+            ) from None
         call = Request(
             f"{self.url}{ROUTE}",
             data=body,

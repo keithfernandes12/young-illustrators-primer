@@ -19,8 +19,8 @@ from primer.story.client import (
     RemoteStoryWriter,
     StoryGenerationFailed,
     StoryRefused,
-    StoryUnsupported,
     StoryUnavailable,
+    StoryUnsupported,
     story_writer_from,
 )
 from primer.story.interface import StoryRequest
@@ -99,6 +99,9 @@ def test_a_token_failure_is_unavailable_and_not_a_raw_error() -> None:
     with pytest.raises(StoryUnavailable) as raised:
         writer.write(REQUEST)
     assert raised.value.__suppress_context__ is True
+    # The class name is kept for the log; the message, which can hold credentials, is not.
+    assert raised.value.reason == "RuntimeError"
+    assert "no credentials" not in str(raised.value)
 
 
 def test_the_body_is_the_request_and_nothing_else() -> None:

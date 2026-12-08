@@ -66,8 +66,8 @@ from primer.speech.interface import FakeSpeechSynthesizer
 from primer.story.client import (
     StoryGenerationFailed,
     StoryRefused,
-    StoryUnsupported,
     StoryUnavailable,
+    StoryUnsupported,
     story_writer_from,
 )
 from primer.story.interface import FakeStoryWriter, StoryRequest, StoryWriter
@@ -301,7 +301,9 @@ def create_app(
             # caller's error: the writer cannot serve it, and a retry cannot succeed, so 422.
             return fail(422, "story_unsupported", "We cannot write a story for that age or length yet.")
         except StoryUnavailable as error:
-            request.state.error = type(error).__name__
+            # The class name of the cause too, when there is one: a closed vocabulary of exception
+            # types, never a message, so a credentials fault reads differently from a sleeping worker.
+            request.state.error = type(error).__name__ + (f":{error.reason}" if error.reason else "")
             return fail(503, "story_unavailable", "The story service is not answering just now.")
         return JSONResponse(
             {
