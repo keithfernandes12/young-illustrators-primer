@@ -235,7 +235,7 @@ not a guarantee. If books stall, this is the first thing to change.
 
 ### The silent failures
 
-Three classes of bug here produce no error, no warning and no log line. Each one cost hours.
+Four classes of bug here produce no error, no warning and no log line. Each one cost hours.
 
 **1. A deploy that reports success and changes nothing.** Covered above: traffic is pinned, and
 the success message names the serving revision. *Check `status.traffic` after every deploy.*
@@ -249,10 +249,21 @@ A service running Google's placeholder image passes it. *Verify with a route the
 drew an apple and read a story about a mouse. Every test passed — the test asserted the subject
 reached the *writer*, and it did. Nothing reached the worker.
 
-The general shape: **a producer and a consumer agreeing on a name that one of them does not
-read.** Pydantic ignoring extras, a dropped `--set-env-vars` entry and a manifest with `""` in it
-are all the same failure. The only check that catches it is using the product and looking at what
-comes out.
+**4. A verification measuring the wrong thing.** The demo harness and `tests/app` open the same
+SQLite file, `.local-data/demo/primer-demo.db`. A harness left running — started to look at a
+page in a browser, never stopped — made **37 tests fail** on a branch whose only changes were CSS
+and HTML. Nothing said "the database is busy"; the failures read as a broken branch, and one of
+them was about session-token digests. Stopping the server and re-running the same file on the
+same commit gave 45 passed.
+
+*Stop any `preview_start` server before trusting a test run, and distrust a failure list whose
+members have nothing to do with the change.* That mismatch is what makes this findable at all.
+
+The general shape of all four: **two parties agreeing on a name, where one of them is not
+reading, not listening, or not the one you think.** Pydantic ignoring extras, a dropped
+`--set-env-vars` entry, a manifest with `""` in it, a front end answering for a container, a
+server holding a file a test wants. The only check that catches the whole class is using the
+product and looking at what comes out.
 
 ## What is not wired
 
@@ -262,6 +273,12 @@ So that nobody spends an afternoon looking for a bug in something that was never
   path. It takes a `drawing_ref` — a `gs://` handle, never image bytes — so it needs the drawing
   stored, which is now done, plus the route that composes the handle and calls it. That is
   `mvp-cloud-deploy` S9b.
+
+  **What a child does see on a story page is their own drawing**, served by
+  `src/primer/serving/media.py` from the object `/v1/drawings` stored. Before that route there
+  was nothing at all: the page showed a backdrop the Primer had invented, under a caption
+  admitting the illustrations were not built. If a page shows no picture, check the book's
+  `drawing_ref` — books written before the link existed carry `drawing_id` null and never will.
 - **Narration.** There is no `yip-tts`.
 - **Speech in.** `yip-asr` is deployed. No gateway route calls it.
 - **The story's quality.** The deployed model is 1.5B and returned a story for 2 of 5 requests in
