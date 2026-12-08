@@ -35,10 +35,9 @@ in, set a PIN of their own and open the gate. Before a family who is not in the 
 changing an established PIN must require the old PIN, and forgetting it must go out of band
 through the provider's email, never through "sign in again". The next slice inherits that.
 
-**What is not here.** `app/js/api.js` still sends a password to `/v1/gate:check`, because the demo
-harness is still the thing being shown and it is the provider there. Switching the client and the
-demo to a PIN is one function and the field it reads, and it belongs with the slice that does both
-together rather than half of it here.
+**What is not here.** `app/js/api.js` and `tools/demo/server.py` both use `{pin}` as of
+KAN-136, so the client no longer lags this file. What is still missing is the slice above: a PIN
+change that asks for the old one, and a forgotten PIN recovered through the provider's email.
 """
 
 from __future__ import annotations
