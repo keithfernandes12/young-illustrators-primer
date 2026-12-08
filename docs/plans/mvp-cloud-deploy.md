@@ -3485,6 +3485,43 @@ and both serve `/v1/books:dryRun`. The branch image refuses a `knife` label
 would have shown it. **Build the gateway from `git archive origin/main`, never from the working
 tree**, which is step 1 of the runbook for this reason.
 
+
+**2026-12-08 — `/healthz` cannot be called through a Cloud Run URL, and the deployed gateway was
+working the whole time it appeared not to be.** Google's front end answers `/healthz` itself and
+never forwards it to the container. Measured against `yip-api` the same minute, on the same host:
+
+| path | status | body | who answered |
+|---|---|---|---|
+| `/v1/me` | 401 | `{"error":"not_signed_in",…}` | the application |
+| `/docs` | 404 | `{"detail":"Not Found"}` | FastAPI |
+| `/healthz` | 404 | Google's HTML error page | the front end |
+
+`POST /v1/books:dryRun` returned a complete book from the live service in the same session. So the
+image, the revision, the routing, the IAM binding, the Cloud SQL variables and the identity secret
+were all correct, and the single symptom — a 404 on `/healthz` — came from the one path the URL
+will not carry.
+
+**Why it survived so much diagnosis.** The failure is invariant: it returns the same 404, with the
+same 1568-byte body, authenticated, unauthenticated, public, private, through
+`gcloud run services proxy`, and from Cloud Shell. Cloud Run deliberately returns that same generic
+404 for unauthorised requests to a private service, so it is indistinguishable from a host that
+does not exist — a hostname invented for the test returned a byte-identical response. And no
+request log is written, because nothing reaches the container. Every probe from outside was
+therefore incapable of telling the two cases apart, which is the designed behaviour and not a
+fault.
+
+**What actually distinguished them** was comparing a path the application defines against one it
+does not: `/docs` returning FastAPI's JSON 404 proved the application was being reached, which no
+amount of testing `/healthz` could have shown.
+
+**The habit this earns:** verify a deployed service with a route that *answers* — `/v1/me` returns
+401 and that is the pass — and treat an HTML body as "the front end answered", never as the
+application. `docs/runbooks/serving-deployment.md` step 6 says so.
+
+**Not affected:** `infra/serving/service.yaml`'s HTTP startup probe on `/healthz`. A startup probe
+is delivered to the container directly on its port, where `/healthz` answers normally. Only
+requests through the public URL are intercepted.
+
 ## Open questions
 
 - **Where do S6h's comparison aliases live, and who hosts and bills `yip-eval`?** *Open, 2026-12-03,

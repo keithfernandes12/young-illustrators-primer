@@ -132,7 +132,8 @@ curl -s -X POST http://localhost:8111/v1/books:dryRun -H "Content-Type: applicat
 docker rm -f yip-smoke
 ```
 
-`/healthz` returns `{"status":"ok"}`. The dry run returns a book on Fakes. Do this locally rather
+`/healthz` returns `{"status":"ok"}` **here and only here** — see step 6 for why the same request
+fails through a Cloud Run URL. The dry run returns a book on Fakes. Do this locally rather
 than after deploying: the service is private, so verifying it in Cloud Run needs a person's
 identity token, and a container that will not start is cheaper to find here.
 
@@ -180,15 +181,44 @@ instance is what keeps the gateway inside `yip-db`'s connection budget (`app-dat
 
 ### 6. Verify the revision — a person, with an identity token
 
+> **Do not verify with `/healthz`. It cannot work through a Cloud Run URL.** Google's front end
+> answers `/healthz` itself and never forwards it to the container, so it returns Google's HTML
+> 404 under every condition — authenticated, unauthenticated, public, private, through
+> `gcloud run services proxy`, from Cloud Shell. Measured on 2026-12-08 against this service:
+>
+> | path | status | body | who answered |
+> |---|---|---|---|
+> | `/v1/me` | 401 | `{"error":"not_signed_in",…}` | the app |
+> | `/docs` | 404 | `{"detail":"Not Found"}` | FastAPI |
+> | `/healthz` | 404 | Google HTML | the front end, never the app |
+>
+> `/healthz` still works **locally** against the container (step 3), which is what makes this a
+> trap: the same request succeeds on a laptop and fails through Cloud Run, so it reads as a broken
+> deployment. It cost an evening here. The route is fine and `app.py:273` defines it; it is the URL
+> that will not carry it.
+
 ```bash
 URL="https://main-$SHA---yip-api-<hash>-uc.a.run.app"
-curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" "$URL/healthz"
+curl -s -o /dev/null -w '%{http_code}\n' \
+  -H "Authorization: Bearer $(gcloud auth print-identity-token)" "$URL/v1/me"
+```
+
+**401 is the pass.** It means the request reached the application and the app answered — anything
+else means it did not. A 404 with an HTML body is the front end; a 403 is an authorisation
+failure; a connection error is the URL.
+
+To exercise the whole path on Fakes, which proves rather more:
+
+```bash
+curl -s -X POST "$URL/v1/books:dryRun" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $(gcloud auth print-identity-token)" \
+  --data '{"child":{"age":5},"drawing":{"expected_label":"cat"},"story":{"prompt":"a cat","target_words":["cat"]},"options":{"pages":1,"style":"crayon"}}'
 ```
 
 `Ready: True` on the revision only tells you the container started and listens. It is not evidence
-that a route works, and `/healthz` touches no database, so it is not evidence the database is
-reachable either. For that, exercise a route that reads the database **after** the three
-prerequisites are done.
+that a route works, and neither `/v1/me` nor `dryRun` reads the application tables, so neither is
+evidence the database is reachable. For that, exercise a route that reads the database **after**
+the three prerequisites are done.
 
 ### 7. Move traffic — a person
 
@@ -210,10 +240,15 @@ runbook verifies: the revision built by step 5 sets `maxScale` and the three `PR
 variables as the manifest does, but it has the platform default TCP startup probe where the
 manifest sets an HTTP `/healthz` one, and it lacks the manifest's empty `DRAWING_*` variables. The follow-up is
 to make the manifest the single source (a canary variant of it, or a check that the flags match it)
-and give it the secret (KAN-259). A `Ready` revision proves neither the secret nor the database,
-because `/healthz` touches neither: revision `yip-api-00002-xek` was `Ready` and, on 2026-12-08,
-serving 100% of traffic with no key. It is the same trap as "merged but it does not work", a step
-later.
+and give it the secret (KAN-259). A `Ready` revision proves neither the secret nor the database:
+revision `yip-api-00002-xek` was `Ready` and, on 2026-12-08, serving 100% of traffic with no key.
+It is the same trap as "merged but it does not work", a step later.
+
+**The manifest's HTTP startup probe on `/healthz` is not affected by step 6's warning**, and the
+difference is worth holding on to: a startup probe is delivered to the container directly on its
+port, where `/healthz` answers normally. Only requests through the public URL are intercepted. The
+flags-based revision of step 5 uses the platform default TCP probe instead, which is a difference
+between the two revisions but not a fault in either.
 
 ## If something goes wrong
 
