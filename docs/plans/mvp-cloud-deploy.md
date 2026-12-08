@@ -1816,6 +1816,44 @@ Stacked on S6m (#134), whose `RemoteRecognizer` it calls.
 - **Acceptance.** Tests on the Fakes; `smoke_test.sh` passes against a local container; the image
   builds in `checks-by-type`.
 
+#### S9g · Illustrated pages, one at a time, approved with the story
+
+*size: medium.* The first slice of S9b: `yip-api` calls `yip-illustrate`. Stacked on the media
+route (#183), which records a book's `drawing_id` and serves bytes from our own origin.
+
+- **Target behaviour.**
+  - `POST /v1/books/{book_id}/pages/{idx}:illustrate`, **behind the parent gate**, for a book
+    that is `ready` and in review (`awaiting_review` or `changes_requested`). It composes
+    `gs://$DRAWINGS_BUCKET/<the book's drawing object>`, calls the worker once through
+    `illustration/client.PageClient`, records the stored page's object name on `pages.illustration_object`,
+    and answers `{page_index, image_ref, alt_text}`. A page that already has a picture is answered
+    from the row with no worker call, so a reload costs nothing.
+  - `GET /v1/media/pages/{book_id}/{idx}` serves that picture with `media.py`'s ownership join and
+    headers. **An approved book's pictures are readable signed in; anything else needs the gate**
+    — the same rule `GET /v1/books/{id}` applies to the text.
+  - `book_view`'s `illustrations` lists the pages that have one, as same-origin URLs.
+  - The parent's review screen asks for each page's picture in turn and shows it beside the text;
+    the child's reader shows a page's picture when the book has one and the child's own drawing
+    otherwise. **The child's screen never asks for a picture to be made.**
+- **Decided (owner, 2026-12-08; see Decisions).** On demand, one page per request; pictures are
+  approved with the story as one book.
+- **Not doing.** Illustrating during the build or in the background; covers and thumbnails;
+  consistency scoring (needs torch in the gateway image); deleting a rewrite's superseded pictures
+  from the bucket (the orphan sweep already owed for drawings); creating the pages bucket or any
+  IAM (a person's: see the runbook).
+- **Settings.** #150's names, so its factory and this one can become one when both are merged:
+  `ILLUSTRATION_WORKER_URL`, `ILLUSTRATION_WORKER_AUDIENCE`, `ILLUSTRATION_CONFIG_SHA256`,
+  `ILLUSTRATION_TIMEOUT_S`; plus `ILLUSTRATIONS_BUCKET`, the generated-images bucket the worker
+  writes to, which is **not** the drawings bucket (owner, 2026-12-08). A page stored anywhere else
+  is refused. Off (503) unless the worker URL, the config hash and both buckets are set.
+- **Acceptance.** Hermetic tests with a migrated database, real sign-in and gate cookies, a fake
+  object store and a fake page client: the gate and ownership refusals, an approved book's
+  pictures readable without the gate and an unreviewed book's not, no worker call for an approved
+  book or a page that already has a picture, the worker's failures mapped to fixed answers with
+  the book untouched, and a page from another bucket refused. `pictures.py` writes no log line of
+  its own; a failure sets a fixed label that `app.py`'s middleware logs beside the route template.
+- **Depends on.** #183 (and through it #169, #170). **Jira** — KAN-136.
+
 ### S10 · Build and canary deploy
 
 *size: medium*
@@ -1915,6 +1953,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S7b-4 | adapter merged; integration open | [#119](https://github.com/keithfernandes12/young-illustrators-primer/pull/119) | merged 2026-12-06 UTC as `5b49da8`. RemoteIllustrator and canonical token audience tested; KAN-136 jobs/media, caller IAM and KAN-105 remain dependencies |
 | S8 | not started | | |
 | S9 | in progress | KAN-136 | split into sub-slices (owner, 2026-12-07). **S9a** (gateway: `/healthz`, `/v1/books:dryRun`, `/v1/drawings` via the drawing worker; private deploy) merged in [#139](https://github.com/keithfernandes12/young-illustrators-primer/pull/139) as `4fe2fb5`. **S9b–S9e** are named in "What must be running to build one book"; S9c (the story client, #147) goes first, because S9b needs a `gs://` drawing handle. **S9f** — the upload path S9b was recorded as waiting on, and the slice this row's own note called "a slice of its own" — makes `/v1/drawings` store the bytes and write the `drawings` row. The row keeps the bare object name (`drawings/<uuid>`), not a handle: S9b composes `gs://$DRAWINGS_BUCKET/<name>`, which `tests/serving/test_objects.py` checks is a handle `RemoteIllustrator` accepts. The media route that serves the bytes back to the page follows it. **The web app could not reach any of it**: `app/js` sent a password to `/v1/gate:check`, which takes `{pin}`, and never called `PUT /v1/gate/pin`, so the gate could not open and no profile could be created; and it showed a code box where the gateway emails a link. Both fixed in [#171](https://github.com/keithfernandes12/young-illustrators-primer/pull/171), which also moves the harness to a PIN so the two servers agree. KAN-136 |
+| S9g | in review | KAN-136 | the first slice of S9b: `serving/pictures.py` draws one page per request behind the parent gate while a book is in review, stores it on `pages.illustration_object`, and serves it from `/v1/media/pages/…`; an approved book's pictures reach the child, nothing else does (owner, 2026-12-08). Stacked on #183. Ships off: switching it on is a bucket, grants and the worker's GPU route, all a person's (`illustration-deployment`). KAN-136 |
 | S10 | not started | | |
 | S11 | not started | | |
 | S12 | not started | | |
@@ -1922,6 +1961,17 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S14 | not started | | |
 
 ## Decisions
+
+**2026-12-08 (owner, Rutvij Surti, in the session that built S9g)** — **Pages are illustrated on
+demand, one per request, and a book's pictures are approved together with its story.** The
+worker draws one page per call (about 7 s on the GPU revision, about 600 s on the CPU one), and
+a build in `library.py`'s daemon thread would not survive twenty minutes of them on a service
+with `min-instances 0` and a throttled CPU; a single page inside a request keeps its CPU. On
+KAN-94, which is not built: no generated image reaches a child before a parent has seen it.
+Pictures are made while the parent reviews the book behind the gate, and the parent's approval
+covers text and pictures together, so the child's reader only ever shows pictures already stored
+for an approved book and has no way to ask for a new one. This extends #169's rule for text to
+pictures; it does not replace KAN-94's safety check, which is still owed before real use.
 
 **2026-12-08 (owner)** — **The subject label is judged against its own short list, not the
 policy.** `serving/book.py` checks the request and the story against the 15-category policy,

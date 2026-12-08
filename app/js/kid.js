@@ -603,10 +603,21 @@ function renderPage({ silent = false, from = 0 } = {}) {
     holder.append(word);
   }
 
-  /* The child's drawing, unaltered, or nothing at all. Showing the frame with no picture in
-   * it reads as a picture that failed to load. */
+  /* This page's picture when the approved book has one, the child's own drawing otherwise, or
+   * nothing at all. Showing the frame with no picture in it reads as a picture that failed to
+   * load. The pictures are only ever ones a parent approved with the book; this screen never
+   * asks for one to be made. */
   const hero = document.getElementById("page-art");
-  document.getElementById("page-art-figure").hidden = !hero.getAttribute("src");
+  const picture = (state.book.illustrations ?? []).find((item) => item.page_index === state.page);
+  const source = picture?.image_ref || state.drawing || "";
+  if (source) {
+    if (hero.getAttribute("src") !== source) hero.src = source;
+    hero.alt = picture ? picture.alt_text || "A picture for this page" : "Your drawing, in the story";
+  } else {
+    hero.removeAttribute("src");
+  }
+  hero.hidden = !source;
+  document.getElementById("page-art-figure").hidden = !source;
 
   // A page turn has to be visible to someone who cannot read what changed.
   if (!silent) {

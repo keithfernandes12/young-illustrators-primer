@@ -294,6 +294,25 @@
   padding: var(--space-2);
 }
 
+.review-picture {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  margin-top: var(--space-2);
+  aspect-ratio: 1;
+  object-fit: contain;
+  border-radius: var(--radius);
+  background: var(--table);
+}
+
+.review-picture[hidden] {
+  display: none;
+}
+
+.review-picture-status {
+  display: block;
+}
+
 .review-pages {
   display: grid;
   gap: var(--space-2);

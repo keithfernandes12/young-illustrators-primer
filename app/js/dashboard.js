@@ -19,6 +19,7 @@ import {
   deleteChild,
   editChild,
   grantConsent,
+  illustratePage,
   me,
   openGate,
   setPin,
@@ -277,6 +278,52 @@ async function paintChildren() {
 
 let reviewTimer = null;
 
+/* One page of a story under review: its words, and a place for its picture. */
+function reviewPage(item, text, index) {
+  const drawn = (item.illustrations ?? []).find((picture) => picture.page_index === index);
+  const picture = el("img", {
+    className: "review-picture",
+    alt: drawn?.alt_text || `A picture for page ${index + 1}`,
+    hidden: !drawn,
+  });
+  if (drawn) picture.src = drawn.image_ref;
+  const status = el("span", { className: "note review-picture-status" }, "");
+  const row = el("li", {}, el("span", {}, text, picture, status));
+  row.dataset.page = String(index);
+  return row;
+}
+
+/* Ask for each page's picture in turn, and show it as it arrives. One at a time, because the
+ * illustrator draws one page at a time and a burst would only queue behind it. The approval
+ * covers what the parent can see here, so a page whose picture failed says so rather than
+ * looking finished. Pictures are only made on this screen, behind the gate: the child's reader
+ * shows what is stored and never asks for more. */
+async function drawPictures(item, body) {
+  for (let index = 0; index < item.story.pages.length; index += 1) {
+    const row = body.querySelector(`li[data-page="${index}"]`);
+    if (!row || !row.isConnected) return;
+    const picture = row.querySelector(".review-picture");
+    const status = row.querySelector(".review-picture-status");
+    if (!picture.hidden) continue;
+    status.textContent = "Drawing a picture…";
+    try {
+      const made = await illustratePage(item.book_id, index);
+      picture.src = made.image_ref;
+      picture.alt = made.alt_text || picture.alt;
+      picture.hidden = false;
+      status.textContent = "";
+    } catch (error) {
+      if (error.code === "illustrator_unavailable" && error.message === "Pictures are not switched on.") {
+        /* Off in this deployment: say it once, on the first page, and stop asking. */
+        status.textContent = "Pictures are not switched on, so this story will show the drawing.";
+        return;
+      }
+      if (error.code === "not_in_review" || error.code === "book_changed") return;
+      status.textContent = "No picture for this page; it will show the drawing instead.";
+    }
+  }
+}
+
 async function paintReviews() {
   const holder = document.getElementById("reviews");
   holder.textContent = "";
@@ -327,7 +374,7 @@ async function paintReviews() {
         "div",
         {},
         el("h4", { className: "book-title" }, item.story.title),
-        el("ol", { className: "review-pages" }, ...item.story.pages.map((page) => el("li", {}, el("span", {}, page)))),
+        el("ol", { className: "review-pages" }, ...item.story.pages.map((page, index) => reviewPage(item, page, index))),
       ),
     );
     card.append(body);
@@ -377,6 +424,11 @@ async function paintReviews() {
       ),
     );
     holder.append(card);
+    /* Only now, with the card on the page: `drawPictures` stops when a row is no longer
+     * connected (the parent left or the queue repainted), so starting it before the card is
+     * attached made it stop before the first page -- no picture asked for, and not even the
+     * "not switched on" note. */
+    drawPictures(item, body);
   }
 }
 
