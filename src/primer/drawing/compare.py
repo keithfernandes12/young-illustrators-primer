@@ -234,7 +234,8 @@ def bar_chart(
     bar = group * 0.8 / max(len(names), 1)
     parts = [
         (
-            f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" '
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} '
+            f'{height}" '
             'font-family="sans-serif" font-size="11">'
         ),
         f'<rect width="{width}" height="{height}" fill="#ffffff"/>',
@@ -261,7 +262,8 @@ def bar_chart(
                 f'font-size="10">{value:.3f}</text>'
             )
         parts.append(
-            f'<text x="{x0 + group * 0.4:.1f}" y="{height - foot + 16}" text-anchor="middle">{escape(category)}</text>'
+            f'<text x="{x0 + group * 0.4:.1f}" y="{height - foot + 16}" '
+            f'text-anchor="middle">{escape(category)}</text>'
         )
     if reference:
         label, value = reference
@@ -273,7 +275,8 @@ def bar_chart(
         )
     for j, name in enumerate(names):
         parts.append(
-            f'<rect x="{left + j * 140}" y="{height - 22}" width="10" height="10" fill="{colours[j % len(colours)]}"/>'
+            f'<rect x="{left + j * 140}" y="{height - 22}" width="10" height="10" '
+            f'fill="{colours[j % len(colours)]}"/>'
             f'<text x="{left + j * 140 + 14}" y="{height - 13}">{escape(name)}</text>'
         )
     parts.append("</svg>")
@@ -500,8 +503,10 @@ def main(argv: list[str] | None = None) -> int:
         write_atomic(args.out_dir / name, svg)
         plots.append(args.out_dir / name)
     print(
-        f"{'PROMOTE' if verdict['promote'] else 'NOT PROMOTED'}: top-5 {verdict['candidate_top5']:.4f} against "
-        f"{verdict['baseline_top5']:.4f}; bias bar {'passes' if verdict['bias_passes'] else 'fails'}. {verdict['reason']}."
+        f"{'PROMOTE' if verdict['promote'] else 'NOT PROMOTED'}: top-5 {verdict['candidate_top5']:.4f} "
+        "against "
+        f"{verdict['baseline_top5']:.4f}; bias bar {'passes' if verdict['bias_passes'] else 'fails'}. "
+        f"{verdict['reason']}."
     )
     if args.mlflow:
         log_to_mlflow("compare", verdict, out, args.owner, "s6i-compare", extra_artifacts=plots)

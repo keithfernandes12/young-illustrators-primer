@@ -161,7 +161,9 @@ def source_status(sources: pd.DataFrame, runs: pd.DataFrame) -> pd.DataFrame:
                     status = f"✅ processed, in {tag}"
                 else:
                     status = "✅ processed" if furthest == "preprocess" else f"✅ {furthest}"
-            processed = source_runs[(source_runs["stage"] == "preprocess") & (source_runs["status"] == "success")]
+            processed = source_runs[
+                (source_runs["stage"] == "preprocess") & (source_runs["status"] == "success")
+            ]
             records = _records(processed.iloc[0]) if not processed.empty else None
             updated = latest["when"]
         rows.append({
@@ -205,8 +207,13 @@ def activity(project: dict, runs: pd.DataFrame, sources: pd.DataFrame, versions:
         elif "preprocess" in by_stage:
             processed = by_stage["preprocess"]
             # Only when both count the same unit (picture books fetch stories but process pages).
-            raw = f" from {int(ingest['records_out']):,} fetched" if ingest is not None \
-                and pd.notna(ingest["records_out"]) and ingest["records_out"] >= processed["records_out"] else ""
+            raw = (
+                f" from {int(ingest['records_out']):,} fetched"
+                if ingest is not None
+                and pd.notna(ingest["records_out"])
+                and ingest["records_out"] >= processed["records_out"]
+                else ""
+            )
             icon, text = "✅", f"**{name}**: {int(processed['records_out']):,} records processed{raw}"
         else:
             last = group.sort_values("when").iloc[-1]

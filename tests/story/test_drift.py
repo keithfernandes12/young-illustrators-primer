@@ -15,10 +15,19 @@ PRODUCTION = {"target_word_inclusion": 0.20, "success_rate": 0.20, "first_attemp
 
 
 def record(status="ok", wanted=2, found=2, outcomes=("ok",), first_json=True, age=4) -> dict:
-    return {"event": "story_request", "status": status, "n_target_words": wanted, "target_words_included": found,
-            "outcomes": list(outcomes), "first_attempt_valid_json": first_json, "age": age,
-            "mean_target_word_len": 3.0, "reading_level_target": 0.5, "has_character_name": False,
-            "has_setting": False}
+    return {
+        "event": "story_request",
+        "status": status,
+        "n_target_words": wanted,
+        "target_words_included": found,
+        "outcomes": list(outcomes),
+        "first_attempt_valid_json": first_json,
+        "age": age,
+        "mean_target_word_len": 3.0,
+        "reading_level_target": 0.5,
+        "has_character_name": False,
+        "has_setting": False,
+    }
 
 
 def no_drift(reference, current, cfg, html):
@@ -32,14 +41,27 @@ def all_drift(reference, current, cfg, html):
 def test_log_export_keeps_only_story_request_payloads(tmp_path):
     path = tmp_path / "logs.json"
     refused = {"event": "story_request", "status": "refused_input", "refused_category": "violence"}
-    path.write_text(json.dumps([{"jsonPayload": record()}, {"jsonPayload": {"event": "other"}}, {"textPayload": "x"},
-                                {"jsonPayload": refused}]))
+    path.write_text(
+        json.dumps(
+            [
+                {"jsonPayload": record()},
+                {"jsonPayload": {"event": "other"}},
+                {"textPayload": "x"},
+                {"jsonPayload": refused},
+            ]
+        )
+    )
     assert len(load_log_records(path)) == 1  # a refused request never reached the model
 
 
 def test_rates_follow_evaluate_a_crash_counts_as_nothing_returned():
-    rates = live_rates([record(), record(status="generation_failed", found=0, outcomes=("unsafe", "invalid_json")),
-                        {"event": "story_request", "status": "error", "n_target_words": 2}])
+    rates = live_rates(
+        [
+            record(),
+            record(status="generation_failed", found=0, outcomes=("unsafe", "invalid_json")),
+            {"event": "story_request", "status": "error", "n_target_words": 2},
+        ]
+    )
     assert rates["target_word_inclusion"] == round(2 / 6, 4)
     assert rates["success_rate"] == round(1 / 3, 4)
     assert rates["raw_safety_flag_rate"] == round(1 / 3, 4)
@@ -63,7 +85,9 @@ def test_drift_in_enough_columns_retrains():
 
 
 def test_decay_beyond_tolerance_retrains():
-    failing = [record(status="generation_failed", found=0, outcomes=("missing_words",) * 3)] * CFG["min_requests"]
+    failing = [record(status="generation_failed", found=0, outcomes=("missing_words",) * 3)] * CFG[
+        "min_requests"
+    ]
     d = decide(failing, [record()], PRODUCTION, CFG, drift_fn=no_drift)
     assert d["retrain"] is True
     assert any(r.startswith("decay: target_word_inclusion") for r in d["reasons"])

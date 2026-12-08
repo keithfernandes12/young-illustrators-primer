@@ -113,7 +113,9 @@ def test_it_reproduces_the_illustration_areas_val_test_split_exactly():
 def test_it_reproduces_the_story_areas_salted_hash():
     from primer.story.data import hash_fraction as story_hash_fraction
 
-    assert all(hash_fraction(key, salt="pool:") == story_hash_fraction(key, salt="pool:") for key in KEYS[:500])
+    assert all(
+        hash_fraction(key, salt="pool:") == story_hash_fraction(key, salt="pool:") for key in KEYS[:500]
+    )
 
 
 def test_the_module_imports_no_model_area():

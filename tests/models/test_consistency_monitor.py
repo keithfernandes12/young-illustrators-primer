@@ -65,14 +65,18 @@ def test_too_few_judged_books_concludes_nothing():
 
 def test_more_unjudged_books_is_reported_but_never_triggers_recalibration():
     """A rise in books without an approved reference is an upstream change, not scorer decay."""
-    decision = mon.assess(records(normal(0.9, seed=6)), records(normal(0.9, seed=6)[::-1], unjudged=200), POLICY)
+    decision = mon.assess(
+        records(normal(0.9, seed=6)), records(normal(0.9, seed=6)[::-1], unjudged=200), POLICY
+    )
     assert decision["input_shift"] is True
     assert decision["status"] == "PASS"
     assert decision["recalibration_requested"] is False
 
 
 def test_unjudged_books_do_not_drag_the_judged_mean_down():
-    decision = mon.assess(records(normal(0.9, seed=8)), records(normal(0.9, seed=8)[::-1], unjudged=150), POLICY)
+    decision = mon.assess(
+        records(normal(0.9, seed=8)), records(normal(0.9, seed=8)[::-1], unjudged=150), POLICY
+    )
     assert "mean_score_drop" not in decision["breaches"]
     assert decision["judged_books"]["observed"] == 200
 
@@ -86,7 +90,9 @@ def test_book_record_carries_numbers_only_and_marks_unjudged_books():
     for record in (judged, unjudged):
         assert set(record) == {"score", "judged", "consistent", "pages", "weakest_identity"}
         assert all(value is None or isinstance(value, bool | int | float | str) for value in record.values())
-    assert judged["weakest_identity"] == min(scorer.score([b"\x01\x02" * 10], [b"\x01\x02" * 10, b"\x09" * 20]).identity)
+    assert judged["weakest_identity"] == min(
+        scorer.score([b"\x01\x02" * 10], [b"\x01\x02" * 10, b"\x09" * 20]).identity
+    )
 
 
 def test_an_unjudged_result_has_no_verdict_even_with_a_threshold():
@@ -132,18 +138,28 @@ def test_cli_writes_the_decision_exits_by_status_and_notifies_on_request(tmp_pat
     sent = []
     from primer.data import alerts
 
-    monkeypatch.setattr(alerts, "send_alert", lambda subject, body, config=None: sent.append((subject, body)) or True)
+    monkeypatch.setattr(
+        alerts, "send_alert", lambda subject, body, config=None: sent.append((subject, body)) or True
+    )
     (tmp_path / "base.json").write_text(json.dumps(records(normal(0.9, seed=11))), encoding="utf-8")
     (tmp_path / "seen.json").write_text(json.dumps(records(normal(observed_mean, seed=12))), encoding="utf-8")
     out = tmp_path / "out" / "decision.json"
-    argv = ["--baseline", str(tmp_path / "base.json"), "--observed", str(tmp_path / "seen.json"), "--out", str(out),
-            "--notify"]
+    argv = [
+        "--baseline",
+        str(tmp_path / "base.json"),
+        "--observed",
+        str(tmp_path / "seen.json"),
+        "--out",
+        str(out),
+        "--notify",
+    ]
     assert mon.main(argv) == code
     assert json.loads(out.read_text(encoding="utf-8"))["status"] == status
     assert len(sent) == 1 and status in sent[0][0]
 
 
-# ------------------------------------------------------------------ #111 review (F1): records that can be logged
+# ------------------------------------------------------------------ #111 review (F1): records that can be
+# logged
 
 
 def test_a_book_record_can_be_logged_through_a_real_logger(caplog):

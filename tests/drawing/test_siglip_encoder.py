@@ -328,7 +328,9 @@ def loading_with(monkeypatch, config, size) -> SiglipEncoder:
 
     processor = StubProcessor()
     processor.image_processor = SimpleNamespace(size=size)
-    monkeypatch.setattr(transformers.AutoModel, "from_pretrained", lambda name, **kwargs: StubTower([0.0] * 4))
+    monkeypatch.setattr(
+        transformers.AutoModel, "from_pretrained", lambda name, **kwargs: StubTower([0.0] * 4)
+    )
     monkeypatch.setattr(transformers.AutoProcessor, "from_pretrained", lambda name, **kwargs: processor)
     return SiglipEncoder(config, device="cpu")
 

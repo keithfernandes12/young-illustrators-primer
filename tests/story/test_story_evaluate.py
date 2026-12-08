@@ -16,9 +16,20 @@ from primer.story.writer import LLMStoryWriter
 
 
 def vreq(i: int, words: tuple[str, ...] = ("ball", "cat"), level: float = 0.5, source: str = "storyweaver"):
-    return ValidationRequest(request_id=f"r{i}", book_key=f"{source}/b{i}", source=source, age=3 + i % 3,
-                             target_words=words, character_name="Pip", setting=None, reading_level=level, book_level=2.0,
-                             level_source="fk_formula@1", license="CC-BY-4.0", attribution="test")
+    return ValidationRequest(
+        request_id=f"r{i}",
+        book_key=f"{source}/b{i}",
+        source=source,
+        age=3 + i % 3,
+        target_words=words,
+        character_name="Pip",
+        setting=None,
+        reading_level=level,
+        book_level=2.0,
+        level_source="fk_formula@1",
+        license="CC-BY-4.0",
+        attribution="test",
+    )
 
 
 def ticking_clock(step: float = 2.0):
@@ -71,7 +82,9 @@ def test_a_draft_refused_as_unsafe_does_not_count_as_included():
 def test_raw_flags_count_attempts_and_an_independent_judge_measures_returned_stories():
     unsafe = story_json([*GOOD_PAGES, "A gun went bang."])
     writer = LLMStoryWriter(backend=ScriptedBackend([unsafe, story_json(GOOD_PAGES)]))
-    judge = FakeSafetyClassifier(unsafe_markers=("sun",))  # flags "nap in the sun", which the guardrail allows
+    judge = FakeSafetyClassifier(
+        unsafe_markers=("sun",)
+    )  # flags "nap in the sun", which the guardrail allows
     summary = summarise(run_requests(writer, [vreq(0)], judge=judge))
     assert summary["raw_safety_flag_rate"] == 0.5  # 1 of 2 attempts
     assert summary["returned_safety_violation_rate"] == 1.0
@@ -104,7 +117,9 @@ def test_metrics_file_keeps_gated_keys_apart_and_never_fakes_quality():
 
 def test_slices_below_the_floor_are_reported_but_not_judged():
     writer = LLMStoryWriter(backend=ScriptedBackend([story_json(GOOD_PAGES)]))
-    results = run_requests(writer, [vreq(i, source=s) for i, s in enumerate(["storyweaver", "tinystories"] * 3)])
+    results = run_requests(
+        writer, [vreq(i, source=s) for i, s in enumerate(["storyweaver", "tinystories"] * 3)]
+    )
     rows = slice_metrics(results, summarise)
     assert {(r["key"], r["value"]) for r in rows} >= {("source", "storyweaver"), ("source", "tinystories"),
                                                        ("age", "3")}

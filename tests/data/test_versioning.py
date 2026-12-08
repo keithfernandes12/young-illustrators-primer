@@ -13,7 +13,9 @@ ROWS = [f"Story number {i} is a short tale about a cat." for i in range(8)]
 def source(tinystories_config, store, monkeypatch):
     ids = iter(f"2026101{i}T000000Z" for i in range(10))
     monkeypatch.setattr(pipeline, "new_batch_id", lambda: next(ids))
-    return TinyStories(tinystories_config, store, fetch=lambda off, n: [{"text": t} for t in ROWS[off:off + n]])
+    return TinyStories(
+        tinystories_config, store, fetch=lambda off, n: [{"text": t} for t in ROWS[off : off + n]]
+    )
 
 
 def test_version_freezes_current_files(source, store):
@@ -26,7 +28,9 @@ def test_version_freezes_current_files(source, store):
     assert read_version("v1", store)["message"] == "first cut"
 
     manifests = [store.read_json(p) for p in store.glob("metadata/runs/*-version.json")]
-    assert [(m["source"], m["dataset_version"], m["records_total"]) for m in manifests] == [("tinystories", "v1", 4)]
+    assert [(m["source"], m["dataset_version"], m["records_total"]) for m in manifests] == [
+        ("tinystories", "v1", 4)
+    ]
 
     # New data after the freeze shows up in the current dataset but not in v1.
     pipeline.run_all(source, batch_size=4)

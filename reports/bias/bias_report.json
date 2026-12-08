@@ -1,7 +1,9 @@
 {
-  "created_at": "2026-11-11T09:28:55.356050+00:00",
+  "created_at": "2026-12-08T03:57:24.373202+00:00",
   "data_uri": "gs://young-illustrators-primer-data",
-  "max_country_share": 0.2,
+  "version": "v1.1",
+  "max_country_share": 0.25,
+  "training_country_cap": 0.25,
   "drawings": {
     "rows": 632746,
     "countries": 194,
@@ -171,16 +173,16 @@
       "CZ": 0.0157
     },
     "shares_after": {
-      "US": 0.2,
-      "GB": 0.104,
-      "CA": 0.0534,
-      "DE": 0.0477,
-      "AU": 0.0348,
-      "RU": 0.0333,
-      "BR": 0.0273,
-      "SE": 0.0246,
-      "FI": 0.0246,
-      "CZ": 0.0228
+      "US": 0.25,
+      "GB": 0.0975,
+      "CA": 0.0501,
+      "DE": 0.0447,
+      "AU": 0.0326,
+      "RU": 0.0312,
+      "BR": 0.0256,
+      "SE": 0.0231,
+      "FI": 0.023,
+      "CZ": 0.0214
     }
   },
   "stories": {
@@ -248,32 +250,32 @@
     "baseline": {
       "fit": {
         "slope": -0.12341972864871689,
-        "intercept": 0.21594578342862436
+        "intercept": 0.21594578342862442
       },
       "overall_mae": 0.7076596736569021,
       "category": [
         {
           "sensitive_feature_0": "Info",
           "excerpts": 2304.0,
-          "mae": 0.7711022205381544,
-          "mean_error": 0.10551332842618029,
+          "mae": 0.7711022205381545,
+          "mean_error": 0.10551332842618034,
           "teacher_score_mean": -1.2675664926653645
         },
         {
           "sensitive_feature_0": "Lit",
           "excerpts": 2419.0,
           "mae": 0.6472332048621913,
-          "mean_error": -0.10049719251505607,
+          "mean_error": -0.10049719251505598,
           "teacher_score_mean": -0.6621025111492352
         }
       ],
-      "category_mae_gap": 0.12386901567596309,
-      "category_mae_gap_all_slices": 0.12386901567596309,
+      "category_mae_gap": 0.1238690156759632,
+      "category_mae_gap_all_slices": 0.1238690156759632,
       "era": [
         {
           "sensitive_feature_0": "before 1850",
           "excerpts": 63.0,
-          "mae": 0.7476886671064714,
+          "mae": 0.7476886671064715,
           "mean_error": 0.6061409193061571,
           "teacher_score_mean": -1.842257629079365
         },
@@ -281,40 +283,40 @@
           "sensitive_feature_0": "1850\u20131899",
           "excerpts": 1542.0,
           "mae": 0.7558224591626796,
-          "mean_error": 0.09959278306563871,
+          "mean_error": 0.0995927830656388,
           "teacher_score_mean": -1.1066844853683526
         },
         {
           "sensitive_feature_0": "1900\u20131949",
           "excerpts": 1455.0,
-          "mae": 0.6835019653102086,
-          "mean_error": 0.12459677417971324,
+          "mae": 0.6835019653102087,
+          "mean_error": 0.1245967741797133,
           "teacher_score_mean": -1.0955526496762886
         },
         {
           "sensitive_feature_0": "1950\u20131999",
           "excerpts": 34.0,
           "mae": 0.502822024983236,
-          "mean_error": 0.027574654489551462,
+          "mean_error": 0.02757465448955151,
           "teacher_score_mean": -0.8952177886764706
         },
         {
           "sensitive_feature_0": "2000+",
           "excerpts": 1620.0,
           "mae": 0.6877748111450429,
-          "mean_error": -0.22855960293553798,
+          "mean_error": -0.2285596029355379,
           "teacher_score_mean": -0.6625482478098765
         },
         {
           "sensitive_feature_0": "unknown",
           "excerpts": 9.0,
-          "mae": 0.43416868824842253,
-          "mean_error": -0.4131374813399982,
+          "mae": 0.4341686882484225,
+          "mean_error": -0.41313748133999817,
           "teacher_score_mean": -0.19275499499999998
         }
       ],
-      "era_mae_gap": 0.07232049385247108,
-      "era_mae_gap_all_slices": 0.3216537709142571
+      "era_mae_gap": 0.07232049385247097,
+      "era_mae_gap_all_slices": 0.3216537709142572
     },
     "strata": {
       "Info / 1850\u20131899": 593,
@@ -345,5 +347,96 @@
         "share_of_illustrations": 0.4481
       }
     ]
+  },
+  "character_drawings": {
+    "rows": 174981,
+    "by_slice": {
+      "figure size": [
+        {
+          "figure size": "under 15% of the page",
+          "drawings": 15956,
+          "share": 0.0912,
+          "rare": true
+        },
+        {
+          "figure size": "15\u201335%",
+          "drawings": 48578,
+          "share": 0.2776,
+          "rare": false
+        },
+        {
+          "figure size": "35\u201360%",
+          "drawings": 61901,
+          "share": 0.3538,
+          "rare": false
+        },
+        {
+          "figure size": "over 60%",
+          "drawings": 48546,
+          "share": 0.2774,
+          "rare": false
+        }
+      ],
+      "capture resolution": [
+        {
+          "capture resolution": "1280 px or less",
+          "drawings": 15358,
+          "share": 0.0878,
+          "rare": true
+        },
+        {
+          "capture resolution": "1281\u20132048 px",
+          "drawings": 67518,
+          "share": 0.3859,
+          "rare": false
+        },
+        {
+          "capture resolution": "over 2048 px",
+          "drawings": 92105,
+          "share": 0.5264,
+          "rare": false
+        }
+      ],
+      "page shape": [
+        {
+          "page shape": "portrait",
+          "drawings": 152841,
+          "share": 0.8735,
+          "rare": false
+        },
+        {
+          "page shape": "square",
+          "drawings": 4773,
+          "share": 0.0273,
+          "rare": true
+        },
+        {
+          "page shape": "landscape",
+          "drawings": 17367,
+          "share": 0.0993,
+          "rare": true
+        }
+      ],
+      "pose": [
+        {
+          "pose": "other",
+          "drawings": 166853,
+          "share": 0.9535,
+          "rare": false
+        },
+        {
+          "pose": "arms raised above the head",
+          "drawings": 4132,
+          "share": 0.0236,
+          "rare": true
+        },
+        {
+          "pose": "cut off at the page edge",
+          "drawings": 3996,
+          "share": 0.0228,
+          "rare": true
+        }
+      ]
+    }
   }
 }

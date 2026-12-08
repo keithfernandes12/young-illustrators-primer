@@ -42,9 +42,16 @@ Image | Description | Illustrator | License
 def test_parse_story_joins_wrapped_lines_and_reads_credits():
     story = parse_story(STORY)
     assert story["title"] == "Goat, Dog, and Cow"
-    assert story["pages"] == ["Goat, Dog, and Cow were great friends.", "When they reached the end of their journey."]
-    assert story["credits"] == {"license": "CC-BY", "text": "Fabian Wakholi",
-                                "illustration": "Marleen Visser", "language": "en"}
+    assert story["pages"] == [
+        "Goat, Dog, and Cow were great friends.",
+        "When they reached the end of their journey.",
+    ]
+    assert story["credits"] == {
+        "license": "CC-BY",
+        "text": "Fabian Wakholi",
+        "illustration": "Marleen Visser",
+        "language": "en",
+    }
 
 
 def test_parse_captions():
@@ -65,7 +72,10 @@ def test_align_images(n_images, label, expected):
 
 def story_md(title, n_pages, lang="en"):
     pages = "\n".join(f"##\nPage {i} of {title} is here.\n" for i in range(1, n_pages + 1))
-    return f"# {title}\n\n{pages}\n##\n* License: [CC-BY]\n* Text: Writer\n* Illustration: Artist\n* Language: {lang}\n"
+    return (
+        f"# {title}\n\n{pages}\n##\n* License: [CC-BY]\n* Text: Writer\n* Illustration: Artist\n"
+        f"* Language: {lang}\n"
+    )
 
 
 def fake_repos(n_stories=4, images_per_story=None, shas=("t1", "i1")):
@@ -121,12 +131,19 @@ def test_storybooks_end_to_end(store, batch_ids):
     first = pages[pages["book_id"] == "storyweaver-0001"].sort_values("page_number")
     assert [uri.rsplit("/", 2)[-2:] for uri in first["image_uri"]] == [["0001", "02.jpg"], ["0001", "03.jpg"]]
     assert first["image_caption"].tolist() == ["Goat and dog", "A taxi"]
-    assert set(pages.groupby("book_id")["image_alignment"].first()) == {"cover+pages", "cover+pages+back", "unaligned"}
+    assert set(pages.groupby("book_id")["image_alignment"].first()) == {
+        "cover+pages",
+        "cover+pages+back",
+        "unaligned",
+    }
     assert pages.loc[pages["book_id"] == "storyweaver-0003", "image_uri"].isna().all()
     assert pages["attribution"].iloc[0] == "Text: Writer; Illustration: Artist; StoryWeaver"
 
     books = read_dataset("stories_text", store)
-    assert len(books) == 10 and books["text"].iloc[0] == "Page 1 of Story 1 is here.\n\nPage 2 of Story 1 is here."
+    assert (
+        len(books) == 10
+        and books["text"].iloc[0] == "Page 1 of Story 1 is here.\n\nPage 2 of Story 1 is here."
+    )
     # What it writes is what it declares, which is what the data check's source mix reads.
     written = {path.split("/")[1] for path in store.glob("processed/**/*.parquet")}
     assert written == {source.dataset, *source.also_writes}

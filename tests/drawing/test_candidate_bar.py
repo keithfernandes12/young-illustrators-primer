@@ -250,4 +250,6 @@ def test_bias_reports_baseline_candidate_flag_must_be_a_full_sha256(value, capsy
         bias_report.parser().parse_args([*required, "--baseline-candidate", value])
     assert exit_info.value.code == 2
     assert "not a full sha256" in capsys.readouterr().err
-    assert bias_report.parser().parse_args([*required, "--baseline-candidate", FULL]).baseline_candidate == FULL
+    assert (
+        bias_report.parser().parse_args([*required, "--baseline-candidate", FULL]).baseline_candidate == FULL
+    )

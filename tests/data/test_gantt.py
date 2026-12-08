@@ -22,12 +22,20 @@ def ti(task_id, start, end, state="success"):
 
 
 # Two parallel source groups, then the two final tasks. Picture books are the long pole.
-RUN = {"task_instances": [
-    ti("tinystories.ingest", 0, 18), ti("tinystories.validate", 18, 24), ti("tinystories.preprocess", 24, 40),
-    ti("storyweaver.ingest", 0, 300), ti("storyweaver.validate", 300, 310), ti("storyweaver.preprocess", 310, 330),
-    ti("summarize", 330, 339), ti("check_data", 330, 360),
-    ti("amateur_drawings.ingest", None, None, state="skipped"),
-], "total_entries": 9}
+RUN = {
+    "task_instances": [
+        ti("tinystories.ingest", 0, 18),
+        ti("tinystories.validate", 18, 24),
+        ti("tinystories.preprocess", 24, 40),
+        ti("storyweaver.ingest", 0, 300),
+        ti("storyweaver.validate", 300, 310),
+        ti("storyweaver.preprocess", 310, 330),
+        ti("summarize", 330, 339),
+        ti("check_data", 330, 360),
+        ti("amateur_drawings.ingest", None, None, state="skipped"),
+    ],
+    "total_entries": 9,
+}
 
 
 def test_summary_names_the_slowest_group_and_the_overlap():
@@ -118,5 +126,7 @@ def test_the_cli_writes_both_files_and_prints_the_summary(tmp_path, capsys):
 
     assert cli.main(["gantt", str(exported), "--svg", str(svg), "--md", str(md), "--title", "Before"]) == 0
 
-    assert svg.read_text(encoding="utf-8").startswith("<svg") and md.read_text(encoding="utf-8").startswith("### Before")
+    assert svg.read_text(encoding="utf-8").startswith("<svg") and md.read_text(encoding="utf-8").startswith(
+        "### Before"
+    )
     assert json.loads(capsys.readouterr().out)["slowest_group"] == "storyweaver"

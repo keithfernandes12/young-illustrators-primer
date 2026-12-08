@@ -70,7 +70,7 @@ OPEN_COLUMNS = {"batch_id", "translator"}  # new batches and new names arrive wi
 # Free-text credits a source may legitimately leave empty: a book with no "# " title line, an
 # empty "* Illustration: []" credit, an empty caption cell. Empty there is not missing content.
 CREDIT_COLUMNS = {"title", "author", "illustrator", "translator", "image_caption"}
-LONG_TEXT = 200              # mean length above this: skip distinct counting, and stream it (stories, strokes)
+LONG_TEXT = 200  # mean length above this: skip distinct counting, and stream it (stories, strokes)
 TOP_VALUES = 10
 # Numeric columns whose valid range is fixed by what they count, not by the data seen so far. Their
 # contract uses these bounds instead of the observed range widened by 10% (KAN-90). n_keypoints counts
@@ -385,7 +385,9 @@ def build_suite(schema: dict[str, Any]):
 
     suite = gx.ExpectationSuite(name=f"{schema['dataset']}_contract")
     cols = schema["columns"]
-    suite.add_expectation(gx.expectations.ExpectTableColumnsToMatchSet(column_set=list(cols), exact_match=True))
+    suite.add_expectation(
+        gx.expectations.ExpectTableColumnsToMatchSet(column_set=list(cols), exact_match=True)
+    )
     suite.add_expectation(gx.expectations.ExpectTableRowCountToBeBetween(min_value=schema["min_rows"]))
     for name, spec in cols.items():
         if spec["max_null_fraction"] < 1.0:
@@ -396,12 +398,16 @@ def build_suite(schema: dict[str, Any]):
             suite.add_expectation(gx.expectations.ExpectColumnValuesToNotBeNull(column=name, mostly=1e-9))
         if "min" in spec:
             # Only the floor is a contract; going above "max" is a warning (see range_warnings).
-            suite.add_expectation(gx.expectations.ExpectColumnValuesToBeBetween(column=name, min_value=spec["min"]))
+            suite.add_expectation(
+                gx.expectations.ExpectColumnValuesToBeBetween(column=name, min_value=spec["min"])
+            )
         if "min_length" in spec:
             suite.add_expectation(gx.expectations.ExpectColumnValueLengthsToBeBetween(
                 column=name, min_value=spec["min_length"]))
         if "allowed" in spec:
-            suite.add_expectation(gx.expectations.ExpectColumnValuesToBeInSet(column=name, value_set=spec["allowed"]))
+            suite.add_expectation(
+                gx.expectations.ExpectColumnValuesToBeInSet(column=name, value_set=spec["allowed"])
+            )
     return suite
 
 
@@ -511,16 +517,33 @@ def text_contract(schema: dict[str, Any], text: dict[str, TextStats]) -> list[An
         if spec["max_null_fraction"] < 1.0:
             mostly = _sig(1.0 - spec["max_null_fraction"], direction="down")
             if non_null < mostly:
-                out.append(Anomaly(dataset, "error", "expect_column_values_to_not_be_null", name,
-                                   f"expect_column_values_to_not_be_null: {100 * (1 - non_null):.2f}% unexpected"))
+                out.append(
+                    Anomaly(
+                        dataset,
+                        "error",
+                        "expect_column_values_to_not_be_null",
+                        name,
+                        f"expect_column_values_to_not_be_null: {100 * (1 - non_null):.2f}% unexpected",
+                    )
+                )
         if "min_length" in spec and s.too_short is None:
             raise ValueError(f"{dataset}.{name}: the schema has a min_length but the stream did not count "
                              "short values; load the dataset with min_lengths(schema)")
         if "min_length" in spec and s.too_short:
-            out.append(Anomaly(dataset, "error", "expect_column_value_lengths_to_be_between", name,
-                               f"expect_column_value_lengths_to_be_between: {100 * s.too_short / s.non_null:.2f}% "
-                               f"unexpected (shorter than {spec['min_length']})"))
-        for key, check in (("min", "expect_column_values_to_be_between"), ("allowed", "expect_column_values_to_be_in_set")):
+            out.append(
+                Anomaly(
+                    dataset,
+                    "error",
+                    "expect_column_value_lengths_to_be_between",
+                    name,
+                    f"expect_column_value_lengths_to_be_between: {100 * s.too_short / s.non_null:.2f}% "
+                    f"unexpected (shorter than {spec['min_length']})",
+                )
+            )
+        for key, check in (
+            ("min", "expect_column_values_to_be_between"),
+            ("allowed", "expect_column_values_to_be_in_set"),
+        ):
             if key in spec:
                 out.append(Anomaly(dataset, "error", check, name,
                                    f"{check}: the column is now long text (mean length {s.mean_length:.0f})"))
@@ -650,12 +673,25 @@ def _check_dataset(store: Store, dataset: str, run_id: str, created_at: str, sav
         if not prev:
             return None, [], context
         # Not saved as a profile, so the last good one stays the baseline and every empty run errors.
-        return ({"rows": 0, "compared_with": prev.get("run_id")},
-                [Anomaly(dataset, "error", "empty_dataset", None,
-                         f"no rows; the last check with data ({prev.get('run_id')}) had {prev.get('rows', 0):,}")],
-                context)
-    log.info("Checking %s (%s rows%s)", dataset, f"{data.rows:,}",
-             f"; streaming {', '.join(data.text)}" if data.text else "")
+        return (
+            {"rows": 0, "compared_with": prev.get("run_id")},
+            [
+                Anomaly(
+                    dataset,
+                    "error",
+                    "empty_dataset",
+                    None,
+                    f"no rows; the last check with data ({prev.get('run_id')}) had {prev.get('rows', 0):,}",
+                )
+            ],
+            context,
+        )
+    log.info(
+        "Checking %s (%s rows%s)",
+        dataset,
+        f"{data.rows:,}",
+        f"; streaming {', '.join(data.text)}" if data.text else "",
+    )
     profile = {"dataset": dataset, "run_id": run_id, "created_at": created_at, **data.profile()}
     anomalies: list[Anomaly] = []
     if schema is None:
@@ -665,7 +701,9 @@ def _check_dataset(store: Store, dataset: str, run_id: str, created_at: str, sav
     else:
         context = context or gx_context()
         found = validate(data.frame, schema, context, data.text)
-        anomalies += (found if shared else _as_local_root(schema, found)) + range_warnings(schema, profile, prev)
+        anomalies += (found if shared else _as_local_root(schema, found)) + range_warnings(
+            schema, profile, prev
+        )
     if prev:
         anomalies += drift(dataset, prev, profile)
     if save:
@@ -688,7 +726,9 @@ def check_datasets(store: Store | None = None, run_id: str | None = None, save: 
     report: dict[str, Any] = {"run_id": run_id, "created_at": datetime.now(UTC).isoformat(),
                               "data_uri": store.uri, "shared": shared, "datasets": {}, "anomalies": []}
     if not shared:
-        log.info("%s is not the shared bucket: its row floors and source-mix null limits are warnings", store.uri)
+        log.info(
+            "%s is not the shared bucket: its row floors and source-mix null limits are warnings", store.uri
+        )
     context = None
     for dataset in datasets:
         profile: dict[str, Any] | None
@@ -701,9 +741,12 @@ def check_datasets(store: Store | None = None, run_id: str | None = None, save: 
             anomalies = [Anomaly(dataset, "error", "check_failed", None, f"{type(e).__name__}: {e}")]
         if profile is None:
             continue
-        report["datasets"][dataset] = {"rows": profile["rows"], "errors": sum(a.severity == "error" for a in anomalies),
-                                       "warnings": sum(a.severity == "warning" for a in anomalies),
-                                       "compared_with": profile["compared_with"]}
+        report["datasets"][dataset] = {
+            "rows": profile["rows"],
+            "errors": sum(a.severity == "error" for a in anomalies),
+            "warnings": sum(a.severity == "warning" for a in anomalies),
+            "compared_with": profile["compared_with"],
+        }
         report["anomalies"] += [asdict(a) for a in anomalies]
         log.info("%-16s %10s rows, %d errors, %d warnings", dataset, f"{profile['rows']:,}",
                  report["datasets"][dataset]["errors"], report["datasets"][dataset]["warnings"])

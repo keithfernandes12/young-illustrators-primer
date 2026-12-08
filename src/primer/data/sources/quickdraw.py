@@ -141,11 +141,19 @@ class QuickDraw(Source):
             checks.min_records(records, 1),
             checks.required_fields(records, REQUIRED_FIELDS),
             checks.unique(records, "key_id"),
-            checks.max_ratio("malformed_strokes", records, lambda r: not valid_strokes(r.get("drawing")), 0.001),
-            Check("recognized_share", share >= 0.5, f"{share:.1%} recognized by the game's model (minimum 50%)"),
-            Check("category_coverage", not short,
-                  f"{len(short)} categories under {minimum:,}: {', '.join(short[:5])}" if short
-                  else f"all {len(batch.get('categories', {}))} categories have {minimum:,}+ drawings"),
+            checks.max_ratio(
+                "malformed_strokes", records, lambda r: not valid_strokes(r.get("drawing")), 0.001
+            ),
+            Check(
+                "recognized_share", share >= 0.5, f"{share:.1%} recognized by the game's model (minimum 50%)"
+            ),
+            Check(
+                "category_coverage",
+                not short,
+                f"{len(short)} categories under {minimum:,}: {', '.join(short[:5])}"
+                if short
+                else f"all {len(batch.get('categories', {}))} categories have {minimum:,}+ drawings",
+            ),
         ]
 
     # -------------------------------------------------------------- preprocess

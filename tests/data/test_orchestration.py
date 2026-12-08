@@ -117,10 +117,17 @@ def test_freeze_version(fake_tinystories):
 
 def test_source_outcomes_from_task_states():
     states = {
-        "tinystories.ingest": "success", "tinystories.validate": "success", "tinystories.preprocess": "success",
-        "quickdraw.ingest": "success", "quickdraw.validate": "failed", "quickdraw.preprocess": "upstream_failed",
-        "clear_corpus.ingest": "skipped", "clear_corpus.validate": "skipped", "clear_corpus.preprocess": "skipped",
-        "sight_words.ingest": "failed", "sight_words.validate": "upstream_failed",
+        "tinystories.ingest": "success",
+        "tinystories.validate": "success",
+        "tinystories.preprocess": "success",
+        "quickdraw.ingest": "success",
+        "quickdraw.validate": "failed",
+        "quickdraw.preprocess": "upstream_failed",
+        "clear_corpus.ingest": "skipped",
+        "clear_corpus.validate": "skipped",
+        "clear_corpus.preprocess": "skipped",
+        "sight_words.ingest": "failed",
+        "sight_words.validate": "upstream_failed",
         "sight_words.preprocess": "upstream_failed",
         "kuperman_aoa.ingest": "running",
     }

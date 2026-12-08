@@ -4,7 +4,10 @@ import pytest
 
 
 def test_a_good_pr_passes(check_pr):
-    assert check_pr.problems("feat(data): add x (KAN-42)", "## Jira\n- KAN-42", ["feat(data): add x (KAN-42)"]) == []
+    assert (
+        check_pr.problems("feat(data): add x (KAN-42)", "## Jira\n- KAN-42", ["feat(data): add x (KAN-42)"])
+        == []
+    )
 
 
 @pytest.mark.parametrize("title, body, subjects, expected", [

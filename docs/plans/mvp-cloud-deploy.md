@@ -3437,7 +3437,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
     job persistence and authorized browser image delivery. The frontend timeout remains an integration
     decision until L4/full-book latency is measured.
   - Automated retraining/redeployment is not complete. Illustration's train/evaluate modules remain
-    stubs, and the approved consistency threshold is unset. The monitoring command emits a retraining
+    stubs; the consistency gate is ≥ 0.6883, a page-pair placeholder (KAN-48). The monitoring command emits a retraining
     request; it does not mislabel settings tuning as training. KAN-94 and KAN-105 remain dependencies.
   - No runtime service account `yip-illustrate` existed when queried. Cloud IAM/bootstrap is a
     person's operation under the deploy-cloud-run skill. The $5 budget authorized a bounded test,

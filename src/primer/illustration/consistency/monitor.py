@@ -53,7 +53,10 @@ RECORD_MESSAGE = "book consistency"
 RECALIBRATION_STEPS = (
     "python -m primer.illustration.consistency.experiment --out .local-data/consistency --mlflow",
     "python -m primer.illustration.consistency.register --run-id <selected run from the step above>",
-    "point $PRIMER_CONSISTENCY_SCORER at the new scorer.json and redeploy (docs/runbooks/consistency-scorer.md)",
+    (
+        "point $PRIMER_CONSISTENCY_SCORER at the new scorer.json and redeploy "
+        "(docs/runbooks/consistency-scorer.md)"
+    ),
 )
 
 
@@ -125,7 +128,11 @@ def _scores(records: Sequence[Mapping[str, Any]]) -> list[float]:
 
 
 def _pass_rate(records: Sequence[Mapping[str, Any]]) -> float | None:
-    verdicts = [record["consistent"] for record in records if record.get("judged") and record.get("consistent") is not None]
+    verdicts = [
+        record["consistent"]
+        for record in records
+        if record.get("judged") and record.get("consistent") is not None
+    ]
     return sum(bool(v) for v in verdicts) / len(verdicts) if verdicts else None
 
 
@@ -139,7 +146,10 @@ def assess(baseline: Sequence[Mapping[str, Any]], observed: Sequence[Mapping[str
     from scipy.stats import ks_2samp
 
     base, seen = _scores(baseline), _scores(observed)
-    unjudged = {"baseline": round(_unjudged_share(baseline), 4), "observed": round(_unjudged_share(observed), 4)}
+    unjudged = {
+        "baseline": round(_unjudged_share(baseline), 4),
+        "observed": round(_unjudged_share(observed), 4),
+    }
     report: dict[str, Any] = {
         "judged_books": {"baseline": len(base), "observed": len(seen)},
         "unjudged_share": unjudged,
@@ -150,12 +160,19 @@ def assess(baseline: Sequence[Mapping[str, Any]], observed: Sequence[Mapping[str
 
     breaches: dict[str, Any] = {}
     mean_drop = sum(base) / len(base) - sum(seen) / len(seen)
-    report["mean_score"] = {"baseline": round(sum(base) / len(base), 4), "observed": round(sum(seen) / len(seen), 4)}
+    report["mean_score"] = {
+        "baseline": round(sum(base) / len(base), 4),
+        "observed": round(sum(seen) / len(seen), 4),
+    }
     if mean_drop > policy["max_mean_drop"]:
         breaches["mean_score_drop"] = round(mean_drop, 4)
     base_rate, seen_rate = _pass_rate(baseline), _pass_rate(observed)
     report["pass_rate"] = {"baseline": base_rate, "observed": seen_rate}
-    if base_rate is not None and seen_rate is not None and base_rate - seen_rate > policy["max_pass_rate_drop"]:
+    if (
+        base_rate is not None
+        and seen_rate is not None
+        and base_rate - seen_rate > policy["max_pass_rate_drop"]
+    ):
         breaches["pass_rate_drop"] = round(base_rate - seen_rate, 4)
     test = ks_2samp(base, seen)
     report["ks"] = {"statistic": round(float(test.statistic), 4), "p_value": float(test.pvalue)}
@@ -168,7 +185,10 @@ def assess(baseline: Sequence[Mapping[str, Any]], observed: Sequence[Mapping[str
         "breaches": breaches,
         "recalibration_requested": breached,
         "recalibration": {
-            "why": "the scorer is pretrained: recalibrating re-chooses the embedder and threshold on fresh pairs",
+            "why": (
+                "the scorer is pretrained: recalibrating re-chooses the embedder and threshold "
+                "on fresh pairs"
+            ),
             "steps": list(RECALIBRATION_STEPS),
         } if breached else None,
         **report,
@@ -178,18 +198,28 @@ def assess(baseline: Sequence[Mapping[str, Any]], observed: Sequence[Mapping[str
 def notification(decision: Mapping[str, Any]) -> tuple[str, str]:
     """Subject and body for the email ``--notify`` sends. Numbers only, as in the records."""
     subject = f"stage 6 consistency monitoring: {decision['status']}"
-    lines = [f"Status: {decision['status']}", f"Judged books: {decision['judged_books']}",
-             f"Unjudged share: {decision['unjudged_share']}" + (" (input shift)" if decision["input_shift"] else "")]
+    lines = [
+        f"Status: {decision['status']}",
+        f"Judged books: {decision['judged_books']}",
+        f"Unjudged share: {decision['unjudged_share']}"
+        + (" (input shift)" if decision["input_shift"] else ""),
+    ]
     if decision.get("breaches"):
         lines.append(f"Breaches: {decision['breaches']}")
     if decision.get("recalibration"):
-        lines += ["", "Recalibration requested. A person runs:", *(f"  {step}" for step in decision["recalibration"]["steps"])]
+        lines += [
+            "",
+            "Recalibration requested. A person runs:",
+            *(f"  {step}" for step in decision["recalibration"]["steps"]),
+        ]
     return subject, "\n".join(lines) + "\n"
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--baseline", type=Path, required=True, help="book records from the approved baseline window")
+    parser.add_argument(
+        "--baseline", type=Path, required=True, help="book records from the approved baseline window"
+    )
     parser.add_argument("--observed", type=Path, required=True, help="book records from the window to check")
     parser.add_argument("--policy", type=Path, default=POLICY)
     parser.add_argument("--out", type=Path, required=True)

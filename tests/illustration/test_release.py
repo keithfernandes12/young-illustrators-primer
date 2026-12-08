@@ -370,3 +370,71 @@ def test_smoke_refuses_a_reply_for_a_different_page(monkeypatch):
     monkeypatch.setattr(sketch, "load_drawing", read)
     with pytest.raises(ValueError, match="different page index"):
         release.smoke("https://worker.example", "fake", "gs://synthetic/sketch.png", "selected", page_index=3)
+
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def _image_sources() -> set[str]:
+    """Every source file the illustration worker can import: src/primer/illustration and, following
+    its ``primer.*`` imports, every module they reach (a package's ``__init__`` runs too)."""
+    import ast
+
+    src = REPO / "src"
+
+    def module_file(parts: list[str]) -> Path | None:
+        path = src.joinpath(*parts)
+        for candidate in (path / "__init__.py", path.with_suffix(".py")):
+            if candidate.exists():
+                return candidate
+        return None
+
+    files = set((src / "primer" / "illustration").rglob("*.py"))
+    todo = list(files)
+    while todo:
+        names: set[str] = set()
+        for node in ast.walk(ast.parse(todo.pop().read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names |= {alias.name for alias in node.names}
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                names |= {node.module} | {f"{node.module}.{alias.name}" for alias in node.names}
+        for name in names:
+            parts = name.split(".")
+            if parts[0] != "primer":
+                continue
+            for i in range(1, len(parts) + 1):
+                found = module_file(parts[:i])
+                if found and found not in files:
+                    files.add(found)
+                    todo.append(found)
+    return {f.relative_to(REPO).as_posix() for f in files}
+
+
+def _matches(pattern: str, path: str) -> bool:
+    """Cloud Build's includedFiles glob: ``**`` crosses folders, ``*`` does not."""
+    import re
+
+    regex = re.escape(pattern).replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
+    return re.fullmatch(regex, path) is not None
+
+
+def test_trigger_watches_every_file_the_worker_image_imports():
+    import yaml
+
+    patterns = yaml.safe_load((REPO / "infra/illustration/trigger.yaml").read_text())["includedFiles"]
+    needed = _image_sources() | {
+        "src/primer/illustration/Dockerfile", "infra/illustration/cloudbuild.yaml",
+        "infra/illustration/constraints.txt", "pyproject.toml", "README.md",
+    }
+    assert "src/primer/data/bias.py" in needed  # the walk follows imports out of the package
+    missed = sorted(p for p in needed if not any(_matches(g, p) for g in patterns))
+    assert not missed, f"a change to these would not rebuild the image: {missed}"
+
+
+def test_trigger_only_builds_and_import_tests_the_image():
+    import yaml
+
+    build = yaml.safe_load((REPO / "infra/illustration/cloudbuild.yaml").read_text())
+    assert {step["name"] for step in build["steps"]} == {"gcr.io/cloud-builders/docker"}
+    assert [step["args"][0] for step in build["steps"]] == ["build", "run"]
+    assert "deploy" not in (REPO / "infra/illustration/cloudbuild.yaml").read_text()

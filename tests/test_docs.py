@@ -47,23 +47,42 @@ def test_a_valid_document_passes(check_docs, docs):
     assert check_docs.check(docs) == []
 
 
-@pytest.mark.parametrize("rel, text, expected", [
-    ("plans/Example_Plan.md", GOOD, "file name"),
-    ("plans/2026-10-25-plan.md", GOOD, "file name"),
-    ("plans/001-example.md", GOOD, "file name"),
-    ("plans/example-plan.md", GOOD.replace("rishiparekh", "{{GITHUB_USERNAME}}"), "unfilled placeholder"),
-    ("meeting-notes/weekly-sync.md", GOOD.replace("type: plan", "type: meeting-note").replace("active", "final"), "file name"),
-    ("plans/example-plan.md", "# no frontmatter\n", "missing frontmatter"),
-    ("plans/example-plan.md", GOOD.replace("author: rishiparekh\n", ""), "missing required field `author`"),
-    ("plans/example-plan.md", GOOD.replace("type: plan", "type: adr"), "type must be `plan`"),
-    ("plans/example-plan.md", GOOD.replace("status: active", "status: shipped"), "is not one of"),
-    ("plans/example-plan.md", GOOD.replace("created: 2026-10-25", "created: last week"), "must be a date"),
-    ("plans/example-plan.md", GOOD.replace("author: rishiparekh", "author: Rishi Parekh"), "GitHub username"),
-    ("plans/example-plan.md", GOOD.replace("[KAN-42]", "[sc-42]"), "KAN-42"),
-    ("plans/example-plan.md", GOOD.replace("[other-plan]", "[other-plan.md]"), "bare slug"),
-    ("plans/example-plan.md", GOOD.replace("jira:", "owner: x\njira:"), "unknown field `owner`"),
-    ("plans/example-plan.md", GOOD.replace("status: active", "status: superseded"), "superseded_by"),
-])
+@pytest.mark.parametrize(
+    "rel, text, expected",
+    [
+        ("plans/Example_Plan.md", GOOD, "file name"),
+        ("plans/2026-10-25-plan.md", GOOD, "file name"),
+        ("plans/001-example.md", GOOD, "file name"),
+        ("plans/example-plan.md", GOOD.replace("rishiparekh", "{{GITHUB_USERNAME}}"), "unfilled placeholder"),
+        (
+            "meeting-notes/weekly-sync.md",
+            GOOD.replace("type: plan", "type: meeting-note").replace("active", "final"),
+            "file name",
+        ),
+        ("plans/example-plan.md", "# no frontmatter\n", "missing frontmatter"),
+        (
+            "plans/example-plan.md",
+            GOOD.replace("author: rishiparekh\n", ""),
+            "missing required field `author`",
+        ),
+        ("plans/example-plan.md", GOOD.replace("type: plan", "type: adr"), "type must be `plan`"),
+        ("plans/example-plan.md", GOOD.replace("status: active", "status: shipped"), "is not one of"),
+        (
+            "plans/example-plan.md",
+            GOOD.replace("created: 2026-10-25", "created: last week"),
+            "must be a date",
+        ),
+        (
+            "plans/example-plan.md",
+            GOOD.replace("author: rishiparekh", "author: Rishi Parekh"),
+            "GitHub username",
+        ),
+        ("plans/example-plan.md", GOOD.replace("[KAN-42]", "[sc-42]"), "KAN-42"),
+        ("plans/example-plan.md", GOOD.replace("[other-plan]", "[other-plan.md]"), "bare slug"),
+        ("plans/example-plan.md", GOOD.replace("jira:", "owner: x\njira:"), "unknown field `owner`"),
+        ("plans/example-plan.md", GOOD.replace("status: active", "status: superseded"), "superseded_by"),
+    ],
+)
 def test_problems_are_reported(check_docs, docs, rel, text, expected):
     write(docs, rel, text)
     problems = check_docs.check(docs)

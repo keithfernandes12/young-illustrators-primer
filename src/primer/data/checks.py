@@ -20,7 +20,9 @@ def count_between(name: str, count: int, low: int, high: int | None = None) -> C
 
 def required_columns(columns: list[str], required: list[str]) -> Check:
     missing = [c for c in required if c not in columns]
-    return Check("required_columns", not missing, f"missing: {', '.join(missing)}" if missing else "all present")
+    return Check(
+        "required_columns", not missing, f"missing: {', '.join(missing)}" if missing else "all present"
+    )
 
 
 def required_fields(records: list[dict], fields: list[str], name: str = "required_fields") -> Check:
