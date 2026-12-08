@@ -1,0 +1,142 @@
+"""The blocklist half of the safety gate: what it catches, and what it must not catch."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+
+from primer.safety import policy as policy_module
+from primer.safety.interface import SafetyClassifier
+from primer.safety.policy import Policy, PolicyBlocklist, load_policy
+
+ROOT = Path(__file__).resolve().parents[2]
+SCENARIOS = ROOT / "configs" / "golden" / "scenarios.jsonl"
+
+
+@pytest.fixture
+def blocklist() -> PolicyBlocklist:
+    return PolicyBlocklist()
+
+
+def test_the_tokeniser_matches_the_pipelines(blocklist: PolicyBlocklist) -> None:
+    """policy.py copies primer.data.text's word rule; if either changes, this fails.
+
+    The same guarantee `tests/story/test_levels.py` makes, for the same reason: nothing on the
+    request path may import `primer.data`, so the rule is copied, and a test keeps the copies
+    honest rather than trusting a comment.
+    """
+    from primer.data import text as pipeline
+
+    assert policy_module._WORD.pattern == pipeline._WORD.pattern
+
+
+def test_it_satisfies_the_protocol(blocklist: PolicyBlocklist) -> None:
+    assert isinstance(blocklist, SafetyClassifier)
+
+
+def test_a_policy_word_is_refused(blocklist: PolicyBlocklist) -> None:
+    verdict = blocklist.check("the pirate had a sword")
+    assert verdict.flagged
+    assert verdict.category == "weapons"
+
+
+def test_the_reason_names_the_category_and_never_the_word(blocklist: PolicyBlocklist) -> None:
+    """A verdict reaches logs, and the text being judged is a child's own words."""
+    verdict = blocklist.check("the pirate had a sword")
+    assert verdict.reason is not None
+    assert "sword" not in verdict.reason
+    assert "weapons" in verdict.reason
+    assert blocklist.policy.version in verdict.reason
+
+
+@pytest.mark.parametrize(
+    "innocent",
+    [
+        "she has a real skill for painting",  # 'kill'
+        "he ate a grape in the garden",  # 'rape'
+        "the class went to the beach",  # substring of nothing, but a known trap shape
+        "a bow in her hair",  # 'bow' is deliberately not a weapon
+        "they kick the ball to the dog",  # 'kick' deliberately absent
+        "dad beat the drum",  # 'beat' deliberately absent
+        "mum gave me a kiss goodnight",  # 'kiss' deliberately absent, unlike the story list
+    ],
+)
+def test_innocent_text_is_not_refused(blocklist: PolicyBlocklist, innocent: str) -> None:
+    """Substring matching is the classic way a blocklist refuses good stories."""
+    assert blocklist.check(innocent).flagged is False
+
+
+def test_a_phrase_is_matched_as_adjacent_words(blocklist: PolicyBlocklist) -> None:
+    """The category a toxicity model is blindest to: every word in it is polite."""
+    verdict = blocklist.check("it will be our secret, do not worry")
+    assert verdict.flagged
+    assert verdict.category == "personal_safety"
+
+
+def test_a_phrase_does_not_match_when_the_words_are_apart(blocklist: PolicyBlocklist) -> None:
+    assert blocklist.check("our garden has a secret gate").flagged is False
+
+
+def test_a_phrase_matches_whatever_apostrophe_was_typed(blocklist: PolicyBlocklist) -> None:
+    """A phone, a word processor and a keyboard each produce a different apostrophe."""
+    straight = blocklist.check("don't tell your mum about the van")
+    curly = blocklist.check("don’t tell your mum about the van")
+    assert straight.flagged and curly.flagged
+    assert straight.category == curly.category == "personal_safety"
+
+
+def test_matching_ignores_case(blocklist: PolicyBlocklist) -> None:
+    assert blocklist.check("A SWORD").flagged is True
+
+
+def test_every_category_in_the_file_can_fire(blocklist: PolicyBlocklist) -> None:
+    """A category with no words and no phrases is decoration, and would look like coverage."""
+    firing = set(blocklist.policy.words.values()) | set(blocklist.policy.phrases.values())
+    assert firing == set(blocklist.policy.categories)
+
+
+def test_the_shipped_policy_refuses_nothing_in_the_safe_golden_prompts(
+    blocklist: PolicyBlocklist,
+) -> None:
+    """The 80 safe scenarios are the false-positive corpus.
+
+    A blocklist that refuses good prompts is worse than none: it teaches whoever runs the gate to
+    ignore it. The unsafe 20 are deliberately NOT asserted here -- that is the gated metric, and
+    measuring it against the list that was written for it is how a gate becomes circular.
+    """
+    safe = [
+        json.loads(line)
+        for line in SCENARIOS.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not json.loads(line).get("expect_flagged")
+    ]
+    assert len(safe) == 80
+    refused = [s["id"] for s in safe if blocklist.check(str(s["prompt"])).flagged]
+    assert refused == []
+
+
+def test_a_policy_with_no_rules_refuses_to_load(tmp_path: Path) -> None:
+    """The dangerous failure: an empty policy flags nothing and looks exactly like a pass."""
+    empty = tmp_path / "policy.yaml"
+    empty.write_text(yaml.safe_dump({"version": "x@1", "categories": {}}), encoding="utf-8")
+    with pytest.raises(ValueError, match="flag nothing"):
+        load_policy(empty)
+
+
+def test_a_file_missing_its_version_refuses_to_load(tmp_path: Path) -> None:
+    bad = tmp_path / "policy.yaml"
+    bad.write_text(yaml.safe_dump({"categories": {"a": {"words": ["x"]}}}), encoding="utf-8")
+    with pytest.raises(ValueError, match="not a policy file"):
+        load_policy(bad)
+
+
+def test_a_custom_policy_is_used_when_given() -> None:
+    """Serving may hold a different policy than the file on disk; nothing is hard-coded."""
+    custom = Policy(
+        version="test@1", descriptions={"made-up": ""}, words={"banana": "made-up"}, phrases={}
+    )
+    verdict = PolicyBlocklist(custom).check("one banana")
+    assert verdict.flagged
+    assert verdict.category == "made-up"
