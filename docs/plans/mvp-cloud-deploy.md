@@ -61,7 +61,7 @@ Read as of 2026-12-07, from the tree rather than from the slices that promised i
 | Stage | Implementation | Service | Client for `yip-api` | What `yip-api` uses today |
 |---|---|---|---|---|
 | Drawing recogniser | real (SigLIP 2, tuned candidate) | `yip-drawing`, a member's GPU behind a tunnel (owner, 2026-12-07) | `drawing/client.py` | the real one, when `DRAWING_WORKER_URL` is set |
-| Illustrator | real (SD 1.5 + ControlNet) | `yip-illustrate` on Cloud Run (no GPU route live: a CPU demo revision serves, pending #136) | `illustration/client.py` | **the Fake** — the client exists and nothing calls it |
+| Illustrator | real (SD 1.5 + ControlNet) | `yip-illustrate` on Cloud Run (no GPU route is live: a CPU demo revision serves; a one-page GPU canary smoke passed, per the README and the deployment runbook) | `illustration/client.py` | **the Fake** — the client exists and nothing calls it |
 | Story writer | real, demo-grade (`story_serve.yaml`: best available, **not gate-passing**) | `yip-story` on Cloud Run (`story/serve.py`; tooling in #104, live revision deployed by hand) | **none** | the Fake |
 | Safety classifier | **none** — `safety/model.py` is an 18-line stub that raises `NotImplementedError` | — | **none** | the Fake |
 | Readability scorer | **none** — `readability/model.py` is the same stub | — | **none** | the Fake |
