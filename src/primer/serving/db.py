@@ -90,8 +90,9 @@ MAX_OVERFLOW = 0
 #: How long a request waits for one of those connections before failing, instead of SQLAlchemy's
 #: default 30 s -- which Cloud Run's 300 s request timeout would happily allow, leaving a parent
 #: signing in with half a minute of spinner and then a 500. The wait is short in practice: the
-#: routes that fill `containerConcurrency` 8 (`/v1/drawings`, sized for upload memory) touch no
-#: database, and a checkout lasts milliseconds -- the PIN check and sign-in run Argon2 outside any
+#: routes that fill `containerConcurrency` 8 (`/v1/drawings`, sized for upload memory) hold a
+#: connection only for the session lookup the gate does first (a single indexed read, since #167),
+#: and a checkout lasts milliseconds -- the PIN check and sign-in run Argon2 outside any
 #: transaction. The exceptions are changing a PIN and an Argon2 rehash after a correct one
 #: (`gate.set_pin_now` and the rehash branch of the check), which hash while holding a connection
 #: for tens of milliseconds; they are rare, and two of them at once still clear well inside the

@@ -2292,6 +2292,13 @@ rediscovered from scratch.
 with no infrastructure at all — which is how the image was smoke-tested locally. A real loss,
 accepted because a publicly reachable endpoint that generates text must know who is asking.
 
+**What it does not clear:** public is not "safe for real children's drawings". The old manifest
+header said "private until sessions *and consent* exist"; sessions now do, consent does not, and
+KAN-223 (does Cloud Run's request log keep `?child_id=`) is open. Real children's drawings stay
+gated on KAN-94 and KAN-223; until then only synthetic or the team's own go to a public `yip-api`.
+Not in this change, and to be tracked: a per-caller throttle on the public sign-up and sign-in
+routes and on the paid ones, and tying `child_id` to the session's parent (the 2026-12-07 decision).
+
 
 
 ## Verified facts

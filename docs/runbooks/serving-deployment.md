@@ -63,7 +63,7 @@ ready, and a person decides it serves.
 
 **Three prerequisites that the gateway does not work without.** The first two are a person's and
 not this runbook's to do; the third is a flag in step 5. Without them you get a service that starts,
-becomes `Ready` and serves `/v1/books:dryRun` on Fakes, and fails on the first request that touches
+becomes `Ready` and serves `/healthz` and the web app, and fails on the first request that touches
 identity or the database:
 
 1. `roles/secretmanager.secretAccessor` on `primer-identity-api-key` for
@@ -128,14 +128,20 @@ docker rm -f yip-smoke 2>/dev/null    # a failed earlier run leaves the name tak
 docker run -d --name yip-smoke -e PORT=8080 -p 8111:8080 "$IMG"
 sleep 6
 curl -s http://localhost:8111/healthz
-curl -s -X POST http://localhost:8111/v1/books:dryRun -H "Content-Type: application/json" \
-  --data '{"child":{"age":5},"drawing":{"expected_label":"cat"},"story":{"prompt":"a cat","target_words":["cat"]},"options":{"pages":1,"style":"crayon"}}'
+curl -s -o /dev/null -w 'app %{http_code}\n' http://localhost:8111/
+curl -s -w ' <- gated %{http_code}\n' -X POST http://localhost:8111/v1/books:dryRun \
+  -H "Content-Type: application/json" --data '{}'
 docker rm -f yip-smoke
 ```
 
 `/healthz` returns `{"status":"ok"}` **here and only here** — see step 6 for why the same request
-fails through a Cloud Run URL. The dry run returns a book on Fakes. Do this locally rather
-than after deploying: a container that will not start is cheaper to find here than in Cloud Run.
+fails through a Cloud Run URL. `/` must answer **200**: that is the web app being served from the
+image, and it is the check that would have caught the image shipping without it (the build copies
+`app/` and `PRIMER_APP_ROOT=/work/app` points at it; a wrong path stops the container instead).
+The dry run must answer **401 `not_signed_in`**: since #167 it needs a signed-in parent, so it no
+longer returns a book on Fakes, and a bare container cannot sign anyone in (that needs the database).
+Do this locally rather than after deploying: a container that will not start is cheaper to find
+here than in Cloud Run.
 
 ### 4. Push
 
@@ -219,17 +225,23 @@ curl -s -o /dev/null -w '%{http_code}\n' \
 else means it did not. A 404 with an HTML body is the front end; a 403 is an authorisation
 failure; a connection error is the URL.
 
-To exercise the whole path on Fakes, which proves rather more:
+The two gated routes answer the same way for a caller with an identity token and no session:
 
 ```bash
-curl -s -X POST "$URL/v1/books:dryRun" -H "Content-Type: application/json" \
-  -H "Authorization: Bearer $(gcloud auth print-identity-token)" \
-  --data '{"child":{"age":5},"drawing":{"expected_label":"cat"},"story":{"prompt":"a cat","target_words":["cat"]},"options":{"pages":1,"style":"crayon"}}'
+for route in /v1/books:dryRun "/v1/drawings?child_id=x"; do
+  curl -s -o /dev/null -w "$route %{http_code}\n" -X POST "$URL$route" \
+    -H "Content-Type: application/json" \
+    -H "Authorization: Bearer $(gcloud auth print-identity-token)" --data '{}'
+done
 ```
 
+Both must print 401. The dry run itself no longer runs without a session (#167), so it cannot be
+exercised here with a token alone; do that by signing in through the app once the binding is
+granted, or through `/v1/sessions` for a parent whose address is verified.
+
 `Ready: True` on the revision only tells you the container started and listens. It is not evidence
-that a route works, and neither `/v1/me` nor `dryRun` reads the application tables, so neither is
-evidence the database is reachable. For that, exercise a route that reads the database **after**
+that a route works, and a request with no cookie reads no application table on any route above, so
+none of them is evidence the database is reachable. For that, exercise a route that reads the database **after**
 the three prerequisites are done.
 
 ### 7. Move traffic — a person
@@ -273,19 +285,35 @@ gcloud run services add-iam-policy-binding yip-api --project "$YIP_SHARED_PROJEC
 ```
 
 **Check this before you run it, every time**, because the binding is only safe while it is true:
-`/v1/drawings` and `/v1/books:dryRun` both refuse a caller with no session. A signed-out request to
-either must answer 401.
+`/v1/drawings` and `/v1/books:dryRun` both refuse a caller with no session. A request with no
+session must answer 401 from the application, on both routes. **Send an identity token**: before
+the binding the service is IAM-private, so a request without one never reaches the app and answers
+Cloud Run's own 403 or 404, which is not the answer you are checking for. The token gets the
+request past IAM, and the app then sees no session cookie.
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' -X POST "$URL/v1/books:dryRun" \
-  -H "Content-Type: application/json" --data '{}'
+for route in /v1/books:dryRun "/v1/drawings?child_id=x"; do
+  curl -s -w " <- $route %{http_code}\n" -X POST "$URL$route" \
+    -H "Content-Type: application/json" \
+    -H "Authorization: Bearer $(gcloud auth print-identity-token)" --data '{}'
+done
 ```
 
-401 is the pass. **Anything else and you must not grant the binding** — `/v1/drawings` forwards a
-child's drawing to a paid GPU worker, and that is what the binding would expose.
+Both must print 401 with `"error":"not_signed_in"` in the body (a body that is HTML is the front
+end, not the app). **Anything else and you must not grant the binding** — `/v1/drawings` forwards
+a child's drawing to a paid GPU worker, and that is what the binding would expose.
 
 IAM takes up to about two minutes to propagate. A request in the meantime answers with the same
 HTML 404 as an unauthorised one, so wait before concluding anything from a failure.
+
+**Public does not mean cleared for real children's drawings.** The old header on `service.yaml`
+said "private until sessions **and consent** exist". Sessions exist now; consent does not
+(`accounts.POLICY_VERSION` records which policy text was current, not that anyone agreed to it).
+KAN-223 is also open: Cloud Run's own request log may record `?child_id=` for `/v1/drawings`, and
+nobody has verified what it keeps. The plan already gates real children's drawings on KAN-94
+(`mvp-cloud-deploy`). Until both are settled, the only drawings sent to a public
+`yip-api` are **synthetic or the team's own**, never a real child's. That is a condition on use,
+not something the service enforces.
 
 ## If something goes wrong
 
