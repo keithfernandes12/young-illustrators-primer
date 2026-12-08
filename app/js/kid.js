@@ -19,7 +19,6 @@ import {
   currentChildId,
   rememberChild,
 } from "./api.js";
-import { sceneFor } from "./scenes.js";
 
 const steps = ["draw", "confirm", "making", "sent", "read", "refused", "oops"];
 /* False until the first screen has been painted, so the opening view leaves focus at the
@@ -604,16 +603,10 @@ function renderPage({ silent = false, from = 0 } = {}) {
     holder.append(word);
   }
 
-  /* Stage this page. The backdrop is ours and changes per beat of the story; the drawing is
-   * the child's and is only ever moved and scaled, never altered. */
-  const scene = sceneFor(state.page, state.book.story.pages.length);
-  document.getElementById("scene").innerHTML = scene.backdrop;
+  /* The child's drawing, unaltered, or nothing at all. Showing the frame with no picture in
+   * it reads as a picture that failed to load. */
   const hero = document.getElementById("page-art");
-  hero.style.setProperty("--hx", `${scene.hero.x}%`);
-  hero.style.setProperty("--hy", `${scene.hero.y}%`);
-  hero.style.setProperty("--hw", `${scene.hero.w}%`);
-  hero.style.setProperty("--hflip", scene.hero.flip ? "-1" : "1");
-  hero.alt = scene.alt;
+  document.getElementById("page-art-figure").hidden = !hero.getAttribute("src");
 
   // A page turn has to be visible to someone who cannot read what changed.
   if (!silent) {

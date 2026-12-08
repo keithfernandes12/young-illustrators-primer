@@ -141,17 +141,17 @@
              who cannot tell that the words changed. -->
         <p class="page-band" aria-hidden="true"></p>
 
-        <figure class="page-art">
-          <!-- The stage: our backdrop, the child's drawing laid over it like a cel on a
-               light table. js/scenes.js writes the backdrop; the drawing is never altered. -->
+        <!-- The child's own drawing, and nothing else. There was an invented backdrop here
+             -- a sky and a hill that js/scenes.js drew per page -- with a caption admitting the
+             illustrations were not built. It is gone: a child who drew an apple and was shown a
+             green hill learns that the Primer puts things in their book that they did not make.
+             The figure is hidden outright when there is no drawing to show, rather than framing
+             an empty box. The real illustrator (`yip-illustrate`) needs the drawing stored as an
+             object, which is S9b. -->
+        <figure class="page-art" id="page-art-figure" hidden>
           <div class="stage">
-            <div class="scene-layer" id="scene" aria-hidden="true"></div>
             <img class="hero" id="page-art" width="900" height="620" alt="Your drawing, in the story" />
           </div>
-          <figcaption class="not-built">
-            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9" /><path d="M12 8v5" /><path d="M12 16h.01" /></svg>
-            The scene is ours, the character is yours — painted illustrations are still being built
-          </figcaption>
         </figure>
 
         <p class="page-text" id="page-text"></p>

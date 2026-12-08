@@ -59,6 +59,18 @@
   flex: 1;
 }
 
+/* The drawing step alone is tighter: it is the one step whose main element is a fixed-height
+ * surface competing with four siblings for the same 680px, and the owner asked for more table
+ * (2026-12-08). Four gaps at 24px spend 96px of that; at 16px they spend 64. Measured at
+ * 1024x768 -- the way a tablet usually sits -- the table goes from 282px to 314px, and the
+ * heading, the crayons and the "Make my story" button all stay on the first screen.
+ *
+ * Scoped to `#step-draw`, not `.step`, because the reading and confirming steps are text and
+ * want the air. */
+#step-draw {
+  gap: var(--space-3);
+}
+
 .step[hidden] {
   display: none;
 }
@@ -110,11 +122,14 @@
 .canvas-wrap {
   position: relative;
   flex: 1;
-  min-height: 180px;
+  min-height: 240px;
   /* The rest of the step — heading, crayons, action row, gaps and padding — needs about
-     470px. Capping the table against the viewport keeps all of it on the first screen, which
-     is what landscape tablets (1024x768, the way a tablet usually sits) were failing. */
-  max-height: max(180px, calc(100dvh - 470px));
+     450px. Capping the table against the viewport keeps all of it on the first screen, which
+     is what landscape tablets (1024x768, the way a tablet usually sits) were failing.
+     Was 470: the crayons above lost 10px of height, and 10px of the slack went to the table
+     as well. Checked at 1024x768 that the heading, the crayons and the action row are all
+     still on the first screen — that check is the whole reason this cap exists. */
+  max-height: max(240px, calc(100dvh - 450px));
   /* Belt to the braces on #canvas below: nothing may paint outside the table. */
   overflow: hidden;
   display: flex;
@@ -229,9 +244,22 @@
   justify-content: center;
 }
 
+/* 94px, not `--tap-min`, and the difference matters.
+ *
+ * `--tap-min` is 104px because `kids-ux` sets that floor from Nielsen Norman Group's measured
+ * 2 cm minimum for a young child's target -- "nothing a child taps goes below 104". These are
+ * 10% under it, by the owner's decision on 2026-12-08, to give the drawing table more room.
+ *
+ * It is a local exception, written here rather than by lowering the token, so that the other
+ * eleven controls sized from `--tap-min` keep the floor. A crayon is also the most forgiving
+ * control on the screen: the colours sit in a row with 12px between them, a miss lands on a
+ * neighbouring colour rather than on nothing, and the result is visible and undoable in one
+ * stroke. The same 10% on the "I am done" button would not be.
+ *
+ * If a child is seen missing these, this is the number to put back. */
 .crayon {
-  width: var(--tap-min);
-  height: var(--tap-min);
+  width: 94px;
+  height: 94px;
   border-radius: var(--radius);
   background:
     linear-gradient(170deg, rgb(255 255 255 / 30%), transparent 52%),

@@ -89,29 +89,64 @@ KID_CONTROLS = (".crayon", ".tool", ".back", ".go", ".chip", ".reader-btn", ".re
 RULE = re.compile(r"(?P<selector>[^{}]+)\{(?P<body>[^{}]*)\}", re.DOTALL)
 
 
+#: Controls the owner has taken below the floor, with the date and the smallest size allowed.
+#:
+#: **An entry here is a decision, not a workaround.** Adding one weakens a rule drawn from
+#: measurements of children missing small targets, so it carries who decided and why, and the
+#: test still holds every other control to the floor. Removing an entry is always safe.
+FLOOR_EXCEPTIONS = {
+    # The owner asked for the crayon row 10% smaller to give the drawing table more room
+    # (2026-12-08). Allowed here and not for the other six controls because a crayon is the most
+    # forgiving target on the screen: the colours sit in a row 12px apart, so a miss lands on a
+    # neighbouring colour rather than on nothing, and one stroke undoes it. The buttons that
+    # leave the screen or send the story keep the floor.
+    ".crayon": 94,
+}
+
+
 def test_no_child_control_is_sized_below_the_floor():
     """A child control may be bigger than the floor; it may never be smaller.
 
     The failure this catches is someone shaving pixels off a control to make a row fit, which
     moves it under the floor without anyone noticing it was a floor. A literal *above* the floor
     is fine -- `min-width: 300px` on the refusal button makes it larger, not smaller.
+
+    An owner may still decide to go under, and `FLOOR_EXCEPTIONS` is where that is written down.
+    The exception is a floor of its own: a control listed there may not drift further down
+    either, so this keeps biting after the decision.
     """
     floor = int(re.search(r"--tap-min:\s*(\d+)px", read(APP / "css" / "tokens.css")).group(1))
     offenders: list[str] = []
     for rule in RULE.finditer(read(APP / "css" / "kid.css")):
         selector = rule.group("selector").strip().splitlines()[-1].strip()
-        if not any(control in selector for control in KID_CONTROLS):
+        matched = [control for control in KID_CONTROLS if control in selector]
+        if not matched:
             continue
+        allowed = min((FLOOR_EXCEPTIONS.get(control, floor) for control in matched), default=floor)
         for prop, value in re.findall(
             r"((?:min-)?(?:width|height)):\s*([^;]+);", rule.group("body")
         ):
             value = value.strip()
-            if re.fullmatch(r"\d+px", value) and int(value.rstrip("px")) < floor:
-                offenders.append(f"{selector} {{ {prop}: {value} }}")
+            if re.fullmatch(r"\d+px", value) and int(value.rstrip("px")) < allowed:
+                offenders.append(f"{selector} {{ {prop}: {value} }} (floor here: {allowed}px)")
     assert not offenders, (
-        f"a child control is sized below the {floor}px floor: {offenders}; size it from "
-        f"var(--tap-min) or var(--tap-primary)"
+        f"a child control is sized below its floor: {offenders}; size it from "
+        f"var(--tap-min) or var(--tap-primary), or record the owner's decision in "
+        f"FLOOR_EXCEPTIONS"
     )
+
+
+def test_the_floor_exceptions_are_each_a_deliberate_climbdown():
+    """Each exception is below the floor and above nothing: a typo must not open the gate.
+
+    Without this, `".crayon": 9` would pass the test above and ship a target a child cannot hit.
+    """
+    floor = int(re.search(r"--tap-min:\s*(\d+)px", read(APP / "css" / "tokens.css")).group(1))
+    for control, allowed in FLOOR_EXCEPTIONS.items():
+        assert allowed < floor, f"{control} is not an exception at {allowed}px; remove it"
+        # 88px is 10% under the 2cm that `kids-ux` converts to 104 on a standard iPad. Below
+        # that nobody has measured anything, and the row would be guesswork rather than a cost.
+        assert allowed >= 88, f"{control} at {allowed}px is past what the owner agreed to"
 
 
 def test_story_words_keep_the_full_touch_height():
