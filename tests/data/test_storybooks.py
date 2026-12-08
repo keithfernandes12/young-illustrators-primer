@@ -127,6 +127,9 @@ def test_storybooks_end_to_end(store, batch_ids):
 
     books = read_dataset("stories_text", store)
     assert len(books) == 10 and books["text"].iloc[0] == "Page 1 of Story 1 is here.\n\nPage 2 of Story 1 is here."
+    # What it writes is what it declares, which is what the data check's source mix reads.
+    written = {path.split("/")[1] for path in store.glob("processed/**/*.parquet")}
+    assert written == {source.dataset, *source.also_writes}
 
     assert pipeline.ingest(source) is None      # repos unchanged
     current["o/images"] = "i2"                   # image repo moved on

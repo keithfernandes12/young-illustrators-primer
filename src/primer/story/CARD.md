@@ -106,8 +106,8 @@ disparity is claimed from them.
 | Code that checks bias and reports | **Partial** | `slices.py` reports every slice with its size and `judged`. Not Fairlearn `MetricFrame`: with all slices under the floor there is nothing to judge yet |
 | Bias mitigation | **Not applicable yet** | Nothing is trained, so there is no training data to re-weight; `balance_by_swap` applies to training pairs (plan S2) |
 | Hyperparameter tuning | **Partial (reduced grid)** | temperature × max_new_tokens per model, exhaustive over a 4-point grid cut down for the Mac (see "Grid" above); max_new_tokens has one value, so its sensitivity is not measured here. Optuna arrives with QLoRA |
-| Experiment tracking | **Done** | One MLflow run per grid point, local git-ignored SQLite store (`.local-data/mlflow.db`, artifacts in `.local-data/mlartifacts`), with the section 2 tags plus `level_source`; re-logged to the shared server when it exists |
-| Result visualisations | **Done** | `charts.py`: comparison bars and the temperature sweep (needs the `story` extra) |
+| Experiment tracking | **Done** | One MLflow run per grid point, local git-ignored SQLite store (`.local-data/mlflow.db`, artifacts in `.local-data/mlartifacts`), with the section 2 tags plus `level_source`. The shared MLflow server exists (`docs/runbooks/mlflow-server.md`), but these runs have not been re-logged to it yet |
+| Result visualisations | **Partial** | `charts.py` draws comparison bars and the temperature sweep (needs the `story` extra) into a run's output folder; none are committed to the repo |
 | Sensitivity analysis | **Partial** | Hyperparameter spreads (`sensitivity.py`). Prompt-constraint ablation is deferred (plan S8a). SHAP/LIME do not apply to a generative stage |
 | Constrained decoding (KAN-39) | **Deferred** | M1 samples freely and retries on invalid JSON. Grammar-constrained decoding (`outlines` / `xgrammar`, plan S4) comes once the grid shows how often small models break the JSON |
 | `story_quality_mean` (gated) | **Deferred** | Needs an LLM-as-judge (plan open question 3). Listed in `metrics.json` under `not_measured`, never faked |

@@ -35,7 +35,9 @@ african_storybook  ingest → validate → preprocess ─┘
   So a partial run is red but still leaves a report of what landed.
 - **check_data** also runs once every source has finished. It profiles each processed dataset,
   validates it against `configs/schemas/<dataset>.json` with Great Expectations, and compares it
-  with the previous profile. Schema **errors fail the run**; drift is a warning. Results go to
+  with the previous profile. Schema **errors fail the run**; drift is a warning. Outside the
+  shared bucket (`.local-data/`, say), the schema's row floor and its null limits for columns only
+  some sources fill are warnings too, since only the bucket's full datasets can meet them. Results go to
   `metadata/profiles/` and `metadata/anomalies/` (see the [data README](../src/primer/data/README.md#statistics-schema-and-anomalies)).
   Long text columns (stories, strokes) are streamed for their statistics rather than loaded. In the
   running stack against the bucket, checking all of `v1.1` (about 2.65M rows) took the **scheduler
@@ -93,7 +95,8 @@ Open http://localhost:8080 and log in as `airflow` / `airflow`. DAGs start **pau
 
 Data goes to **`.local-data/`** in the repo (git-ignored), so no cloud account is needed. The
 first full run downloads the two picture-book image banks from GitHub (about 750 MB to stream),
-so for a quick check trigger with `sources` set to e.g. `["clear_corpus", "sight_words"]`.
+so for a quick check trigger with `sources` set to e.g. `["clear_corpus", "sight_words"]`. It
+passes `check_data`, with the bucket-sized row floors reported as warnings.
 
 ```bash
 docker compose down                  # stop

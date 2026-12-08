@@ -258,7 +258,7 @@ review, apply `docs/engineering/review-checklist.md`.
 | `web-design-guidelines` | review `app/` against the Web Interface Guidelines; reports `file:line` findings |
 | `loop-worker` | run one unattended engineering-loop iteration on a plan (for `/goal`, `/loop`, Ralph) |
 | `train-vertex` | launch and track a Vertex AI training job |
-| `deploy-cloud-run` | canary and smoke-test a Cloud Run service; a person promotes and rolls back |
+| `deploy-cloud-run` | canary and smoke-test a Cloud Run service; a person promotes and rolls back, or approves the promotion in a deploy workflow |
 
 Loop prompts for `/goal`, `/loop` and Ralph live in `.claude/loops/`; a bare `/loop` reads
 `.claude/loop.md`. Unattended work follows `docs/plans/autonomous-loops.md`. Google Cloud is one
@@ -268,7 +268,11 @@ drawing registered run are the owner's two exceptions, in the shared project);
 `.claude/hooks/guard_cloud.py`
 accepts both and refuses any third. It guards the live serving path rather than a project name:
 agents may read cloud state and deploy canaries with `--no-traffic`, while traffic changes,
-deletes, IAM writes and training launches are left to a person.
+deletes, IAM writes and training launches are left to a person. The one CI path that promotes,
+`story-deploy.yml`, waits for a person to approve each promotion on its GitHub environment. Agents
+must neither start workflow runs nor approve deployments. `guard_bash.py` refuses the direct forms
+(`gh workflow run`, the dispatch and pending-deployment APIs), but it is not a sandbox: the environment's
+reviewers are the control (`docs/engineering/ci.md`, "Deploys that move traffic"; KAN-213).
 
 ## Tracking and communication
 

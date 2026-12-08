@@ -55,6 +55,7 @@ def http_get(url: str, timeout: int = 300) -> bytes:
 class Source(ABC):
     key: str
     dataset: str  # processed/<dataset>/
+    also_writes: tuple[str, ...] = ()  # other processed/<dataset>/ it writes (profiling.sources_feeding)
     snapshot: bool = False
 
     def __init__(self, config: SourceConfig, store: Store):
