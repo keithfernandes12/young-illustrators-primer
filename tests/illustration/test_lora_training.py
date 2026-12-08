@@ -41,8 +41,48 @@ def test_process_cap_includes_loading_and_export(monkeypatch, tmp_path):
         ]
     )
     assert result == 124
-    assert calls[0][1]["timeout"] == 6
+    assert calls[0][1]["timeout"] == 5.4
     assert calls[0][0][-1] == "--training-process"
+
+
+@pytest.mark.parametrize("marker", ['{"run_id": "fixture"}', "invalid-json"])
+def test_timeout_returns_124_even_when_tracking_cleanup_fails(monkeypatch, tmp_path, marker):
+    import subprocess
+
+    from primer.illustration import train
+
+    config = tmp_path / "train.yaml"
+    config.write_text("max_steps: 1\nwall_clock_minutes: 1\n")
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "run.json").write_text(marker)
+    calls = []
+
+    def launch(command, **kwargs):
+        calls.append(kwargs["timeout"])
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        raise OSError("tracking server unavailable")
+
+    monkeypatch.setattr(train.subprocess, "run", launch)
+    result = train.main(
+        [
+            "--train-config",
+            str(config),
+            "--manifest",
+            "not-read",
+            "--data-version",
+            "v1.1",
+            "--weights-dir",
+            "not-read",
+            "--out",
+            str(out),
+            "--owner",
+            "fixture",
+        ]
+    )
+    assert result == 124
+    assert calls == ([57, 3] if marker.startswith("{") else [57])
 
 
 def _manifest(tmp_path):

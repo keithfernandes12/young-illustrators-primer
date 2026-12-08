@@ -20,6 +20,7 @@ import json
 import math
 import os
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -361,6 +362,20 @@ def bias_params(report: Mapping[str, Any]) -> dict[str, str]:
     return params
 
 
+@contextmanager
+def tracked_run(*, experiment: str, run_name: str, tags: Mapping[str, str]):
+    """Shared lazy run lifecycle for model areas with their own live optimizer metrics.
+
+    KAN-42's diffusion trainer cannot use the drawing-specific metric builders in ``log_run``.
+    Both paths share this lifecycle instead of adding another MLflow run-start site.
+    """
+    import mlflow
+
+    mlflow.set_experiment(experiment)
+    with mlflow.start_run(run_name=run_name, tags=dict(tags)) as run:
+        yield run
+
+
 def log_run(
     *,
     kind: str,
@@ -405,8 +420,9 @@ def log_run(
 
     import mlflow
 
-    mlflow.set_experiment(os.environ.get("MLFLOW_EXPERIMENT_NAME", EXPERIMENT))
-    with mlflow.start_run(run_name=run_name, tags=tags) as run:
+    with tracked_run(
+        experiment=os.environ.get("MLFLOW_EXPERIMENT_NAME", EXPERIMENT), run_name=run_name, tags=tags
+    ) as run:
         mlflow.log_params(params)
         mlflow.log_metrics(metrics)
         for name, points in series.items():

@@ -2114,6 +2114,14 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 
 ## Verified facts
 
+- **2026-12-07 — S7c-1 local training proof:** source `940dd2e`, ten rank-4 LoRA steps on MPS,
+  128px, seed 42, learning rate 0.0001, eight licensed public v1.1 pages split by book 4/2/2.
+  Completed in 83.518 s. Adapter tensors changed and safetensors read back equal; base components
+  stayed frozen. Paired validation denoising MSE 0.459174 → 0.430419; test 0.397525 → 0.353948.
+  Shared MLflow run `4c4356cda0634d13aa6eb9bea067f01c`, adapter SHA256
+  `613adbaeae49f878d07a8703c652ac19803b0836239ac456f0501256697825b8`. This proves training
+  wiring only: not generated-image quality, a golden result, a registry selection or a deployment.
+
 - **2026-11-13** — Local baseline on an Apple M4 (16 GB, MPS, fp16), SD 1.5 rev `451f4fe` +
   `control_v11p_sd15_scribble` rev `3564ec7`, UniPC, 25 steps, guidance 7.5, ControlNet scale 1.0,
   seed 42, 512×512: 44.2 s to generate one page, 3.4 s to load from cache. Download is 2.86 GB of fp16

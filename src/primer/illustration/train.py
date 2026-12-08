@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from primer._git import git_state
+from primer.drawing.tracking import tracked_run
 from primer.illustration.artifact import _sha256, open_model
 from primer.illustration.lora_data import LoraTrainConfig, read_lora_dataset
 from primer.illustration.model import CONFIG_PATH, ModelVersion
@@ -91,14 +92,32 @@ def main(argv: list[str] | None = None) -> int:
             *(argv or sys.argv[1:]),
             "--training-process",
         ]
+        # Reserve bounded cleanup time inside the configured process budget.
+        budget = settings.wall_clock_minutes * 60
+        cleanup = min(3.0, budget / 10)
         try:
-            return subprocess.run(command, timeout=settings.wall_clock_minutes * 60, check=False).returncode
+            return subprocess.run(command, timeout=budget - cleanup, check=False).returncode
         except subprocess.TimeoutExpired:
             marker = args.out / "run.json"
-            if marker.is_file():
-                import mlflow
-
-                mlflow.MlflowClient().set_terminated(json.loads(marker.read_text())["run_id"], "FAILED")
+            try:
+                if marker.is_file():
+                    run_id = json.loads(marker.read_text())["run_id"]
+                    subprocess.run(
+                        [
+                            sys.executable,
+                            "-c",
+                            (
+                                "import sys; from mlflow.tracking import MlflowClient; "
+                                "MlflowClient().set_terminated(sys.argv[1], 'FAILED')"
+                            ),
+                            run_id,
+                        ],
+                        timeout=cleanup,
+                        check=False,
+                        capture_output=True,
+                    )
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+                print("tracking cleanup deferred; the timed-out run must not be selected", file=sys.stderr)
             print("training process exceeded its wall-clock cap; no release is permitted", file=sys.stderr)
             return 124
     if args.smoke:
@@ -115,9 +134,8 @@ def main(argv: list[str] | None = None) -> int:
 
     from primer.illustration.lora_backend import LoraBackend
 
-    mlflow.set_experiment("yip-illustration")
     sha, dirty = git_state(Path(__file__).resolve().parents[3])
-    with mlflow.start_run(run_name="KAN-42 style LoRA train") as run:
+    with tracked_run(experiment="yip-illustration", run_name="KAN-42 style LoRA train", tags={}) as run:
         mlflow.set_tags(
             {
                 "stage": "illustration",
