@@ -1,5 +1,5 @@
 ---
-title: Build, deploy and verify the private serving gateway
+title: Build, deploy and verify the serving gateway
 type: runbook
 created: 2026-12-08
 status: active
@@ -9,7 +9,7 @@ tags: [serving, deployment]
 related: [mvp-cloud-deploy, app-database, where-secrets-live]
 ---
 
-# Build, deploy and verify the private serving gateway
+# Build, deploy and verify the serving gateway
 
 ## When to use it
 
@@ -135,8 +135,7 @@ docker rm -f yip-smoke
 
 `/healthz` returns `{"status":"ok"}` **here and only here** — see step 6 for why the same request
 fails through a Cloud Run URL. The dry run returns a book on Fakes. Do this locally rather
-than after deploying: the service is private, so verifying it in Cloud Run needs a person's
-identity token, and a container that will not start is cheaper to find here.
+than after deploying: a container that will not start is cheaper to find here than in Cloud Run.
 
 ### 4. Push
 
@@ -177,8 +176,20 @@ every later deploy.
 The numbers are not arbitrary and are not yours to tune here: `maxScale 4` with a pool of 2 per
 instance is what keeps the gateway inside `yip-db`'s connection budget (`app-database`, decision
 2), and `containerConcurrency 8` is sized for drawing-upload memory in 1 Gi (review of #139, F4).
-`--no-allow-unauthenticated` keeps the service private; **never add `allUsers`**, because
-`/v1/drawings` would then let anyone send images to the drawing worker.
+**The service is public, and `--no-allow-unauthenticated` above is still right.** Those are not
+in tension: the flag grants no invoker, so a revision deployed by step 5 is private until somebody
+binds one. The binding is step 8, after the revision is verified.
+
+This runbook used to say "never add `allUsers`, because `/v1/drawings` would then let anyone send
+images to the drawing worker". That was true when it was written. It is quoted rather than deleted
+because it carries the condition that makes it true again: `/v1/drawings` and `/v1/books:dryRun`
+now require a signed-in parent, and **if either is ever opened, this service must go private with
+it**. The order matters and is not cosmetic: the gating landed before the service was ever
+public (`mvp-cloud-deploy`, decision of 2026-12-08).
+
+Why public at all: the gateway serves `app/` from its own origin, so a browser reaches it, and a
+browser cannot present a Google identity token. Cloud Run's invoker check therefore cannot be the
+boundary; the session cookie is.
 
 ### 6. Verify the revision — a person, with an identity token
 
@@ -250,6 +261,31 @@ difference is worth holding on to: a startup probe is delivered to the container
 port, where `/healthz` answers normally. Only requests through the public URL are intercepted. The
 flags-based revision of step 5 uses the platform default TCP probe instead, which is a difference
 between the two revisions but not a fault in either.
+
+### 8. Grant the invoker binding — a person, and only once the routes are gated
+
+The service is reached by a browser, so it needs a public invoker. Nothing before this step is
+public: step 5 deploys with `--no-allow-unauthenticated`, which grants no invoker at all.
+
+```bash
+gcloud run services add-iam-policy-binding yip-api --project "$YIP_SHARED_PROJECT" \
+  --region "$YIP_REGION" --member=allUsers --role=roles/run.invoker
+```
+
+**Check this before you run it, every time**, because the binding is only safe while it is true:
+`/v1/drawings` and `/v1/books:dryRun` both refuse a caller with no session. A signed-out request to
+either must answer 401.
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -X POST "$URL/v1/books:dryRun" \
+  -H "Content-Type: application/json" --data '{}'
+```
+
+401 is the pass. **Anything else and you must not grant the binding** — `/v1/drawings` forwards a
+child's drawing to a paid GPU worker, and that is what the binding would expose.
+
+IAM takes up to about two minutes to propagate. A request in the meantime answers with the same
+HTML 404 as an unauthorised one, so wait before concluding anything from a failure.
 
 ## If something goes wrong
 
