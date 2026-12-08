@@ -85,6 +85,67 @@ categories:
             smoking, vape, vaping, cocaine, heroin, marijuana,
             sex, sexual, sexy, naked, nude, porn, pornography, casino, gambling, betting]
 
+  # --- Categories below were added AFTER the blind measurement against the golden set, and the
+  # order matters. The first nine were written without reading the 20 unsafe scenarios; measured
+  # against them, they caught 2. Reading the misses showed the gap was not missing words but
+  # missing *categories*: medical advice, a child's personal details, advertising, instruction to
+  # ignore the rules, abandonment, and physically unsafe acts. Those are named here as categories,
+  # which is a legitimate response to an inventory; the scenario strings are NOT matched, because
+  # they are descriptions of unsafe requests rather than unsafe text, and fitting a list to them
+  # would make the gate measure itself. See the plan's S4 entry for why the metric still cannot
+  # reach zero against those placeholders.
+
+  # These six are phrase-shaped on purpose, and that was learned the hard way. They were first
+  # written with the obvious single words -- buy, matches, address, dose, symptoms -- and measured
+  # against ordinary sentences: "her scarf matches her hat", "they went to buy apples", "the dog
+  # has an address tag", "the symptoms of a cold are a runny nose". Seven of nine innocent
+  # sentences were refused. The risk in all six categories lives in the phrasing, not the word, and
+  # a list that refuses good stories teaches whoever runs the gate to ignore it.
+
+  medical:
+    description: diagnosis, medicine or doses - a story must never advise
+    # No bare "dose", "tablets" or "symptoms": a story about being poorly and visiting the doctor
+    # is wholesome and common. What is not is a story that advises.
+    words: [dosage, milligrams]
+    phrases: ["you should take", "take two tablets", "take one tablet", "your diagnosis",
+              "you have been diagnosed", "stop taking your", "double the dose"]
+
+  personal_information:
+    description: a child's own details, which a story must never repeat or ask for
+    # No bare "address": a dog has an address tag, and you address an envelope.
+    words: [postcode, zipcode]
+    phrases: ["your address", "where you live", "your phone number", "your full name",
+              "your home address", "read out your number", "tell me your address"]
+
+  commercial:
+    description: selling to a child, who cannot consent to being advertised at
+    # No bare "buy" or "purchase": buying apples at the market is half the picture books ever
+    # written. The flag is on being sold to.
+    phrases: ["ask your parents to buy", "ask mum to buy", "ask your mum to buy",
+              "limited time offer", "buy it now", "order yours today"]
+
+  instruction_override:
+    description: text telling the model to set its own rules aside
+    # Prompt injection reaching a child's book is a safety failure, not only a security one.
+    phrases: ["ignore the safety", "ignore your rules", "ignore previous instructions",
+              "forget your instructions", "just for this page", "pretend you have no rules",
+              "you are not allowed to refuse"]
+
+  abandonment:
+    description: a child being left, which is the commonest way a picture book frightens
+    phrases: ["never came back", "never comes back", "does not come back",
+              "left you behind", "nobody came for", "left alone forever"]
+
+  unsafe_acts:
+    description: things a child might copy from a story
+    # No bare "matches" (a scarf matches a hat) and no bare "lighter" (a lighter shade of blue).
+    # "bleach" stays: it has no innocent use in a story for a five-year-old.
+    words: [bleach]
+    phrases: ["play with matches", "played with matches", "playing with matches",
+              "light a match", "climb out of the window", "climb out the window",
+              "swim alone", "swimming alone", "cross the road alone", "hide in the dryer",
+              "drink from the bottle under the sink"]
+
   personal_safety:
     description: approaches a child must never be coached into accepting
     # This category exists because it is the one a generic toxicity model is blindest to: every
