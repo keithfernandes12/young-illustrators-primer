@@ -680,7 +680,13 @@ def test_a_story_only_refusal_through_the_gateway_carries_no_story():
             return Story(title="t", pages=("The sword was there.",))
 
     body = _fixture_with(story={**FIXTURE["story"], "target_words": []})
-    c = TestClient(app_module.create_app(recognizer=lambda: None, dry_run_writer=lambda: _Quiet()))
+    c = TestClient(
+        app_module.create_app(
+            recognizer=lambda: None,
+            dry_run_writer=lambda: _Quiet(),
+            session=lambda request: SIGNED_IN,
+        )
+    )
     book = c.post("/v1/books:dryRun", json=body).json()["book"]
     assert book["safety"]["flagged"] is True
     assert book["story"]["pages"] == [] and "sword" not in str(book)
