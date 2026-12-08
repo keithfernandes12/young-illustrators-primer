@@ -62,9 +62,9 @@ exists. That is the split this runbook is written around: an agent can get a ver
 ready, and a person decides it serves.
 
 **Three prerequisites that the gateway does not work without.** The first two are a person's and
-not this runbook's to do; the third is a flag in step 5. Without them you get a service that answers
-`/healthz` and `/v1/books:dryRun` on Fakes and fails on the first request that touches identity or
-the database:
+not this runbook's to do; the third is a flag in step 5. Without them you get a service that starts,
+becomes `Ready` and serves `/v1/books:dryRun` on Fakes, and fails on the first request that touches
+identity or the database:
 
 1. `roles/secretmanager.secretAccessor` on `primer-identity-api-key` for
    `yip-api@$YIP_SHARED_PROJECT.iam.gserviceaccount.com`. On 2026-12-08 that secret first had **no IAM
@@ -83,7 +83,8 @@ the database:
    raises `IdentityNotConfigured` without it; nothing in `src/primer/serving` calls Secret
    Manager). Step 5 passes it with `--set-secrets`. Prerequisite 1 alone is not enough: it lets the
    service account read the secret, and nothing then asks it to. Revision `yip-api-00002-xek` was
-   deployed without the flag, so it has no key whatever the IAM says and a new revision is needed.
+   deployed without the flag, so it has no key whatever the IAM says; `yip-api-00003-j4r` is the
+   revision that was built with it.
 
 ## Steps
 
@@ -264,8 +265,8 @@ between the two revisions but not a fault in either.
   `IdentityNotConfigured`, the revision has no `PRIMER_IDENTITY_API_KEY`: prerequisite 3 (it was
   deployed without `--set-secrets`, or promoted through `services replace`). If the revision
   failed to deploy, or never became ready, and the logs complain about the secret, prerequisite 1.
-- **The first database request fails and `/healthz` is fine.** Expected if prerequisites are not
-  done: the engine is built on the first request that needs it, not at startup, so a half-filled
+- **The first database request fails but the revision is `Ready` and `/v1/me` answers 401.**
+  Expected if prerequisites are not done: the engine is built on the first request that needs it, not at startup, so a half-filled
   configuration passes the startup probe and fails later (`primer/serving/db.py`, and KAN-256,
   which moves this into a lifespan hook).
 - **Pushing an image cannot be undone usefully.** A tag can be moved by a later push of the same name, so the digest is what a revision

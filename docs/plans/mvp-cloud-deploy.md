@@ -3443,84 +3443,83 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   the remote Illustrator contract and canonical audience with an explicit Stage 6 callback;
   persistent gateway jobs/media and actual caller IAM remain KAN-136's integration work.
 
-**2026-12-08 — `yip-api` had never been deployed, and no gateway image had ever been built.** Read
-from the live project, not inferred: the service was serving
-`us-docker.pkg.dev/cloudrun/container/hello` at revision `yip-api-00001-x8s` with **no environment
-variables at all**, and `gcloud artifacts docker images list .../yip` held images for `drawing`,
-`yip-asr`, `yip-illustrate` and `yip-story` and **none for `yip-api`**. There was also no deploy
-path: `infra/serving/` has a Dockerfile and a manifest, and the only workflow naming `yip-api`
-builds the image as a check without pushing it.
+- **2026-12-08 — `yip-api` had never been deployed, and no gateway image had ever been built.** Read
+  from the live project, not inferred: the service was serving
+  `us-docker.pkg.dev/cloudrun/container/hello` at revision `yip-api-00001-x8s` with **no environment
+  variables at all**, and `gcloud artifacts docker images list .../yip` held images for `drawing`,
+  `yip-asr`, `yip-illustrate` and `yip-story` and **none for `yip-api`**. There was also no deploy
+  path: `infra/serving/` has a Dockerfile and a manifest, and the only workflow naming `yip-api`
+  builds the image as a check without pushing it.
 
-So everything merged for the gateway — sign-up, sign-in, `/v1/me`, the parent gate,
-`/v1/books:dryRun`, `/v1/drawings`, the Cloud SQL connector of #152 — had never run anywhere but a
-test. **This is the explanation for any "merged but it does not work" question about serving, and
-it should be the first thing checked rather than the last.**
+  So everything merged for the gateway — sign-up, sign-in, `/v1/me`, the parent gate,
+  `/v1/books:dryRun`, `/v1/drawings`, the Cloud SQL connector of #152 — had never run anywhere but a
+  test. **This is the explanation for any "merged but it does not work" question about serving, and
+  it should be the first thing checked rather than the last.**
 
-Fixed the same day as far as an agent may: the image is built from `origin/main` at `c456d43`,
-pushed as `yip-api:c456d43`, and deployed as revision **`yip-api-00002-xek` at 0% traffic**,
-private, with the three Cloud SQL variables set. `docs/runbooks/serving-deployment.md` is the
-repeatable path. Moving traffic stays a person's, and so do the two things the gateway does not
-work without: `secretAccessor` on `primer-identity-api-key`, which had **no IAM bindings at all**
-(a person granted the role later the same day), the migrations with the grants, and a third that the first
-version of the runbook missed: nothing passes the key to the revision. The gateway reads
-`PRIMER_IDENTITY_API_KEY` from the environment only, `infra/serving/service.yaml` has no
-`secretKeyRef`, and revision 00002 was deployed without `--set-secrets`, so granting the accessor
-role alone leaves sign-in broken. The runbook's step 5 now passes it and its step 7 promotes with
-`update-traffic`, because `services replace` would drop it again (KAN-259). Revision 00002 is the
-pushed `c456d43` image (the tag's OCI index `sha256:25a69997…`, whose amd64 child `sha256:b11f7aab…`
-is what the revision pins). **It was created at 0% traffic and has no key, and it is no longer at
-0%:** traffic was moved to it on 2026-12-08 (the audit log shows a service update at about 06:04Z), and a read of the
-service later that day showed `yip-api-00002-xek` at 100% with only the three `PRIMER_CLOUD_SQL_*`
-variables. So the live gateway cannot sign anyone in until a revision built by the runbook's step 5
-replaces it (or traffic goes back to 00001, Google's placeholder, which loses everything). Check
-which revision serves with `gcloud run services describe yip-api`; do not trust this paragraph for
-it.
+  Fixed the same day as far as an agent may: the image is built from `origin/main` at `c456d43`,
+  pushed as `yip-api:c456d43`, and deployed as revision **`yip-api-00002-xek` at 0% traffic**,
+  private, with the three Cloud SQL variables set. `docs/runbooks/serving-deployment.md` is the
+  repeatable path. Moving traffic stays a person's, and so do the two things the gateway does not
+  work without: `secretAccessor` on `primer-identity-api-key`, which had **no IAM bindings at all**
+  (a person granted the role later the same day), the migrations with the grants, and a third that the first
+  version of the runbook missed: nothing passes the key to the revision. The gateway reads
+  `PRIMER_IDENTITY_API_KEY` from the environment only, `infra/serving/service.yaml` has no
+  `secretKeyRef`, and revision 00002 was deployed without `--set-secrets`, so granting the accessor
+  role alone leaves sign-in broken. The runbook's step 5 now passes it and its step 7 promotes with
+  `update-traffic`, because `services replace` would drop it again (KAN-259). Revision 00002 is the
+  pushed `c456d43` image (the tag's OCI index `sha256:25a69997…`, whose amd64 child `sha256:b11f7aab…`
+  is what the revision pins). **It was created at 0% traffic and has no key. Traffic was then moved to
+  it** (the audit log shows a service update at about 06:04Z), so for a while the live gateway served
+  100% from a revision with only the three `PRIMER_CLOUD_SQL_*` variables and could not have signed
+  anyone in. **That is resolved:** a read later on 2026-12-08 showed `yip-api-00003-j4r`, built with
+  `--set-secrets PRIMER_IDENTITY_API_KEY=primer-identity-api-key:latest`, serving 100%, with 00002
+  holding only the `main-c456d43` tag at 0%. Check which revision serves with
+  `gcloud run services describe yip-api`; do not trust this paragraph for it.
 
-**2026-12-08 — a `main` build and a feature-branch build of the gateway are not interchangeable,
-and the difference is invisible without a side-by-side test.** The first image built for this came
-from a worktree carrying the unmerged S4 safety policy. Both images build, both pass `/healthz`,
-and both serve `/v1/books:dryRun`. The branch image refuses a `knife` label
-(`flagged: true, category: weapons`, no illustrations, no narration); the `main` image returns
-`flagged: false, complete: true`, because the policy is not merged. Nothing short of running both
-would have shown it. **Build the gateway from `git archive origin/main`, never from the working
-tree**, which is step 1 of the runbook for this reason.
+- **2026-12-08 — a `main` build and a feature-branch build of the gateway are not interchangeable,
+  and the difference is invisible without a side-by-side test.** The first image built for this came
+  from a worktree carrying the unmerged S4 safety policy. Both images build, both pass `/healthz`,
+  and both serve `/v1/books:dryRun`. The branch image refuses a `knife` label
+  (`flagged: true, category: weapons`, no illustrations, no narration); the `main` image returns
+  `flagged: false, complete: true`, because the policy is not merged. Nothing short of running both
+  would have shown it. **Build the gateway from `git archive origin/main`, never from the working
+  tree**, which is step 1 of the runbook for this reason.
 
+- **2026-12-08 — `/healthz` cannot be called through a Cloud Run URL, and the deployed gateway was
+  working the whole time it appeared not to be.** Google's front end answers `/healthz` itself and
+  never forwards it to the container. Measured against `yip-api` the same minute, on the same host:
 
-**2026-12-08 — `/healthz` cannot be called through a Cloud Run URL, and the deployed gateway was
-working the whole time it appeared not to be.** Google's front end answers `/healthz` itself and
-never forwards it to the container. Measured against `yip-api` the same minute, on the same host:
+  | path | status | body | who answered |
+  |---|---|---|---|
+  | `/v1/me` | 401 | `{"error":"not_signed_in",…}` | the application |
+  | `/docs` | 404 | `{"detail":"Not Found"}` | FastAPI |
+  | `/healthz` | 404 | Google's HTML error page | the front end |
 
-| path | status | body | who answered |
-|---|---|---|---|
-| `/v1/me` | 401 | `{"error":"not_signed_in",…}` | the application |
-| `/docs` | 404 | `{"detail":"Not Found"}` | FastAPI |
-| `/healthz` | 404 | Google's HTML error page | the front end |
+  `POST /v1/books:dryRun` returned a complete book from the live service in the same session. So the
+  image, the revision, the routing, the IAM binding, the Cloud SQL variables and the identity secret
+  were all correct, and the single symptom — a 404 on `/healthz` — came from the one path the URL
+  will not carry.
 
-`POST /v1/books:dryRun` returned a complete book from the live service in the same session. So the
-image, the revision, the routing, the IAM binding, the Cloud SQL variables and the identity secret
-were all correct, and the single symptom — a 404 on `/healthz` — came from the one path the URL
-will not carry.
+  **Why it survived so much diagnosis.** The failure is invariant: it returns the same 404, with the
+  same 1568-byte body, authenticated, unauthenticated, public, private, through
+  `gcloud run services proxy`, and from Cloud Shell. Cloud Run deliberately returns that same generic
+  404 for unauthorised requests to a private service, so it is indistinguishable from a host that
+  does not exist — a hostname invented for the test returned a byte-identical response. And no
+  request log is written, because nothing reaches the container. Every probe from outside was
+  therefore incapable of telling the two cases apart, which is the designed behaviour and not a
+  fault.
 
-**Why it survived so much diagnosis.** The failure is invariant: it returns the same 404, with the
-same 1568-byte body, authenticated, unauthenticated, public, private, through
-`gcloud run services proxy`, and from Cloud Shell. Cloud Run deliberately returns that same generic
-404 for unauthorised requests to a private service, so it is indistinguishable from a host that
-does not exist — a hostname invented for the test returned a byte-identical response. And no
-request log is written, because nothing reaches the container. Every probe from outside was
-therefore incapable of telling the two cases apart, which is the designed behaviour and not a
-fault.
+  **What actually distinguished them** was comparing a path the application defines against one it
+  does not: `/docs` returning FastAPI's JSON 404 proved the application was being reached, which no
+  amount of testing `/healthz` could have shown.
 
-**What actually distinguished them** was comparing a path the application defines against one it
-does not: `/docs` returning FastAPI's JSON 404 proved the application was being reached, which no
-amount of testing `/healthz` could have shown.
+  **The habit this earns:** verify a deployed service with a route that *answers* — `/v1/me` returns
+  401 and that is the pass — and treat an HTML body as "the front end answered", never as the
+  application. `docs/runbooks/serving-deployment.md` step 6 says so.
 
-**The habit this earns:** verify a deployed service with a route that *answers* — `/v1/me` returns
-401 and that is the pass — and treat an HTML body as "the front end answered", never as the
-application. `docs/runbooks/serving-deployment.md` step 6 says so.
-
-**Not affected:** `infra/serving/service.yaml`'s HTTP startup probe on `/healthz`. A startup probe
-is delivered to the container directly on its port, where `/healthz` answers normally. Only
-requests through the public URL are intercepted.
+  **Not affected:** `infra/serving/service.yaml`'s HTTP startup probe on `/healthz`. A startup probe
+  is delivered to the container directly on its port, where `/healthz` answers normally. Only
+  requests through the public URL are intercepted.
 
 ## Open questions
 
