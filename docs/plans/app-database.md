@@ -200,6 +200,17 @@ lookup never returns an expired row, with revocation and a sweep (KAN-225; the #
 - **Why separate** — it is the one part of authentication no identity provider does for us, and the
   brief (§7) already works out why `auth_time` cannot carry it.
 - **Depends on** — S3b. **Jira** — KAN-68.
+- **What is built, and what is not (#145).** The lock exists: `PUT /v1/gate/pin`, `POST /v1/gate:check`,
+  `DELETE /v1/gate` and `gate.open_for()`, with the backoff and the gate session. **It guards no
+  endpoint yet**: no parent endpoint exists, so nothing calls `open_for`, and the first slice that adds
+  one must call it before doing anything and test that it does (KAN-240). The client still sends
+  `{password}` and `/v1/me` hard-codes `gate_open: False`, so the dashboard cannot be opened against
+  `yip-api` until the client switches to a PIN (KAN-239).
+- **A condition on an owner decision** — the 2026-12-07 decision below accepts "no old PIN" *because
+  this is a demonstration*. Before a family who is not in the room uses the product, changing an
+  established PIN must require the old PIN, and forgetting it must go out of band through the
+  provider's email (KAN-241). That sentence belongs here as well as in the decision: this is where the
+  next slice reads, and the decision alone is how a condition gets lost.
 
 ### S5 · Staff, roles and the admin boundary
 
@@ -263,16 +274,36 @@ in `auth_sessions` and `gate_sessions` today, which contradicts decision 3, and 
 | Slice | State | PR | Notes |
 |---|---|---|---|
 | S1 | merged | [#106](https://github.com/keithfernandes12/young-illustrators-primer/pull/106) | merged 2026-12-07 UTC as `3a123f4`. Identity tables, Alembic, compose |
-| S2a | in review | #122 | Children, settings, consents |
-| S2b | in review | #138 | Drawings, the private sheet, books, pages, the word jar, the deletion ledger. Stacked on #122 |
+| S2a | merged | [#122](https://github.com/keithfernandes12/young-illustrators-primer/pull/122) | merged 2026-12-07 as `4f0230e`. Children, settings, consents |
+| S2b | merged | [#138](https://github.com/keithfernandes12/young-illustrators-primer/pull/138) | merged 2026-12-07 as `a96e2a0`. Drawings, the private sheet, books, pages, the word jar, the deletion ledger |
 | S3a | merged | [#107](https://github.com/keithfernandes12/young-illustrators-primer/pull/107) | merged 2026-12-07 UTC as `c6d54e9`. The identity client, its Protocol and its fake |
-| S3b | in review (storage half) | #141 | The session tables are in review; the endpoints are still blocked on the Identity Platform tenant |
-| S4 | not started | | |
+| S3b | storage and endpoints merged | [#141](https://github.com/keithfernandes12/young-illustrators-primer/pull/141), [#144](https://github.com/keithfernandes12/young-illustrators-primer/pull/144) | the session tables merged as `1bf1e7d`; sign-up, sign-in, sign-out and `/v1/me` merged as `3de0775` (2026-12-08 UTC). The verification link still waits on a production domain (see S3b's second-origin note), and the client's code flow has no route behind it (KAN-238) |
+| S4 | in review | [#145](https://github.com/keithfernandes12/young-illustrators-primer/pull/145) | the PIN with Argon2id, the backoff and lockout, the gate session and `open_for()`. When merged, read it as: the lock exists but guards no endpoint (KAN-240), the client still sends a password (KAN-239), and "no old PIN" is a demo-only decision with a condition (KAN-241). Not done |
 | S5 | not started | | Reworked 2026-12-06: the admin check reads `staff` per request |
-| S6 | in review | #142 | The demo's database is built by the real migrations; its own stand-ins are `demo_credentials`, `verifications`, `objects`, `outbox`. Sign-in and gate sessions are the product's tables, minted through `primer.serving.sessions` (#141) |
-| S7 | not started | | The grants migration and its two-role compose test. Needs the 2026-12-07 identity decision, which is in #131 |
+| S6 | merged | [#142](https://github.com/keithfernandes12/young-illustrators-primer/pull/142) | merged 2026-12-07 as `02aafeb`. The demo's database is built by the real migrations; its own stand-ins are `demo_credentials`, `verifications`, `objects`, `outbox`. Sign-in and gate sessions are the product's tables, minted through `primer.serving.sessions` ([#141](https://github.com/keithfernandes12/young-illustrators-primer/pull/141)) |
+| S7 | merged | [#140](https://github.com/keithfernandes12/young-illustrators-primer/pull/140) | merged 2026-12-07 as `8cf7096`. The grants migration, its refusal when `PRIMER_DML_ROLE` is unset, and the two-role test. CI runs it against a Postgres service (KAN-224, #143) |
 
 ## Decisions
+
+**2026-12-07 (owner)** — **Changing a PIN needs no old PIN.** Setting one and replacing one are the
+same route, and a valid recent sign-in is enough for both.
+
+The #145 review raised the hole and it is real: on a family tablet with an autofilled password, a
+child can sign in, set a PIN of their own and open the gate — and that is the same one-tap button
+whose existence is the reason the gate is a PIN rather than password re-entry. So the gate is
+defensible and the path that sets the gate's secret is not.
+
+Accepted anyway, scoped and dated: this is a one-day course demonstration, nobody will reach a
+flow where a parent replaces an established PIN, and the alternatives both cost more than the
+demonstration is worth — an old-PIN challenge needs a screen and a recovery path, and an emailed
+link needs the provider's action handler to live on our own domain, which is still outstanding
+(see S3b's second-origin note).
+
+**What makes this safe to accept is that it is written down.** The condition on it: *before this
+product is used by a family who is not in the room with us*, changing an established PIN must
+require the old PIN, and forgetting it must go out of band through the provider's email — never
+through "sign in again", because a sign-in is the thing autofill already does. A later slice that
+makes the gate real inherits that sentence, not this paragraph's convenience.
 
 
 **2026-12-06 (review, Adit-Vakil)** — when a grant and a withdrawal share an `occurred_at`, **the

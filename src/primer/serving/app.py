@@ -2,7 +2,7 @@
 
     uvicorn primer.serving.app:app --host 0.0.0.0 --port 8080 --no-access-log
 
-Four routes in this slice:
+Four routes in this module (the account and parent-gate routes are in `accounts.py` and `gate.py`):
 
 - ``GET /healthz`` -- liveness, for Cloud Run and `smoke_test.sh`.
 - ``POST /v1/books:dryRun`` -- `build_book` on the six areas' Fakes: the whole path, with no weights,
@@ -58,7 +58,10 @@ from primer.drawing.worker import _stdout_log
 from primer.illustration.interface import FakeIllustrator
 from primer.readability.interface import FakeReadabilityScorer
 from primer.safety.interface import FakeSafetyClassifier
+from primer.serving.accounts import register as register_accounts
+from primer.serving.answers import fail
 from primer.serving.book import Book, build_book
+from primer.serving.gate import register as register_gate
 from primer.serving.illustration import (
     IllustrationCheck,
     check_book,
@@ -78,11 +81,6 @@ MAX_BODY_BYTES = 21 * 1024 * 1024
 DRY_RUN_DRAWING_REF = "fixture://dry-run"
 
 Log = Callable[[dict[str, Any]], None]
-
-
-def fail(status: int, error: str, message: str) -> JSONResponse:
-    """The error shape `app/js/api.js` reads: ``{error, message}`` plus the status."""
-    return JSONResponse({"error": error, "message": message}, status_code=status)
 
 
 # ------------------------------------------------------------------------------- dry run
@@ -213,6 +211,8 @@ def create_app(
     log: Log = _stdout_log,
     clock: Callable[[], float] = time.perf_counter,
     illustration_check: Callable[[], IllustrationCheck | None] | None = None,
+    accounts: Callable[[FastAPI], None] | None = register_accounts,
+    parent_gate: Callable[[FastAPI], None] | None = register_gate,
 ) -> FastAPI:
     """The app. ``recognizer`` builds the drawing recogniser (default: from ``DRAWING_WORKER_URL``).
 
@@ -369,6 +369,15 @@ def create_app(
                 "model_config_sha256": check.illustrator.client.config_sha256,
             }
         )
+
+    # The account routes live in their own module: they are the only ones that handle a password,
+    # and keeping that file small enough to read in one sitting is worth an import. `accounts`
+    # builds its provider and engine lazily, so a missing environment variable fails the first
+    # request that needs one rather than the startup probe for every route.
+    if accounts is not None:
+        accounts(app)
+    if parent_gate is not None:
+        parent_gate(app)
 
     return app
 
