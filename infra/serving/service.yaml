@@ -73,6 +73,14 @@ spec:
           env:
             - name: DRAWING_WORKER_URL
               value: ""
+            # The drawings bucket. `/v1/drawings` answers 503 while this is empty, exactly as it
+            # does without a worker: the route stores the child's drawing before it answers, and
+            # recognising one while keeping no copy is not a fallback it is allowed to take. The
+            # bucket is `gs://yip-user-content` (US-CENTRAL1, public access prevention enforced);
+            # the service account above needs object create **and delete** on it -- delete
+            # because the route removes its own object when the row fails to write.
+            - name: DRAWINGS_BUCKET
+              value: ""
             # Optional: refuse an analysis from any other model than the promoted baseline.
             - name: DRAWING_EXPECTED_MODEL
               value: ""
