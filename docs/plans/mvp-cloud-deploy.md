@@ -3443,6 +3443,36 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   the remote Illustrator contract and canonical audience with an explicit Stage 6 callback;
   persistent gateway jobs/media and actual caller IAM remain KAN-136's integration work.
 
+
+**2026-12-08 — `yip-api` had never been deployed, and no gateway image had ever been built.** Read
+from the live project, not inferred: the service was serving
+`us-docker.pkg.dev/cloudrun/container/hello` at revision `yip-api-00001-x8s` with **no environment
+variables at all**, and `gcloud artifacts docker images list .../yip` held images for `drawing`,
+`yip-asr`, `yip-illustrate` and `yip-story` and **none for `yip-api`**. There was also no deploy
+path: `infra/serving/` has a Dockerfile and a manifest, and the only workflow naming `yip-api`
+builds the image as a check without pushing it.
+
+So everything merged for the gateway — sign-up, sign-in, `/v1/me`, the parent gate,
+`/v1/books:dryRun`, `/v1/drawings`, the Cloud SQL connector of #152 — had never run anywhere but a
+test. **This is the explanation for any "merged but it does not work" question about serving, and
+it should be the first thing checked rather than the last.**
+
+Fixed the same day as far as an agent may: the image is built from `origin/main` at `c456d43`,
+pushed as `yip-api:c456d43`, and deployed as revision **`yip-api-00002-xek` at 0% traffic**,
+private, with the three Cloud SQL variables set. `docs/runbooks/serving-deployment.md` is the
+repeatable path. Moving traffic stays a person's, and so do the two things the gateway does not
+work without: `secretAccessor` on `primer-identity-api-key`, which had **no IAM bindings at all**,
+and the migrations with the §6 grants.
+
+**2026-12-08 — a `main` build and a feature-branch build of the gateway are not interchangeable,
+and the difference is invisible without a side-by-side test.** The first image built for this came
+from a worktree carrying the unmerged S4 safety policy. Both images build, both pass `/healthz`,
+and both serve `/v1/books:dryRun`. The branch image refuses a `knife` label
+(`flagged: true, category: weapons`, no illustrations, no narration); the `main` image returns
+`flagged: false, complete: true`, because the policy is not merged. Nothing short of running both
+would have shown it. **Build the gateway from `git archive origin/main`, never from the working
+tree**, which is step 1 of the runbook for this reason.
+
 ## Open questions
 
 - **Where do S6h's comparison aliases live, and who hosts and bills `yip-eval`?** *Open, 2026-12-03,
