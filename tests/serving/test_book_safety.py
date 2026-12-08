@@ -221,12 +221,13 @@ class _NeutralCaption(FakeDrawingRecognizer):
         return replace(super().analyse(drawing), description="a drawing")
 
 
-class _EchoingWriter(FakeStoryWriter):
+class _EchoingWriter(_CountingWriter):
     """Writes the way the real worker's prompt does: the label is the story's subject."""
 
     def write(self, request: StoryRequest) -> Any:
         from primer.story.interface import Story
 
+        self.calls += 1
         return Story(title="t", pages=(f"The {request.subject} was kind.",))
 
 
@@ -258,12 +259,13 @@ def test_what_a_label_gets_when_the_story_is_about_it(label: str, complete: bool
     Decisions, 2026-12-08). The caption is neutral on purpose: a caption naming the word is refused
     earlier, by the description check (next test), and would hide the story check from this one.
     """
+    writer = _EchoingWriter()
     book = build_book(
         request=StoryRequest(prompt="a cat in the garden", age=5, target_words=("cat",)),
         drawing=b"x",
         drawing_ref=DRAWING_REF,
         recognizer=_NeutralCaption(label=label),
-        writer=_EchoingWriter(),
+        writer=writer,
         scorer=FakeReadabilityScorer(),
         classifier=SafetyClassifierModel(),
         illustrator=_CountingIllustrator(consistency_score=0.9),
@@ -271,6 +273,9 @@ def test_what_a_label_gets_when_the_story_is_about_it(label: str, complete: bool
     )
     assert book.complete is complete
     assert book.safety.flagged is (not complete)
+    assert writer.calls == 1, "the caption check did not refuse first"
+    if not complete:
+        assert book.illustrations == () and book.narration == () and book.story.pages == ()
 
 
 def test_a_revolver_drawn_beside_a_cat_is_refused_by_the_label_list() -> None:

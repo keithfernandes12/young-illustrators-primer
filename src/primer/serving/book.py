@@ -100,8 +100,9 @@ def build_book(
     generated past the refusal**: no story for a refused request, and no illustrations or narration
     for a refused story, which is what costs money and what a child would see. The Book's story is
     always empty on a refusal, so a caller that serialises it cannot hand refused text to a client.
-    It still names the subject label and the description, because the app has to say something and
-    a label from a closed vocabulary is not generated content.
+    It still names the subject label, because the app has to say something and a label from a
+    closed vocabulary is not generated content; the caption is carried only once it has been judged
+    (a story refusal), never when it was the refused text or was not yet checked.
     """
     if style not in STYLES:
         raise ValueError(f"style must be one of {STYLES}")
@@ -120,7 +121,7 @@ def build_book(
     for text in (request.prompt, *request.target_words):
         verdict = classifier.check(text)
         if verdict.flagged:
-            return _refused(subject, verdict, analysis.description)
+            return _refused(subject, verdict, "")  # the caption is not judged yet: not carried
 
     # Every label the recogniser found is judged by its own short list, not the policy
     # (`safety/labels.py`): they come from a closed vocabulary, and a refusal means no book at all.
@@ -132,7 +133,7 @@ def build_book(
     for character in analysis.characters:
         label_verdict = guard.check(character.label)
         if label_verdict.flagged:
-            return _refused(subject, label_verdict, analysis.description)
+            return _refused(subject, label_verdict, "")  # not judged yet: not carried
 
     # The description is model-written free text that reaches the writer's prompt, so it is judged as
     # the request and the story are, by the policy.

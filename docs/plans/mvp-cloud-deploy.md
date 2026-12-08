@@ -227,9 +227,10 @@ image prompts; a book that fails is regenerated, never shown.
 > **Nothing is generated past a refusal, and a refused story is never carried.** A refused book's story is empty on every path, because the story
 > branch used to return the story it had just judged unsafe and `book_view` serialised it into
 > the dry-run response. Before this PR that branch never ran (the classifier flagged nothing), so
-> wiring the real policy is what made it a live leak. The refused book still names the subject label
-> and the description, because the app has to say something and a label from a closed vocabulary is
-> not generated content; the guarantee is about the story, the pictures and the audio.
+> wiring the real policy is what made it a live leak. The refused book still names the subject label,
+> because the app has to say something and a label from a closed vocabulary is not generated
+> content; the caption is carried only once judged (a story refusal), never when it was the refused
+> text or not yet checked. The guarantee is about the story, the pictures and the audio.
 
 - **Acceptance (reworded 2026-12-08 by the owner; the original is kept below).**
   1. **An injected unsafe page is caught in a unit test**, and nothing is generated past a
