@@ -480,36 +480,28 @@ def test_story_worker_url_in_the_environment_reaches_the_dry_run(monkeypatch) ->
     assert seen == ["https://yip-story-abc123-uc.a.run.app"]
 
 
-def test_a_slow_worker_does_not_hold_up_the_event_loop() -> None:
-    """The worker call blocks for up to 75 s; it must run off the loop so `/healthz` still answers."""
-    import threading
+def test_the_blocking_worker_call_runs_off_the_event_loop() -> None:
+    """The worker call blocks for up to 75 s; on the loop it would stall `/healthz` for everyone.
 
-    entered, release = threading.Event(), threading.Event()
+    Checked by where the writer runs, not by timing: a thread with a running asyncio loop is the
+    event loop's own. This fails at once if the call goes back onto the loop.
+    """
+    import asyncio
 
-    class Slow(_ScriptedWriter):
+    on_a_loop: list[bool] = []
+
+    class Probe(_ScriptedWriter):
         def write(self, request):
-            entered.set()
-            release.wait(5)
+            try:
+                asyncio.get_running_loop()
+                on_a_loop.append(True)
+            except RuntimeError:
+                on_a_loop.append(False)
             return super().write(request)
 
-    app = app_module.create_app(recognizer=lambda: None, dry_run_writer=lambda: Slow())
-    with TestClient(app) as client:  # one portal, so both requests share one event loop
-        book: list[int] = []
-        caller = threading.Thread(
-            target=lambda: book.append(client.post("/v1/books:dryRun", json=FIXTURE).status_code)
-        )
-        caller.start()
-        try:
-            assert entered.wait(5)
-            probe: list[int] = []
-            prober = threading.Thread(target=lambda: probe.append(client.get("/healthz").status_code))
-            prober.start()
-            prober.join(2)
-            assert probe == [200], "/healthz was stalled behind the blocking writer call"
-        finally:
-            release.set()
-            caller.join(10)
-    assert book == [200]
+    client = TestClient(app_module.create_app(recognizer=lambda: None, dry_run_writer=lambda: Probe()))
+    assert client.post("/v1/books:dryRun", json=FIXTURE).status_code == 200
+    assert on_a_loop == [False], "the writer ran on the event loop's thread"
 
 
 def test_an_unreachable_worker_is_503_and_not_a_500() -> None:

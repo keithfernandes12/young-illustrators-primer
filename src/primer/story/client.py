@@ -10,7 +10,8 @@ canonical audience, redirects refused, and a bare HTTPS origin. The reasons are 
 **What this adapter deliberately does not do.**
 
 * **It does not retry.** The worker already retries internally (its `attempts` are in the
-  response), and a second request would start a second generation while the first is still running. A caller that wants another story asks for one.
+  response), and a second request would start a second generation while the first is still
+  running. A caller that wants another story asks for one.
 * **It does not interpret a refusal.** `yip-story` answers 422 `refused_input` when its own
   avoid-list guard refuses the request's free text, and that is a real product state, not a
   transport failure: `StoryRefused` carries the **category** and never the text, in the same way
