@@ -59,14 +59,17 @@ def worker_answer(page_index=0, image_ref=PAGE, config_sha256=SHA, conditioned=T
 class Worker:
     """Stands in for the network: records each request and answers, or raises, as told."""
 
-    def __init__(self, answer=None, error=None):
+    def __init__(self, answer=None, error=None, token_error=None):
         self.answer = worker_answer() if answer is None else answer
         self.error = error
+        self.token_error = token_error
         self.requests = []
         self.audiences = []
 
     def token(self, audience):
         self.audiences.append(audience)
+        if self.token_error is not None:
+            raise self.token_error
         return TOKEN
 
     def transport(self, request, *, timeout):
@@ -145,17 +148,33 @@ def test_the_audience_defaults_to_the_request_url_for_an_untagged_service():
 # --------------------------------------------------------------------------- returned reference
 
 
-def test_the_stored_page_reference_comes_back_and_the_book_scorer_sees_it():
-    worker = Worker()
-    calls = []
-    response = gateway(worker, consistency_calls=calls).post("/v1/illustrations:check")
+def test_the_stored_page_reference_comes_back_in_a_complete_one_page_book():
+    response = gateway(Worker()).post("/v1/illustrations:check")
     payload = response.json()
     assert payload["model_config_sha256"] == SHA
+    assert payload["complete"] is True
     [page] = payload["illustrations"]
     assert (page["page_index"], page["image_ref"], page["conditioned_on_sketch"]) == (0, PAGE, True)
-    [(pages, characters)] = calls
-    assert [p.image_ref for p in pages] == [PAGE]
-    assert [c.label for c in characters] == ["house"]
+
+
+def test_the_check_writes_no_book_record_and_never_calls_the_real_book_scorer(capsys):
+    """A synthetic, unjudged book must not reach the drift monitor or add a second log line (F4)."""
+    calls = []
+    gateway(Worker(), consistency_calls=calls).post("/v1/illustrations:check")
+    assert calls == []
+    assert "book consistency" not in capsys.readouterr().out
+
+
+def test_the_book_illustrator_keeps_the_real_book_scorer():
+    """What a future book consumer gets from the factory scores through KAN-105's callback."""
+    calls = []
+    illustrator = remote_illustrator_from(
+        {"ILLUSTRATION_WORKER_URL": SERVICE, "ILLUSTRATION_CONFIG_SHA256": SHA},
+        consistency=lambda: scored(calls),
+    )
+    assert isinstance(illustrator, RemoteIllustrator)
+    illustrator.consistency([], ())
+    assert calls == [([], ())]
 
 
 @pytest.mark.parametrize(
@@ -167,6 +186,10 @@ def test_the_stored_page_reference_comes_back_and_the_book_scorer_sees_it():
         worker_answer(conditioned=False),  # the sketch never reached the model
         worker_answer(page_index=3),  # the wrong page
         {"model": {"config_sha256": SHA}},  # no page at all
+        {"model": None, "illustration": None},  # parts that are not objects
+        {"model": {"config_sha256": SHA}, "illustration": None},
+        ["not", "an", "object"],
+        {**worker_answer(), "illustration": {**worker_answer()["illustration"], "added_by_newer_worker": 1}},
     ],
 )
 def test_a_page_the_client_cannot_trust_is_502_and_never_returned(answer):
@@ -215,6 +238,24 @@ def test_worker_refusals_map_to_fixed_answers(code, status, error):
     assert logs[-1]["error"] == f"HTTPError {code}"
 
 
+def test_a_broken_http_response_is_503():
+    import http.client
+
+    response = gateway(Worker(error=http.client.IncompleteRead(b"partial"))).post("/v1/illustrations:check")
+    assert (response.status_code, response.json()["error"]) == (503, "illustrator_unavailable")
+
+
+def test_a_token_that_cannot_be_minted_is_a_500_logged_by_type_only():
+    """Not the worker's answer, so the middleware answers it: generic 500, the type, never the text (F7)."""
+    logs = []
+    worker = Worker(token_error=RuntimeError("SECRET credential detail"))
+    response = gateway(worker, logs=logs).post("/v1/illustrations:check")
+    assert (response.status_code, response.json()["error"]) == (500, "server_error")
+    assert logs[-1]["error"] == "RuntimeError"
+    assert worker.requests == []
+    assert "SECRET" not in response.text and "SECRET" not in json.dumps(logs)
+
+
 def test_an_unreachable_worker_is_503_with_the_reason_type_logged():
     logs = []
     error = urllib.error.URLError(ConnectionRefusedError("refused"))
@@ -227,8 +268,9 @@ def test_the_log_line_holds_no_token_drawing_or_page_reference():
     logs = []
     gateway(Worker(), logs=logs).post("/v1/illustrations:check")
     line = json.dumps(logs)
-    assert logs == [{"message": "request", "method": "POST", "route": "/v1/illustrations:check",
-                     "status": 200, "latency_ms": logs[0]["latency_ms"]}]  # fmt: skip
+    [record] = logs
+    assert record.keys() == {"message", "method", "route", "status", "latency_ms"}
+    assert (record["route"], record["status"]) == ("/v1/illustrations:check", 200)
     for secret in (TOKEN, DRAWING, PAGE, SHA):
         assert secret not in line
 
@@ -252,7 +294,9 @@ def test_without_settings_the_check_is_off_and_calls_nothing(monkeypatch):
         ({"ILLUSTRATION_CONFIG_SHA256": ""}, "64-hex"),
         ({"ILLUSTRATION_CONFIG_SHA256": "not-a-sha"}, "64-hex"),
         ({"ILLUSTRATION_TIMEOUT_S": "soon"}, "whole number"),
-        ({"ILLUSTRATION_TIMEOUT_S": "901"}, "1 to 900"),
+        ({"ILLUSTRATION_TIMEOUT_S": "300"}, "1 to 299"),  # Cloud Run would cut it off first
+        ({"ILLUSTRATION_TIMEOUT_S": "0"}, "1 to 299"),
+        ({"ILLUSTRATION_WORKER_AUDIENCE": ""}, "required when ILLUSTRATION_WORKER_URL is a tag"),
         ({"ILLUSTRATION_WORKER_URL": "http://yip-illustrate-test.a.run.app"}, "HTTPS origin"),
         ({"ILLUSTRATION_WORKER_AUDIENCE": "https://svc.example/path"}, "HTTPS origin"),
         ({"ILLUSTRATION_CHECK_DRAWING_REF": "file:///tmp/house.png"}, "gs://bucket/object"),
@@ -261,6 +305,7 @@ def test_without_settings_the_check_is_off_and_calls_nothing(monkeypatch):
     ],
 )
 def test_a_malformed_setting_fails_at_startup_not_per_request(monkeypatch, override, match):
+    monkeypatch.delenv("PRIMER_CONSISTENCY_SCORER", raising=False)
     for name, value in {**ENV, **override}.items():
         monkeypatch.setenv(name, value)
     with pytest.raises(ValueError, match=match):
@@ -285,6 +330,7 @@ def test_the_default_book_scorer_leaves_an_unapproved_book_unjudged_without_load
         raise AssertionError("an embedder was loaded for a book with nothing to judge against")
 
     monkeypatch.setattr(embedders, "default_scorer", no_weights)
+    monkeypatch.delenv("PRIMER_CONSISTENCY_SCORER", raising=False)
     from primer.drawing.interface import FakeDrawingRecognizer
 
     characters = FakeDrawingRecognizer(label="house").analyse(b"synthetic").characters
@@ -315,3 +361,18 @@ def test_the_serving_extra_names_the_token_libraries_the_client_imports():
         for spec in project["project"]["optional-dependencies"]["serving"]
     }
     assert {"fastapi", "uvicorn", "google-auth", "requests"} <= names
+
+
+def test_the_service_template_offers_every_setting_the_gateway_reads():
+    """`infra/serving/service.yaml` ships each `ILLUSTRATION_*` name the code reads, and ships it empty."""
+    from pathlib import Path
+
+    import yaml
+
+    template = yaml.safe_load(
+        (Path(__file__).resolve().parents[2] / "infra/serving/service.yaml").read_text()
+    )
+    env = {e["name"]: e["value"] for e in template["spec"]["template"]["spec"]["containers"][0]["env"]}
+    read = {name for name in ENV} - {"ILLUSTRATION_TIMEOUT_S"}  # the timeout has a default
+    assert read <= env.keys()
+    assert all(env[name] == "" for name in read)

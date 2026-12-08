@@ -17,14 +17,18 @@ Settings (all deployment configuration, none from a request):
 
 - ``ILLUSTRATION_WORKER_URL`` -- the origin requests go to: the service URL, or a tagged revision's.
 - ``ILLUSTRATION_WORKER_AUDIENCE`` -- the service's canonical URL. Cloud Run refuses a token minted for
-  a tag URL, so set this whenever the request URL is a tag. Defaults to the request URL.
+  a tag URL, so it is required when the request URL is a tag (``tag---service...``); otherwise it
+  defaults to the request URL.
 - ``ILLUSTRATION_CONFIG_SHA256`` -- the model config the worker must answer with; any other is refused.
-- ``ILLUSTRATION_TIMEOUT_S`` -- per page; default 240, under this service's 300 s request timeout.
+- ``ILLUSTRATION_TIMEOUT_S`` -- per page, 1 to 299; default 240, under this service's 300 s request
+  timeout. It covers a warm worker: a scale-from-zero start (the worker's startup probe allows 240 s)
+  can outlast it, so warm the worker before the check (runbook).
 - ``ILLUSTRATION_CHECK_DRAWING_REF`` -- the synthetic ``gs://`` sketch the check conditions on.
 """
 
 from __future__ import annotations
 
+import http.client
 import importlib.util
 import os
 import re
@@ -34,8 +38,9 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
+from primer._http import authenticated_transport, identity_token
 from primer.drawing.interface import Character, FakeDrawingRecognizer
-from primer.illustration.client import PageClient, RemoteIllustrator, authenticated_transport, identity_token
+from primer.illustration.client import PageClient, RemoteIllustrator
 from primer.illustration.interface import Illustration
 from primer.readability.interface import FakeReadabilityScorer
 from primer.safety.interface import FakeSafetyClassifier
@@ -46,6 +51,9 @@ from primer.story.interface import FakeStoryWriter, StoryRequest
 #: Under `infra/serving/service.yaml`'s 300 s request timeout, so a slow page is answered as a timeout
 #: by this service rather than cut off by Cloud Run with no answer at all.
 DEFAULT_TIMEOUT_S = 240
+#: `infra/serving/service.yaml`'s `timeoutSeconds`. A page timeout at or above it would let Cloud Run
+#: cut the request off, with no answer from this service and no request-log line.
+GATEWAY_TIMEOUT_S = 300
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 Consistency = Callable[[list[Illustration], tuple[Character, ...]], float]
@@ -63,9 +71,13 @@ def book_consistency(
 
     It owns the approved-reference rule and the one monitoring record. A book with no parent-approved
     reference is not judged (0.0) and loads no embedder, which is every book until the approval step
-    exists, and needs only PIL and YAML. A judged book imports torch and transformers. So a deployer
-    who sets ``$PRIMER_CONSISTENCY_SCORER`` (they mean books to be judged) without the `consistency`
-    extra is refused here, at startup, instead of on the first approved book.
+    exists, and needs only PIL and YAML. A judged book imports torch and transformers, whichever
+    scorer it uses: ``$PRIMER_CONSISTENCY_SCORER``'s or, when that is unset, the CLIP B/32 baseline.
+
+    The guard below covers only the explicit case: a deployer who sets ``$PRIMER_CONSISTENCY_SCORER``
+    without the `consistency` extra is refused at startup. With it unset, an image without torch still
+    fails on its first *approved* book. Nothing produces one yet (`Character.approve` has no caller);
+    whoever adds that step must add the extra, or this guard's condition, too.
     """
     from primer.illustration.consistency.embedders import SCORER_ENV
     from primer.illustration.model import IllustratorModel
@@ -103,13 +115,21 @@ def remote_illustrator_from(
         timeout = int(raw_timeout) if raw_timeout else DEFAULT_TIMEOUT_S
     except ValueError:
         raise ValueError("ILLUSTRATION_TIMEOUT_S must be a whole number of seconds") from None
+    if not 1 <= timeout < GATEWAY_TIMEOUT_S:
+        raise ValueError(
+            f"ILLUSTRATION_TIMEOUT_S must be 1 to {GATEWAY_TIMEOUT_S - 1}, under the gateway's timeout"
+        )
+    audience = environ.get("ILLUSTRATION_WORKER_AUDIENCE", "").strip() or None
+    if audience is None and "---" in (urlparse(url).hostname or ""):
+        # A Cloud Run tag URL. A token minted for it is refused (401) on every call.
+        raise ValueError("ILLUSTRATION_WORKER_AUDIENCE is required when ILLUSTRATION_WORKER_URL is a tag URL")
     client = PageClient(
         url,
         config_sha256,
         token=token,
         transport=transport,
         timeout=timeout,
-        audience=environ.get("ILLUSTRATION_WORKER_AUDIENCE", "").strip() or None,
+        audience=audience,
     )
     return RemoteIllustrator(client, consistency=consistency())
 
@@ -140,7 +160,18 @@ def illustration_check_from(
         raise ValueError("ILLUSTRATION_CHECK_DRAWING_REF must be a gs://bucket/object reference")
     if illustrator is None:
         raise ValueError("ILLUSTRATION_CHECK_DRAWING_REF is set but ILLUSTRATION_WORKER_URL is not")
-    return IllustrationCheck(illustrator=illustrator, drawing_ref=ref)
+    # Same worker and client, but a book score of its own: the check's book is synthetic and has no
+    # approved reference, so KAN-105's callback would only write an unjudged "book consistency"
+    # record. That would be a second log line per request (serving/AGENTS.md allows one) and a
+    # synthetic row in the drift monitor's unjudged share.
+    return IllustrationCheck(
+        illustrator=RemoteIllustrator(illustrator.client, consistency=not_scored), drawing_ref=ref
+    )
+
+
+def not_scored(illustrations: list[Illustration], characters: tuple[Character, ...]) -> float:
+    """The check's book score: 0.0, unjudged, and no monitoring record. Real books never use this."""
+    return 0.0
 
 
 def check_book(check: IllustrationCheck) -> Book:
@@ -178,9 +209,12 @@ def failure_for(error: Exception) -> Failure | None:
     - 401/403: `yip-api`'s identity or audience is wrong. Retrying will not fix it: 502.
     - 429/503: the one-instance worker is busy or still loading: 503, try later.
     - a timeout: 504, and never retried here, because the page may already be stored.
-    - unreachable (DNS, TLS, refused): 503.
-    - `ValueError`: the worker answered with another model, an unconditioned page or a bad
-      reference, which `PageClient` refuses, or a body missing its page (`KeyError`): 502.
+    - unreachable (DNS, TLS, refused) or a broken response (`http.client.HTTPException`): 503.
+    - `ValueError`: the worker answered with another model, no page, an unconditioned page, unknown
+      fields or a bad reference, all of which `PageClient` refuses, or a body that is not JSON: 502.
+
+    Anything else (a `TypeError` in this service, a credentials error minting the token) is not the
+    worker's answer, so it is left to the request-log middleware: 500, logged by type only.
     """
     if isinstance(error, urllib.error.HTTPError):
         logged = f"HTTPError {error.code}"
@@ -192,12 +226,12 @@ def failure_for(error: Exception) -> Failure | None:
     reason = getattr(error, "reason", None)
     if isinstance(error, TimeoutError) or isinstance(reason, TimeoutError):
         return Failure(504, "illustrator_timeout", "The illustrator took too long.", type(error).__name__)
-    if isinstance(error, (urllib.error.URLError, OSError)):
+    if isinstance(error, (urllib.error.URLError, OSError, http.client.HTTPException)):
         suffix = f"({type(reason).__name__})" if isinstance(reason, BaseException) else ""
         return Failure(
             503, "illustrator_unavailable", "The illustrator is not answering.", type(error).__name__ + suffix
         )
-    if isinstance(error, (ValueError, KeyError)):
+    if isinstance(error, ValueError):
         return Failure(
             502, "illustrator_error", "The illustrator could not draw that page.", type(error).__name__
         )

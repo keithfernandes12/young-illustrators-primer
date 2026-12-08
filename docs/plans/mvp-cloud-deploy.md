@@ -62,7 +62,7 @@ Read as of 2026-12-07, from the tree rather than from the slices that promised i
 | Stage | Implementation | Service | Client for `yip-api` | What `yip-api` uses today |
 |---|---|---|---|---|
 | Drawing recogniser | real (SigLIP 2, tuned candidate) | `yip-drawing`, a member's GPU behind a tunnel (owner, 2026-12-07) | `drawing/client.py` | the real one, when `DRAWING_WORKER_URL` is set |
-| Illustrator | real (SD 1.5 + ControlNet) | `yip-illustrate` on Cloud Run (no GPU route is live: a CPU demo revision serves; a one-page GPU canary smoke passed, per the README and the deployment runbook) | `illustration/client.py` | **the Fake** — the client exists and nothing calls it |
+| Illustrator | real (SD 1.5 + ControlNet) | `yip-illustrate` on Cloud Run (no GPU route is live: a CPU demo revision serves; a one-page GPU canary smoke passed, per the README and the deployment runbook) | `illustration/client.py` | **the Fake** for books; `POST /v1/illustrations:check` calls the real worker for one synthetic page, off unless configured (KAN-42) |
 | Story writer | real, demo-grade (`story_serve.yaml`: best available, **not gate-passing**) | `yip-story` on Cloud Run (`story/serve.py`; tooling in #104, live revision deployed by hand) | **none** | the Fake |
 | Safety classifier | **none** — `safety/model.py` is an 18-line stub that raises `NotImplementedError` | — | **none** | the Fake |
 | Readability scorer | **none** — `readability/model.py` is the same stub | — | **none** | the Fake |
@@ -74,8 +74,8 @@ it for safety. `/v1/books:dryRun` is honest about running on Fakes; what is easy
 of those Fakes have no real counterpart anywhere, so there is no switch to flip later.
 
 **Four of six stages have no client**, so even where a model exists, `yip-api` cannot call it. The
-illustrator is the sharpest case: the client is written, tested and merged, and the gateway still
-injects `FakeIllustrator`.
+illustrator is the sharpest case: the client is written, tested and merged, and the book path still
+injects `FakeIllustrator`; only the one-page check (`serving/illustration.py`) calls the worker.
 
 ### The calling convention, which is decided and was not written down
 
@@ -3832,7 +3832,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   book.** `app/js/api.js` (PR #94) waits at most 90 s for one call. A page took 39.8–44.2 s on M4;
   the L4 figure is unmeasured, and §7 targets 20 s for the first page and 120 s for the book.
   *Update 2026-12-07:* those M4 figures are a laptop's, not the cloud's. On the staging RTX PRO 6000
-  (L4 quota was denied) a cold single page took 7.43 s, and a six-page sample took 15.0 s (p50
+  (L4 quota was denied) the first page after readiness took 7.43 s, and a six-page sample took 15.0 s (p50
   1.062 s, slowest 8.228 s, n=6). The whole book with story, safety and narration is still unmeasured,
   so the question stands, on those numbers rather than the M4's.
   *Options:* `yip-api` returns the book's text at once and pages as each finishes (status polling or

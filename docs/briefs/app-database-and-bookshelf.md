@@ -269,7 +269,7 @@ These are findings, not decisions. Each one changes the schema.
    parent's default is 6 pages (`api.js:98`) and `parent.html:43` offers 4–10. That is roughly
    **four to four and a half minutes of GPU time for a default book**, against a 90-second client
    limit. *(Correction, 2026-12-07, KAN-42: the 39–44 s is an Apple M4 laptop's, not GPU time. On
-   the staging RTX PRO 6000 a cold page took 7.43 s and six pages 15.0 s, per
+   the staging RTX PRO 6000 the first page after readiness took 7.43 s and six pages 15.0 s (scale from zero unmeasured), per
    `docs/runbooks/illustration-deployment.md`. The whole book, with story, safety and narration, is
    unmeasured, so the conclusion that a book cannot be awaited in one call still needs measuring
    rather than following from this figure. The later references to finding 8 rest on the same number.)*
