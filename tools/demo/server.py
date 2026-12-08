@@ -131,7 +131,7 @@ def parent_only(request: Request) -> tuple[dict[str, Any] | None, JSONResponse |
     if not parent["email_verified_at"]:
         return None, fail(403, "not_verified", "Verify your email address first.")
     if not gate_open(request, parent["uid"]):
-        return None, fail(403, "gate_closed", "Enter your password to reach the parent pages.")
+        return None, fail(403, "gate_closed", "Enter your PIN to reach the parent pages.")
     return parent, None
 
 
@@ -554,7 +554,7 @@ async def library(child_id: str, request: Request) -> Response:
     # the gate: a child's surface must not be able to ask for what a parent took off the shelf.
     if request.query_params.get("all") == "1":
         if not gate_open(request, parent["uid"]):
-            return fail(403, "gate_closed", "Enter your password to reach the parent pages.")
+            return fail(403, "gate_closed", "Enter your PIN to reach the parent pages.")
         books = store.books_for(child_id)
     else:
         # The child's shelf. Brief section 7 says the gate is dropped the moment a child surface

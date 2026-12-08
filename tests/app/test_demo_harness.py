@@ -85,8 +85,12 @@ def client(demo):
 def unlock(client):
     """Set a PIN if there is none, then open the gate with it.
 
-    Two steps, because they are two rules: `PUT /v1/gate/pin` needs the session and refuses an
-    open gate, and `/v1/gate:check` is what mints the gate session.
+    Two steps, because they are two rules: `PUT /v1/gate/pin` needs a session, and
+    `/v1/gate:check` is what mints the gate session.
+
+    The real gateway also requires that session to be under ten minutes old
+    (`primer.serving.gate.RECENT_SIGN_IN`). This harness does not, which is why `app/js` must
+    handle `403 sign_in_again` from a path these tests cannot reach.
     """
     answer = client.post("/v1/gate:check", json={"pin": PIN})
     if answer.status_code == 409:

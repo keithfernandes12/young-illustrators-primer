@@ -108,7 +108,9 @@
         <div class="adult-field">
           <label for="gate-pin">PIN</label>
           <!-- Not autocomplete="current-password": a family tablet would offer to fill it, and
-               a saved secret plus one tap is a button a six-year-old can press. -->
+               a saved secret plus one tap is a button a six-year-old can press. `off` is a
+               request, not a guarantee -- browsers are known to ignore it -- so it reduces the
+               chance of a saved PIN rather than preventing one. -->
           <input
             id="gate-pin"
             type="password"
@@ -119,9 +121,28 @@
             required
           />
         </div>
+        <!-- Only while choosing. A PIN is typed masked and used from memory, so a slip on
+             the one entry that sets it would lock the parent pages with a number nobody knows:
+             there is no screen that changes a PIN yet. -->
+        <div class="adult-field" id="gate-confirm-field" hidden>
+          <label for="gate-confirm">Type it again</label>
+          <input
+            id="gate-confirm"
+            type="password"
+            inputmode="numeric"
+            pattern="[0-9]{4}"
+            maxlength="4"
+            autocomplete="off"
+          />
+        </div>
         <p class="error" id="gate-error" role="alert"></p>
         <div class="row">
           <button class="btn btn-primary" type="submit" id="gate-submit">Unlock</button>
+          <!-- Setting a PIN needs a sign-in from the last ten minutes. Without this the parent
+               is told to sign in again inside a dialog that has no way to do it. -->
+          <button class="btn btn-quiet" type="button" id="gate-sign-in-again" hidden>
+            Sign in again
+          </button>
           <a class="btn btn-quiet" href="library.html">Back to the books</a>
         </div>
         <p class="note">

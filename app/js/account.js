@@ -37,10 +37,22 @@ function show(which, said) {
 }
 
 /** The screen that matches the instrument this server uses, and remember which it was. */
-function waitForVerification(how, email) {
-  sessionStorage.setItem("primer.signup", JSON.stringify({ email, how }));
+function waitForVerification(how, email, sent = true) {
+  try {
+    sessionStorage.setItem("primer.signup", JSON.stringify({ email, how }));
+  } catch {
+    /* A private window, or storage the browser refuses. Coming back to this page then shows
+       the sign-in card instead of this one, which is survivable; failing the sign-up over it
+       is not, because the account has already been made. */
+  }
   if (how === "link") {
     document.getElementById("link-address").textContent = email;
+    /* The gateway answers 201 with `verification_sent: false` when the account was made and the
+     * mail failed. There is no resend route, so saying "we sent you a link" would leave the
+     * parent waiting for something that is not coming. */
+    document.getElementById("link-error").textContent = sent
+      ? ""
+      : "We could not send that email. Try signing in; if it refuses, ask for the link again later.";
     show("link", "Open the link we emailed you, then sign in.");
     return;
   }
@@ -101,7 +113,7 @@ document.getElementById("form-create").addEventListener("submit", async (event) 
      * their actual inbox. A failure here means the address already had an account with another
      * password, and the code screen is still the right next step. */
     await signIn(email, password).catch(() => {});
-    waitForVerification(made?.verification, email);
+    waitForVerification(made?.verification, email, made?.verification_sent !== false);
   } catch (error) {
     fail("create-error", error);
   }

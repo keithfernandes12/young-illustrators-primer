@@ -91,9 +91,37 @@ function askForAPin() {
   document.getElementById("gate-prompt").textContent =
     "Four digits, for reaching the parent pages. Not one your child can watch you type.";
   document.getElementById("gate-submit").textContent = "Save it";
+  document.getElementById("gate-confirm-field").hidden = false;
+  document.getElementById("gate-confirm").value = "";
   document.getElementById("gate-pin").value = "";
   document.getElementById("gate-pin").focus();
 }
+
+/* Back to unlocking. Without this a failure after the PIN was saved leaves the dialog saying
+ * "Choose a PIN" and "Save it" while it is in fact checking one. */
+function askForTheGate() {
+  settingPin = false;
+  document.getElementById("gate-title").textContent = "Grown-ups only";
+  document.getElementById("gate-prompt").textContent =
+    "Type your PIN to reach the parent pages.";
+  document.getElementById("gate-submit").textContent = "Unlock";
+  document.getElementById("gate-confirm-field").hidden = true;
+  document.getElementById("gate-confirm").value = "";
+}
+
+/* The server allows a PIN to be set only from a sign-in made in the last ten minutes, so a
+ * parent who has been reading the page refuses here through no fault of their own. The message
+ * says to sign in again, so the dialog has to offer it: its other exits are Save and the way
+ * back to the child's books. */
+function askThemToSignInAgain(message) {
+  document.getElementById("gate-error").textContent = message;
+  document.getElementById("gate-sign-in-again").hidden = false;
+}
+
+document.getElementById("gate-sign-in-again").addEventListener("click", async () => {
+  await signOut().catch(() => {});
+  location.replace("account.html");
+});
 
 document.getElementById("gate-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -102,13 +130,22 @@ document.getElementById("gate-form").addEventListener("submit", async (event) =>
   const pin = document.getElementById("gate-pin").value;
   try {
     if (settingPin) {
+      // Checked here and not by the server: the server has only one of the two entries.
+      if (document.getElementById("gate-confirm").value !== pin) {
+        error.textContent = "Those two are not the same. Try again.";
+        return;
+      }
       await setPin(pin);
-      settingPin = false;
+      askForTheGate();
     }
     await openGate(pin);
   } catch (problem) {
     if (problem?.code === "no_pin") {
       askForAPin();
+      return;
+    }
+    if (problem?.code === "sign_in_again") {
+      askThemToSignInAgain(problem.message);
       return;
     }
     error.textContent = problem.message;
