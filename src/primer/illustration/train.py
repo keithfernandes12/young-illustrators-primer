@@ -128,6 +128,8 @@ def main(argv: list[str] | None = None) -> int:
     if not os.environ.get("MLFLOW_TRACKING_URI", "").strip() or not args.owner.strip():
         parser.error("an explicit shared MLFLOW_TRACKING_URI and owner are required before training")
     config, version = open_model(args.weights_dir, check_hashes=True)
+    if config.lora_sha256 is not None:
+        parser.error("training requires the frozen base package, not an already adapted candidate")
     if ModelVersion.from_yaml(args.config).config_sha256 != version.config_sha256:
         parser.error("selected model config does not match the offline weights package")
 

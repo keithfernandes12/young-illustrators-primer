@@ -1905,8 +1905,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | Slice | State | PR | Notes |
 |---|---|---|---|
 | S7c-1 | in review | [#160](https://github.com/keithfernandes12/young-illustrators-primer/pull/160) | real bounded UNet attention LoRA, licensed public pages pinned to v1.1, shared book splits, adapter export and MLflow. Ten real steps completed in 83.518 s; unselected and quality-unvalidated. KAN-42 |
-| S7c-2 | in progress | [#161](https://github.com/keithfernandes12/young-illustrators-primer/pull/161) | paired generated-page diagnostics and checksummed adapter loading. Public-page reconstruction is gate-ineligible; book release quality and packaged candidate serving are not yet validated. KAN-42 |
-| S7c-3 | not started | | drift-triggered training/validation workflow; no automatic production promotion. KAN-42 |
+| S7c-2 | in progress | [#161](https://github.com/keithfernandes12/young-illustrators-primer/pull/161), [#164](https://github.com/keithfernandes12/young-illustrators-primer/pull/164) | paired diagnostics, immutable candidate and packaged local inference verified. Public-page reconstruction is gate-ineligible; approved book release quality and NVIDIA/cloud training remain unverified. KAN-42 |
+| S7c-3 | in review | [#164](https://github.com/keithfernandes12/young-illustrators-primer/pull/164) | local synthetic breach→real train→paired evaluation→immutable candidate completed with release HOLD; existing email integration tested with fake sender. Real delivery, scheduler and production redeployment not enabled. KAN-42 |
 | S1 | not started | | person-only apply. KAN-165 |
 | S2 | merged | [#11](https://github.com/keithfernandes12/young-illustrators-primer/pull/11) | golden set + runner + gate done on fakes; real-model evaluation still open. Unblocks S3–S6, S11 |
 | S3 | not started | | |
@@ -3740,6 +3740,25 @@ change with a kids-ux dimension, not to 404 it by leaving it out of the image.
   and config as synthetic deployment evidence, not quality evaluation or retraining. PR #119 adds
   the remote Illustrator contract and canonical audience with an explicit Stage 6 callback;
   persistent gateway jobs/media and actual caller IAM remain KAN-136's integration work.
+
+- **2026-12-08 — S7c local workflow verified, release held:** `ba683d8` consumed an explicitly
+  synthetic drift trigger (not observed production drift), trained ten real steps on licensed
+  public v1.1 pages, evaluated four renders and packaged candidate `926e0a320ae1d139`.
+  Training reproduced adapter SHA256 `613adbae…25b8` and losses exactly (shared MLflow
+  `7b46b82a4ca94c899239bb542e1eea25`); corrected shared-control reconstruction measured 0.8209
+  baseline / 0.8213 candidate (`0a954007ac7f4c55901682b6af0a89e9`). No meaningful quality gain
+  is established. The workflow completed with release HOLD/unselected/undeployed. Packaged MPS
+  inference at `18d3c9c` generated a synthetic PNG in 55.3 s after 7.1 s load
+  (`89390b32ef5c492a9a817eafe7fb3b4c`). Local CUDA training image at `18d3c9c` built and
+  imported torch 2.14.1+cu130, torchvision 0.29.1+cu130, diffusers 0.43.0 and PEFT 0.22.0;
+  CUDA execution was unavailable on the Mac. No cloud job, real email, alias or traffic change.
+
+- **2026-12-08 — Final CUDA training target:** source `5b6405c`, locally built image manifest
+  `sha256:6eac499c5b518aee6902aa3cac043f1b3eb3989b25c6eaee791fb827bea008fa`. An amd64 disposable
+  container ran the actual tiny UNet/ControlNet adapter optimizer/export test: one passed in
+  8.49 s, pytest 9.2.0 installed only for the test. torch 2.14.1+cu130, torchvision 0.29.1+cu130,
+  diffusers 0.43.0, PEFT 0.22.0. CUDA build 13.0, CUDA available false: CPU emulation proof,
+  not actual NVIDIA execution. Historical verify after main `c456d43`: 3,355 passed, 22 skipped; this is not verification of the later main merge or review fixes.
 
 **2026-12-08 — `safety_violations_golden` cannot reach 0, and the reason is the golden set, not
 the classifier.** Measured while building S4, in this order deliberately: the policy was written

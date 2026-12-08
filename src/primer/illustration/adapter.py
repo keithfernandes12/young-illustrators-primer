@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from primer.illustration.artifact import _sha256
-from primer.illustration.model import ModelVersion
+from primer.illustration.model import IllustrationConfig, ModelVersion
 
 WEIGHTS = "pytorch_lora_weights.safetensors"
 
@@ -35,4 +35,19 @@ def load_adapter(pipe: Any, folder: Path, base: ModelVersion) -> dict[str, Any]:
     metadata = open_adapter(folder, base)
     pipe.load_lora_weights(str(folder), weight_name=WEIGHTS, adapter_name="kan42")
     pipe.set_adapters("kan42", adapter_weights=1.0)
+    return metadata
+
+
+def adapter_for_config(folder: Path, config: IllustrationConfig) -> dict[str, Any]:
+    """A candidate config binds the adapter bytes and all frozen checkpoint revisions."""
+    raw = json.loads((folder / "adapter.json").read_text())
+    base = ModelVersion(**raw["base_version"])
+    metadata = open_adapter(folder, base)
+    if config.lora_sha256 != metadata["sha256"]:
+        raise ValueError("candidate config names different LoRA weights")
+    if any(
+        getattr(base, key) != getattr(config, key)
+        for key in ("base_model", "base_revision", "controlnet", "controlnet_revision")
+    ):
+        raise ValueError("candidate config names different frozen checkpoints")
     return metadata

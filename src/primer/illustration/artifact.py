@@ -76,6 +76,17 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def copy_snapshot(snapshot: Path, patterns: list[str], target: Path) -> None:
+    """Copy the same explicitly selected files from a pinned hub or verified package snapshot."""
+    target.mkdir(parents=True)
+    for path in snapshot.rglob("*"):
+        rel = path.relative_to(snapshot).as_posix()
+        if path.is_file() and any(fnmatch.fnmatch(rel, pattern) for pattern in patterns):
+            destination = target / rel
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, destination)
+
+
 def hub_downloader(offline: bool) -> Downloader:
     def download(repo_id: str, revision: str, patterns: list[str], local_dir: Path) -> None:
         from huggingface_hub import snapshot_download
@@ -88,18 +99,14 @@ def hub_downloader(offline: bool) -> Downloader:
                 local_files_only=offline,
             )
         )
-        local_dir.mkdir(parents=True)
-        for path in snapshot.rglob("*"):
-            rel = path.relative_to(snapshot).as_posix()
-            if path.is_file() and any(fnmatch.fnmatch(rel, pattern) for pattern in patterns):
-                target = local_dir / rel
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(path, target)
+        copy_snapshot(snapshot, patterns, local_dir)
 
     return download
 
 
-def package(out_root: Path, download: Downloader, config_path: Path = CONFIG_PATH) -> Path:
+def package(
+    out_root: Path, download: Downloader, config_path: Path = CONFIG_PATH, *, adapter_dir: Path | None = None
+) -> Path:
     """Build ``out_root/<id>/`` from the config and its pinned snapshots. Returns the folder."""
     version = ModelVersion.from_yaml(config_path)
     config = IllustrationConfig.from_yaml(config_path)
@@ -109,7 +116,7 @@ def package(out_root: Path, download: Downloader, config_path: Path = CONFIG_PAT
     out_root.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".{model_id(version)}-", dir=out_root))
     try:
-        _fill(staging, version, config, config_path, download)
+        _fill(staging, version, config, config_path, download, adapter_dir)
     except BaseException:
         # The staging folder is this call's own; a failed package leaves nothing behind.
         shutil.rmtree(staging, ignore_errors=True)
@@ -119,11 +126,25 @@ def package(out_root: Path, download: Downloader, config_path: Path = CONFIG_PAT
 
 
 def _fill(
-    staging: Path, version: ModelVersion, config: IllustrationConfig, config_path: Path, download: Downloader
+    staging: Path,
+    version: ModelVersion,
+    config: IllustrationConfig,
+    config_path: Path,
+    download: Downloader,
+    adapter_dir: Path | None = None,
 ) -> None:
+    if (config.lora_sha256 is None) != (adapter_dir is None):
+        raise ValueError("candidate configuration and adapter directory must be supplied together")
     shutil.copyfile(config_path, staging / CONFIG)
     download(config.base_model, config.base_revision, BASE_FILES, staging / "base")
     download(config.controlnet, config.controlnet_revision, CONTROLNET_FILES, staging / "controlnet")
+    if adapter_dir is not None:
+        from primer.illustration.adapter import WEIGHTS, adapter_for_config
+
+        adapter_for_config(adapter_dir, config)
+        (staging / "adapter").mkdir()
+        for name in ("adapter.json", WEIGHTS):
+            shutil.copyfile(adapter_dir / name, staging / "adapter" / name)
     # snapshot_download leaves its own bookkeeping under .cache; it is not part of the model.
     for subfolder in ("base", "controlnet"):
         shutil.rmtree(staging / subfolder / ".cache", ignore_errors=True)
@@ -138,7 +159,8 @@ def _fill(
         if required not in files:
             raise FileNotFoundError(f"the snapshot has no {required}; check the revision and the patterns")
     manifest = {
-        "kind": "illustration-model",
+        # Older workers refuse this new kind instead of silently ignoring LoRA config fields.
+        "kind": "illustration-lora-model" if config.lora_sha256 else "illustration-model",
         "id": model_id(version),
         "version": vars(version),
         "files": files,
@@ -155,7 +177,9 @@ def open_model(folder: Path, *, check_hashes: bool = False) -> tuple[Illustratio
     """
     manifest = json.loads((folder / MANIFEST).read_text(encoding="utf-8"))
     version = ModelVersion.from_yaml(folder / CONFIG)
-    if manifest.get("kind") != "illustration-model":
+    config = IllustrationConfig.from_yaml(folder / CONFIG)
+    expected_kind = "illustration-lora-model" if config.lora_sha256 else "illustration-model"
+    if manifest.get("kind") != expected_kind:
         raise ValueError(f"{folder / MANIFEST} is not an illustration model manifest")
     if manifest["version"] != vars(version):
         raise ValueError(f"{folder / CONFIG} does not match its manifest")
@@ -167,6 +191,12 @@ def open_model(folder: Path, *, check_hashes: bool = False) -> tuple[Illustratio
     entries = manifest.get("files", {})
     if not set(REQUIRED_FILES) <= entries.keys():
         raise ValueError("manifest omits required inference files")
+    if config.lora_sha256:
+        from primer.illustration.adapter import WEIGHTS, adapter_for_config
+
+        if not {"adapter/adapter.json", "adapter/" + WEIGHTS} <= entries.keys():
+            raise ValueError("manifest omits required adapter files")
+        adapter_for_config(folder / "adapter", config)
     for rel, expected in entries.items():
         path = folder / rel
         if not path.resolve().is_relative_to(folder.resolve()):
@@ -175,7 +205,7 @@ def open_model(folder: Path, *, check_hashes: bool = False) -> tuple[Illustratio
             raise ValueError(f"{rel} is missing or the wrong size in {folder}")
         if check_hashes and _sha256(path) != expected["sha256"]:
             raise ValueError(f"{rel} in {folder} does not match its SHA-256")
-    return IllustrationConfig.from_yaml(folder / CONFIG), version
+    return config, version
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -183,8 +213,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--config", type=Path, default=CONFIG_PATH)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--adapter", type=Path)
     args = parser.parse_args(argv)
-    folder = package(args.out, hub_downloader(args.offline), args.config)
+    folder = package(args.out, hub_downloader(args.offline), args.config, adapter_dir=args.adapter)
     open_model(folder, check_hashes=True)
     print(folder)
     return 0
