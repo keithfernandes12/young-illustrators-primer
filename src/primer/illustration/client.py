@@ -10,42 +10,16 @@ import json
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlparse
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request
 
+from primer._http import authenticated_transport, https_origin, identity_token
 from primer.drawing.interface import Character
 from primer.illustration.interface import Illustration
 
-
-class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-def authenticated_transport(request: Request, *, timeout: int):
-    """A redirect must not forward an identity token to another origin."""
-    return build_opener(_NoRedirect()).open(request, timeout=timeout)
-
-
-def identity_token(audience: str) -> str:
-    from google.auth.transport.requests import Request as AuthRequest
-    from google.oauth2.id_token import fetch_id_token
-
-    return str(fetch_id_token(AuthRequest(), audience))
-
-
-def _origin(value: str, label: str) -> str:
-    parsed = urlparse(value)
-    if (
-        parsed.scheme != "https"
-        or not parsed.hostname
-        or parsed.path not in ("", "/")
-        or parsed.query
-        or parsed.fragment
-        or parsed.username
-        or parsed.password
-    ):
-        raise ValueError(f"{label} must be an HTTPS origin")
-    return value.rstrip("/")
+#: Re-exported under the names this module has always offered, so that a caller importing
+#: `authenticated_transport` from here keeps working. The definitions live in `primer._http`
+#: (one module per rule, as `primer._git` does for the commit) because a third caller arrived.
+_origin = https_origin
 
 
 class PageClient:

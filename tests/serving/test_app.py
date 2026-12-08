@@ -365,3 +365,190 @@ def test_a_caller_hanging_up_mid_upload_is_a_499_not_a_500():
     response = post_drawing(client(HangsUp(), logs))
     assert response.status_code == 499
     assert (logs[-1]["status"], logs[-1]["error"]) == (499, "ClientDisconnect")
+
+
+# --- S9c: the real story writer, when one is configured ----------------------------------
+
+
+def _dry_run_body() -> dict:
+    """A request `/v1/books:dryRun` accepts, with a prompt of its own ("dragon") unlike `FIXTURE`'s."""
+    return {
+        "request_id": "r1",
+        "child": {"age": 4},
+        "drawing": {"expected_label": "dragon"},
+        "story": {"prompt": "a shy dragon", "target_words": ["the"]},
+        "options": {"pages": 2, "style": "storybook"},
+    }
+
+
+class _ScriptedWriter:
+    """A `StoryWriter` that is not a Fake and not a model: it proves which one was called."""
+
+    def __init__(self, story=None, error: Exception | None = None) -> None:
+        self._story = story
+        self._error = error
+        self.calls: list[object] = []
+
+    def write(self, request):
+        self.calls.append(request)
+        if self._error is not None:
+            raise self._error
+        from primer.story.interface import Story
+
+        return self._story or Story(pages=("from the worker",), title="Worker")
+
+
+def test_the_dry_run_uses_the_configured_writer_and_says_so() -> None:
+    """The point of S9c: the composition is unchanged and the words come from somewhere real."""
+    writer = _ScriptedWriter()
+    client = TestClient(app_module.create_app(recognizer=lambda: None, dry_run_writer=lambda: writer))
+    answer = client.post("/v1/books:dryRun", json=FIXTURE)
+
+    assert answer.status_code == 200
+    payload = answer.json()
+    assert payload["writer"] == "remote"
+    assert payload["book"]["story"]["pages"] == ["from the worker"]
+    assert len(writer.calls) == 1
+
+
+def test_without_a_worker_the_fake_still_answers_and_the_flag_says_fake() -> None:
+    """The default stays the Fake, so CI and every test keep working with no worker anywhere."""
+    client = TestClient(app_module.create_app(recognizer=lambda: None, dry_run_writer=lambda: None))
+    payload = client.post("/v1/books:dryRun", json=FIXTURE).json()
+    assert payload["writer"] == "fake"
+    assert payload["book"]["story"]["pages"]
+
+
+def test_a_refusal_from_the_worker_is_422_and_quotes_nothing() -> None:
+    """The worker's guard refused before generating. A product state, and the words never travel."""
+    from primer.story.client import StoryRefused
+
+    writer = _ScriptedWriter(error=StoryRefused("avoid_list"))
+    client = TestClient(app_module.create_app(recognizer=lambda: None, dry_run_writer=lambda: writer))
+    answer = client.post("/v1/books:dryRun", json=_dry_run_body())
+
+    assert answer.status_code == 422
+    assert answer.json()["error"] == "story_refused"
+    assert "dragon" not in answer.text, "the prompt must not be echoed back"
+    assert "avoid_list" not in answer.text, "the category is not returned to the caller"
+
+
+def test_a_generation_failure_from_the_worker_is_the_existing_502() -> None:
+    """KAN-121's `story_failed`, not a second code for the same outcome."""
+    from primer.story.client import StoryGenerationFailed
+
+    writer = _ScriptedWriter(error=StoryGenerationFailed("no attempt passed"))
+    client = TestClient(app_module.create_app(recognizer=lambda: None, dry_run_writer=lambda: writer))
+    answer = client.post("/v1/books:dryRun", json=FIXTURE)
+
+    assert answer.status_code == 502
+    assert answer.json()["error"] == "story_failed"
+
+
+def test_a_request_the_worker_cannot_take_is_a_422_and_not_a_retryable_503() -> None:
+    from primer.story.client import StoryUnsupported
+
+    writer = _ScriptedWriter(error=StoryUnsupported("rejected"))
+    client = TestClient(app_module.create_app(recognizer=lambda: None, dry_run_writer=lambda: writer))
+    answer = client.post("/v1/books:dryRun", json=FIXTURE)
+
+    assert answer.status_code == 422
+    assert answer.json()["error"] == "story_unsupported"
+
+
+def test_story_worker_url_in_the_environment_reaches_the_dry_run(monkeypatch) -> None:
+    """The S9c wiring itself: the default `dry_run_writer` reads the environment.
+
+    Every other test injects a writer, so changing the default to `lambda: None` passed them all.
+    """
+    from primer.story.client import RemoteStoryWriter
+    from primer.story.interface import Story
+
+    seen: list[str] = []
+
+    def write(self, request):
+        seen.append(self.url)
+        return Story(pages=("from the env writer",), title="Env")
+
+    monkeypatch.setenv("STORY_WORKER_URL", "https://yip-story-abc123-uc.a.run.app")
+    monkeypatch.setattr(RemoteStoryWriter, "write", write)
+    client = TestClient(app_module.create_app(recognizer=lambda: None))
+    payload = client.post("/v1/books:dryRun", json=FIXTURE).json()
+
+    assert payload["writer"] == "remote"
+    assert payload["book"]["story"]["pages"] == ["from the env writer"]
+    assert seen == ["https://yip-story-abc123-uc.a.run.app"]
+
+
+def test_the_blocking_worker_call_runs_off_the_event_loop() -> None:
+    """The worker call blocks for up to 75 s; on the loop it would stall `/healthz` for everyone.
+
+    Checked by where the writer runs, not by timing: a thread with a running asyncio loop is the
+    event loop's own. This fails at once if the call goes back onto the loop.
+    """
+    import asyncio
+
+    on_a_loop: list[bool] = []
+
+    class Probe(_ScriptedWriter):
+        def write(self, request):
+            try:
+                asyncio.get_running_loop()
+                on_a_loop.append(True)
+            except RuntimeError:
+                on_a_loop.append(False)
+            return super().write(request)
+
+    client = TestClient(app_module.create_app(recognizer=lambda: None, dry_run_writer=lambda: Probe()))
+    assert client.post("/v1/books:dryRun", json=FIXTURE).status_code == 200
+    assert on_a_loop == [False], "the writer ran on the event loop's thread"
+
+
+def test_an_unreachable_worker_is_503_and_not_a_500() -> None:
+    """A worker that is asleep is not a bug in the gateway, and the caller can retry a 503."""
+    from primer.story.client import StoryUnavailable
+
+    writer = _ScriptedWriter(error=StoryUnavailable("could not be reached"))
+    client = TestClient(app_module.create_app(recognizer=lambda: None, dry_run_writer=lambda: writer))
+    answer = client.post("/v1/books:dryRun", json=FIXTURE)
+
+    assert answer.status_code == 503
+    assert answer.json()["error"] == "story_unavailable"
+
+
+def test_a_credentials_fault_is_logged_by_class_name_and_never_by_message() -> None:
+    """A broken service-account setup must read differently from a sleeping worker in the log."""
+    from primer.story.client import StoryUnavailable
+
+    secret = "token-for-someone-else-s3cret"
+    logs: list[dict] = []
+    error = StoryUnavailable("could not be authenticated", reason="DefaultCredentialsError")
+    answer = client(logs=logs, writer=_ScriptedWriter(error=error)).post("/v1/books:dryRun", json=FIXTURE)
+
+    assert answer.status_code == 503
+    assert logs[-1]["error"] == "StoryUnavailable:DefaultCredentialsError"
+    assert secret not in answer.text and secret not in str(logs)
+
+
+def test_an_unreachable_worker_is_logged_without_a_reason() -> None:
+    from primer.story.client import StoryUnavailable
+
+    logs: list[dict] = []
+    client(logs=logs, writer=_ScriptedWriter(error=StoryUnavailable("down"))).post(
+        "/v1/books:dryRun", json=FIXTURE
+    )
+    assert logs[-1]["error"] == "StoryUnavailable"
+
+
+def test_the_writer_is_built_once_and_not_per_request() -> None:
+    """#139's F1 again: a malformed URL must fail the startup probe, not every request."""
+    built: list[int] = []
+
+    def make():
+        built.append(1)
+        return _ScriptedWriter()
+
+    client = TestClient(app_module.create_app(recognizer=lambda: None, dry_run_writer=make))
+    client.post("/v1/books:dryRun", json=FIXTURE)
+    client.post("/v1/books:dryRun", json=FIXTURE)
+    assert len(built) == 1
