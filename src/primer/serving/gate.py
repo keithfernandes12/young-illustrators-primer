@@ -226,7 +226,10 @@ def register(
                 sa.update(Gate).where(Gate.uid == uid, Gate.pin_hash == pin_hash).values(**values)
             ).rowcount
             if stale == 0:
-                return fail(401, "bad_pin", "That is not the PIN.")
+                # The row moved while Argon2 ran (a PIN change, or another request upgrading the
+                # same hash). Nothing is opened and nothing written; the answer is contention,
+                # not "wrong PIN", because the PIN this request checked may well have been right.
+                return fail(429, "gate_busy", "That was a lot at once. Try again in a moment.")
             # Bound the table: this parent's gates that have already lapsed are dead weight.
             connection.execute(
                 sa.delete(GateSession).where(

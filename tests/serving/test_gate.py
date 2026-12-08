@@ -578,7 +578,8 @@ def test_a_pin_changed_during_the_check_is_not_undone_or_bypassed(
         _Hasher(verify=change_pin_mid_verify, check_needs_rehash=lambda hashed: True),
     )
     answer = gated.post("/v1/gate:check", json={"pin": PIN})
-    assert answer.status_code == 401
+    assert answer.status_code == 429
+    assert answer.json()["error"] == "gate_busy"
     assert gate.GATE_COOKIE not in answer.cookies
     assert _count(engine, GateSession) == 0
     with engine.begin() as connection:
@@ -630,15 +631,49 @@ def test_a_lock_written_without_moving_the_count_still_stops_the_charge(
     state = {"rival": True}
     until = WHEN + dt.timedelta(seconds=120)
 
-    def lock_between_read_and_claim(*args: object) -> bool:
+    def lock_between_read_and_claim(
+        locked_until: dt.datetime | str | None, moment: dt.datetime
+    ) -> bool:
         if state["rival"]:
             state["rival"] = False
             with engine.begin() as connection:
                 connection.execute(sa.update(Gate).values(locked_until=until))
-        return real(*args)  # type: ignore[arg-type]
+        return real(locked_until, moment)
 
     monkeypatch.setattr(gate, "_locked", lock_between_read_and_claim)
     answer = gated.post("/v1/gate:check", json={"pin": "0000"})
     assert answer.status_code == 429
     assert answer.json()["error"] == "gate_locked"
     assert _gate_row(engine).failed_attempts == 0
+
+
+def test_a_correct_pin_rehashed_by_another_request_is_busy_not_wrong(
+    gated: TestClient, engine: sa.Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two requests verify against the same stale hash; the first upgrades it. The second must not
+    call a correct PIN wrong, and must not open a gate on a row that moved."""
+    real = gate.HASHER.verify
+
+    def rival_rehashes_same_pin(hashed: str, pin: str) -> bool:
+        result = real(hashed, pin)
+        with engine.begin() as connection:
+            connection.execute(sa.update(Gate).values(pin_hash=gate.HASHER.hash(PIN)))
+        return result
+
+    monkeypatch.setattr(gate, "HASHER", _Hasher(verify=rival_rehashes_same_pin))
+    answer = gated.post("/v1/gate:check", json={"pin": PIN})
+    assert answer.json()["error"] == "gate_busy"
+    assert _count(engine, GateSession) == 0
+
+
+def test_a_parent_refused_for_erasure_loses_the_gate_they_had_open(
+    gated: TestClient, engine: sa.Engine
+) -> None:
+    from primer.serving.models import Parent
+
+    gated.post("/v1/gate:check", json={"pin": PIN})
+    assert _count(engine, GateSession) == 1
+    with engine.begin() as connection:
+        connection.execute(sa.update(Parent).values(status="deleted"))
+    assert gated.post("/v1/sessions", json={"email": EMAIL, "password": PASSWORD}).status_code == 403
+    assert _count(engine, GateSession) == 0
