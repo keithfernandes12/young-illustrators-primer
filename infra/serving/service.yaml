@@ -31,11 +31,13 @@
 #   gcloud run services add-iam-policy-binding yip-api --region=$YIP_REGION \
 #     --member=allUsers --role=roles/run.invoker
 #
-# PUBLIC IS NOT CLEARED FOR REAL CHILDREN'S DRAWINGS. The text this replaced said "private until
-# sessions AND consent exist"; sessions exist now, consent does not (accounts.POLICY_VERSION records
-# which policy was current, not that anyone agreed), and KAN-223 is open: Cloud Run's request log
-# may record `?child_id=`. Real children's drawings stay gated on KAN-94 and KAN-223; until then
-# send synthetic ones or the team's own.
+# TWO GATES, DECIDED SEPARATELY. The text this replaced said "private until sessions AND consent
+# exist"; sessions exist now, consent does not.
+#  - Request log: ACCEPTED on 2026-12-08 (owner decision, recorded via the session that asked). Cloud Run's own
+#    log records the full URL, `?child_id=` included; KAN-223 tracks removing it. child_id is an
+#    opaque id and the app's own logging never records it or any query string; do not loosen that.
+#  - Real children's drawings stay gated on KAN-94, as mvp-cloud-deploy has always said. Going
+#    public does not repeal it, and accounts.POLICY_VERSION does not record consent.
 #
 # Do not verify with /healthz: Google's front end answers that path itself and never forwards it.
 # Use /v1/me, where 401 is the pass (docs/runbooks/serving-deployment.md).

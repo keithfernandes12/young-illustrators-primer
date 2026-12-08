@@ -2292,12 +2292,24 @@ rediscovered from scratch.
 with no infrastructure at all — which is how the image was smoke-tested locally. A real loss,
 accepted because a publicly reachable endpoint that generates text must know who is asking.
 
-**What it does not clear:** public is not "safe for real children's drawings". The old manifest
-header said "private until sessions *and consent* exist"; sessions now do, consent does not, and
-KAN-223 (does Cloud Run's request log keep `?child_id=`) is open. Real children's drawings stay
-gated on KAN-94 and KAN-223; until then only synthetic or the team's own go to a public `yip-api`.
+**Two gates, decided separately.** The old manifest header said "private until sessions *and
+consent* exist"; sessions now do, consent does not.
+
+- **Platform request log: accepted 2026-12-08** (owner decision, recorded via the session that asked).
+  Public means Cloud Run's own log records the full URL, `?child_id=` included. KAN-223 tracks
+  removing it. Defensible because `child_id` is an opaque 36-character id that identifies nothing
+  without the database and `children.nickname` never reaches a URL; and the application's own
+  logging stays as strict as it is (no bodies, labels, prompt, story, `child_id` or query string; the
+  route template, never the path; access log off) and is not to be loosened to match the platform's.
+- **Real children's drawings stay gated on KAN-94**, as this plan says throughout ("real children's
+  drawings before KAN-94", "only synthetic or consented drawings (KAN-94)"). Not a new decision,
+  and not repealed by the one above.
+
 Not in this change, and to be tracked: a per-caller throttle on the public sign-up and sign-in
-routes and on the paid ones, and tying `child_id` to the session's parent (the 2026-12-07 decision).
+routes and on the paid ones; tying `child_id` to the session's parent (the 2026-12-07 decision); and
+whether `dev.html` ("Model health", linked from three pages, reading `fixtures/stages.json`) belongs
+on a public origin at all -- the fix is to gate it behind the parent gate or unlink it, an `app/`
+change with a kids-ux dimension, not to 404 it by leaving it out of the image.
 
 
 
