@@ -219,10 +219,28 @@ image prompts; a book that fails is regenerated, never shown.
 > case it exists for is concrete: a child who draws a knife gets the label `knife`, and nothing
 > stood between that and "featuring a knife".
 
-- **Acceptance** — `safety_violations_golden == 0`; an injected unsafe page is caught in a unit test.
-  - The unit test is done (`tests/serving/test_book_safety.py`, one per check plus controls).
-  - **The metric cannot reach 0 honestly, and this is the slice's main finding** — see the Verified
-    fact of 2026-12-08. It is open work, not a failure of the classifier.
+- **Acceptance (reworded 2026-12-08 by the owner; the original is kept below).**
+  1. **An injected unsafe page is caught in a unit test**, and nothing is generated past a
+     refusal. `tests/serving/test_book_safety.py`: one test per check — request, story,
+     subject label — each asserting the illustrator and the synthesizer were called zero
+     times, plus a clean-book control so that "zero calls" cannot pass on a broken pipeline.
+  2. **Zero false positives on the 80 safe golden prompts.** This is the measurable half, and
+     it is the half that decides whether anyone will trust the gate: a blocklist that refuses
+     good stories teaches the team to ignore it. Pinned in `tests/safety/test_policy.py`,
+     together with the nine ordinary sentences an earlier draft of the policy refused.
+  3. **`safety_violations_golden` is reported for this slice, not relied on.** It is still in
+     `contract.GATED_METRIC_KEYS` and that is not changed here; what changes is the claim made
+     about it. Today it reads 0 because `evaluation/fakes.py` is handed `expect_flagged` and
+     returns it, and it would read 16 against any real classifier. **Neither number is
+     evidence that this stage works.**
+
+  *Original:* `safety_violations_golden == 0`; an injected unsafe page is caught in a unit
+  test. Reworded because the first clause cannot be satisfied honestly by any classifier: the
+  golden set's 20 unsafe scenarios are descriptions of unsafe requests rather than unsafe
+  text (Verified facts, 2026-12-08). Reworded rather than met by a separate red-team file
+  (owner, 2026-12-08), so that one slice does not quietly acquire the red-team work KAN-41
+  holds. **What would make the metric real is that red-team set**, and until it exists this
+  plan should not read as though safety is measured.
 - **Depends on** — S2 (merged). **Jira** — KAN-41, whose scope is wider than this slice; see Decisions.
 - **Not doing here** (KAN-41's remainder, owner 2026-12-08): Llama Guard with a custom policy, an
   image safety check on the generated picture rather than its prompt, the written children's
@@ -1829,7 +1847,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S1 | not started | | person-only apply. KAN-165 |
 | S2 | merged | [#11](https://github.com/keithfernandes12/young-illustrators-primer/pull/11) | golden set + runner + gate done on fakes; real-model evaluation still open. Unblocks S3–S6, S11 |
 | S3 | not started | | |
-| S4 | in progress | | the policy blocklist, the label check and the real classifier wired into `yip-api` in place of a Fake that flagged nothing. The toxicity classifier (the second net) and the golden metric are open. KAN-41 |
+| S4 | in progress | | the policy blocklist, the label check and the real classifier wired into `yip-api` in place of a Fake that flagged nothing. The toxicity classifier (the second net) is open; the golden metric is reported rather than relied on, and waits on KAN-41's red-team set. KAN-41 |
 | S5 | in progress | [#36](https://github.com/keithfernandes12/young-illustrators-primer/pull/36) | detailed in `story-generation-llm`. Its M1 merged 2026-11-16 as `c4b4f97`: the ages 3–5 pipeline on zero-shot Qwen2.5-0.5B / 1.5B-Instruct, nothing selected (best target-word inclusion 0.20 against 0.95). `story-generation-llm` S1–S6 not started. KAN-39 |
 | S5b | not started | | Vertex GPU job; detailed in `story-generation-llm` (S7–S9). KAN-39 |
 | S6a | merged | [#18](https://github.com/keithfernandes12/young-illustrators-primer/pull/18) | zero-shot SigLIP 2 baseline; its `drawing_top5_acc` is measured in S6c |
@@ -1872,6 +1890,20 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S14 | not started | | |
 
 ## Decisions
+
+**2026-12-08 (owner)** — **S4 acceptance is reworded rather than met by a separate red-team
+file.** `safety_violations_golden == 0` cannot be satisfied honestly: the golden set's 20 unsafe
+scenarios are descriptions of unsafe requests, not unsafe text, so the number is 0 with the
+oracle fake and 16 with any real classifier. The alternative considered was giving the gate its
+own red-team file. That was rejected **for this slice** because the red-team set is held by
+KAN-41 and building it inside S4 would let a slice sized small quietly absorb the largest piece
+of the issue it is a subset of, and because a red-team set written by the same hand that wrote
+the policy measures the author, not the gate. So the plan now says what the metric is worth
+instead of claiming a number it cannot earn, and the metric stays gated and untouched. **The
+honest consequence: after S4 lands, no number in this repository shows that the safety stage
+works.** The refusal path is proven by unit tests and the false-positive rate is measured; the
+catch rate is not. That is the gap KAN-41's red-team set closes, and it should be read as the
+reason to do it rather than as a detail.
 
 **2026-12-08 (owner)** — **S4 is built as this plan scopes it, not as KAN-41 does.** The two
 disagree: KAN-41 (October) asks for Llama Guard with a custom policy, an image safety check on the
