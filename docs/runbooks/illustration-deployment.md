@@ -412,3 +412,5 @@ A failed canary keeps existing traffic. A failed release check blocks promotion.
 versions, output buckets or service revisions to recover a test. Stop further compute when the test
 budget is exhausted and ask the owner to remove unused billable resources or apply retention.
 Cloud Build's timeout bounds compute; retained images/logs/storage have separate ongoing charges.
+
+Training precision: the bounded local evidence used fp32 on Apple MPS. NVIDIA peak VRAM was not measured; an 8 GB CUDA claim is not established. Measure peak allocation in the person-run CUDA reproduction before selecting training hardware.

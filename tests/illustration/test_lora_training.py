@@ -183,3 +183,37 @@ def test_required_caps_and_new_output_are_checked_before_loading_weights(tmp_pat
             LoraTrainConfig(**({"max_steps": 1, "wall_clock_minutes": 1} | values))
     with pytest.raises(FileExistsError):
         output_directory(tmp_path)
+
+
+def test_book_split_leak_is_rejected_before_missing_splits(tmp_path):
+    path, rows = _manifest(tmp_path)
+    rows.append({**rows[0], "split": "test"})
+    path.write_text(json.dumps({"data_version": "fixture-v1", "kind": "synthetic", "examples": rows}))
+    with pytest.raises(ValueError, match="book split"):
+        read_lora_dataset(path, "fixture-v1")
+
+
+def test_public_license_allowlist_is_enforced(tmp_path):
+    path, rows = _manifest(tmp_path)
+    rows[0]["license"] = "All rights reserved"
+    path.write_text(json.dumps({"data_version": "fixture-v1", "kind": "public-storybook", "examples": rows}))
+    with pytest.raises(ValueError, match="permissive license"):
+        read_lora_dataset(path, "fixture-v1")
+
+
+def test_synthetic_cannot_relabel_remote_private_uploads(tmp_path):
+    path, rows = _manifest(tmp_path)
+    rows[0]["image_ref"] = "gs://yip-user-content/drawings/private.png"
+    path.write_text(json.dumps({"data_version": "fixture-v1", "kind": "synthetic", "examples": rows}))
+    with pytest.raises(ValueError, match="locally reviewed"):
+        read_lora_dataset(path, "fixture-v1")
+
+
+def test_tracking_lifecycle_requires_comparison_tags():
+    from primer.drawing.tracking import tracked_run
+
+    with (
+        pytest.raises(ValueError, match="required tracking tags"),
+        tracked_run(experiment="unused", run_name="unused", tags={}),
+    ):
+        pytest.fail("must fail before starting any remote run")
