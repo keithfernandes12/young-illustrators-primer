@@ -241,3 +241,34 @@ def test_older_staging_variable_still_works(tmp_path):
         check=False,
     )
     assert "project=young-illustrators-primer" in result.stderr
+
+
+@bash_required
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake gcloud is a bash script")
+def test_promote_stops_when_the_canary_lookup_fails(tmp_path):
+    """Keith's review of 080dd69: an empty lookup skipped the moved-canary check. A FAILED lookup cannot
+    give one: `set -euo pipefail` (from _common.sh) ends the script at the assignment, before
+    update-traffic. A tag that is simply absent is tracked separately."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "gcloud.log"
+    fake = bin_dir / "gcloud"
+    fake.write_text('#!/usr/bin/env bash\necho "$*" >> "$GCLOUD_LOG"\n'
+                    '[[ "$*" == *"services describe"* ]] && { echo "ERROR: PERMISSION_DENIED" >&2; exit 1; }\n'
+                    "exit 0\n")
+    fake.chmod(0o755)
+    result = subprocess.run(
+        [BASH, str(PROMOTE), "yip-story", "yip-story-00002-abc"],
+        cwd=tmp_path,
+        env={"PATH": os.pathsep.join([str(bin_dir), str(Path(sys.executable).parent), BASH_PATH,
+                                  str(Path(shutil.which("dirname") or "/usr/bin/dirname").parent)]),
+             "YIP_SHARED_PROJECT": "young-illustrators-primer", "GCLOUD_LOG": str(log)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0, result.stdout
+    calls = log.read_text()
+    assert "services describe" in calls
+    assert "update-traffic" not in calls, calls
+    assert "PROMOTED" not in result.stdout

@@ -1,0 +1,54 @@
+{
+  "displayName": "yip-story: server errors",
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "A /story request failed on the server. Either the app caught an exception (HTTP 500, `status=error` in its log line; read the ERROR lines for the class), or Cloud Run itself answered 5xx: a request that hit the 600 s timeout (504), or an instance that crashed or ran out of memory, none of which write a `story_request` line (PR #104 review T27). Not a model miss: those are `generation_failed` (422) and expected for this demo-only model.\n\nRunbook: src/primer/story/DEPLOY.md, \"Monitoring\"."
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "requests with status=error > 0 in 5 min",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/story_requests\" AND resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"yip-story\" AND metric.label.status=\"error\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "300s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM"
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "0s",
+        "trigger": {
+          "count": 1
+        }
+      }
+    },
+    {
+      "displayName": "Cloud Run 5xx responses > 0 in 5 min",
+      "conditionThreshold": {
+        "filter": "metric.type=\"run.googleapis.com/request_count\" AND resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"yip-story\" AND metric.label.response_code_class=\"5xx\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "300s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM"
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "0s",
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "1800s"
+  },
+  "notificationChannels": [
+    "${CHANNEL}"
+  ]
+}

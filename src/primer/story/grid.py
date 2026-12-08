@@ -9,7 +9,8 @@ fixed in the config **before** any run, and writes to `out`:
 
 - `metrics.json` -- the contract shape: the selected configuration's gated keys in `overall`, the
   named baseline configuration's in `baseline`, per-slice rows, and every metric in `details`;
-- `grid_results.json` -- every run's params and metrics, plus the sensitivity spreads;
+- `grid_results.json` -- every run's params, metrics and per-request word counts, plus the sensitivity
+  spreads;
 - `charts/*.png` -- the comparison bar chart and the temperature sweep (if matplotlib is installed).
 
 Run on the member's Mac (MPS), or from the story image (`src/primer/story/Dockerfile`, which names the
@@ -294,7 +295,11 @@ def run_grid(
         run_id = logger.log_run(name, tags, {**{f"config/{k}": v for k, v in base_params.items()}, **params},
                                 _flat_metrics(summary, slices),
                                 {"results": [asdict(r) for r in results], "slices": slices})
-        runs.append({"name": name, "run_id": run_id, "params": params, "metrics": summary, "slices": slices})
+        # Per-request word counts (ids and counts only, no story text) so retrain.py can bound the noise of a
+        # gain over requests, the unit that was sampled (PR #104 review F16).
+        words = [[r.request_id, r.words_wanted, r.words_found] for r in results]
+        runs.append({"name": name, "run_id": run_id, "params": params, "metrics": summary, "slices": slices,
+                     "words": words})
 
     size_rank = {m.name: i for i, m in enumerate(config.models)}
     chosen = select(runs, raw["selection"], size_rank)

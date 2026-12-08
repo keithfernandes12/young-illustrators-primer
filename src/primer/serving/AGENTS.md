@@ -37,3 +37,15 @@ land before `child_id` carries a real child.
 - `primer.serving.db` is the only module that knows how to reach the database (app-database plan).
 - `primer.serving` never imports `tools/`.
 - No model area imports `primer.serving`.
+
+## Before wiring a model into the gateway
+
+Read **"What must be running to build one book"** in `docs/plans/mvp-cloud-deploy.md`. It is the
+one place that says, per stage, whether a model exists, whether a service runs it, and whether a
+client can reach it — and two of the six have no implementation at all, so a Fake there is not a
+switch waiting to be flipped.
+
+A new client imports `authenticated_transport` and `identity_token` from `src/primer/illustration/client.py` (as `drawing/client.py` does) rather than inventing its own transport:
+an identity token for the service's **canonical audience**, redirects refused, and, for
+bytes, object references returned instead of the bytes. That convention was decided when the first private worker
+landed; the map says why each part of it is there.

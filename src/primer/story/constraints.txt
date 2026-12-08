@@ -12,6 +12,9 @@
 # The repo lock (requirements.txt) is not used here and differs on purpose where the image resolved
 # newer: huggingface-hub 2.6.0 here against the lock's 2.4.0, pandas 3.1.2 against 3.1.1. A member's
 # requirements.txt environment and this image therefore run those two at different versions.
+# The serving image (serve.Dockerfile) installs with -c this file too, so the model is served on the
+# versions the grid chose it on (PR #104 review F25). httpx and httpcore come from its story-serve
+# extra, taken from that image's CI build of 2026-12-07.
 #
 # To change a pin: edit it, rebuild, and let CI's docker-build and model-extras (story) jobs pass. To
 # regenerate from a built image:
@@ -74,7 +77,9 @@ grpcio-status==1.86.0
 gunicorn==26.2.0
 h11==0.16.0
 hf-xet==1.8.0
+httpcore==1.0.9
 httpcore2==2.18.0
+httpx==0.28.1
 httpx2==2.18.0
 huey==3.5.4
 huggingface-hub==2.6.0
