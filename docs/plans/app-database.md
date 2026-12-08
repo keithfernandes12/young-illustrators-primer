@@ -200,6 +200,17 @@ lookup never returns an expired row, with revocation and a sweep (KAN-225; the #
 - **Why separate** — it is the one part of authentication no identity provider does for us, and the
   brief (§7) already works out why `auth_time` cannot carry it.
 - **Depends on** — S3b. **Jira** — KAN-68.
+- **What is built, and what is not (#145).** The lock exists: `PUT /v1/gate/pin`, `POST /v1/gate:check`,
+  `DELETE /v1/gate` and `gate.open_for()`, with the backoff and the gate session. **It guards no
+  endpoint yet**: no parent endpoint exists, so nothing calls `open_for`, and the first slice that adds
+  one must call it before doing anything and test that it does (KAN-240). The client still sends
+  `{password}` and `/v1/me` hard-codes `gate_open: False`, so the dashboard cannot be opened against
+  `yip-api` until the client switches to a PIN (KAN-239).
+- **A condition on an owner decision** — the 2026-12-07 decision below accepts "no old PIN" *because
+  this is a demonstration*. Before a family who is not in the room uses the product, changing an
+  established PIN must require the old PIN, and forgetting it must go out of band through the
+  provider's email (KAN-241). That sentence belongs here as well as in the decision: this is where the
+  next slice reads, and the decision alone is how a condition gets lost.
 
 ### S5 · Staff, roles and the admin boundary
 
@@ -267,7 +278,7 @@ in `auth_sessions` and `gate_sessions` today, which contradicts decision 3, and 
 | S2b | in review | #138 | Drawings, the private sheet, books, pages, the word jar, the deletion ledger. Stacked on #122 |
 | S3a | merged | [#107](https://github.com/keithfernandes12/young-illustrators-primer/pull/107) | merged 2026-12-07 UTC as `c6d54e9`. The identity client, its Protocol and its fake |
 | S3b | in review (storage half) | #141 | The session tables are in review; the endpoints are still blocked on the Identity Platform tenant |
-| S4 | in review | #145 | |
+| S4 | in review | #145 | When merged, read it as: the lock exists but guards no endpoint (KAN-240), the client still sends a password (KAN-239), and "no old PIN" is a demo-only decision with a condition (KAN-241). Not done |
 | S5 | not started | | Reworked 2026-12-06: the admin check reads `staff` per request |
 | S6 | in review | #142 | The demo's database is built by the real migrations; its own stand-ins are `demo_credentials`, `verifications`, `objects`, `outbox`. Sign-in and gate sessions are the product's tables, minted through `primer.serving.sessions` (#141) |
 | S7 | not started | | The grants migration and its two-role compose test. Needs the 2026-12-07 identity decision, which is in #131 |
