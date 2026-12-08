@@ -29,6 +29,9 @@ Each rule below is marked:
 | `ci.yml` / `test` | every PR, every push to `main` | `pip install -e ".[dev,demo]"`, then `ruff check .` → `mypy src` → `pytest` (includes the hook tests, the no-GCS guard, the docs frontmatter check and `tests/app/`, which skips itself without the `demo` extra) | after `protect-main` requires it (framework plan, S3) |
 | `pr-rules.yml` / `pr-rules` | PR opened, edited, new commits | PR title and every commit subject match `type(scope): summary (KAN-<n>)`; PR body has a Jira key. Commits from before the format existed (up to `6240f42`, see `PRE_FORMAT_TIP` in `scripts/check_pr.py`) are not checked | same |
 | `checks-by-type.yml` / one job per file type | PRs and pushes to `main` that touch that type; everything on Mondays, on a manual run and when `checks-by-type.yml` itself changes | see [checks-by-type](#checks-by-type) below | no: warn-only (`continue-on-error`) on PRs, pushes and manual runs until its findings are fixed (principle 11); the Monday run fails on anything outside the known-red list (see below) |
+| `speech-deploy.yml` / `test`, `canary` | pushes to `main` touching `src/primer/speech/**`, `infra/speech/**`, `pyproject.toml` or the shared modules speech imports; a manual run on `main` | `pytest tests/speech`, then `infra/speech/deploy_asr.sh`: the `production` model on a push (a code change), `candidate` or `production` by hand, as a named `yip-asr` revision tagged `canary` at 0% traffic, smoke-tested. Offers a revision for promotion only on `SMOKE_RESULT: PASS`. Never moves traffic | no: a deploy, not a gate |
+| `speech-promote.yml` / `gate`, `promote` | a person, by hand, naming a revision and its model version | fails closed unless `yip-asr-production` exists with required reviewers and the revision's passed smoke test is logged; a different person approves; the shared promote script moves traffic to that exact revision, then `register.py --promote` moves MLflow's `production` alias | no |
+| `speech-monitor.yml` / `check`, `holdout` | daily; the hold-out on Mondays | drift and decay on 7 days of `yip-asr` request logs against the serving model's own baseline; on a model breach, one retraining request by email per week. Nothing retrains or deploys | no |
 | `story-deploy.yml` / `test`, `deploy`, `promote` | pushes to `main` that touch what the yip-story image holds (`src/primer/story/**` but not its `.md` files, `src/primer/safety/interface.py`, `src/primer/__init__.py`, `pyproject.toml`); a person's manual run; called by `story-monitor.yml` | story tests, then build → 0% canary → smoke test; `promote` waits for a reviewer on the `yip-story` environment | no: it runs after merge and deploys; see [Deploys that move traffic](#deploys-that-move-traffic) |
 | `story-monitor.yml` / `drift`, `retrain`, `redeploy` | daily schedule; a person's manual run | yip-story drift and decay; on a trigger, re-runs the story grid on CPU (re-selection among pinned models, not training) and *proposes* a configuration that beats production, which then waits for the same approval | no: scheduled |
 
@@ -273,6 +276,23 @@ Workflow changes affect everyone and are owned in `.github/CODEOWNERS`.
 - New gates start warn-only (principle 11).
 - Keep the CI commands identical to the local ones in `AGENTS.md`, so "passes locally" means
   "passes in CI".
+
+### Deploys that reach Google Cloud
+
+The speech workflows (above) are the first that act on the shared project rather than check code. The
+rules they keep, each tested in `tests/test_speech_workflows.py`:
+
+- **Only from `main`.** Every entry job checks `github.ref`, because a manual run can pick any branch,
+  and the deployer identity itself is bound to `refs/heads/main`, so no other branch can use it. Every
+  job is skipped until `setup_ci.sh` has set `GCP_ASR_DEPLOYER_SA`.
+- **No keys.** They authenticate through the repository's Workload Identity pool as
+  `yip-asr-deployer`, which `infra/speech/setup_ci.sh` (a person, once) scopes to the one service
+  and the speech bucket prefixes, not the project-wide rights of `yip-ci`.
+- **Traffic moves only after a person approves.** A deploy stops at a 0% canary;
+  `speech-promote.yml` needs a reviewer on the `yip-asr-production` environment, who cannot be the
+  person who started it, and fails closed if that environment is missing or has none (GitHub would
+  otherwise create it unprotected). Agent sessions still cannot move traffic: `guard_cloud.py` refuses
+  the promote script and dispatching these workflows or approving their deployments.
 
 ## Deliberately not adopted
 

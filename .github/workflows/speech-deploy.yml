@@ -1,0 +1,184 @@
+name: speech-deploy
+
+# Redeploys the read-aloud worker (yip-asr; runbook docs/runbooks/speech-deployment.md) when its code,
+# infra or shared dependencies change on main, or by hand: tests, then infra/speech/deploy_asr.sh, which
+# pulls the model from the MLflow registry, builds, and deploys a revision tagged `canary` at 0% traffic
+# and smoke-tests it. A push is a code change, so it redeploys the `production` model; a new model on
+# `candidate` is deployed by hand (review of #116, F6).
+#
+# It NEVER moves traffic. Promotion is speech-promote.yml, which waits for a person's approval on the
+# yip-asr-production environment. It runs only on main, after a reviewed merge, as the yip-asr-deployer
+# account through Workload Identity Federation (no keys; infra/speech/setup_ci.sh).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/primer/speech/**"
+      - "!src/primer/speech/**/*.md"
+      - "infra/speech/**"
+      # What the speech code imports from outside its folder, and the dependency pins.
+      - "src/primer/__init__.py"
+      - "src/primer/_git.py"
+      - "src/primer/_serving.py"
+      - ".claude/skills/deploy-cloud-run/scripts/_common.sh"   # deploy_asr.sh sources it
+      # All of primer.data: the scoring path imports the package, so any file in it can break the image.
+      - "src/primer/data/**"
+      - "src/primer/evaluation/contract.py"
+      - "pyproject.toml"
+      - ".github/workflows/speech-deploy.yml"
+  workflow_dispatch:
+    inputs:
+      alias:
+        description: "Registry alias to deploy: candidate (newest registered) or production (redeploy what is live)"
+        type: choice
+        options: [candidate, production]
+        default: candidate
+
+permissions:
+  contents: read
+
+# `shell: bash` runs every step with -eo pipefail, so a crash piped through tee still fails the step.
+defaults:
+  run:
+    shell: bash
+
+env:
+  YIP_SHARED_PROJECT: ${{ vars.YIP_SHARED_PROJECT || 'young-illustrators-primer' }}
+  YIP_REGION: us-central1
+
+jobs:
+  test:
+    # A manual run can pick any branch; only main has been reviewed. Skipped, not failed, until
+    # setup_ci.sh has set the deployer account (review of #116, F3).
+    if: github.ref == 'refs/heads/main' && vars.GCP_ASR_DEPLOYER_SA != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      # The serving image's decoding stack, so the worker tests run instead of skipping on a missing
+      # soundfile, and fail on any skip, as checks-by-type's model-extras job does (review of #116, F13).
+      - name: Install (CPU torch, pinned like the image)
+        run: |
+          pip install --index-url https://download.pytorch.org/whl/cpu torch -c infra/speech/constraints.txt
+          pip install -e ".[dev,speech]" -c infra/speech/constraints.txt
+      - name: Run the speech tests, failing on any skip
+        run: |
+          pytest tests/speech -q -rs | tee "$RUNNER_TEMP/pytest.log"
+          if grep -qE '[0-9]+ skipped' "$RUNNER_TEMP/pytest.log"; then
+            echo "::error::speech tests skipped before a deploy; see the SKIPPED lines above"
+            exit 1
+          fi
+
+  canary:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Per job, not per workflow (Rutvij's question on #116): a promotion waiting for approval does not
+    # hold a pushed deploy's place in the queue, yet the two never run at the same time.
+    concurrency:
+      group: yip-asr-deploy
+      cancel-in-progress: false   # never cancel a deploy half way through
+    permissions:
+      contents: read
+      id-token: write     # Workload Identity Federation
+    outputs:
+      revision: ${{ steps.result.outputs.revision }}
+      result: ${{ steps.result.outputs.result }}
+    env:
+      ALIAS: ${{ inputs.alias || 'production' }}
+      MLFLOW_TRACKING_URI: http://localhost:5000
+      PYTHON: python
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_ASR_DEPLOYER_SA }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - name: Install (CPU torch)
+        run: |
+          pip install --index-url https://download.pytorch.org/whl/cpu torch -c infra/speech/constraints.txt
+          pip install -e ".[speech]" -c infra/speech/constraints.txt
+      - name: Open the MLflow tunnel (docs/runbooks/mlflow-server.md)
+        run: |
+          gcloud compute start-iap-tunnel mlflow 5000 --local-host-port=localhost:5000 \
+            --zone=us-central1-a --project="$YIP_SHARED_PROJECT" > .mlflow-tunnel.log 2>&1 &
+          for _ in $(seq 1 30); do
+            curl -fsS http://localhost:5000/health >/dev/null 2>&1 && exit 0
+            sleep 2
+          done
+          cat .mlflow-tunnel.log
+          echo "::error::the MLflow tunnel did not open"
+          exit 1
+      - name: Build, canary (0% traffic) and smoke test
+        id: canary
+        run: bash infra/speech/deploy_asr.sh --alias "$ALIAS" | tee .deploy-output.txt
+      - name: Result
+        id: result
+        if: always()
+        env:
+          CANARY: ${{ steps.canary.outcome }}
+          REASON: ${{ github.event_name }}
+        # Only a canary whose smoke test printed PASS is offered for promotion (review of #116, F4):
+        # the .canary file is written before the smoke test, so it alone names a failed revision too.
+        run: |
+          rev="$(cat .local-data/deploy/yip-asr.canary 2>/dev/null || echo none)"
+          version="$(sed -n 's/.*step=resolve result=ok.* version=\([0-9]*\).*/\1/p' .local-data/deploy/yip-asr.deploy.log 2>/dev/null | tail -n 1)"
+          if [[ "$CANARY" == "success" ]] && grep -q '^SMOKE_RESULT: PASS' .deploy-output.txt 2>/dev/null; then
+            result=canary
+          else
+            result=failed
+          fi
+          passing="$(python -c 'import os,sys; from mlflow.tracking import MlflowClient; print(MlflowClient().get_model_version("primer-speech", sys.argv[1]).tags.get("gate_passing", "unknown"))' "$version" 2>/dev/null || echo unknown)"
+          { echo "revision=$rev"; echo "result=$result"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
+          {
+            echo "### yip-asr: $result ($REASON, alias $ALIAS, model version ${version:-unknown}, gate_passing=$passing)"
+            if [[ "$result" == canary ]]; then
+              echo "Canary \`$rev\` passed its smoke test and serves 0% traffic. Promote it with the speech-promote workflow: revision \`$rev\`, model version \`$version\`."
+            else
+              echo "The deploy failed or its smoke test did not pass; nothing is offered for promotion and production is unchanged."
+            fi
+            echo '```'
+            cat .local-data/deploy/yip-asr.deploy.log 2>/dev/null || echo "no deploy log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Email the result
+        if: always()
+        env:
+          RESULT: ${{ steps.result.outputs.result }}
+          REVISION: ${{ steps.result.outputs.revision }}
+          MODEL_VERSION: ${{ steps.result.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PRIMER_ALERT_EMAILS: ${{ secrets.PRIMER_ALERT_EMAILS }}
+          PRIMER_SMTP_USER: ${{ secrets.PRIMER_SMTP_USER }}
+          PRIMER_SMTP_PASSWORD: ${{ secrets.PRIMER_SMTP_PASSWORD }}
+        run: |
+          python - <<'EOF'
+          import os
+          from primer.data.alerts import send_alert
+          result, revision, url = os.environ["RESULT"], os.environ["REVISION"], os.environ["RUN_URL"]
+          version = os.environ["MODEL_VERSION"]
+          if result == "canary":
+              body = (f"Canary {revision} (model version {version}) passed its smoke test at 0% traffic.\n"
+                      f"Promote it with the speech-promote workflow: revision {revision}, model version {version}.\n{url}")
+          else:
+              body = f"The yip-asr deploy failed; production is unchanged.\n{url}"
+          send_alert(f"[yip-asr] deploy {result}", body)
+          EOF
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: yip-asr-deploy
+          path: .local-data/deploy/
+          if-no-files-found: ignore

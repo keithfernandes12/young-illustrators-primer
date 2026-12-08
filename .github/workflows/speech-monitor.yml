@@ -1,0 +1,212 @@
+name: speech-monitor
+
+# Watches the deployed read-aloud worker (runbook docs/runbooks/speech-monitoring.md):
+#   daily   -- export the last 7 days of yip-asr's request logs (counts only, never words), judge the
+#              serving model against its own baseline (`primer.speech.monitor check`), and on a model
+#              breach email the owner a retraining request (`monitor request`, at most once a week)
+#   weekly  -- re-score the production model on the clips it was registered on, with the serving
+#              image's pinned decoding stack (`monitor holdout`), a reproducibility check that fails the
+#              job if the WER moved; skipped when the scoring code or data version changed since
+# Nothing here retrains, registers or deploys: a person acts on the request (review of #116, F5, F6).
+# Thresholds: src/primer/speech/configs/speech_monitor.yaml.
+
+on:
+  schedule:
+    - cron: "17 8 * * *"    # daily drift and decay check
+    - cron: "37 8 * * 1"    # Mondays: also the hold-out re-score
+  workflow_dispatch:
+    inputs:
+      holdout:
+        description: "Also re-score the production model on the hold-out"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: yip-asr-monitor
+  cancel-in-progress: false
+
+env:
+  YIP_SHARED_PROJECT: ${{ vars.YIP_SHARED_PROJECT || 'young-illustrators-primer' }}
+  YIP_REGION: us-central1
+  STATE: gs://yip-models/monitoring/speech
+
+jobs:
+  check:
+    # Skipped, not failed, until setup_ci.sh has set the deployer account (review of #116, F3), and on
+    # the Monday hold-out cron, which would otherwise run it a second time that day (#116-F11).
+    if: >-
+      github.ref == 'refs/heads/main' && vars.GCP_ASR_DEPLOYER_SA != ''
+      && github.event.schedule != '37 8 * * 1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_ASR_DEPLOYER_SA }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e ".[speech-monitor]" -c infra/speech/constraints.txt
+      - name: Export the last 7 days of scored requests on the revisions serving traffic
+        # Only revisions with a traffic share: a canary's smoke clip (misread rate about 1.0) is not a
+        # child reading (Rutvij's question on #115).
+        run: |
+          mkdir -p monitor
+          serving="$(gcloud run services describe yip-asr --region="$YIP_REGION" --project="$YIP_SHARED_PROJECT" \
+            --format=json | jq -r '[.status.traffic[] | select(.percent > 0) | .revisionName] | unique | .[]')"
+          [[ -n "$serving" ]] || { echo "::error::no yip-asr revision serves traffic"; exit 1; }
+          mapfile -t serving_list <<<"$serving"
+          revisions="$(printf 'resource.labels.revision_name="%s" OR ' "${serving_list[@]}")"
+          gcloud logging read \
+            "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"yip-asr\" AND jsonPayload.route=\"/v1/readings:score\" AND (${revisions% OR })" \
+            --freshness=7d --format=json --project="$YIP_SHARED_PROJECT" > monitor/window.json
+      - name: Fetch the serving model's baseline, or save one once it has enough traffic
+        # One baseline per model, so a promotion starts a new one instead of judging the new model
+        # against the old one's week. Only "not found" makes a new baseline; any other storage error
+        # fails the job (review of #116, F9).
+        run: |
+          model="$(jq -r '[.[].jsonPayload | select(.status == 200) | .model_config // empty]
+                         | group_by(.) | max_by(length) | .[0] // empty' monitor/window.json)"
+          if [[ -z "$model" ]]; then
+            echo "no scored request in the window; nothing to judge"
+            echo "MODEL=" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          [[ "$model" =~ ^[0-9a-f]{12}$ ]] || { echo "::error::unexpected model_config '$model'"; exit 1; }
+          echo "MODEL=$model" >> "$GITHUB_ENV"
+          object="$STATE/baseline-$model.json"
+          if listing="$(gcloud storage ls "$object" --project="$YIP_SHARED_PROJECT" 2>&1)"; then
+            gcloud storage cp "$object" monitor/baseline.json --project="$YIP_SHARED_PROJECT"
+            echo "baseline: fetched for model $model"
+          elif [[ "$listing" == *"matched no objects"* || "$listing" == *"not found"* || "$listing" == *"404"* ]]; then
+            python -m primer.speech.monitor baseline --logs monitor/window.json --model-config "$model" \
+              --out monitor/baseline.json | tee monitor/baseline.txt
+            scored="$(sed -n 's/.* scored=\([0-9]*\).*/\1/p' monitor/baseline.txt)"
+            minimum="$(python -c 'from primer.speech.monitor import load_rule; print(load_rule()["min_requests"])')"
+            if (( scored >= minimum )); then
+              gcloud storage cp monitor/baseline.json "$object" --project="$YIP_SHARED_PROJECT"
+              echo "baseline: saved for model $model from $scored scored requests"
+            else
+              echo "baseline: model $model has $scored scored requests, under $minimum; not saved yet"
+              rm monitor/baseline.json
+            fi
+          else
+            echo "$listing"
+            echo "::error::could not read $object"
+            exit 1
+          fi
+      - name: Check for drift and decay
+        if: env.MODEL != ''
+        run: |
+          if [[ ! -f monitor/baseline.json ]]; then
+            echo "no baseline for model $MODEL yet" | tee monitor/check.txt
+          else
+            python -m primer.speech.monitor check --logs monitor/window.json \
+              --baseline monitor/baseline.json --out monitor/decision.json | tee monitor/check.txt
+            retrain="$(sed -n 's/^RETRAIN: //p' monitor/check.txt)"
+            [[ "$retrain" == true || "$retrain" == false ]] || { echo "::error::no RETRAIN line"; exit 1; }
+          fi
+          { echo '### yip-asr monitor'; echo '```'; cat monitor/check.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Email a retraining request for a model breach (at most once a week)
+        if: env.MODEL != '' && hashFiles('monitor/decision.json') != ''
+        env:
+          PRIMER_ALERT_EMAILS: ${{ secrets.PRIMER_ALERT_EMAILS }}
+          PRIMER_SMTP_USER: ${{ secrets.PRIMER_SMTP_USER }}
+          PRIMER_SMTP_PASSWORD: ${{ secrets.PRIMER_SMTP_PASSWORD }}
+        run: |
+          state="$STATE/request-state.json"
+          if listing="$(gcloud storage ls "$state" --project="$YIP_SHARED_PROJECT" 2>&1)"; then
+            gcloud storage cp "$state" monitor/request-state.json --project="$YIP_SHARED_PROJECT"
+          elif [[ "$listing" != *"matched no objects"* && "$listing" != *"not found"* && "$listing" != *"404"* ]]; then
+            echo "$listing"; echo "::error::could not read $state"; exit 1
+          fi
+          python -m primer.speech.monitor request --decision monitor/decision.json \
+            --state monitor/request-state.json | tee monitor/request.txt
+          if [[ -f monitor/request-state.json ]]; then
+            gcloud storage cp monitor/request-state.json "$state" --project="$YIP_SHARED_PROJECT"
+          fi
+          { echo '```'; cat monitor/request.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: speech-monitor-check
+          path: monitor/decision.json
+          if-no-files-found: ignore
+
+  holdout:
+    if: >-
+      github.ref == 'refs/heads/main' && vars.GCP_ASR_DEPLOYER_SA != ''
+      && (github.event.schedule == '37 8 * * 1' || inputs.holdout)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      MLFLOW_TRACKING_URI: http://localhost:5000
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_ASR_DEPLOYER_SA }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - name: Install (CPU torch)
+        run: |
+          # The serving image's pinned decoding stack, so the re-score runs what yip-asr runs (#116-F12).
+          pip install --index-url https://download.pytorch.org/whl/cpu torch -c infra/speech/constraints.txt
+          pip install -e ".[speech]" -c infra/speech/constraints.txt
+      - name: Open the MLflow tunnel
+        run: |
+          gcloud compute start-iap-tunnel mlflow 5000 --local-host-port=localhost:5000 \
+            --zone=us-central1-a --project="$YIP_SHARED_PROJECT" > .mlflow-tunnel.log 2>&1 &
+          for _ in $(seq 1 30); do curl -fsS http://localhost:5000/health >/dev/null 2>&1 && exit 0; sleep 2; done
+          cat .mlflow-tunnel.log; echo "::error::the MLflow tunnel did not open"; exit 1
+      - name: Re-score production on the clips it was registered on
+        run: |
+          mkdir -p monitor
+          python -m primer.speech.artifact resolve --alias production --out monitor/production | tee monitor/resolve.txt
+          python - > monitor/registered.env <<'EOF'
+          from mlflow.tracking import MlflowClient
+          client = MlflowClient()
+          run = client.get_run(client.get_model_version_by_alias("primer-speech", "production").run_id)
+          print(f"WER={run.data.metrics['asr_wer']}")
+          print(f"SCORING={run.data.tags.get('scoring_sha256', 'unknown')}")
+          print(f"DATA={run.data.tags.get('data_version', 'unknown')}")
+          EOF
+          wer="$(sed -n 's/^WER=//p' monitor/registered.env)"
+          scoring="$(sed -n 's/^SCORING=//p' monitor/registered.env)"
+          data="$(sed -n 's/^DATA=//p' monitor/registered.env)"
+          # Judged only if the scoring code and data version match the registered run's (#116-F14).
+          python -m primer.speech.monitor holdout --recognizer monitor/production/recognizer.json \
+            --registered-wer "$wer" --registered-scoring-sha256 "$scoring" --registered-data-version "$data" \
+            --out monitor/holdout.json | tee monitor/holdout.txt
+          { echo '### yip-asr hold-out'; echo '```'; cat monitor/holdout.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # A reproducibility failure is a broken image or changed weights: fail the job so it is seen.
+          ! grep -q '^MONITOR_RESULT: BREACH' monitor/holdout.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: speech-monitor-holdout
+          path: monitor/holdout.json
+          if-no-files-found: ignore
