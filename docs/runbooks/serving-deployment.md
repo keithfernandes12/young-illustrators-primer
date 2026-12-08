@@ -317,8 +317,9 @@ HTML 404 as an unauthorised one, so wait before concluding anything from a failu
   `app.py` never logs bodies, the drawing, labels, the prompt, the story, `child_id` or any query
   string, its one log line carries the route template and never the path, and uvicorn's access log
   is off. The gap is Cloud Run's log, which the application does not control.
-- **Consent and image safety: unchanged.** The plan has always gated real children's drawings on
-  KAN-94 ("real children's drawings before KAN-94", `mvp-cloud-deploy`). Sessions exist now;
+- **Real children's drawings: unchanged.** The plan has always gated them on KAN-94, the safety
+  check on generated illustrations ("real children's drawings before KAN-94", `mvp-cloud-deploy`);
+  no issue tracks consent on its own yet. Sessions exist now;
   consent does not (`accounts.POLICY_VERSION` records which policy text was current, not that
   anyone agreed to it). Making the service public is not a decision about either, and does not
   repeal that gate.
