@@ -26,7 +26,7 @@ instance, raises rather than quietly connecting to the laptop. Both would fail i
 a deployed revision — nothing listens on `localhost:5433` there either — so what this buys is the
 message: "the instance is set and the user is not" sends the next person to the deployment, while
 "connection refused to localhost:5433" sends them to the network. Note **when** it is found: the
-engine is built on the first call that needs it, by the deliberate laziness of
+engine is built on the first call that needs it, by the inherited laziness of
 `accounts.register`'s `engine` argument, and `/healthz` touches no database. So the startup probe
 passes and a parent's first request is what discovers it, which is why the message has to carry
 the answer.

@@ -875,8 +875,9 @@ as `CLOUD_IAM_SERVICE_ACCOUNT`; `gcloud sql databases list` shows `primer`.
 **2026-12-07 — `yip-db` has a public IP (`34.66.253.78`, PRIMARY).** This matters because the
 Cloud SQL connector defaults to `ip_type=PUBLIC`: a private-only instance would need Serverless VPC
 Access and a VPC connector before Cloud Run could reach it at all, and neither exists. The public
-IP is not an exposure on its own — IAM database authentication and the instance's authorised
-networks still gate every connection — but **if anyone makes the instance private-only, the
+IP is not an exposure on its own — the connector authorises each connection through IAM
+(`roles/cloudsql.client` on the service account) and IAM database authentication, and needs no
+authorised network at all, so none should be added for it — but **if anyone makes the instance private-only, the
 gateway stops being able to connect**, and that is the thing to remember rather than the address.
 
 **2026-12-07 — `infra/serving/Dockerfile` runs `uvicorn --workers 1`.** Checked because the pool

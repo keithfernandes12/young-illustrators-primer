@@ -69,8 +69,8 @@ class _Asked:
 
     `create_engine` imports the DBAPI while it builds the engine, so a test that builds a real
     Postgres engine needs `psycopg` or `pg8000` present. CI installs `.[dev,demo]` and neither is
-    in those extras, so such a test passes on a developer's machine and fails in CI -- which is
-    how this class came to exist. These tests are about the *configuration* handed to SQLAlchemy,
+    in those extras, so such a test passes where a driver happens to be installed and fails
+    wherever neither is -- which is how this class came to exist. These tests are about the *configuration* handed to SQLAlchemy,
     not about connecting, so they read the call rather than the engine it would return. The one
     test that does want a real engine uses SQLite, whose driver is in the standard library.
     """
