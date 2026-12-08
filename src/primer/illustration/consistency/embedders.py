@@ -121,7 +121,8 @@ def default_scorer(**options: Any) -> ConsistencyScorer:
 
 
 def load_scorer(config: Mapping[str, Any] | str | Path, **options: Any) -> ConsistencyScorer:
-    """The scorer a ``scorer.json`` describes: the file ``experiment.py`` writes and ``register.py`` registers.
+    """The scorer a ``scorer.json`` describes: the file ``experiment.py`` writes and ``register.py``
+    registers.
 
     ``config`` is the parsed file or its path. Weights still load lazily, on the first ``score()``.
     ``options`` go to the embedder (``batch_size``, ``device``).

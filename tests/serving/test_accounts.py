@@ -308,7 +308,9 @@ def test_a_verified_provider_user_with_no_row_gets_one(
         assert connection.execute(sa.text("SELECT count(*) FROM gates")).scalar_one() == 1
 
 
-def test_signing_in_twice_does_not_collide(client: TestClient, engine: sa.Engine, provider: FakeIdentity) -> None:
+def test_signing_in_twice_does_not_collide(
+    client: TestClient, engine: sa.Engine, provider: FakeIdentity
+) -> None:
     """Two tabs, two sessions, one parent -- and the second must not fail on the existing row."""
     _sign_up(client)
     _verify(provider)

@@ -231,7 +231,7 @@ primer-data --data-uri .local-data sources              # list sources
 primer-data --data-uri .local-data run clear_corpus     # ingest + validate + preprocess one source
 ```
 
-Dependencies are declared in [`pyproject.toml`](pyproject.toml) (extras: `dev`, `demo`, `dvc`, `dashboard`, `db` and `serving`, plus one per model area: `drawing`, `sheet`, `consistency`, `illustration`, `story` and `speech`, and the story service's `story-serve` and `story-drift`). The main `ci.yml` test job installs `dev` and `demo` only; `checks-by-type.yml` installs each of the six model extras on CPU torch when its area changes and every Monday, see [`docs/engineering/ci.md`](docs/engineering/ci.md#checks-by-type). [`requirements.txt`](requirements.txt) pins every package (those dependencies plus the `dev` and `dvc` extras) to exact versions for Python 3.11+ on Linux, macOS and Windows, so another machine gets the same environment. A test fails if it falls out of step with `pyproject.toml`, and its header gives the command to regenerate it. The Airflow image pins `apache-airflow==3.3.2` in [`infra/airflow/Dockerfile`](infra/airflow/Dockerfile).
+Dependencies are declared in [`pyproject.toml`](pyproject.toml) (extras: `dev`, `demo`, `dvc`, `dashboard`, `db` and `serving`, plus one per model area: `drawing`, `sheet`, `consistency`, `illustration`, `story` and `speech`, and the story service's `story-serve` and `story-drift`). The main `ci.yml` test job installs `dev` and `demo` only; `checks-by-type.yml` installs each of the six model extras on CPU torch when its area changes and every Monday, see [`docs/engineering/ci.md`](docs/engineering/ci.md#checks-by-type). [`requirements.txt`](requirements.txt) pins every package (those dependencies plus the `dev` and `dvc` extras) to exact versions for Python 3.11+ on Linux, macOS and Windows, so another machine gets the same environment. A test fails if it falls out of step with `pyproject.toml`, and its header gives the command to regenerate it. The Airflow image ([`infra/airflow/Dockerfile`](infra/airflow/Dockerfile)) installs `apache-airflow==3.3.2` and its own lock, [`infra/airflow/requirements.txt`](infra/airflow/requirements.txt): the runtime dependencies resolved under Airflow 3.3.2's constraints for Python 3.12 on Linux, so two builds install the same packages. It has its own test and regeneration command too.
 
 ## 3. Data sources
 
@@ -250,6 +250,13 @@ Only open datasets, downloaded by code. Seven sources need no manual steps. Amat
 
 - **Incremental** sources continue where the last run stopped (position saved in `metadata/state/<source>.json`).
 - **Snapshot** sources re-download a fixed file or repo and make a new batch only when it changed; otherwise the run reports "nothing new" and skips.
+- **Pinned upstreams:** every source reads a fixed revision, so a fresh run downloads the same files as the last one:
+  - the CLEAR and sight-word files at a commit, not `main` or `master`;
+  - both picture-book repos at a commit each (`text_ref`, `image_ref`);
+  - TinyStories at a Hugging Face commit (`hf_revision`);
+  - Kuperman at an OSF file version.
+
+  Taking a newer upstream is a reviewed one-line change to `sources.yaml`, and `tests/data/test_pinned_sources.py` fails on a branch name. Quick, Draw! (a static Google bucket) and Amateur Drawings (keyed to the files' ETags) have no revision to pin.
 
 The registry with URLs, licenses and per-source settings is [`configs/sources.yaml`](configs/sources.yaml).
 
@@ -303,7 +310,19 @@ african_storybook  ingest → validate → preprocess ─┘
 
 [`dags/primer_freeze_version.py`](dags/primer_freeze_version.py) freezes a dataset version from the UI (section 6). Every task calls a plain Python function in [`src/primer/data/orchestration.py`](src/primer/data/orchestration.py), so the logic is tested without Airflow. More: [`dags/README.md`](dags/README.md).
 
-**Flow optimization.** The sources are independent, so they run as parallel groups instead of one chain, and the run takes about as long as its slowest source rather than the sum of all of them. Measured on a real run that fetched 50,000 TinyStories: `ingest` 18 s, `validate` 6 s, `preprocess` 16 s, `summarize` 9 s, 51 s end to end. The **Gantt** view of a run (Airflow UI → run → Gantt) shows the groups overlapping and which task is the bottleneck: the picture-book image downloads when those sources change, TinyStories otherwise.
+**Flow optimization.** The Gantt charts below come from real runs of this DAG on the local Docker stack. Their numbers, the exported runs and the full write-up are in [`reports/pipeline/`](reports/pipeline/README.md), and `primer-data gantt` redraws a chart from any exported run.
+
+| Run (default parameters, all seven sources) | Wall time | All tasks added up | Slowest source group |
+|---|---|---|---|
+| Fresh data folder: every source ingests | 1 min 38 s | 4 min 27 s | `storyweaver`, 1 min 29 s |
+| Re-run: the snapshot repos are unchanged | 21.8 s | 38.3 s | `quickdraw`, 16.1 s |
+
+- **Parallel groups:** the source groups overlap, so a fresh run takes 1 min 38 s instead of the 4 min 27 s one chain would. Its critical path is the slowest group, then `summarize` and `check_data` (the last 9 s).
+- **The bottleneck is `storyweaver.ingest`** (1 min 15 s), streaming a 702 MB image archive from GitHub, of which 535 MB is `large/` images the pipeline discards. `african_storybook.ingest` (54 s) is next. Both wait on GitHub's download speed.
+- **Snapshot skip:** a source whose repo or file hasn't changed skips its whole group in 1 to 3.3 s, so a re-run takes 21.8 s, and the picture-book download is paid only when a repo changes.
+- **Tried and dropped:** fetching only the wanted images file by file. Measured back to back, it is no faster than the archive unless GitHub's CDN already has the files cached, which it won't after a new commit. The two attempts are committed runs; the benchmark was a one-off script, and its numbers are in the write-up.
+
+![Gantt of a fresh run](reports/pipeline/fresh_run.svg)
 
 ## 6. Data versioning with DVC
 
@@ -324,7 +343,10 @@ git add data/*.dvc && git commit -m "chore(data): data version v1.2 (KAN-<n>)" &
   | `v1` | none | all sources; **superseded** by `v1.1` (it kept 3 zero-height Amateur Drawings boxes, found in review) |
   | **`v1.1`** | **`data-v1.1`** | **current**: all eight sources, 2.65M rows, the one to train on |
 
-- Get a version back: `git checkout data-v1.1 && dvc pull data/drawings.dvc`, or in Python `read_dataset(..., version="v1.1")`.
+- Get a version back: `git checkout data-v1.1 && dvc pull data/drawings.dvc`, or in Python `read_dataset(..., version="v1.1")`. Both read the project bucket, so they need read access to `young-illustrators-primer` (team members have it).
+- **Without bucket access:**
+  - **See what a version holds.** Each `data/*.dvc` pointer in git lists every file of its dataset, with the file's size, etag and object version id. So `git show data-v1.1:data/drawings.dvc` shows exactly which files `v1.1` holds for `drawings`, without downloading anything or leaving your branch.
+  - **Build and freeze a version of your own.** Run the pipeline locally (section 2). Then, with the package installed (`pip install -e .`), freeze the local data with `primer-data --data-uri .local-data version v-local -m "my run"`, and read it back with `read_dataset("readability", store=Store(".local-data"), version="v-local")`, where `Store` comes from `primer.data.storage`. Read a dataset your run made: `clear_corpus`, which both quick runs in section 2 include, makes `readability`. A dataset the version doesn't hold reads back as an empty table, with no error. A local root writes no DVC pointers. Local files have no object versions either, so a local version stays exact only while its batch files are kept in that folder.
 
 Details: [`src/primer/data/README.md`](src/primer/data/README.md) → Versions.
 
@@ -379,16 +401,19 @@ young-illustrators-primer/
 │   ├── catalog.py              read_dataset(), current or by version
 │   ├── versioning.py           dataset versions + DVC pointers
 │   ├── bias.py                 bias slicing (Fairlearn) and mitigations
+│   ├── splits.py               the shared book-level train / validation / test split
+│   ├── strata.py               strata and samplers over Amateur Drawings
 │   ├── manifest.py, checks.py, text.py, config.py
 │   └── cli.py                  the primer-data command
 ├── dags/                       Airflow DAGs (+ README)
 ├── configs/sources.yaml        dataset registry
 ├── configs/schemas/            per-dataset data contracts (Great Expectations)
 ├── data/*.dvc                  DVC pointers to versioned data (no data in git)
-├── tests/                      pytest: data/, dags/, agent_hooks/
+├── tests/                      pytest: one folder per package (data/, dags/, drawing/, story/, serving/, ...)
 ├── dashboards/tracker/         Streamlit tracker
 ├── app/                        the web app: child, parent and model-health screens (static HTML/CSS/JS)
 ├── tools/demo/                 demo harness: FastAPI + SQLite + model stand-ins behind app/
+├── alembic/                    the app database's migrations (models in src/primer/serving/)
 ├── infra/airflow/Dockerfile    Airflow image with the package installed
 ├── docker-compose.yaml         Airflow (local data by default)
 ├── docker-compose.gcs.yaml     override: write to the shared bucket
@@ -396,8 +421,17 @@ young-illustrators-primer/
 ├── requirements.txt            the same dependencies pinned to exact versions
 ├── reports/bias/               generated bias report
 ├── docs/                       scoping, engineering process, plans
-└── src/primer/{drawing,story,readability,illustration,speech,safety,serving}/   model packages (next)
+├── scripts/                    repo tooling: docs check, PR rules, duplicate scan (see below)
+├── notebooks/                  empty (see below)
+└── src/primer/{drawing,story,readability,illustration,speech,safety,serving}/   model packages
 ```
+
+**Compared with the course's suggested layout** (`dags/`, `data/`, `scripts/`, `logs/`, `tests/`, `dvc.yaml`):
+- **No `dvc.yaml` or `dvc.lock`.** Airflow runs the stages (section 5), not `dvc repro`. DVC only versions their outputs, through the `data/*.dvc` import-url pointers (section 6).
+- **`data/` holds only those pointers.** The data itself lives in the bucket, or in `.local-data/` for a local run.
+- **`scripts/` holds repo tooling, not pipeline steps:** the docs check, the PR-rule check, the duplicate scan, the open-questions audit, and the golden-scenario generator. The pipeline's code is the `primer.data` package, and its entry points are the DAGs and the `primer-data` CLI.
+- **`logs/` appears at runtime and is gitignored.** Airflow writes each task's log there. The pipeline's own record of every run is its run manifests in the data root (`metadata/runs/`, section 7).
+- **`notebooks/` is empty.** The analysis is in generated outputs instead: the bias report (`reports/bias/`) and the dataset profiles that `check_data` writes each run (`metadata/profiles/`, section 4).
 
 ## 11. Configuration and the shared bucket
 

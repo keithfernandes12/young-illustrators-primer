@@ -337,8 +337,11 @@ def select_candidate(baseline: str, val: Mapping[str, Mapping[str, Any]],
     return selected, verdicts
 
 
-def threshold_sweep(similarity: np.ndarray, labels: np.ndarray,
-                    thresholds: Sequence[float] = tuple(np.round(np.linspace(0.5, 1.0, 11), 2))) -> list[dict]:
+def threshold_sweep(
+    similarity: np.ndarray,
+    labels: np.ndarray,
+    thresholds: Sequence[float] = tuple(np.round(np.linspace(0.5, 1.0, 11), 2)),
+) -> list[dict]:
     """Precision, recall and F1 across thresholds: what moving the gate trades for what."""
     return [{"threshold": float(t), **classification(similarity, labels, float(t))} for t in thresholds]
 
@@ -630,7 +633,9 @@ def main(argv: list[str] | None = None) -> int:
                         help=f"folder for {REPORT_FILE}, {SCORER_FILE} and {CHART_FILE}")
     parser.add_argument("--pairs", type=int, help="pairs per split; keep it small on a laptop")
     parser.add_argument("--candidates", nargs="+", help="a subset of the config's candidates")
-    parser.add_argument("--mlflow", action="store_true", help="log one run per candidate to MLFLOW_TRACKING_URI")
+    parser.add_argument(
+        "--mlflow", action="store_true", help="log one run per candidate to MLFLOW_TRACKING_URI"
+    )
     parser.add_argument("--owner", default=os.environ.get("USER", "unknown"))
     args = parser.parse_args(argv)
 
@@ -642,7 +647,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.candidates:
         baseline = config.baseline if config.baseline in args.candidates else args.candidates[0]
         if baseline != config.baseline:
-            print(f"note: {config.baseline} is not among --candidates, so {baseline} is the baseline for this run")
+            print(
+                f"note: {config.baseline} is not among --candidates, so {baseline} is the baseline for this "
+                "run"
+            )
         config = replace(config, candidates=tuple(args.candidates), baseline=baseline)
 
     from primer.data.catalog import read_dataset
@@ -652,11 +660,15 @@ def main(argv: list[str] | None = None) -> int:
     embedders = {name: load_embedder(name, revision=revision_for(config, name), batch_size=config.batch_size)
                  for name in config.candidates}
     report = run(config, pages, embedders, CachedReader(args.out / "images"))
-    report["revisions"] = {name: getattr(embedder, "resolved_revision", None) for name, embedder in embedders.items()}
+    report["revisions"] = {
+        name: getattr(embedder, "resolved_revision", None) for name, embedder in embedders.items()
+    }
 
     written = write_outputs(report, args.out)
-    print(f"selected {report['selected']} at threshold {report['threshold']}; "
-          f"test ROC-AUC {report['selected_test']['roc_auc']} (baseline {report['baseline_test']['roc_auc']})")
+    print(
+        f"selected {report['selected']} at threshold {report['threshold']}; "
+        f"test ROC-AUC {report['selected_test']['roc_auc']} (baseline {report['baseline_test']['roc_auc']})"
+    )
     for name, result in report["candidates"].items():
         print(f"  {name}: {result['verdict']}")
     print("wrote:", ", ".join(str(path) for path in written))

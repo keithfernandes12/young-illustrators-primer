@@ -12,6 +12,7 @@
     primer-data profile --write-schemas      infer configs/schemas/*.json from the current data
     primer-data test-alert                   send a test alert email (PRIMER_ALERT_EMAILS in .env)
     primer-data bias-report                  slice the datasets for bias; write reports/bias/ (reads only)
+    primer-data gantt runs/x.json --svg x.svg  Gantt chart + timings of an exported Airflow run
 
 Data goes to PRIMER_DATA_URI (default gs://young-illustrators-primer-data);
 override with --data-uri.
@@ -36,7 +37,9 @@ log = logging.getLogger("primer.data")
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="primer-data", description="Young Illustrator's Primer data pipeline")
+    parser = argparse.ArgumentParser(
+        prog="primer-data", description="Young Illustrator's Primer data pipeline"
+    )
     parser.add_argument("--data-uri", help="Data root (gs://bucket or a local folder for testing)")
     parser.add_argument("--sources-file", help="Path to sources.yaml (default: configs/sources.yaml)")
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -49,24 +52,56 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-dvc", action="store_true", help="Skip refreshing the data/*.dvc pointer files")
     sub.add_parser("versions", help="List dataset versions")
     sub.add_parser("dvc-pointers", help="Refresh data/*.dvc to the current object versions (no download)")
-    p = sub.add_parser("profile", help="Statistics, schema validation (Great Expectations) and drift for every dataset")
-    p.add_argument("--write-schemas", action="store_true",
-                   help="Infer configs/schemas/<dataset>.json from the current data (review, then commit)")
-    p.add_argument("--save", action="store_true",
-                   help="Also write profiles and the anomaly report to the data root (the DAG does this)")
+    p = sub.add_parser(
+        "profile", help="Statistics, schema validation (Great Expectations) and drift for every dataset"
+    )
+    p.add_argument(
+        "--write-schemas",
+        action="store_true",
+        help="Infer configs/schemas/<dataset>.json from the current data (review, then commit)",
+    )
+    p.add_argument(
+        "--save",
+        action="store_true",
+        help="Also write profiles and the anomaly report to the data root (the DAG does this)",
+    )
     sub.add_parser("test-alert", help="Send a test alert email to PRIMER_ALERT_EMAILS")
-    p = sub.add_parser("bias-report", help="Slice the datasets for bias and write the report (reads data only)")
-    p.add_argument("--out", default=str(REPO_ROOT / "reports" / "bias"),
-                   help="Folder for bias_report.md and bias_report.json (default: reports/bias in the repo)")
-    p.add_argument("--max-country-share", type=float, default=0.20,
-                   help="Cap on any one country's share of drawing training weight (default 0.20)")
-    for name, text in (("run", "Ingest, validate, and preprocess one new batch"),
-                       ("ingest", "Fetch the next batch into raw/")):
+    p = sub.add_parser(
+        "gantt", help="Gantt chart and stage timings of a DAG run, from Airflow's exported task instances"
+    )
+    p.add_argument("task_instances", help="JSON from the Airflow API's .../dagRuns/<run>/taskInstances")
+    p.add_argument("--svg", help="Write the Gantt chart here (SVG)")
+    p.add_argument("--md", help="Write the timings table here (Markdown)")
+    p.add_argument("--title", default="", help="Chart and table title, e.g. the run and what changed")
+    p = sub.add_parser(
+        "bias-report", help="Slice the datasets for bias and write the report (reads data only)"
+    )
+    p.add_argument(
+        "--out",
+        default=str(REPO_ROOT / "reports" / "bias"),
+        help="Folder for bias_report.md and bias_report.json (default: reports/bias in the repo)",
+    )
+    p.add_argument(
+        "--max-country-share",
+        type=float,
+        default=0.20,
+        help="Cap on any one country's share of drawing training weight (default 0.20)",
+    )
+    for name, text in (
+        ("run", "Ingest, validate, and preprocess one new batch"),
+        ("ingest", "Fetch the next batch into raw/"),
+    ):
         p = sub.add_parser(name, help=text)
         p.add_argument("source")
-        p.add_argument("--batch-size", type=int, help="Batch size: records, or categories for quickdraw (default from sources.yaml)")
-    for name, text in (("validate", "Validate a raw batch"),
-                       ("preprocess", "Clean a raw batch into processed/")):
+        p.add_argument(
+            "--batch-size",
+            type=int,
+            help="Batch size: records, or categories for quickdraw (default from sources.yaml)",
+        )
+    for name, text in (
+        ("validate", "Validate a raw batch"),
+        ("preprocess", "Clean a raw batch into processed/"),
+    ):
         p = sub.add_parser(name, help=text)
         p.add_argument("source")
         p.add_argument("--batch", help="Batch id (default: latest raw batch)")
@@ -88,6 +123,12 @@ def main(argv: list[str] | None = None) -> int:
 
     configs = load_sources(args.sources_file)
 
+    if args.command == "gantt":  # reads an exported file only, never the data root
+        from primer.data import gantt
+
+        result = gantt.render(args.task_instances, svg=args.svg, md=args.md, title=args.title)
+        print(json.dumps(result, indent=2, default=str))
+        return 0
     if args.command == "sources":
         for key, cfg in sorted(configs.items(), key=lambda kv: kv[1].priority):
             ready = "pipeline ready" if key in SOURCES else "not implemented"
@@ -104,7 +145,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "test-alert":
         from primer.data import alerts
 
-        sent = alerts.send_alert("Test alert", "Alerts from the Young Illustrator's Primer data pipeline work.")
+        sent = alerts.send_alert(
+            "Test alert", "Alerts from the Young Illustrator's Primer data pipeline work."
+        )
         return 0 if sent else 1
 
     if args.command == "profile":
@@ -172,7 +215,10 @@ def _versions(args: argparse.Namespace, store: Store) -> int:
     if args.command == "versions":
         for v in sorted(list_versions(store), key=lambda v: v["created_at"]):
             sizes = ", ".join(f"{name} {d['rows']:,}" for name, d in v["datasets"].items())
-            print(f"{v['tag']:<10} {v['created_at'][:16]}  {sizes}" + (f"  - {v['message']}" if v["message"] else ""))
+            print(
+                f"{v['tag']:<10} {v['created_at'][:16]}  {sizes}"
+                + (f"  - {v['message']}" if v["message"] else "")
+            )
         return 0
     try:
         version = create_version(store, args.tag, args.message, dvc=not args.no_dvc)
@@ -183,8 +229,12 @@ def _versions(args: argparse.Namespace, store: Store) -> int:
         log.info("  %-16s %s rows", name, f"{d['rows']:,}")
     log.info("Version %s recorded at %s", args.tag, store.url(f"metadata/versions/{args.tag}.json"))
     if version["dvc_files"]:
-        log.info("Next: git add data/*.dvc && git commit -m 'chore(data): data version %s (KAN-<n>)' && git tag data-%s",
-                 args.tag, args.tag)
+        log.info(
+            "Next: git add data/*.dvc && git commit -m 'chore(data): data version %s (KAN-<n>)' && git tag "
+            "data-%s",
+            args.tag,
+            args.tag,
+        )
     return 0
 
 

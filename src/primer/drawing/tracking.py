@@ -1,9 +1,12 @@
-"""Log the drawing stage's evaluation, training and comparison files to the shared MLflow server (S6c3, S6f2, S6g2, S6d-1, S6i).
+"""Log the drawing stage's evaluation, training and comparison files to the shared MLflow server (S6c3,
+S6f2, S6g2, S6d-1, S6i).
 
-`evaluate.py`, `sensitivity.py`, `bias_report.py`, `train.py` and `compare.py` call this with ``--mlflow`` after
+`evaluate.py`, `sensitivity.py`, `bias_report.py`, `train.py` and `compare.py` call this with ``--mlflow``
+after
 their file is written, so a run is a copy of a file that already exists on disk, never the only record of a
 number. The names follow `docs/engineering/model-development.md` (Tracking conventions):
-experiment ``yip-drawing``, the seven comparison tags, params from the settings the file records, ``overall`` and ``baseline``
+experiment ``yip-drawing``, the seven comparison tags, params from the settings the file records,
+``overall`` and ``baseline``
 metrics, and slices as ``slice/<key>/<value>/<metric>``. MLflow rejects ``=`` in metric names
 everywhere and ``:`` on Windows, which is why a slice is a path rather than ``key=value``.
 
@@ -234,7 +237,8 @@ def train_metrics(record: Mapping[str, Any]) -> dict[str, float]:
 
 
 def train_params(record: Mapping[str, Any]) -> dict[str, str]:
-    """The training settings (the search space, `model-development.md` step 5), the prompt and why it stopped."""
+    """The training settings (the search space, `model-development.md` step 5), the prompt and why it
+    stopped."""
     params = {f"train.{metric_part(k)}": str(v) for k, v in record["train_config"].items()}
     params |= {
         "prompt_template": str(record["prompt_template"]),

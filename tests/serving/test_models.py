@@ -336,7 +336,17 @@ def test_a_child_is_swept_away_with_their_parent(sqlite_engine, sqlite_url: str)
         session.add(Parent(uid="p1", status="active", policy_version="v1", created_at=WHEN))
         session.commit()
         session.add(_child("c1", "p1"))
-        session.add(Settings(child_id="c1", pages=6, target_words=[], avoid=[], read_aloud=False, store_narration=False, voice="warm"))
+        session.add(
+            Settings(
+                child_id="c1",
+                pages=6,
+                target_words=[],
+                avoid=[],
+                read_aloud=False,
+                store_narration=False,
+                voice="warm",
+            )
+        )
         session.commit()
         session.execute(sa.text("DELETE FROM parents WHERE uid = 'p1'"))
         session.commit()
@@ -370,7 +380,12 @@ def test_the_childs_closed_sets_are_the_databases_rule(migrated: str, column: st
     names = ", ".join(row)
     placeholders = ", ".join(f":{name}" for name in row)
     with engine.begin() as connection:
-        connection.execute(sa.text("INSERT INTO parents (uid, status, policy_version, created_at) VALUES ('p1', 'active', 'v1', '2026-12-06 00:00:00')"))
+        connection.execute(
+            sa.text(
+                "INSERT INTO parents (uid, status, policy_version, created_at) VALUES ('p1', 'active', 'v1', "
+                "'2026-12-06 00:00:00')"
+            )
+        )
     with engine.begin() as connection, pytest.raises(sa.exc.IntegrityError):
         connection.execute(sa.text(f"INSERT INTO children ({names}) VALUES ({placeholders})"), row)
     engine.dispose()
@@ -384,7 +399,17 @@ def test_a_new_profile_cannot_default_its_way_to_consented(sqlite_engine, sqlite
     with Session(engine) as session:
         session.add(Parent(uid="p1", status="active", policy_version="v1", created_at=WHEN))
         session.commit()
-        session.add(Child(child_id="c1", uid="p1", avatar="otter", theme="meadow", age=4, age_mode="learn_to_read", created_at=WHEN))
+        session.add(
+            Child(
+                child_id="c1",
+                uid="p1",
+                avatar="otter",
+                theme="meadow",
+                age=4,
+                age_mode="learn_to_read",
+                created_at=WHEN,
+            )
+        )
         with pytest.raises(sa.exc.IntegrityError):
             session.commit()
 
@@ -425,10 +450,26 @@ def test_every_opt_in_starts_off() -> None:
 def test_a_book_cannot_be_asked_for_with_no_pages(migrated: str) -> None:
     engine = sa.create_engine(migrated)
     with engine.begin() as connection:
-        connection.execute(sa.text("INSERT INTO parents (uid, status, policy_version, created_at) VALUES ('p1', 'active', 'v1', '2026-12-06 00:00:00')"))
-        connection.execute(sa.text("INSERT INTO children (child_id, uid, nickname, avatar, theme, age, age_mode, consent_state, created_at) VALUES ('c1', 'p1', '', 'otter', 'meadow', 4, 'learn_to_read', 'pending_consent', '2026-12-06 00:00:00')"))
+        connection.execute(
+            sa.text(
+                "INSERT INTO parents (uid, status, policy_version, created_at) VALUES ('p1', 'active', 'v1', "
+                "'2026-12-06 00:00:00')"
+            )
+        )
+        connection.execute(
+            sa.text(
+                "INSERT INTO children (child_id, uid, nickname, avatar, theme, age, age_mode, consent_state, "
+                "created_at) VALUES ('c1', 'p1', '', 'otter', 'meadow', 4, 'learn_to_read', "
+                "'pending_consent', '2026-12-06 00:00:00')"
+            )
+        )
     with engine.begin() as connection, pytest.raises(sa.exc.IntegrityError):
-        connection.execute(sa.text("INSERT INTO settings (child_id, pages, target_words, avoid, read_aloud, store_narration, voice) VALUES ('c1', 0, '[]', '[]', 0, 0, 'warm')"))
+        connection.execute(
+            sa.text(
+                "INSERT INTO settings (child_id, pages, target_words, avoid, read_aloud, store_narration, "
+                "voice) VALUES ('c1', 0, '[]', '[]', 0, 0, 'warm')"
+            )
+        )
     engine.dispose()
 
 

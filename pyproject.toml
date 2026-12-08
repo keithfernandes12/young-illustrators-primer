@@ -143,6 +143,17 @@ testpaths = ["tests"]
 line-length = 110
 src = ["src"]
 
+# On top of Ruff's defaults (which already include UP, B, SIM, FURB and more): pycodestyle
+# errors and warnings, pyflakes, pep8-naming and import order. `extend-select`, not `select`,
+# so the defaults stay on. `ruff format --check` is not in CI yet: the formatter would rewrite
+# about 140 files and conflict with every open PR, so it waits for those to land.
+[tool.ruff.lint]
+extend-select = ["E", "W", "F", "N", "I"]
+# N818 wants every exception named *Error. Ours are named for what happened (ValidationFailed,
+# StoryRefused, InvalidCredentials) and are caught by name across areas and open PRs, so a
+# rename would break callers for no change in behaviour.
+ignore = ["N818"]
+
 [tool.ruff.format]
 
 [tool.mypy]

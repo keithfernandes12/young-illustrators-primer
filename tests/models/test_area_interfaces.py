@@ -730,7 +730,10 @@ def test_the_serving_image_installs_what_the_grid_measured():
     prefetch = next(line for line in code if "pip install" in line and "huggingface_hub" in line)
     pins = _pins("story")
     inline = dict(re.findall(r'"([A-Za-z0-9_.-]+)==([^"]+)"', prefetch))
-    assert inline and all(pins[canonicalize_name(n)] == v for n, v in inline.items()), (inline, "!= constraints.txt")
+    assert inline and all(pins[canonicalize_name(n)] == v for n, v in inline.items()), (
+        inline,
+        "!= constraints.txt",
+    )
     project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     for spec in [*project["dependencies"], *project["optional-dependencies"]["story"],
                  *project["optional-dependencies"]["story-serve"]]:

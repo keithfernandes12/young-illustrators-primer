@@ -1,7 +1,8 @@
 """Train in a cloud job and keep the result in the artifact bucket; log it later from a laptop.
 
     # inside the job (Vertex AI custom job, a person's launch: training ADR, clause 1)
-    python -m primer.drawing.cloud_train run --train-config src/primer/drawing/configs/drawing_train_tuned.yaml \\
+    python -m primer.drawing.cloud_train run \\
+        --train-config src/primer/drawing/configs/drawing_train_tuned.yaml \\
         --data-version v1.1 --upload-to gs://yip-models/runs/drawing/<run name>
 
     # afterwards, on a machine with the MLflow tunnel open
@@ -100,7 +101,8 @@ def run(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
         record = stamp(out / train.RECORD, environ)
         written = upload(out, store)
     print(
-        f"uploaded {', '.join(written)} to {store.uri} (stopped by {record['stopped_by']}, where={record['where']})"
+        f"uploaded {', '.join(written)} to {store.uri} (stopped by {record['stopped_by']}, "
+        f"where={record['where']})"
     )
     if code == 0 and record["stopped_by"] != COMPLETE:
         print(

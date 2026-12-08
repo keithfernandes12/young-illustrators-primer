@@ -31,9 +31,10 @@ Reported beside the verdict, and not part of it:
   baseline or the candidate), reject a candidate whose difference falls by more than the baseline's
   half-width; for one above, report the move and do not reject on it. A yardstick, not a test (two
   noisy estimates on the same drawings), so S6d may tighten it. A country named below its label mix
-  in one report and missing from the other's tests is ``unmeasured`` and fails; a baseline that is a candidate's report, or not comparable (other
-  drawings, scoring or test settings), is refused. `CARD.md` *Slices* is the single statement of
-  the bar; this and the generated findings repeat it. A failing bar still exits 0.
+  in one report and missing from the other's tests is ``unmeasured`` and fails; a baseline that is a
+  candidate's report, or not comparable (other drawings, scoring or test settings), is refused.
+  `CARD.md` *Slices* is the single statement of the bar; this and the generated findings repeat it. A
+  failing bar still exits 0.
 - The unadjusted test (against the other countries' overall rate), so a reader can see how much of
   a raw gap the label mix accounts for.
 
@@ -441,7 +442,8 @@ def findings(report: Mapping[str, Any]) -> list[str]:
         share = sizes.max() / sizes.sum()
         out.append(
             f"**Country disparity named** after controlling for label mix, at a family-wise {ALPHA:.0%} "
-            f"(Holm, {country['judged']} judged countries). Below what their label mix predicts: {listed(below)}. "
+            f"(Holm, {country['judged']} judged countries). Below what their label mix predicts: "
+            f"{listed(below)}. "
             f"Above it: {listed(above)}. " + mitigation(largest, share, scored_candidate)
         )
     else:
@@ -485,7 +487,8 @@ def findings(report: Mapping[str, Any]) -> list[str]:
     unknown = country["by_group"]
     if UNKNOWN_COUNTRY in unknown.index:
         out.append(
-            f"**`{UNKNOWN_COUNTRY}` is reported but not judged**: its {int(unknown.loc[UNKNOWN_COUNTRY, 'drawings']):,} "
+            f"**`{UNKNOWN_COUNTRY}` is reported but not judged**: its "
+            f"{int(unknown.loc[UNKNOWN_COUNTRY, 'drawings']):,} "
             "drawings have no country code, so it mixes countries and a difference for it would say nothing "
             "about any one of them. It is left out of the tests and of the Holm family."
         )
@@ -500,13 +503,14 @@ def findings(report: Mapping[str, Any]) -> list[str]:
     out.append(
         f"**Category accuracy spans {low:.2f} to {high:.2f}** across {report['category']['judged']} judged "
         f"categories. That is per-class difficulty, not a fairness gap, but it is where the model fails: the "
-        f"hardest are {', '.join(f'{label} ({rate:.2f})' for label, rate in hardest['top5'].head(5).items())}. "
+        "hardest are "
+        f"{', '.join(f'{label} ({rate:.2f})' for label, rate in hardest['top5'].head(5).items())}. "
         + (
             "*Mitigation, for a candidate:* compare per-category accuracy with the baseline's, and do not "
             "accept a fine-tune whose gain comes only from categories already above the median."
             if scored_candidate
-            else "*Mitigation, proposed for S6d:* report per-category accuracy for every candidate, and do not "
-            "accept a fine-tune whose gain comes only from categories already above the median."
+            else "*Mitigation, proposed for S6d:* report per-category accuracy for every candidate, "
+            "and do not accept a fine-tune whose gain comes only from categories already above the median."
         )
     )
     return out
@@ -555,16 +559,21 @@ def render_markdown(report: Mapping[str, Any], extra_findings: Sequence[str] = (
         "",
         legend,
         "",
-        "| Country | n | top-5 [95% CI] | expected from label mix | difference [95% CI] | p (Holm) | raw p (Holm) |",
+        (
+            "| Country | n | top-5 [95% CI] | expected from label mix | difference [95% CI] | p (Holm) | "
+            "raw p (Holm) |"
+        ),
         "|---|---|---|---|---|---|---|",
     ]
     by_group = country["by_group"]
     for code, row in country["tests"].iterrows():
         g = by_group.loc[code]
         lines.append(
-            f"| {code} | {int(row['drawings'])} | {g['top5']:.3f} [{g['top5_low']:.3f}, {g['top5_high']:.3f}] | "
+            f"| {code} | {int(row['drawings'])} | {g['top5']:.3f} [{g['top5_low']:.3f}, "
+            f"{g['top5_high']:.3f}] | "
             f"{row['expected_from_label_mix']:.3f} | {row['difference']:+.3f} "
-            f"[{row['difference_low']:+.3f}, {row['difference_high']:+.3f}] | {row['p_label_mix_holm']:.3g} | "
+            f"[{row['difference_low']:+.3f}, {row['difference_high']:+.3f}] | {row['p_label_mix_holm']:.3g} "
+            "| "
             f"{row['p_raw_holm']:.3g} |"
         )
     category = report["category"]
@@ -708,7 +717,8 @@ def bar_lines(bar: Mapping[str, Any]) -> list[str]:
         return f"{shown(before)} to {shown(after)}"
 
     rejected = [
-        f"{code} ({move(c['baseline'], c['candidate'])}, below the floor of {c['baseline'] - c['half_width']:+.3f})"
+        f"{code} ({move(c['baseline'], c['candidate'])}, below the floor of "
+        f"{c['baseline'] - c['half_width']:+.3f})"
         for code, c in checked.items()
         if c["verdict"] == "rejected"
     ]
@@ -717,7 +727,8 @@ def bar_lines(bar: Mapping[str, Any]) -> list[str]:
     unmeasured = [code for code, c in checked.items() if c["verdict"] == "unmeasured"]
     if unmeasured:
         lines.append(
-            f"**Unmeasured, and failing:** {', '.join(unmeasured)} is named below its label mix in one report "
+            f"**Unmeasured, and failing:** {', '.join(unmeasured)} is named below its label mix in one "
+            "report "
             "and has no test in the other, so there is no baseline interval to hold it to."
         )
     if above:
@@ -754,7 +765,8 @@ def check_comparable(
             raise ValueError(
                 f"--baseline has {key} {b.get(key)!r} and the candidate {c.get(key)!r}: not the same drawings"
                 if key in ("data_version", "split")
-                else f"--baseline has {key} {b.get(key)!r} and the candidate {c.get(key)!r}: not scored the same way"
+                else f"--baseline has {key} {b.get(key)!r} and the candidate {c.get(key)!r}: "
+                "not scored the same way"
             )
     # The test's own settings, which decide who is named and so which countries the bar checks.
     for key in ("alpha", "small_slice"):
@@ -825,7 +837,8 @@ def main(argv: list[str] | None = None) -> int:
             keep_default_na=False,
         )
     except (
-        OSError,  # missing, unreadable, or gzip.BadGzipFile (a subclass, which is also what a corrupt body raises)
+        # missing, unreadable, or gzip.BadGzipFile (a subclass, which is also what a corrupt body raises)
+        OSError,
         EOFError,  # truncated gzip
         UnicodeDecodeError,
         pd.errors.EmptyDataError,

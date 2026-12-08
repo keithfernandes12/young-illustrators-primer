@@ -114,7 +114,9 @@ git commit -m "chore(data): data version v1.2 (KAN-<n>)"
 git tag data-v1.2
 ```
 
-To get a version's files onto a machine that needs local copies (e.g. a training VM): `git checkout data-v1.1 && dvc pull data/drawings.dvc`.
+To get a version's files onto a machine that needs local copies (e.g. a training VM): `git checkout data-v1.1 && dvc pull data/drawings.dvc`. This and `read_dataset(..., version=...)` read the bucket, so they need access to the GCP project.
+
+**On a local data root** (`--data-uri .local-data`), `primer-data version` records the files' paths but no generations, and writes no DVC pointers. The version then reads back exactly only while those batch files are kept. This is how someone without bucket access freezes and reads back a version of their own run (top-level README, section 6).
 
 Versions can't be overwritten. Picture-book `image_uri`s point into `raw/`, which is never modified, so they stay valid for every version. Old copies of `metadata/` files are deleted after 30 days; old copies of datasets are kept.
 
@@ -189,7 +191,7 @@ When a source legitimately changes (a new column, a new source value), re-run
 - **Quick, Draw!** keeps the first 2,000 drawings of each of the 345 categories (50 categories per run), and only drawings the game's model recognized. Rendering strokes to images and augmenting them comes in a later step.
 - **CLEAR** keeps all excerpts with a score. One exact duplicate excerpt is dropped.
 - **Sight words:** Fry's list contains "hot" twice (#30 and #487). That's in the source, so it's listed under `allowed_duplicates` and the first position is kept. Any other duplicate fails validation.
-- **StoryWeaver and African Storybook** come from the Global Storybooks GitHub mirrors ([pb-source](https://github.com/global-asp/pb-source), [asp-source](https://github.com/global-asp/asp-source) and their image banks): English Markdown stories plus medium-size illustrations, streamed from GitHub into the bucket. A new batch is made only when either repo's latest commit changes. StoryWeaver here means Pratham Books' StoryWeaver titles as mirrored there (a 2016 snapshot).
+- **StoryWeaver and African Storybook** come from the Global Storybooks GitHub mirrors ([pb-source](https://github.com/global-asp/pb-source), [asp-source](https://github.com/global-asp/asp-source) and their image banks): English Markdown stories plus medium-size illustrations, streamed from GitHub into the bucket. Each repo is pinned to a commit in `sources.yaml` (`text_ref`, `image_ref`), and a new batch is made only when either pin moves. A ref that names a branch instead is resolved to its latest commit. StoryWeaver here means Pratham Books' StoryWeaver titles as mirrored there (a 2016 snapshot).
   - Pages are matched to images by count: one extra image is the cover; two extra are cover and back cover; equal counts map one to one. Anything else is marked `unaligned` and gets no images rather than wrong ones.
   - Pratham's image bank describes every illustration; those descriptions become `image_caption` (useful for the illustration style model).
   - Neither mirror has reading levels, so `reading_level` is empty until the readability scorer fills it.

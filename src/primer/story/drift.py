@@ -71,7 +71,9 @@ def live_rates(records: Sequence[dict[str, Any]]) -> dict[str, float | None]:
     }
 
 
-def decay_reasons(rates: dict[str, float | None], production: dict[str, Any], cfg: dict[str, Any]) -> list[str]:
+def decay_reasons(
+    rates: dict[str, float | None], production: dict[str, Any], cfg: dict[str, Any]
+) -> list[str]:
     reasons = []
     tolerance = float(cfg["tolerance"])
     for metric in cfg["metrics"]:
@@ -80,7 +82,9 @@ def decay_reasons(rates: dict[str, float | None], production: dict[str, Any], cf
             reasons.append(f"decay: {metric} {live:.2f} < production {float(prod):.2f} - {tolerance:.2f}")
     flag = rates.get("raw_safety_flag_rate") or 0.0
     if flag > float(cfg["max_raw_safety_flag_rate"]):
-        reasons.append(f"decay: raw_safety_flag_rate {flag:.2f} > {float(cfg['max_raw_safety_flag_rate']):.2f}")
+        reasons.append(
+            f"decay: raw_safety_flag_rate {flag:.2f} > {float(cfg['max_raw_safety_flag_rate']):.2f}"
+        )
     return reasons
 
 
@@ -91,7 +95,9 @@ def evidently_drift(reference: list[dict[str, Any]], current: list[dict[str, Any
     from evidently import DataDefinition, Dataset, Report
     from evidently.presets import DataDriftPreset
 
-    definition = DataDefinition(numerical_columns=list(NUMERIC_FEATURES), categorical_columns=list(CATEGORICAL_FEATURES))
+    definition = DataDefinition(
+        numerical_columns=list(NUMERIC_FEATURES), categorical_columns=list(CATEGORICAL_FEATURES)
+    )
 
     def frame(rows: list[dict[str, Any]]) -> Any:
         df = pd.DataFrame([{k: row.get(k) for k in FEATURES} for row in rows])
@@ -122,8 +128,14 @@ def evidently_drift(reference: list[dict[str, Any]], current: list[dict[str, Any
     return {"columns": columns}
 
 
-def decide(records: list[dict[str, Any]], reference: list[dict[str, Any]], production: dict[str, Any],
-           cfg: dict[str, Any], drift_fn: DriftFn = evidently_drift, html: Path | None = None) -> dict[str, Any]:
+def decide(
+    records: list[dict[str, Any]],
+    reference: list[dict[str, Any]],
+    production: dict[str, Any],
+    cfg: dict[str, Any],
+    drift_fn: DriftFn = evidently_drift,
+    html: Path | None = None,
+) -> dict[str, Any]:
     """The retrain decision and everything it was based on (`decision.json`)."""
     decision: dict[str, Any] = {"n_requests": len(records), "n_reference": len(reference),
                                 "window_days": cfg["window_days"], "production": production, "reasons": []}
@@ -145,7 +157,9 @@ def decide(records: list[dict[str, Any]], reference: list[dict[str, Any]], produ
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--logs", type=Path, required=True)
     parser.add_argument("--requests", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)

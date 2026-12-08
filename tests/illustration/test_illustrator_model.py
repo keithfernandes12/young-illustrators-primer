@@ -305,13 +305,17 @@ def test_the_image_pins_the_libraries_that_decide_the_output():
     code = "\n".join(line for line in text.splitlines() if not line.strip().startswith("#"))
     # The pins live in the constraints file the install is run against (`pip install -c ...`).
     constraints = SRC.parents[2] / "infra" / "illustration" / "constraints.txt"
-    assert "COPY infra/illustration/constraints.txt" in code and " -c " in code, "the install is not constrained"
+    assert "COPY infra/illustration/constraints.txt" in code and " -c " in code, (
+        "the install is not constrained"
+    )
     pins = constraints.read_text(encoding="utf-8")
     for library in ("diffusers", "transformers", "accelerate"):
         assert re.search(rf"^{library}==\d", pins, re.MULTILINE), f"{library} is not pinned in the image"
 
 
-def test_build_book_completes_a_book_with_the_model_now_consistency_is_wired(model, child_style_sketch, monkeypatch):
+def test_build_book_completes_a_book_with_the_model_now_consistency_is_wired(
+    model, child_style_sketch, monkeypatch
+):
     """build_book calls consistency() on every book (KAN-105). With no approved reference -- every book
     until references are rendered -- the book is complete, scores 0.0, and no embedder is loaded."""
     from primer.drawing.interface import FakeDrawingRecognizer

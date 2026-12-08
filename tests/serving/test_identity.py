@@ -120,7 +120,9 @@ def test_the_verification_link_is_the_providers_own() -> None:
 
 
 def test_reading_an_account_asks_for_it_by_token() -> None:
-    recorder = Recorder(200, {"users": [{"localId": "uid-1", "emailVerified": True, "createdAt": "1484124142000"}]})
+    recorder = Recorder(
+        200, {"users": [{"localId": "uid-1", "emailVerified": True, "createdAt": "1484124142000"}]}
+    )
     account = client(recorder).account("id-tok")
     assert recorder.url == f"{BASE_URL}/accounts:lookup"
     assert recorder.body == {"idToken": "id-tok"}
@@ -131,7 +133,16 @@ def test_reading_an_account_asks_for_it_by_token() -> None:
     )
 
 
-@pytest.mark.parametrize("sent", [{}, {"emailVerified": False}, {"emailVerified": "false"}, {"emailVerified": "no"}, {"emailVerified": None}])
+@pytest.mark.parametrize(
+    "sent",
+    [
+        {},
+        {"emailVerified": False},
+        {"emailVerified": "false"},
+        {"emailVerified": "no"},
+        {"emailVerified": None},
+    ],
+)
 def test_only_a_real_boolean_true_counts_as_verified(sent: dict[str, Any]) -> None:
     """This flag decides whether an unverified parent reaches anything, so it fails closed.
 
@@ -420,7 +431,9 @@ def test_a_refusal_is_read_rather_than_raised(monkeypatch: pytest.MonkeyPatch) -
     body = json.dumps({"error": {"message": "EMAIL_EXISTS"}}).encode()
 
     def fake_urlopen(request: Any, timeout: float) -> _Response:
-        raise urllib.error.HTTPError(request.full_url, 400, "Bad Request", http.client.HTTPMessage(), io.BytesIO(body))
+        raise urllib.error.HTTPError(
+            request.full_url, 400, "Bad Request", http.client.HTTPMessage(), io.BytesIO(body)
+        )
 
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
     status, payload = HttpsTransport().post(f"{BASE_URL}/accounts:signUp", {}, {})

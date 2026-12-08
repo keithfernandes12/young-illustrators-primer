@@ -131,7 +131,8 @@ def summarise(results: Sequence[RequestResult]) -> dict[str, float | None]:
         "success_rate": _rate([r.ok for r in results]),
         "page_limit_rate": pages,
         "sentence_limit_rate": sentences,
-        "format_compliance_rate": round((pages + sentences) / 2, 4) if pages is not None and sentences is not None
+        "format_compliance_rate": round((pages + sentences) / 2, 4)
+        if pages is not None and sentences is not None
         else None,
         "fk_mean": round(sum(levels) / len(levels), 4) if levels else None,
         "fk_within1_rate": _rate([r.level_within1 for r in results]),
@@ -171,7 +172,9 @@ def metrics_file(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--model", required=True)
     parser.add_argument("--split", default="val")
     parser.add_argument("--out", required=True)

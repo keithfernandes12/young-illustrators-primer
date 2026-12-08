@@ -43,9 +43,14 @@ SPLITS = (("train", 0.8), ("val", 0.9), ("test", 1.0))
 SETTINGS = ("garden", "park", "forest", "farm", "beach", "school", "house", "kitchen", "river", "village",
             "sea", "zoo", "market", "jungle", "pond", "tree", "sky")
 
-_STOPWORDS = frozenset(
-    ["the", "a", "an", "and", "or", "but", "so", "then", "when", "was", "were", "is", "are", "am", "be", "been", "to", "of", "in", "on", "at", "for", "with", "by", "from", "up", "down", "out", "into", "over", "under", "they", "them", "their", "there", "this", "that", "these", "those", "he", "she", "it", "his", "her", "its", "we", "you", "i", "me", "my", "our", "your", "said", "says", "did", "does", "do", "not", "no", "yes", "very", "too", "all", "one", "two", "can", "could", "would", "will", "just", "like", "went", "came", "got", "get", "had", "has", "have", "what", "who", "where", "why", "how", "him"]
-)
+# One string split into words: 84 words read better as a paragraph than as a list literal, which the
+# formatter would spread one word per line.
+_STOPWORDS = frozenset((  # noqa: SIM905
+    "the a an and or but so then when was were is are am be been to of in on at for with by from up "
+    "down out into over under they them their there this that these those he she it his her its we "
+    "you i me my our your said says did does do not no yes very too all one two can could would will "
+    "just like went came got get had has have what who where why how him"
+).split())
 _CAPITALISED = re.compile(r"(?<![.!?]\s)(?<!^)\b([A-Z][a-z]{2,})\b")
 
 
@@ -86,10 +91,20 @@ def books_from_frames(pages: pd.DataFrame, stories: pd.DataFrame) -> pd.DataFram
     if not stories.empty:
         tiny = stories[stories["source"] == "tinystories"]
         for record in tiny.itertuples(index=False):
-            rows.append({"source": record.source, "book_id": str(record.source_id), "title": record.title,
-                         "pages": (str(record.text),), "text": str(record.text),
-                         "license": record.license, "attribution": record.attribution})
-    books = pd.DataFrame(rows, columns=["source", "book_id", "title", "pages", "text", "license", "attribution"])
+            rows.append(
+                {
+                    "source": record.source,
+                    "book_id": str(record.source_id),
+                    "title": record.title,
+                    "pages": (str(record.text),),
+                    "text": str(record.text),
+                    "license": record.license,
+                    "attribution": record.attribution,
+                }
+            )
+    books = pd.DataFrame(
+        rows, columns=["source", "book_id", "title", "pages", "text", "license", "attribution"]
+    )
     if books.empty:
         books = books.assign(book_key=[], text_hash=[], split=[])
         books.attrs.update(dropped_duplicates=0, dropped_cross_source=0, dropped_within_source=0)
@@ -187,7 +202,9 @@ def learn_to_read_vocabulary(lists: pd.DataFrame) -> tuple[dict[str, str], list[
     return vocabulary, credits
 
 
-def target_words_of(text: str, key: str, n: int, vocabulary: Mapping[str, str] | None = None) -> tuple[str, ...]:
+def target_words_of(
+    text: str, key: str, n: int, vocabulary: Mapping[str, str] | None = None
+) -> tuple[str, ...]:
     """Up to `n` content words the story uses, chosen by a hash of the book key (deterministic).
 
     With a `vocabulary`, it is a **hard filter** (Diya, PR #36 review question): only words in the
@@ -304,7 +321,9 @@ def smallest_files(version_record: dict[str, Any], dataset: str, source: str, n:
     return ordered if n <= 0 else ordered[:n]
 
 
-def load_books(store: Any, version: str, tinystories_files: int = 1) -> tuple[pd.DataFrame, list[dict[str, Any]], int]:
+def load_books(
+    store: Any, version: str, tinystories_files: int = 1
+) -> tuple[pd.DataFrame, list[dict[str, Any]], int]:
     """Books at a frozen data version: every picture book, plus the `tinystories_files` smallest
     TinyStories files (0 = all, ~931 MB), each read at its pinned GCS generation.
 
@@ -364,8 +383,14 @@ def main(argv: list[str] | None = None) -> int:
         "level_source": FK_VERSION,
         "tinystories_files": [{k: f.get(k) for k in ("path", "generation", "size")} for f in tiny_files],
         "tinystories_rows_read": tiny_rows,
-        "vocabulary": {"levels": sorted(LEARN_TO_READ_LEVELS), "words": len(vocabulary), "lists": list_credits},
-        "target_words_by_list": dict(sorted(Counter(src for r in requests for src in r.target_word_lists).items())),
+        "vocabulary": {
+            "levels": sorted(LEARN_TO_READ_LEVELS),
+            "words": len(vocabulary),
+            "lists": list_credits,
+        },
+        "target_words_by_list": dict(
+            sorted(Counter(src for r in requests for src in r.target_word_lists).items())
+        ),
         "books": len(books),
         "books_by_source": {str(k): int(v) for k, v in books["source"].value_counts().sort_index().items()},
         "dropped_cross_source_duplicates": int(books.attrs["dropped_cross_source"]),

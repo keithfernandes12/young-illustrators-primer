@@ -28,10 +28,17 @@ REFUSED = [
     "gh workflow run story-monitor.yml -f force_retrain=true",
     "gh -R keithfernandes12/young-illustrators-primer workflow run story-deploy.yml --ref main",
     "bash -c 'gh workflow run story-deploy.yml'",
-    "gh api -X POST repos/keithfernandes12/young-illustrators-primer/actions/workflows/story-deploy.yml/dispatches -f ref=main",
+    (
+        "gh api -X POST "
+        "repos/keithfernandes12/young-illustrators-primer/actions/workflows/story-deploy.yml/dispatches -f "
+        "ref=main"
+    ),
     "gh api repos/{owner}/{repo}/actions/workflows/123/dispatches -f ref=main",
     "gh api repos/keithfernandes12/young-illustrators-primer/dispatches -f event_type=deploy",
-    "gh api repos/{owner}/{repo}/actions/runs/42/pending_deployments -F environment_ids[]=1 -f state=approved -f comment=ok",
+    (
+        "gh api repos/{owner}/{repo}/actions/runs/42/pending_deployments -F environment_ids[]=1 -f "
+        "state=approved -f comment=ok"
+    ),
     "gh api --method=POST repos/{owner}/{repo}/actions/runs/42/pending_deployments --input approve.json",
     "gh api -X POST repos/{owner}/{repo}/actions/runs/42/rerun",
     # ...in the spellings an independent review got past the first version with
@@ -42,14 +49,23 @@ REFUSED = [
     "gh api -XPOST repos/{owner}/{repo}/actions/runs/42/rerun",
     "gh api repos/{owner}/{repo}/actions/jobs/7/rerun -X POST",
     "gh api repos/{owner}/{repo}/actions/runs/42/rerun-failed-jobs --method POST",
-    "gh api graphql -f query='mutation { approveDeployments(input: {workflowRunId: \"x\", environmentIds: [\"y\"]}) { clientMutationId } }'",
+    (
+        'gh api graphql -f query=\'mutation '
+        '{ approveDeployments(input: {workflowRunId: "x", environmentIds: ["y"]}) { clientMutationId } }\''
+    ),
     "gh api graphql -F query=@missing-query.graphql",
     # ...and in the spellings Keith's review of #121 got past (#121-F1, F2)
     "gh api graphql --input approve.json",
     # ...and the environment mutations (#121-T1): an environment's reviewers are the approval
     "gh api graphql -f query='mutation { deleteEnvironment(input: {id: \"E\"}) { clientMutationId } }'",
-    "gh api graphql -f query='mutation { updateEnvironment(input: {environmentId: \"E\", reviewers: []}) { clientMutationId } }'",
-    "gh api graphql -f query='mutation { createEnvironment(input: {repositoryId: \"R\", name: \"yip-story\"}) { environment { id } } }'",
+    (
+        "gh api graphql -f query='mutation "
+        "{ updateEnvironment(input: {environmentId: \"E\", reviewers: []}) { clientMutationId } }'"
+    ),
+    (
+        'gh api graphql -f query=\'mutation '
+        '{ createEnvironment(input: {repositoryId: "R", name: "yip-story"}) { environment { id } } }\''
+    ),
     "gh api graphql -F query='mutation { UPDATEENVIRONMENT(input: {}) { clientMutationId } }'",
     "gh api graphql --input=approve.json",
     "gh api graphql --input -",
@@ -59,15 +75,24 @@ REFUSED = [
     "gh api -X post repos/{owner}/{repo}/actions/runs/42/RERUN",
     "gh api -X DELETE repos/{owner}/{repo}/environments/yip-story",
     "gh api -X PUT repos/{owner}/{repo}/environments/yip-story -F wait_timer=0",
-    "gh api --method=put repos/keithfernandes12/young-illustrators-primer/environments/yip-story --input env.json",
+    (
+        "gh api --method=put repos/keithfernandes12/young-illustrators-primer/environments/yip-story --input "
+        "env.json"
+    ),
     "gh api repos/{owner}/{repo}/environments/yip-story/deployment-branch-policies -f name=main",
     "gh api -X PATCH repos/{owner}/{repo}/ENVIRONMENTS/yip-story/variables/X -f value=1",
     "gh api -X DELETE 'repos/{owner}/{repo}/environments/yip-story?x=1'",
     # ...with a long value-taking flag before the path (Keith's review of 080dd69): its value was
     # read as the path, so the refusals above matched the wrong word
-    'gh api --header "Accept: application/vnd.github+json" -X POST repos/{owner}/{repo}/actions/workflows/1/dispatches -f ref=main',
+    (
+        'gh api --header "Accept: application/vnd.github+json" -X POST '
+        'repos/{owner}/{repo}/actions/workflows/1/dispatches -f ref=main'
+    ),
     "gh api --cache 1h -X PUT repos/{owner}/{repo}/environments/yip-story -F wait_timer=0",
-    "gh api --preview nebula -X POST repos/{owner}/{repo}/actions/runs/42/pending_deployments -f state=approved",
+    (
+        "gh api --preview nebula -X POST repos/{owner}/{repo}/actions/runs/42/pending_deployments -f "
+        "state=approved"
+    ),
     "gh api --hostname github.com -X POST repos/{owner}/{repo}/actions/runs/42/rerun",
     "gh api --cache 1h repos/someone/else/pulls",
     "gh api REPOS/someone-else/fork/pulls",
@@ -137,13 +162,19 @@ ALLOWED = [
     "gh api repos/{owner}/{repo}/pulls/3/comments --paginate",
     "gh api graphql -f query='{ viewer { login } }'",
     # Reading environments through GraphQL is fine
-    "gh api graphql -f query='{ repository(owner: \"o\", name: \"r\") { environments(first: 5) { nodes { name } } } }'",
+    (
+        'gh api graphql -f '
+        'query=\'{ repository(owner: "o", name: "r") { environments(first: 5) { nodes { name } } } }\''
+    ),
     # Reading runs and what waits for approval is fine
     "gh api repos/{owner}/{repo}/actions/runs/42/pending_deployments",
     # Reading an environment, and its protection rules, is fine
     "gh api repos/{owner}/{repo}/environments",
     "gh api repos/{owner}/{repo}/environments/yip-story",
-    "gh api --header 'Accept: application/vnd.github+json' --cache 1h repos/{owner}/{repo}/environments/yip-story",
+    (
+        "gh api --header 'Accept: application/vnd.github+json' --cache 1h "
+        "repos/{owner}/{repo}/environments/yip-story"
+    ),
     "gh api -X GET repos/{owner}/{repo}/environments/yip-story/deployment-branch-policies",
     "gh workflow list",
     "gh workflow view story-deploy.yml",

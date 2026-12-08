@@ -11,7 +11,9 @@ def test_snapshot_latest_batch_respects_repeated_batch_ids(store):
     store.write_parquet(f"{folder}/batch=20261026T000000Z.parquet", pd.DataFrame({"v": ["old"]}))
     store.write_parquet(f"{folder}/batch=20261026T000000Z-2.parquet", pd.DataFrame({"v": ["new"]}))
 
-    assert dataset_files(store, "readability") == {"clear_corpus": [f"{folder}/batch=20261026T000000Z-2.parquet"]}
+    assert dataset_files(store, "readability") == {
+        "clear_corpus": [f"{folder}/batch=20261026T000000Z-2.parquet"]
+    }
     assert read_dataset("readability", store)["v"].tolist() == ["new"]
 
 
