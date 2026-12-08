@@ -13,14 +13,17 @@ name: checks-by-type
 # Every job except `changes` and `terraform` is warn-only on PRs, pushes and manual runs, per
 # docs/engineering/ci.md, principle 11: a failure shows on the PR but does not fail the run. On the
 # Monday run the same jobs fail the run, so a failure there notifies instead of passing silently.
-# These jobs are path-gated and some have matrix names, so none can be a required check itself: they
-# become blocking through the summary job planned in ci-hardening S2 (principles 1 and 2). Local
+# These jobs are path-gated and some have matrix names, so none can be a required check itself.
+# ci.yml calls this workflow as its `checks` job, and ci-pass needs that job: a job here blocks by
+# losing its continue-on-error (principles 1, 2 and 11). Local
 # equivalents: docs/engineering/ci.md -> checks-by-type.
 
+# PRs and pushes to main run it through ci.yml, which calls it so that ci-pass can need it; a
+# pull_request or push trigger here as well would run every job twice. The Monday run and a manual
+# run start it directly. When called, `github` is ci.yml's context, so event_name is pull_request
+# or push and the warn-only rule below works as before.
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_call:
   schedule:
     - cron: "17 6 * * 1"   # Mondays: catches drift in unpinned extras even when nothing changed
   workflow_dispatch:
@@ -34,7 +37,9 @@ concurrency:
   # cancelled run would leave that push's file types unchecked. `cancel-in-progress: false` alone is
   # not enough: a group holds one running and one pending run, and a newly queued run still cancels
   # the pending one, so with three quick merges the middle push would never be checked.
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  # The name is spelled out rather than read from github.workflow: when ci.yml calls this workflow,
+  # a group equal to one ci.yml holds would deadlock, and github.workflow there may be ci.yml's.
+  group: checks-by-type-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -572,10 +577,10 @@ jobs:
           fi
           exit "$status"
 
-  # --- Terraform (infra/, KAN-165): blocking, the one job here that is ----------------------------
+  # --- Terraform (infra/, KAN-165): blocking, like `changes` ---------------------------------------
   # fmt and validate need no credentials, and the provider version is locked, so a failure is the
-  # PR's own (a registry outage is the exception): no continue-on-error. A red run does not stop a
-  # merge until a required check exists (ci-hardening S2), but it is no longer reported as a pass.
+  # PR's own (a registry outage is the exception): no continue-on-error. A failure fails ci.yml's
+  # `checks` job and so ci-pass, which stops a merge once protect-main is applied.
   terraform:
     needs: changes
     if: needs.changes.outputs.terraform == 'true' || needs.changes.outputs.all == 'true'

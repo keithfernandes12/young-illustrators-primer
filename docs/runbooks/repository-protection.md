@@ -36,9 +36,9 @@ Two preconditions that are easy to miss:
 - **The framework must be merged to `main` first.** GitHub reads `CODEOWNERS` and
   `.github/pull_request_template.md` from the **default branch**, and the ruleset below targets
   `~DEFAULT_BRANCH`. While the framework sits on a feature branch, those three are inert. Workflows
-  are the exception: `ci.yml` and `pr-rules.yml` run from the pull request branch, so they already
+  are the exception: `ci.yml` (which calls `pr-rules.yml`) runs from the pull request branch, so it already
   work before the merge.
-- **Step 3 only works after `test` and `pr-rules` have each reported on at least one pull request.**
+- **Step 3 only works after `ci-pass` has reported on at least one pull request.**
   A status check that GitHub has never seen cannot be made required.
 
 The `needs-reviewer` and `agent-authored` labels already exist; they were created during the
@@ -119,8 +119,7 @@ Write this to a file, for example `protect-main-with-checks.json`:
       "parameters": {
         "strict_required_status_checks_policy": true,
         "required_status_checks": [
-          { "context": "test" },
-          { "context": "pr-rules" }
+          { "context": "ci-pass" }
         ]
       }
     }
@@ -158,7 +157,7 @@ Expect `deletion`, `non_fast_forward`, `pull_request` and `required_status_check
 
 ### 4. Prove it works
 
-On the next pull request, confirm that a red `test` or a commit subject without a Jira key blocks
+On the next pull request, confirm that a red `test` (and so a red `ci-pass`) or a commit subject without a Jira key blocks
 the merge button rather than only reporting. Until step 3 is done, CI is advisory: it reports and
 nothing stops a merge.
 
@@ -176,8 +175,10 @@ nothing stops a merge.
   ruleset in report-only mode, which is a safer way to trial a change than `active`.
 
 - **Step 3 rejects a check name.** The `context` must match the **job** name as GitHub reports it,
-  which here is `test` (from `ci.yml`) and `pr-rules` (from `pr-rules.yml`) — not the workflow
-  names. Confirm with `gh pr checks <n>` on a pull request that has run both.
+  which here is `ci-pass` (from `ci.yml`) — not the workflow name. It is the only one to require:
+  it fails unless `test`, `pr-rules` and `checks` succeeded (ci-hardening S2), and the called
+  workflows' jobs report as `pr-rules / pr-rules` and `checks / <job>`, names a ruleset should not
+  pin. Confirm with `gh pr checks <n>` on a pull request that has run it.
 
 - **Step 3 silently drops the earlier rules.** This happens when the payload omits them, because
   `PUT` replaces `rules` wholesale. Re-apply the full payload from step 3.
