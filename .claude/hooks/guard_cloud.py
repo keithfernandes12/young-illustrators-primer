@@ -98,6 +98,13 @@ READ_ONLY_VERBS = {
 HELPER_SCRIPTS = {
     "promote.sh": "runs a traffic promotion, which is how a change goes live",
     "rollback.sh": "shifts live traffic between revisions",
+    # Both copies (infra/illustration, infra/speech) create a runtime account and grant it IAM.
+    "bootstrap-runtime.sh": "writes IAM for a runtime service account",
+    # The speech and story CI setups grant a deployer account IAM and write repository settings.
+    "setup_ci.sh": "writes IAM and repository settings for a CI deployer",
+    # Named uniquely so it can be refused by name: matching "deploy.sh" by path was stepped around with
+    # `cd infra/speech && bash deploy.sh` (review of #114, F1 and F8). The script also refuses itself.
+    "deploy_asr.sh": "applies a Cloud Run service YAML for yip-asr, which can move its traffic",
 }
 
 RISKY = [
@@ -413,6 +420,37 @@ def helper_refusal(tokens: list[str]) -> str | None:
     return None
 
 
+#: Workflows that deploy to or move yip-asr's traffic from GitHub Actions (review of #116, F7). An agent
+#: dispatching one, or approving its deployment, would do through CI what the hook refuses directly.
+TRAFFIC_WORKFLOWS = {"speech-deploy", "speech-promote"}
+
+
+def github_refusal(tokens: list[str]) -> str | None:
+    """Refuse starting a traffic workflow or approving a pending deployment with the `gh` CLI."""
+    for index, token in enumerate(tokens):
+        if _basename(token).removesuffix(".exe") != "gh":
+            continue
+        rest = tokens[index + 1 :]
+        if rest[:2] == ["workflow", "run"] and any(
+            _basename(arg).removesuffix(".yml").removesuffix(".yaml") in TRAFFIC_WORKFLOWS or arg.isdigit()
+            for arg in rest[2:]
+        ):
+            # A numeric workflow id cannot be checked by name, so it is refused too.
+            return "this command starts a workflow that deploys yip-asr or moves its traffic."
+        if rest[:2] == ["run", "rerun"]:
+            # A re-run repeats whatever the run did, a deploy or a promotion included.
+            return "this command re-runs a workflow run, which may deploy or move traffic."
+        if rest[:1] == ["api"] and any(
+            "/dispatches" in arg and any(w in arg for w in TRAFFIC_WORKFLOWS) for arg in rest
+        ):
+            return "this command dispatches a workflow that deploys yip-asr or moves its traffic."
+        if rest[:1] == ["api"] and any("pending_deployments" in arg for arg in rest):
+            method = next((rest[i + 1] for i, a in enumerate(rest[:-1]) if a in ("-X", "--method")), "")
+            if method.upper() != "GET":
+                return "this command approves or rejects a protected deployment, which is a person's call."
+    return None
+
+
 def operation_and_flags(tokens: list[str]) -> tuple[list[str], list[str]]:
     """Split a segment into its operation words and its flag names.
 
@@ -488,7 +526,7 @@ def _check_text(text: str, environ: dict[str, str], depth: int = 0) -> str | Non
                 return reason
 
     for tokens in token_sets:
-        reason = helper_refusal(tokens) or interpreter_refusal(tokens)
+        reason = helper_refusal(tokens) or github_refusal(tokens) or interpreter_refusal(tokens)
         if reason:
             return reason
 

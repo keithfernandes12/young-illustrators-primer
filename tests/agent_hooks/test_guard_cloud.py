@@ -244,6 +244,70 @@ def test_deployment_helpers_are_refused_by_name(guard_cloud, command):
     assert guard_cloud.check(command, SPLIT_ENV), command
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "bash infra/speech/deploy_asr.sh",
+        "bash infra/speech/deploy_asr.sh --first",
+        "./infra/speech/deploy_asr.sh --alias production",
+        "bash /c/Users/x/young-illustrators-primer/infra/speech/deploy_asr.sh",
+        # The ways around the old path match (#114-F1, F8): Keith's and Rutvij's commands.
+        "cd infra/speech && bash deploy_asr.sh --first",
+        "cd infra/speech; ./deploy_asr.sh",
+        "bash -c 'cd infra/speech && ./deploy_asr.sh'",
+        "(cd infra/speech && bash deploy_asr.sh)",
+        "bash infra//speech/deploy_asr.sh",
+        "bash infra/speech/../speech/deploy_asr.sh",
+        "bash ./infra/./speech/deploy_asr.sh",
+        "D=infra/speech; bash $D/deploy_asr.sh --first",
+        "DEPLOYER_MEMBER=user:x@example.com bash infra/speech/bootstrap-runtime.sh",
+        "bash infra/illustration/bootstrap-runtime.sh",
+        "REVIEWERS=a,b bash infra/speech/setup_ci.sh",
+        "bash src/primer/story/deploy/setup_ci.sh",
+    ],
+)
+def test_the_speech_deploy_and_iam_scripts_are_refused(guard_cloud, command):
+    """Review of #114, F1 and F8: `--first` routes all traffic and the bootstrap writes IAM."""
+    assert guard_cloud.check(command, SPLIT_ENV), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh workflow run speech-promote -f revision=yip-asr-x -f model_version=2",
+        "gh workflow run speech-promote.yml --ref main",
+        "gh workflow run .github/workflows/speech-deploy.yml",
+        "cd /tmp && gh workflow run speech-deploy -f alias=production",
+        "gh api -X POST repos/o/r/actions/runs/1/pending_deployments -f state=approved",
+        "gh api repos/o/r/actions/runs/1/pending_deployments --input approve.json",
+        "gh api -X POST repos/o/r/actions/workflows/speech-deploy.yml/dispatches -f ref=main",
+        "gh run rerun 12345",
+        "gh workflow run 98765 --ref main",
+    ],
+)
+def test_ci_cannot_be_used_to_move_traffic(guard_cloud, command):
+    """Review of #116, F7: what the hook refuses directly must not go through GitHub Actions."""
+    assert guard_cloud.check(command, SPLIT_ENV), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh workflow run speech-monitor",
+        "gh workflow view speech-promote",
+        "gh run list --workflow speech-deploy.yml",
+        "gh api repos/o/r/actions/runs/1/pending_deployments -X GET",
+    ],
+)
+def test_reading_or_monitoring_through_gh_is_still_allowed(guard_cloud, command):
+    assert guard_cloud.check(command, SPLIT_ENV) is None, command
+
+
+def test_a_generic_deploy_script_is_not_caught_by_the_speech_name(guard_cloud):
+    """`deploy.sh` alone is generic; only the speech script's own name is refused."""
+    assert guard_cloud.check("bash scripts/docs/deploy.sh", SPLIT_ENV) is None
+
+
 def test_a_nested_shell_does_not_launder_the_command(guard_cloud):
     inner = f"gcloud run services update-traffic yip-api --project {PROJECT} --to-latest"
     assert guard_cloud.check(f"bash -c '{inner}'", SPLIT_ENV)

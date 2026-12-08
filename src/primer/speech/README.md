@@ -17,9 +17,9 @@ The speech area listens to a child read a page aloud and reports which words the
 | Age-band and gender slices, the 100-clip floor, gaps, a bias report | `slices.py` | Done |
 | Added noise and speed perturbation on the winner | `sensitivity.py` | Code done; **not run** (KAN-115) |
 | Run every candidate, one MLflow run each, select the best, write the comparison | `train.py` | Done; the full grid ran on 6 Dec 2026 |
-| Register the selected configuration, refuse anything unselected, off target or unpinned; register only if better than `production`, keep a `rollback` (KAN-145) | `register.py` | Done; run `7880ba8a` registered as a labelled demo |
+| Register the selected configuration, refuse anything unselected, off target or unpinned; register only if better than `production`, keep a `rollback` (KAN-145) | `register.py` | Done; run `7880ba8a` registered on the team MLflow server as `primer-speech` version 1, alias `candidate`, a labelled demo |
 | CPU image | `Dockerfile` | Written, not built |
-| Serving worker `yip-asr`: `/health`, `/ready`, `POST /v1/readings:score`; smoke client; serving image (KAN-194) | `worker.py`, `release.py`, `serve.Dockerfile` | Tested on the fake and a loopback server; CI builds and lints the image; deployed by KAN-195 |
+| Serving worker `yip-asr`: `/health`, `/ready`, `POST /v1/readings:score`; smoke client; serving image (KAN-194) | `worker.py`, `release.py`, `serve.Dockerfile` | Deployed (KAN-195): `yip-asr` on Cloud Run, revision `yip-asr-00003-rxc` serving since 7 Dec 2026; the smoke test passes on the live URL |
 | Model card: every candidate's metrics, slices, mitigations and limitations | `CARD.md` | Done, proposed pending team approval |
 | Tests | `tests/speech/` | Pass, in CI |
 
@@ -47,6 +47,8 @@ Selection rejects a candidate whose WER gap between age bands is over `selection
 ## Serving
 
 `worker.py` puts the selected recogniser behind HTTP for Cloud Run, on the same pattern as the illustration worker: standard-library server, no FastAPI, private behind an identity token, one JSON log line per scored request.
+
+**Deploying it** is `infra/speech/deploy_asr.sh`: registry pull, pinned-weights package (`artifact.py`), upload, Cloud Build, a zero-traffic canary on Cloud Run as `yip-asr`, and the smoke test, each step logged. A person promotes. Step by step, from a fresh machine: [docs/runbooks/speech-deployment.md](../../../docs/runbooks/speech-deployment.md).
 
 | Route | Answer |
 |---|---|
@@ -129,4 +131,4 @@ mypy src
 
 ## For an AI assistant picking this up
 
-Read, in order: the root `AGENTS.md`, `docs/engineering/model-development.md` (the seven steps and the metrics file shape), `docs/project_scoping.md` sections 5.4, 9 and 11, then this file. Then read `CARD.md`, which holds every measured number. The evaluation, selection and registration have run; what is left needs a person: the sensitivity run (KAN-115), pinning the dataset revision (KAN-112), the phoneme-level check (KAN-113) and the MyST request (KAN-101). Do not invent word error rate numbers, and say plainly what was not run. Ask before creating or moving Jira issues.
+Read, in order: the root `AGENTS.md`, `docs/engineering/model-development.md` (the seven steps and the metrics file shape), `docs/project_scoping.md` sections 5.4, 9 and 11, then this file. Then read `CARD.md`, which holds every measured number. The evaluation, selection and registration have run, and the model serves as `yip-asr`; what is left needs a person: the sensitivity run (KAN-115), pinning the dataset revision (KAN-112), the phoneme-level check (KAN-113) and the MyST request (KAN-101). Do not invent word error rate numbers, and say plainly what was not run. Ask before creating or moving Jira issues.
