@@ -6,7 +6,7 @@ status: active
 author: rishiparekh
 jira: [KAN-136]
 tags: [serving, deployment]
-related: [mvp-cloud-deploy, app-database, where-secrets-live]
+related: [mvp-cloud-deploy, app-database, where-secrets-live, demo-operations]
 ---
 
 # Build, deploy and verify the serving gateway
@@ -14,7 +14,9 @@ related: [mvp-cloud-deploy, app-database, where-secrets-live]
 ## When to use it
 
 When `yip-api` needs a new revision: after a merge that changes `src/primer/serving/`, or to
-roll back. A change to `infra/serving/service.yaml` is **not** deployed by this runbook, which does
+roll back. **For the pipeline around it** — the drawing worker on a laptop, `yip-story`, the
+buckets, and what each one looks like when it fails — read `demo-operations`, which also collects
+the failures that produce no error at all. A change to `infra/serving/service.yaml` is **not** deployed by this runbook, which does
 not apply the manifest (see step 7 and KAN-259).
 
 **Read this first if you have never deployed it.** Until 2026-12-08 `yip-api` had never been

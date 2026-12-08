@@ -129,6 +129,54 @@ Three names exist for the same role — `drawing/worker.py`, `illustration/worke
   > `media-src 'self'` and `img-src 'self' data:`, so bytes must come from our own origin and a
   > `gs://` URL must never reach the page. One route unblocks two stages, and neither half of it
   > needs a model.
+
+  > **Buildable, 2026-12-08.** Both blockers above are gone. `/v1/drawings` stores the bytes and
+  > writes the `drawings` row (S9f, #170); `src/primer/serving/media.py` serves them back and a
+  > book now records the `drawing_id` it was made from (#183). `yip-api@` already holds
+  > `run.invoker` on `yip-illustrate`, and the worker has been deployed and never called.
+  >
+  > **What is still true: nothing in the gateway calls it.** `src/primer/serving/` reads no
+  > `ILLUSTRATION_WORKER_URL`, and `library.py` — which builds every real book — has no
+  > illustrator at all, not even a fake. `FakeIllustrator` appears once, in `app.py`'s
+  > `:dryRun`. #150 adds a one-page `POST /v1/illustrations:check`, which proves the identity
+  > reaches the worker and deliberately does **not** illustrate a book.
+  >
+  > **The blocker is now time, not plumbing**, and it is the thing to settle before any code:
+  > `yip-illustrate` is one page per request at about 240 s, `concurrency 1`, `max-instances 2`.
+  > Six pages is **20-plus minutes**, serialised. `POST /v1/books` answers 202 and builds in a
+  > **daemon thread**, on a service with `min-instances 0` and no `cpu-throttling: 'false'`, so
+  > the CPU is throttled between requests and the instance may be reclaimed outright. A
+  > four-minute text build survived that on 2026-12-08 only because the child's page was polling
+  > throughout. A twenty-minute build will not, and a child is waiting at the end of it.
+  >
+  > So this slice is **three decisions and then some code**:
+  >
+  > 1. **Where the work runs.** A background thread is already past its limit. The options are
+  >    the Pub/Sub fan-out S9 named from the start, a Cloud Run job, or `cpu-throttling: 'false'`
+  >    with `min-instances 1` and a long-lived worker — which costs money every hour, not per
+  >    book. Nobody has chosen, and the choice decides the shape of everything below it.
+  > 2. **What a child sees while it runs.** Twenty minutes is not "come back in a moment".
+  >    `kid.js` already ends on its own screen and the shelf shows a pending tile, so the product
+  >    may already be honest here; it needs looking at rather than assuming.
+  > 3. **KAN-94, which is the one that is not an engineering question.** A child's own drawing is
+  >    theirs, and `media.py` serves it. A *generated* image on a child's screen is the thing
+  >    KAN-94 gates, and it is unresolved. The parent review gate (#169) is the existing answer —
+  >    no unreviewed generated text reaches a child — and the same argument extends to pictures,
+  >    but extending it is a person's decision, not an inference for this plan to make.
+  >
+  > **Then the code**, which is small by comparison: compose `gs://$DRAWINGS_BUCKET/<name>` from
+  > the book's drawing, call the worker once per page, store what comes back, and fill
+  > `book_view`'s `"illustrations": []`. Serving them to the page is `media.py` again, with the
+  > same ownership join — a generated page belongs to the book, and the book to the child.
+  >
+  > **Acceptance.** A book made from a drawing comes back with one illustration per page, each
+  > one fetchable only by that child's parent; a failure illustrating a page leaves the book
+  > readable as text rather than failing it; and whatever decision 3 reaches is written in the
+  > plan before a generated image can reach a child surface.
+  >
+  > **Not doing here.** Consistency scoring across pages (KAN-105 wiring is merged and scoring
+  > needs torch in the gateway image, which it does not have), covers and thumbnails
+  > (`thumb_ref` stays null), and narration, which wants decision 1 answered the same way.
 - **S9d · Safety and readability.** Not a client slice: there is nothing to call. These are
   `mvp-cloud-deploy` S3 and S4, still "not started", and they are the two that decide whether a
   story reaches a child. In-process is likely right for both — they are small models beside a
