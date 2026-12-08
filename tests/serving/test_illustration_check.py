@@ -536,5 +536,13 @@ def test_a_persons_token_audience_may_be_an_oauth_client_id():
     ],
 )
 def test_check_refuses_non_staging_or_noncanonical_drawings(reference):
-    with pytest.raises(ValueError, match="ILLUSTRATION_CHECK_DRAWING_REF"):
-        illustration_check_from({**ENV, "ILLUSTRATION_CHECK_DRAWING_REF": reference}, None)
+    with pytest.raises(ValueError, match="must be under"):
+        illustrator = remote_illustrator_from(ENV)
+        illustration_check_from({**ENV, "ILLUSTRATION_CHECK_DRAWING_REF": reference}, illustrator)
+
+
+def test_operator_audience_rejects_userinfo_and_normalizes_configured_email():
+    from primer.serving.illustration import _check_audience_ok, check_callers
+
+    assert not _check_audience_ok("https://operator@host.example")
+    assert check_callers("Operator@Example.COM") == (("operator@example.com",), ())

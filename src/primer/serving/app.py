@@ -22,7 +22,8 @@ Four routes in this module (the account and parent-gate routes are in `accounts.
   (`serving/illustration.py`). It proves this service's identity reaches the private worker, and it
   can start paid GPU time, so nothing calls it automatically. Off (503) unless configured.
 
-**The service is public, and the session is the boundary** (2026-12-08). It serves `app/` from
+**The service is public, and the session is the boundary for parent routes; the operator illustration
+check uses a separate verified Google token** (2026-12-08). It serves `app/` from
 this origin, so a browser reaches it, and a browser cannot present a Google identity token --
 Cloud Run's invoker check therefore cannot be what protects it. ``/v1/drawings`` and
 ``/v1/books:dryRun`` both require a signed-in parent for that reason, and the gating landed before

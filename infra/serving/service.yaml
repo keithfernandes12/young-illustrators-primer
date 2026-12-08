@@ -28,9 +28,8 @@
 # session cookie is. `app/js/api.js` fetches /v1/... relative and the cookie is SameSite=Strict,
 # so a separately hosted front end could not authenticate at all.
 #
-# `services replace` grants no invoker, so the binding is a person's step, after this is deployed:
-#   gcloud run services add-iam-policy-binding yip-api --region=$YIP_REGION \
-#     --member=allUsers --role=roles/run.invoker
+# Live access on 2026-12-08 uses invoker-iam-disabled, not an allUsers binding.
+# Do not change that mechanism as part of this worker check; follow serving-deployment.md.
 #
 # TWO GATES, DECIDED SEPARATELY. The text this replaced said "private until sessions AND consent
 # exist"; sessions exist now, consent does not.
