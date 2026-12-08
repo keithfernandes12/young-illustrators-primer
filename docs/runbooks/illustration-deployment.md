@@ -400,6 +400,14 @@ imported torch 2.14.1+cu130 / torchvision 0.29.1+cu130, diffusers 0.43.0 and PEF
 13.0, CUDA available false on this Mac. This does not verify NVIDIA execution or person-run Vertex
 reproduction. Default CI builds the serving target. Do not claim cloud training from laptop proof.
 
+The final source checkpoint `5b6405c` was also built locally, image manifest
+`sha256:6eac499c5b518aee6902aa3cac043f1b3eb3989b25c6eaee791fb827bea008fa`.
+Its disposable amd64 container ran `tests/illustration/test_lora_backend.py`: one passed in
+8.49 s, with pytest 9.2.0 installed only for that test. This exercises a real tiny UNet/ControlNet
+optimizer and exact adapter export on the CUDA-compiled stack running on CPU emulation. CUDA was
+unavailable, so it still does not establish NVIDIA/Vertex execution. Later commits recording this
+evidence edit only excluded runbook/plan files, not the built training source.
+
 ### Immutable candidate and drift workflow
 
 Create a versioned candidate from an already verified base package and completed adapter:

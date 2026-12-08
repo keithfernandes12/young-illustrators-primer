@@ -1832,8 +1832,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | Slice | State | PR | Notes |
 |---|---|---|---|
 | S7c-1 | in review | [#160](https://github.com/keithfernandes12/young-illustrators-primer/pull/160) | real bounded UNet attention LoRA, licensed public pages pinned to v1.1, shared book splits, adapter export and MLflow. Ten real steps completed in 83.518 s; unselected and quality-unvalidated. KAN-42 |
-| S7c-2 | in progress | [#161](https://github.com/keithfernandes12/young-illustrators-primer/pull/161) | paired generated-page diagnostics and checksummed adapter loading. Public-page reconstruction is gate-ineligible; book release quality and packaged candidate serving are not yet validated. KAN-42 |
-| S7c-3 | in progress | branch `feat/KAN-42-lora-candidate` | local breach→train→paired evaluation→immutable candidate with release HOLD; existing email alert integration. No automatic production promotion. KAN-42 |
+| S7c-2 | in progress | [#161](https://github.com/keithfernandes12/young-illustrators-primer/pull/161), [#164](https://github.com/keithfernandes12/young-illustrators-primer/pull/164) | paired diagnostics, immutable candidate and packaged local inference verified. Public-page reconstruction is gate-ineligible; approved book release quality and NVIDIA/cloud training remain unverified. KAN-42 |
+| S7c-3 | in review | [#164](https://github.com/keithfernandes12/young-illustrators-primer/pull/164) | local synthetic breach→real train→paired evaluation→immutable candidate completed with release HOLD; existing email integration tested with fake sender. Real delivery, scheduler and production redeployment not enabled. KAN-42 |
 | S1 | not started | | person-only apply. KAN-165 |
 | S2 | merged | [#11](https://github.com/keithfernandes12/young-illustrators-primer/pull/11) | golden set + runner + gate done on fakes; real-model evaluation still open. Unblocks S3–S6, S11 |
 | S3 | not started | | |
@@ -3501,6 +3501,13 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   (`89390b32ef5c492a9a817eafe7fb3b4c`). Local CUDA training image at `18d3c9c` built and
   imported torch 2.14.1+cu130, torchvision 0.29.1+cu130, diffusers 0.43.0 and PEFT 0.22.0;
   CUDA execution was unavailable on the Mac. No cloud job, real email, alias or traffic change.
+
+- **2026-12-08 — Final CUDA training target:** source `5b6405c`, locally built image manifest
+  `sha256:6eac499c5b518aee6902aa3cac043f1b3eb3989b25c6eaee791fb827bea008fa`. An amd64 disposable
+  container ran the actual tiny UNet/ControlNet adapter optimizer/export test: one passed in
+  8.49 s, pytest 9.2.0 installed only for the test. torch 2.14.1+cu130, torchvision 0.29.1+cu130,
+  diffusers 0.43.0, PEFT 0.22.0. CUDA build 13.0, CUDA available false: CPU emulation proof,
+  not actual NVIDIA execution. Full local verify after main `c456d43`: 3,355 passed, 22 skipped.
 
 ## Open questions
 
