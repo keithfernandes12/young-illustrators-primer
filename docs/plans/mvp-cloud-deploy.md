@@ -1839,7 +1839,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | S7b-1 | merged | [#95](https://github.com/keithfernandes12/young-illustrators-primer/pull/95) | merged as `77347e7`; worker, routes and CUDA image; synthetic RTX smoke recorded below |
 | S7b-2 | merged; release acceptance open | [#96](https://github.com/keithfernandes12/young-illustrators-primer/pull/96) | merged as `7ff601c`; immutable package mirrored and checked; quality-approved registry publication awaits real evaluation |
 | S7b-3 | synthetic staging procedure verified; release gate open | [#97](https://github.com/keithfernandes12/young-illustrators-primer/pull/97) merged; [#117](https://github.com/keithfernandes12/young-illustrators-primer/pull/117) follow-up | RTX six-page sample 15 s, slowest page 8.228 s (n=6 nearest-rank p95, the cold first page); staging promotion/rollback verified with a drain step; quality/full-book acceptance and ongoing release budget open |
-| S7b-4 | adapter merged; integration open | [#119](https://github.com/keithfernandes12/young-illustrators-primer/pull/119) | merged 2026-12-06 UTC as `5b49da8`. RemoteIllustrator and canonical token audience tested; `yip-api@` holds `run.invoker` (read back 2026-12-07), but the deployed gateway is a placeholder image and `app.py` uses `FakeIllustrator`; KAN-136 jobs/media, a GPU route and KAN-105 remain dependencies |
+| S7b-4 | adapter merged; integration open | [#119](https://github.com/keithfernandes12/young-illustrators-primer/pull/119) | merged 2026-12-06 UTC as `5b49da8`. RemoteIllustrator and canonical token audience tested; `yip-api@` holds `run.invoker` (read back 2026-12-07); the real gateway image serves `yip-api` since 2026-12-08, but `app.py` uses `FakeIllustrator`; KAN-136 jobs/media, a GPU route and KAN-105 remain dependencies |
 | S8 | not started | | |
 | S9 | in progress | KAN-136 | split into sub-slices (owner, 2026-12-07). **S9a** (gateway: `/healthz`, `/v1/books:dryRun`, `/v1/drawings` via the drawing worker; private deploy) merged in [#139](https://github.com/keithfernandes12/young-illustrators-primer/pull/139) as `4fe2fb5`. **S9b–S9e** are named in "What must be running to build one book"; S9c (the story client, #147) goes first, because S9b needs a `gs://` drawing handle the gateway cannot yet produce. KAN-136 |
 | S10 | not started | | |
@@ -3454,6 +3454,8 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
   inference was sent. Recorded spend against the $5 total is about $3.97 of compute (the $3.46
   above, `00009-kol` 360 s ≈ $0.32, `00001-6sw` 360 s more ≈ $0.04, build `a3347d40` ≈ $0.15),
   storage and logs excluded and not invoice-checked. Details in the runbook's "Live state".
+  (Superseded for the gateway image on 2026-12-08: `yip-api` now serves the real gateway image as
+  `yip-api-00003-j4r`; see that day's KAN-136 entry. The `FakeIllustrator` point still holds.)
 
 ## Open questions
 
