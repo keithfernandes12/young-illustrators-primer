@@ -170,6 +170,18 @@ def test_an_explicit_url_wins_over_a_configured_instance() -> None:
     made.dispose()
 
 
+def test_a_configured_instance_outranks_the_database_url(asked: _Asked) -> None:
+    """With both set the URL is ignored: a deployed revision told to use the connector uses it."""
+    db.engine(connect=_Opener(), environ=_deployed(**{db.ENV_VAR: "sqlite+pysqlite:///x.db"}))
+    assert asked.url == "postgresql+pg8000://"
+
+
+def test_an_injected_environment_supplies_the_url_too(asked: _Asked) -> None:
+    """`environ=` stands in for the whole environment, not only the connector's variables."""
+    db.engine(environ={db.ENV_VAR: "postgresql+psycopg://someone@db.example:5432/app"})
+    assert asked.url == "postgresql+psycopg://someone@db.example:5432/app"
+
+
 def test_no_instance_means_the_url_path(asked: _Asked) -> None:
     db.engine(environ={})
     assert asked.url == db.LOCAL_URL

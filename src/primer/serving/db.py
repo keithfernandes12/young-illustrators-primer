@@ -102,9 +102,10 @@ POOL_TIMEOUT_S = 5
 POOL_RECYCLE_S = 1800
 
 
-def database_url() -> str:
-    """The URL to connect to, from the environment, falling back to the local compose database."""
-    return os.environ.get(ENV_VAR) or LOCAL_URL
+def database_url(environ: Mapping[str, str] | None = None) -> str:
+    """The URL to connect to, from `environ` (default: the process's), else the compose database."""
+    source = os.environ if environ is None else environ
+    return source.get(ENV_VAR) or LOCAL_URL
 
 
 def cloud_sql_instance(environ: Mapping[str, str] | None = None) -> str | None:
@@ -129,7 +130,9 @@ def engine(
 
     `url` wins over everything: a caller that names a database means that database, and both the
     tests and `alembic/env.py` rely on that. Otherwise a configured Cloud SQL instance takes the
-    connector path, and anything else takes the URL path.
+    connector path, and anything else takes the URL path. **The instance outranks
+    `PRIMER_DATABASE_URL`**: with both set, the URL is ignored, because a deployed revision that
+    carries both has been told to use the connector and a stray URL must not override it.
 
     `connect` is the connector's `connect`, injectable so the deployed path can be exercised
     without Google credentials or a network.
@@ -201,7 +204,7 @@ def _build(
                 "reach through the connector. Set the instance, or unset these to use "
                 f"{ENV_VAR}."
             )
-        return create_engine(database_url(), pool_pre_ping=True)
+        return create_engine(database_url(source), pool_pre_ping=True)
 
     user = (source.get(IAM_USER_ENV) or "").strip()
     if not user:
