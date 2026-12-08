@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import datetime as dt
 import hashlib
 import json
 import os
@@ -214,6 +215,19 @@ def remote_recognizer_from(environ: Mapping[str, str]) -> DrawingRecognizer | No
 # ------------------------------------------------------------------------------------- app
 
 
+def signed_in_parent(request: Request) -> str | None:
+    """The uid of the signed-in parent, or None, read from the session cookie.
+
+    Imported inside the function because it is the only thing in this module that needs a database:
+    `primer.serving.db` is cheap to import but builds an engine on first use, and nothing on the
+    `/healthz` path should pay for that.
+    """
+    from primer.serving import db as db_module
+    from primer.serving.accounts import signed_in
+
+    return signed_in(request, db_module.engine(), dt.datetime.now(dt.UTC))
+
+
 def create_app(
     *,
     recognizer: Callable[[], DrawingRecognizer | None] | None = None,
@@ -222,12 +236,19 @@ def create_app(
     clock: Callable[[], float] = time.perf_counter,
     accounts: Callable[[FastAPI], None] | None = register_accounts,
     parent_gate: Callable[[FastAPI], None] | None = register_gate,
+    session: Callable[[Request], str | None] = signed_in_parent,
 ) -> FastAPI:
     """The app. ``recognizer`` builds the drawing recogniser (default: from ``DRAWING_WORKER_URL``).
 
     The recogniser is built here, once, not on the first request: a malformed ``DRAWING_WORKER_URL``
     then fails the import, so the revision never passes its startup probe, instead of every drawing
     answering 500 (review of #139, F1).
+
+    ``session`` says who is signed in, and the default reads the cookie against the database. It is
+    a parameter so a test can stand in for it without a database, **not** so a deployment can turn
+    it off: every caller that leaves it alone gets the real check. `/v1/drawings` and
+    `/v1/books:dryRun` both require it, which is what makes the service safe to expose to a
+    browser -- see the note on the gate below.
     """
     make_recognizer = recognizer or (lambda: remote_recognizer_from(os.environ))
     drawing_recognizer = make_recognizer()
@@ -276,6 +297,11 @@ def create_app(
 
     @app.post("/v1/books:dryRun")
     async def books_dry_run(request: Request) -> JSONResponse:
+        # Signed in first, before the body is even parsed. The service is reachable from a browser,
+        # so Cloud Run's IAM is no longer the boundary and this is (KAN-136). A dry run costs CPU
+        # and, when `STORY_WORKER_URL` is set, GPU time on `yip-story`.
+        if session(request) is None:
+            return fail(401, "not_signed_in", "Sign in to continue.")
         try:
             body = DryRunRequest.model_validate_json(await request.body())
         except ValidationError:
@@ -321,6 +347,12 @@ def create_app(
 
     @app.post("/v1/drawings")
     async def drawings(request: Request, child_id: str = "") -> JSONResponse:
+        # Before anything else, including the 503: an unauthenticated caller should not even learn
+        # whether the recogniser is switched on. This route forwards a child's drawing to a paid
+        # GPU worker, and it is the route every "never add allUsers" warning in this repository was
+        # written about.
+        if session(request) is None:
+            return fail(401, "not_signed_in", "Sign in to continue.")
         recognizer = drawing_recognizer
         if recognizer is None:
             return fail(503, "recogniser_unavailable", "Drawing recognition is not switched on.")
