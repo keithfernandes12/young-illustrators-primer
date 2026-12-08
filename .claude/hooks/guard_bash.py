@@ -36,7 +36,9 @@ GH_VALUE_FLAGS = {
     "-R", "--repo", "-t", "--title", "-b", "--body", "-F", "--body-file", "-B", "--base",
     "-H", "--head", "-l", "--label", "-r", "--reviewer", "-a", "--assignee", "-m", "--milestone",
     "-p", "--project", "-T", "--template", "-X", "--method", "-f", "--field", "--raw-field",
-    "-q", "--jq", "--input", "--hostname", "-S", "--search", "-L", "--limit", "-A", "--author",
+    "-q", "--jq", "--input", "--hostname",
+    "--header", "--cache", "--preview",   # gh api; a missing one let its value read as the path
+    "-S", "--search", "-L", "--limit", "-A", "--author",
     "-s", "--state", "--json", "--recover", "-e", "--editor",
 }
 GIT_GLOBAL_VALUE_FLAGS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
@@ -141,6 +143,71 @@ def normalize_repo(value: str) -> str:
     return value.removesuffix(".git").strip("/").lower()
 
 
+# Starting a workflow run, or approving a deployment that waits for a reviewer, is how a deploy
+# workflow (story-deploy.yml) reaches traffic. A person does both; an agent holding the person's gh
+# login must not (docs/engineering/ci.md, "Deploys that move traffic"). Reading them is fine.
+# Matched against the path with any `?query` or `#fragment` removed, ignoring case (GitHub's REST
+# paths are not reliably case-sensitive, so `.../DISPATCHES` must not get past). A re-run goes through
+# the API only to skip the `gh run rerun` permission prompt (.claude/settings.json "ask"), so it is
+# refused too.
+RUN_STARTING_API = re.compile(
+    r"/dispatches/?$|/pending_deployments/?$|/actions/(runs|jobs)/[^/]+/(approve|rerun|rerun-failed-jobs)/?$",
+    re.IGNORECASE,
+)
+# An environment's required reviewers are the approval itself: deleting the environment, or a PUT
+# without reviewers, removes them, and GitHub recreates a deleted environment unprotected on the next
+# run that names it. So any write under `.../environments/` (the environment, its branch policies,
+# secrets, variables) is a person's. Reading is fine.
+ENVIRONMENT_API = re.compile(r"/environments(/|$)", re.IGNORECASE)
+ENVIRONMENT_REFUSAL = (
+    "Agents do not create, change or delete GitHub environments: an environment's required reviewers "
+    "are what stop a deploy workflow promoting without a person. Give the person the command to run. "
+    "See docs/engineering/ci.md -> Deploys that move traffic."
+)
+# The GraphQL mutations that approve or reject a deployment waiting on an environment's reviewers,
+# and those that create, change or delete an environment: its reviewers are the approval, so the
+# rule for GraphQL is the same as for REST writes under `.../environments/` (PR #121 review T1).
+DEPLOYMENT_MUTATIONS = re.compile(
+    r"approveDeployments|rejectDeployments|reviewDeployments?|createEnvironment|updateEnvironment|deleteEnvironment",
+    re.IGNORECASE,
+)
+WORKFLOW_RUN_REFUSAL = (
+    "Agents do not start GitHub workflow runs or approve deployments: a workflow can deploy and promote "
+    "(story-deploy.yml), and its approval is a person's. Ask the person to run it from the Actions tab. "
+    "See docs/engineering/ci.md -> Deploys that move traffic."
+)
+GH_API_BODY_FLAGS = {"-f", "-F", "--field", "--raw-field", "--input"}
+
+
+def api_method(args: list[str]) -> str:
+    """The method `gh api` will use: -X/--method, else POST when it sends fields or a body, else GET.
+
+    Short flags may carry their value attached (`-XPOST`, `-fref=main`), which `flag_values` and
+    `has_flag` do not read, so they are checked here as well.
+    """
+    methods = flag_values(args, {"-X", "--method"}) + [a[2:] for a in args if a.startswith("-X") and len(a) > 2]
+    if methods:
+        return methods[-1].upper()
+    attached = any(a[:2] in ("-f", "-F") and len(a) > 2 for a in args)
+    return "POST" if attached or has_flag(args, *GH_API_BODY_FLAGS) else "GET"
+
+
+def graphql_text(args: list[str], cwd: str) -> str:
+    """Everything a `gh api graphql` call sends: inline fields, and the files named with `@`."""
+    parts: list[str] = []
+    for arg in args:
+        parts.append(arg)
+        _, eq, value = arg.partition("=")
+        if eq and value.startswith("@"):
+            path = os.path.join(cwd, value[1:])
+            try:
+                with open(path, encoding="utf-8") as handle:
+                    parts.append(handle.read())
+            except OSError:
+                parts.append("<unreadable>")
+    return "\n".join(parts)
+
+
 def check_gh(args: list[str], cwd: str) -> str | None:
     for repo in flag_values(args, {"-R", "--repo"}):
         if normalize_repo(repo) != REPO:
@@ -153,9 +220,25 @@ def check_gh(args: list[str], cwd: str) -> str | None:
     if top == "repo" and (sub != "view" or (len(words) > 2 and normalize_repo(words[2]) != REPO)):
         return f"Only `gh repo view` of this repo is allowed. See {GIT_RULES}."
     if top == "api" and sub:
-        match = re.match(r"/?repos/([^/]+/[^/?]+)", sub)
+        match = re.match(r"/?repos/([^/]+/[^/?]+)", sub, re.IGNORECASE)
         if match and "{" not in match.group(1) and normalize_repo(match.group(1)) != REPO:
             return f"`gh api` may only call {REPO}. See {GIT_RULES}."
+    if top == "workflow" and sub == "run":
+        return WORKFLOW_RUN_REFUSAL
+    if top == "api" and sub.strip("/").lower() == "graphql":
+        # A whole request body from --input (a file, or stdin with `-`) is not read: any GraphQL
+        # call with one is refused, as is a query read from a file the hook cannot open.
+        if has_flag(args, "--input"):
+            return WORKFLOW_RUN_REFUSAL
+        text = graphql_text(args, cwd)
+        if DEPLOYMENT_MUTATIONS.search(text) or "<unreadable>" in text:
+            return WORKFLOW_RUN_REFUSAL
+    path = re.split(r"[?#]", sub, maxsplit=1)[0]
+    if top == "api" and path and api_method(args) != "GET":
+        if RUN_STARTING_API.search(path):
+            return WORKFLOW_RUN_REFUSAL
+        if ENVIRONMENT_API.search(path):
+            return ENVIRONMENT_REFUSAL
     if top == "issue" and sub == "create":
         return "GitHub Issues are not used here; Jira project KAN is the tracker. Ask the person before creating a Jira issue."
     if top == "pr" and sub == "merge":
