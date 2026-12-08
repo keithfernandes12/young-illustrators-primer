@@ -50,8 +50,8 @@ pip install -e ".[dev,dvc]"                  # setup (Python >= 3.11)
 git config core.hooksPath .githooks          # once per clone: commit-message check
 pytest                                       # all tests (includes hook, docs and no-GCS checks)
 pytest tests/data/test_sources.py            # one file
-ruff check .                                 # lint (line length 110)
-ruff format .                                # format
+ruff check .                                 # lint: Ruff's defaults + E, W, F, N, I; line length 110
+ruff format <files>                          # format the files you touch; not the whole repo yet
 mypy src                                     # type-check
 python scripts/check_docs.py                 # docs frontmatter (also runs inside pytest)
 python .claude/skills/verify/scripts/verify.py   # everything CI runs, plus privacy lint and an advisory duplicate scan; one PASS/FAIL line

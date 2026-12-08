@@ -2,7 +2,7 @@
 title: Deploy and verify the private illustration worker
 type: runbook
 created: 2026-12-05
-updated: 2026-12-07
+updated: 2026-12-08
 status: active
 author: Adit-Vakil
 jira: [KAN-42, KAN-94, KAN-105]
@@ -60,12 +60,12 @@ Monitoring. Nothing was sent to the worker, and nothing was changed.
 | Ordinary traffic | 100% to `yip-illustrate-00001-6sw`, the CPU demo (4 vCPU, 16 GiB, `--allow-cpu`, 900 s timeout). Not a GPU endpoint. |
 | GPU revision | `yip-illustrate-00009-kol`, ready, 0% traffic, **no tag**: image `sha256:b7949ef…`, one `nvidia-rtx-pro-6000`, 20 vCPU, 80 GiB, no CPU throttling, concurrency 1, service and revision max 1, min 0, 300 s timeout, config `24a20f3f…`. |
 | Authentication | `roles/run.invoker` has one member, `serviceAccount:yip-api@…`, and no `allUsers`. Ingress is `all`, so authentication is the only boundary; the logs show unauthenticated `GET /` requests getting 403. |
-| Gateway | `yip-api` runs as `yip-api@…` but serves the placeholder image `us-docker.pkg.dev/cloudrun/container/hello`, with no environment. `src/primer/serving/app.py` on `main` (and in #147) passes `FakeIllustrator` for books. #150 adds `serving/illustration.py`, which constructs `RemoteIllustrator` for the one-page check only. |
+| Gateway | On 2026-12-07 `yip-api` ran as `yip-api@…` but served the placeholder image `us-docker.pkg.dev/cloudrun/container/hello`, with no environment. **Changed 2026-12-08:** a real gateway image (`main` at `c456d43`) now serves 100% as revision `yip-api-00003-j4r`, with the Cloud SQL variables and `PRIMER_IDENTITY_API_KEY` (KAN-136, `docs/runbooks/serving-deployment.md` on `main`). Still true: `src/primer/serving/app.py` on `main` passes `FakeIllustrator`, while #150 adds `RemoteIllustrator` only for the operator check, not the product book route. |
 | Gateway token | The operator account cannot impersonate `yip-api@` (its policy grants only `serviceAccountUser`), so a workstation cannot mint a token for the gateway identity. |
 | Last worker request | 2026-12-06 23:02 UTC, the `00009-kol` smoke. None has come from the gateway. |
 
 So the invoker grant is in place, but there is no gateway-to-worker call to test, and no GPU route
-for one to reach. Before an end-to-end check: deploy the real gateway image (with #150), give the
+for one to reach. Before an end-to-end check: merge and redeploy the gateway with #150 (the live image predates the check), give the
 GPU revision a tag, and set the `ILLUSTRATION_*` settings (below). Then make one synthetic page
 request through `POST /v1/illustrations:check`. The check needs no book consumer (KAN-136).
 
@@ -212,9 +212,10 @@ Use synthetic sketches until generated-image safety is wired under KAN-94.
    ```
    Require PASS on the final source. Reconcile with current `main` and record the commit.
 
-2. Produce a real-model evaluation. The current illustration evaluator is still a stub and the
-   `clip_consistency` release threshold is unset. The owner must implement the evaluator and choose
-   the threshold before a release can be called quality-validated. Log `illustration.yaml` and
+2. Produce a real-model evaluation. The current illustration evaluator is still a stub. The
+   `clip_consistency` release threshold is ≥ 0.6883 (KAN-48), a page-pair placeholder that is re-set
+   from generated books. The owner must implement the evaluator before a release can be called
+   quality-validated. Log `illustration.yaml` and
    `clip_consistency` to shared MLflow, with tags `stage=illustration`, `selected=true`,
    `evaluation_kind=real`, and `model_config_sha256` equal to the exact file SHA256.
    Registration checks these fields, the numerical score, and both pinned model revisions.

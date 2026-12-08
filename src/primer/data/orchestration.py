@@ -100,7 +100,7 @@ def summarize(run_id: str, outcomes: dict[str, dict[str, str | None]] | None = N
         "failed": sorted(k for k, v in outcomes.items() if v["status"] == "failed"),
         "datasets": datasets,
     }
-    safe_id = "".join(c if c.isalnum() or c in "-_." else "_" for c in run_id)
+    safe_id = _safe_name(run_id)
     store.write_json(f"{REPORTS_DIR}/{safe_id}.json", report)
     for name, entry in datasets.items():
         log.info("%-16s %10s rows  %s", name, f"{entry['rows']:,}",
@@ -136,3 +136,40 @@ def freeze_version(tag: str, message: str = "") -> dict[str, Any]:
     """Record a dataset version. DVC pointer files are refreshed separately, from a git clone."""
     version = create_version(Store(), tag, message, dvc=False)
     return {"tag": version["tag"], "datasets": {k: v["rows"] for k, v in version["datasets"].items()}}
+
+
+def _safe_name(run_id: str) -> str:
+    return "".join(c if c.isalnum() or c in "-_." else "_" for c in run_id)
+
+
+def bias_report(run_id: str, store: Store | None = None) -> dict[str, Any]:
+    """Write the bias report for the current processed data to ``metadata/reports/bias/runs/<run_id>/``.
+
+    The pipeline DAG runs this after ``check_data``, so every run that passes its data checks ends with
+    a report of what it produced. It reads the live data, so it can't be reproduced later; the freeze
+    DAG's report (``bias_report_for_version``) is the one to commit.
+    """
+    return _write_bias_report(store or Store(), f"{REPORTS_DIR}/bias/runs/{_safe_name(run_id)}", None)
+
+
+def bias_report_for_version(tag: str, store: Store | None = None) -> dict[str, Any]:
+    """Write the bias report for a frozen version to ``metadata/reports/bias/<tag>/``.
+
+    The freeze DAG runs this right after ``freeze_version``, so every version has its report. Airflow
+    has no git clone, so the report stays in the bucket until a person commits it to `reports/bias/`
+    (or runs ``primer-data bias-report --version <tag>``, which writes the same numbers).
+    """
+    return {"tag": tag, **_write_bias_report(store or Store(), f"{REPORTS_DIR}/bias/{tag}", tag)}
+
+
+def _write_bias_report(store: Store, prefix: str, version: str | None) -> dict[str, Any]:
+    import json
+
+    from primer.data import bias  # fairlearn and scikit-learn load only for this task
+
+    report = bias.build_report(store, version=version)
+    store.write_bytes(f"{prefix}/bias_report.md", bias.render_markdown(report).encode("utf-8"))
+    as_json = json.dumps(bias.report_to_json(report), indent=2, default=str) + "\n"
+    store.write_bytes(f"{prefix}/bias_report.json", as_json.encode("utf-8"))
+    log.info("Wrote the bias report%s to %s/%s", f" for {version}" if version else "", store.uri, prefix)
+    return {"report": store.url(f"{prefix}/bias_report.md")}

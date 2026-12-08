@@ -11,17 +11,20 @@ from primer.story.serve import load_serve_config
 from primer.story.writer import LLMStoryWriter
 
 fastapi = pytest.importorskip("fastapi")
-from fastapi.testclient import TestClient
+from fastapi.testclient import TestClient  # noqa: E402
 
-from primer.story.serve import create_app
+from primer.story.serve import create_app  # noqa: E402
 
 
 def client(*replies: str) -> tuple[TestClient, list[str]]:
     lines: list[str] = []
     ticks = iter(range(100))
-    app = create_app(config=load_serve_config(env={}),
-                     writer_factory=lambda cfg: LLMStoryWriter(backend=ScriptedBackend(replies), max_attempts=3),
-                     log=lines.append, clock=lambda: float(next(ticks)))
+    app = create_app(
+        config=load_serve_config(env={}),
+        writer_factory=lambda cfg: LLMStoryWriter(backend=ScriptedBackend(replies), max_attempts=3),
+        log=lines.append,
+        clock=lambda: float(next(ticks)),
+    )
     return TestClient(app), lines
 
 
@@ -106,4 +109,7 @@ def test_avoid_list_words_in_any_request_field_are_refused_before_the_model_runs
 def test_a_clean_request_still_reaches_the_model():
     c, _ = client(story_json(GOOD_PAGES))
     with c:
-        assert c.post("/story", json={"age": 4, "character_name": "Zip", "setting": "the garden"}).status_code == 200
+        assert (
+            c.post("/story", json={"age": 4, "character_name": "Zip", "setting": "the garden"}).status_code
+            == 200
+        )

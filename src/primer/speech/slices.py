@@ -65,7 +65,8 @@ def bias_report(slices: Sequence[Mapping[str, Any]], metric: str = "asr_wer") ->
         value = s["metrics"].get(metric)
         shown = "n/a" if value is None else f"{value:.3f}"
         lines.append(
-            f"| {s['key']} | {s['value']} | {s['n']} | {shown} | {'yes' if s['n'] >= SMALL_SLICE else 'too small'} |"
+            f"| {s['key']} | {s['value']} | {s['n']} | {shown} | "
+            f"{'yes' if s['n'] >= SMALL_SLICE else 'too small'} |"
         )
     gaps = disparities(slices, metric)
     lines.append("")
@@ -75,7 +76,8 @@ def bias_report(slices: Sequence[Mapping[str, Any]], metric: str = "asr_wer") ->
         )
     for key, gap in gaps.items():
         lines.append(
-            f"- **{key}**: {metric} is worst for `{gap['worst']}` and best for `{gap['best']}`, a gap of {gap['gap']:.3f}."
+            f"- **{key}**: {metric} is worst for `{gap['worst']}` and best for `{gap['best']}`, a gap of "
+            f"{gap['gap']:.3f}."
         )
     return "\n".join(lines) + "\n"
 

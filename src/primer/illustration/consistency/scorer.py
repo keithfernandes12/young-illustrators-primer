@@ -123,7 +123,9 @@ class ConsistencyScorer:
             off_diagonal = similarity[~np.eye(len(pgs), dtype=bool)]
             cohesion = round(float(np.clip(off_diagonal.mean(), 0.0, 1.0)), 4)
         held = AGGREGATES[self.aggregate](identity)
-        score = held if cohesion is None else self.identity_weight * held + (1 - self.identity_weight) * cohesion
+        score = (
+            held if cohesion is None else self.identity_weight * held + (1 - self.identity_weight) * cohesion
+        )
         return ConsistencyResult(
             score=round(score, 4),
             identity=tuple(round(float(value), 4) for value in identity),

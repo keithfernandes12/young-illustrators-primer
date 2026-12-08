@@ -55,7 +55,9 @@ class CharacterEmbedder:
 
 def _model(tmp_path, embedder, threshold=THRESHOLD):
     return IllustratorModel(
-        tmp_path / "out", pipeline=lambda request: None, scorer=ConsistencyScorer(embedder, threshold=threshold)
+        tmp_path / "out",
+        pipeline=lambda request: None,
+        scorer=ConsistencyScorer(embedder, threshold=threshold),
     )
 
 
@@ -66,7 +68,9 @@ def _model(tmp_path, embedder, threshold=THRESHOLD):
 def test_each_judged_book_gets_the_verdict_it_was_built_for(synthetic_books, looks, tmp_path, book, verdict):
     case = synthetic_books[book]
     assert case.expect_pass is verdict  # the fixture and this test agree on the answer
-    result = _model(tmp_path, CharacterEmbedder(looks)).consistency_result(case.illustrations, case.characters)
+    result = _model(tmp_path, CharacterEmbedder(looks)).consistency_result(
+        case.illustrations, case.characters
+    )
     assert result.consistent is verdict
     if case.weakest_page is not None:
         assert result.weakest_page == case.weakest_page
@@ -75,7 +79,9 @@ def test_each_judged_book_gets_the_verdict_it_was_built_for(synthetic_books, loo
 def test_the_wrong_character_fails_even_though_its_pages_agree(synthetic_books, looks, tmp_path):
     """The failure the metric exists for: perfect cohesion, wrong identity."""
     case = synthetic_books["wrong_character"]
-    result = _model(tmp_path, CharacterEmbedder(looks)).consistency_result(case.illustrations, case.characters)
+    result = _model(tmp_path, CharacterEmbedder(looks)).consistency_result(
+        case.illustrations, case.characters
+    )
     assert result.cohesion is not None and result.cohesion > 0.99
     assert result.score < 0.5
 
@@ -96,7 +102,9 @@ def test_a_book_without_an_approved_reference_is_not_judged(synthetic_books, tmp
     assert embedder.batches == []  # nothing is embedded, and no weights would load, for such a book
 
 
-def test_only_approved_references_reach_the_scorer_in_one_batch_with_pages_in_order(synthetic_books, tmp_path):
+def test_only_approved_references_reach_the_scorer_in_one_batch_with_pages_in_order(
+    synthetic_books, tmp_path
+):
     case = synthetic_books["two_characters"]
     embedder = RecordingEmbedder()
     shuffled = list(reversed(case.illustrations))
@@ -119,8 +127,12 @@ def test_an_unapproved_reference_alongside_an_approved_one_is_left_out(synthetic
         return _read(ref)
 
     embedder = RecordingEmbedder()
-    model = IllustratorModel(tmp_path / "out", pipeline=lambda request: None, readers={"file": recording_reader},
-                             scorer=ConsistencyScorer(embedder))
+    model = IllustratorModel(
+        tmp_path / "out",
+        pipeline=lambda request: None,
+        readers={"file": recording_reader},
+        scorer=ConsistencyScorer(embedder),
+    )
     model.consistency(pages, (unapproved, approved))
     assert unapproved.reference_image_ref not in read
     assert read == [approved.reference_image_ref] + [page.image_ref for page in pages]
@@ -155,13 +167,20 @@ def test_default_scorer_reads_the_registered_file_when_configured(tmp_path, monk
     monkeypatch.delenv(embedders.SCORER_ENV, raising=False)
     baseline = embedders.default_scorer()
     assert baseline.threshold is None
-    assert (baseline.embedder.name, baseline.embedder.revision) == ("clip-vit-b32", embedders.BASELINE_SCORER["revision"])
+    assert (baseline.embedder.name, baseline.embedder.revision) == (
+        "clip-vit-b32",
+        embedders.BASELINE_SCORER["revision"],
+    )
 
     registered = tmp_path / "scorer.json"
     registered.write_text(json.dumps({"embedder": "clip-vit-l14", "revision": "abc1234", "threshold": 0.93}))
     monkeypatch.setenv(embedders.SCORER_ENV, str(registered))
     scorer = embedders.default_scorer()
-    assert (scorer.embedder.name, scorer.embedder.revision, scorer.threshold) == ("clip-vit-l14", "abc1234", 0.93)
+    assert (scorer.embedder.name, scorer.embedder.revision, scorer.threshold) == (
+        "clip-vit-l14",
+        "abc1234",
+        0.93,
+    )
 
 
 def _read(ref: str) -> bytes:
@@ -187,4 +206,7 @@ def test_consistency_logs_one_monitoring_record_per_book(synthetic_books, looks,
     assert (lines[0]["judged"], lines[0]["consistent"]) == (True, False)
     assert (lines[1]["judged"], lines[1]["score"]) == (False, 0.0)
     # Numbers only: nothing that names the child, the drawing or a page.
-    assert all(set(line) == {"message", "score", "judged", "consistent", "pages", "weakest_identity"} for line in lines)
+    assert all(
+        set(line) == {"message", "score", "judged", "consistent", "pages", "weakest_identity"}
+        for line in lines
+    )

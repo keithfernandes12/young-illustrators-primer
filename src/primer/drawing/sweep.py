@@ -209,7 +209,8 @@ def replicate_trials(config: SweepConfig, winner: Trial) -> list[Trial]:
 
 
 def named(config: SweepConfig, trial: Trial) -> Trial:
-    """The trial with its own ``name`` setting, so each logged ``train`` run (param ``train.name``) is distinct.
+    """The trial with its own ``name`` setting, so each logged ``train`` run (param ``train.name``) is
+    distinct.
 
     ``comparable_settings`` ignores ``name``, so a trial folder already run under another name is reused.
     """
@@ -469,7 +470,8 @@ def main(argv: list[str] | None = None, runner: Runner = subprocess_runner) -> i
         )
     at_edge = [key for key, flag in result["winner_at_edge"].items() if flag]
     print(
-        f"winner {winner.id}: val top-5 {best['val_top5_end']:.4f} on {result['val_size']} drawings; seed range "
+        f"winner {winner.id}: val top-5 {best['val_top5_end']:.4f} on {result['val_size']} drawings; seed "
+        "range "
         f"{spread.get('range')}; effects {result['noise_verdicts']}; winner at the edge of the grid: "
         f"{', '.join(at_edge) or 'no setting'}. Retrain with --train-config {args.out / 'winner.yaml'}"
     )

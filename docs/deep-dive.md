@@ -415,7 +415,7 @@ is Postgres for storage and Google Identity Platform for parent accounts.
 | Concern | What we use | Where |
 |---|---|---|
 | **Data pipeline** | 8 open sources → ingest → validate → preprocess, Airflow 3.3, run in parallel | [README §1–5](../README.md#1-the-data-pipeline-at-a-glance), `dags/` |
-| **Data contracts** | Great Expectations schemas, statistical profiles, drift warnings, email alerts | `configs/schemas/`, `src/primer/data/profiling.py` |
+| **Data contracts** | Great Expectations schemas, statistical profiles, drift warnings, email and Slack alerts | `configs/schemas/`, `src/primer/data/profiling.py` |
 | **Data versioning** | DVC version-aware pointers to GCS object generations; current version `v1.1` (2.65M rows) | `data/*.dvc`, [README §6](../README.md#6-data-versioning-with-dvc) |
 | **Splits** | split by book, never by page; a hash of the book's key decides the split, so it is reproducible | `src/primer/data/splits.py` |
 | **Experiment tracking** | MLflow 2.17 on a small VM with Postgres, reachable only through IAP; artifacts in GCS | `docs/runbooks/mlflow-server.md` |

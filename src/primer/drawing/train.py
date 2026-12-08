@@ -171,7 +171,8 @@ def country_sampling(frame: Any, max_share: float | None) -> tuple[Any, dict[str
 
 
 def learning_rate_at(step: int, config: TrainConfig) -> float:
-    """Linear warm-up to ``learning_rate``, then linear decay to zero at ``max_steps``. ``step`` counts from 0."""
+    """Linear warm-up to ``learning_rate``, then linear decay to zero at ``max_steps``. ``step`` counts
+    from 0."""
     if step < config.warmup_steps:
         return config.learning_rate * (step + 1) / config.warmup_steps
     remaining = config.max_steps - config.warmup_steps
@@ -591,9 +592,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     _write_json(args.out / RECORD, record)
     print(
-        f"{loop.steps} steps ({loop.stopped_by}, {loop.seconds:.0f}s): loss {loop.history[0][1] if loop.history else 'n/a'}"
-        f" -> {loop.history[-1][1] if loop.history else 'n/a'}; val top-5 {val_top5_start:.4f} -> {val_top5_end:.4f}"
-        f" on {train.val_size} drawings; peak VRAM {record['peak_vram_bytes']}; checkpoint round trip {roundtrip}"
+        f"{loop.steps} steps ({loop.stopped_by}, {loop.seconds:.0f}s): loss "
+        f"{loop.history[0][1] if loop.history else 'n/a'}"
+        f" -> {loop.history[-1][1] if loop.history else 'n/a'}; val top-5 {val_top5_start:.4f} -> "
+        f"{val_top5_end:.4f}"
+        f" on {train.val_size} drawings; peak VRAM {record['peak_vram_bytes']}; checkpoint round trip "
+        f"{roundtrip}"
     )
     if args.mlflow:
         log_to_mlflow("train", record, args.out / RECORD, args.owner, "s6d1-train")

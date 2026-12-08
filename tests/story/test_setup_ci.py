@@ -43,7 +43,9 @@ esac
 exit 0
 """
 THIS_REPO = "assertion.repository=='keithfernandes12/young-illustrators-primer'"
-WITH_REF = "attribute.ref=assertion.ref;attribute.repository=assertion.repository;google.subject=assertion.sub"
+WITH_REF = (
+    "attribute.ref=assertion.ref;attribute.repository=assertion.repository;google.subject=assertion.sub"
+)
 
 
 def run_setup(tmp_path: Path, mapping: str, condition: str = THIS_REPO,
@@ -64,9 +66,12 @@ def run_setup(tmp_path: Path, mapping: str, condition: str = THIS_REPO,
     # PATH must name the fake in bash's own form: on Windows a `C:/...` entry splits at the colon and
     # the real gcloud is found instead. cygpath turns `C:\\...` into `/c/...`.
     to_posix = '"$(cygpath -u "$FAKE_BIN")"' if sys.platform == "win32" else '"$FAKE_BIN"'
-    command = (f'P={to_posix}; export PATH="$P:$PATH"; '
-               '[[ "$(command -v gcloud)" == "$P/gcloud" ]] || { echo "fake gcloud not first on PATH" >&2; exit 99; }; '
-               'bash "$SETUP"')
+    command = (
+        f'P={to_posix}; export PATH="$P:$PATH"; '
+        '[[ "$(command -v gcloud)" == "$P/gcloud" ]] || '
+        '{ echo "fake gcloud not first on PATH" >&2; exit 99; }; '
+        'bash "$SETUP"'
+    )
     assert BASH is not None
     result = subprocess.run([BASH, "-c", command], capture_output=True, text=True,
                             env={**env, "SETUP": SCRIPT.as_posix()}, check=False)
@@ -87,7 +92,9 @@ def test_an_existing_provider_without_attribute_ref_stops_setup_before_any_grant
 
 
 def test_an_existing_provider_with_attribute_ref_goes_on_to_the_grants(tmp_path):
-    mapping = "attribute.ref=assertion.ref;attribute.repository=assertion.repository;google.subject=assertion.sub"
+    mapping = (
+        "attribute.ref=assertion.ref;attribute.repository=assertion.repository;google.subject=assertion.sub"
+    )
     result, calls = run_setup(tmp_path, mapping)
 
     assert result.returncode == 0, result.stderr
@@ -96,13 +103,21 @@ def test_an_existing_provider_with_attribute_ref_goes_on_to_the_grants(tmp_path)
     assert [c for c in calls if "add-iam-policy-binding" in c]
 
 
-@pytest.mark.parametrize(("condition", "providers", "message"), [
-    ("", "github-repo", "admits 'any repository'"),
-    ("assertion.repository=='someone/else'", "github-repo", "not only keithfernandes12/young-illustrators-primer"),
-    (THIS_REPO, "github-repo other-provider", "holds providers other than github-repo"),
-])
-def test_the_main_only_binding_needs_a_pool_that_admits_only_this_repository(tmp_path, condition, providers,
-                                                                             message):
+@pytest.mark.parametrize(
+    ("condition", "providers", "message"),
+    [
+        ("", "github-repo", "admits 'any repository'"),
+        (
+            "assertion.repository=='someone/else'",
+            "github-repo",
+            "not only keithfernandes12/young-illustrators-primer",
+        ),
+        (THIS_REPO, "github-repo other-provider", "holds providers other than github-repo"),
+    ],
+)
+def test_the_main_only_binding_needs_a_pool_that_admits_only_this_repository(
+    tmp_path, condition, providers, message
+):
     """The binding names `refs/heads/main`, which is this repository's main only if the pool admits
     nothing else (review of the F5 fix): otherwise setup stops before any grant."""
     result, calls = run_setup(tmp_path, WITH_REF, condition, providers)
@@ -115,7 +130,9 @@ def test_the_main_only_binding_needs_a_pool_that_admits_only_this_repository(tmp
 def test_the_monitor_account_gets_no_role_that_deploys_or_moves_traffic(tmp_path):
     """PR #121 review F7: drift, retrain and record run unattended, so their account reads and writes
     the record but holds no run.developer, run.admin, actAs or Cloud Build role."""
-    mapping = "attribute.ref=assertion.ref;attribute.repository=assertion.repository;google.subject=assertion.sub"
+    mapping = (
+        "attribute.ref=assertion.ref;attribute.repository=assertion.repository;google.subject=assertion.sub"
+    )
     result, calls = run_setup(tmp_path, mapping)
     assert result.returncode == 0, result.stderr
     monitor = [c for c in calls if "add-iam-policy-binding" in c and "yip-story-monitor@" in c]

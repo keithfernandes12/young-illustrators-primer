@@ -73,7 +73,9 @@ into the image.
    bash .claude/skills/deploy-cloud-run/scripts/smoke_test.sh <service>
    ```
    It calls `/healthz` and, for `yip-api`, `POST /v1/books:dryRun` with
-   `tests/fixtures/smoke_book_request.json`, and prints `SMOKE_RESULT: PASS|FAIL`. A missing
+   `tests/fixtures/smoke_book_request.json`, and prints `SMOKE_RESULT: PASS|FAIL`. Since #167 that
+   route needs a signed-in parent, so with no `SMOKE_COOKIE` the pass is a 401 `not_signed_in` (the
+   gate is closed); with `SMOKE_COOKIE=<a verified parent's yip_session>` the pass is a 200. A missing
    fixture is a FAIL, not a skip -- otherwise `/healthz` alone would pass an API whose book
    generation is broken.
 5. **Watch** for at least 15 minutes (a `/loop 5m` is ideal): error rate < 2%, p95

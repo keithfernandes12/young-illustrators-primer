@@ -3,7 +3,8 @@
     python -m primer.story.notify triggered --decision work/drift/decision.json --run-url <url>
     python -m primer.story.notify proposed  --verdict work/retrain/verdict.json --run-url <url>
     python -m primer.story.notify rejected  --verdict work/retrain/verdict.json [--why "..."] --run-url <url>
-    python -m primer.story.notify deployed  --revision <rev> [--verdict verdict.json] --reason push|retrain --run-url <url>
+    python -m primer.story.notify deployed  --revision <rev> [--verdict verdict.json] --reason
+        push|retrain --run-url <url>
     python -m primer.story.notify deploy-failed --revision <rev> --reason push|retrain --run-url <url>
     python -m primer.story.notify unrecorded --revision <rev> --verdict verdict.json --record <uri> \
         --project <project> --run-url <url>
@@ -45,13 +46,24 @@ def _metrics_line(side: dict[str, Any]) -> str:
 
 
 def triggered(decision: dict[str, Any], run_url: str) -> tuple[str, str]:
-    lines = [(f"Retraining (re-selection among the pinned models on CPU; nothing is trained) was triggered for "
-              f"yip-story ({decision.get('status')}, {decision.get('n_requests')} "
-             f"live requests over {decision.get('window_days')} days)."), "", "Why:"]
+    lines = [
+        (
+            f"Retraining (re-selection among the pinned models on CPU; nothing is trained) was triggered for "
+            f"yip-story ({decision.get('status')}, {decision.get('n_requests')} "
+            f"live requests over {decision.get('window_days')} days)."
+        ),
+        "",
+        "Why:",
+    ]
     lines += [f"  - {r}" for r in decision.get("reasons") or ["forced by a manual run"]]
-    lines += ["", f"Live rates: {json.dumps(decision.get('rates', {}))}",
-              "The story grid now re-runs on CPU on the latest data; production keeps serving until a",
-              "candidate beats it on the same requests and passes the canary smoke test.", "", f"Run: {run_url}"]
+    lines += [
+        "",
+        f"Live rates: {json.dumps(decision.get('rates', {}))}",
+        "The story grid now re-runs on CPU on the latest data; production keeps serving until a",
+        "candidate beats it on the same requests and passes the canary smoke test.",
+        "",
+        f"Run: {run_url}",
+    ]
     return "yip-story retraining triggered", "\n".join(lines)
 
 
@@ -59,39 +71,69 @@ def proposed(verdict: dict[str, Any], run_url: str) -> tuple[str, str]:
     cand = verdict.get("candidate", {})
     label = SELECTED_LABEL if verdict.get("selection_passing") else LABEL
     noise = verdict.get("noise") or {}
-    lines = ["A re-selected yip-story configuration beat production on the same requests. It is a proposal:",
-             "nothing has been promoted. Its canary is deployed at 0% traffic and smoke-tested, and promotion",
-             "waits for a person to approve it (DEPLOY.md, \"Drift and retraining\").", "",
-             f"Candidate:  {_choice(cand)} ({label}): {_metrics_line(cand)}",
-             f"Production: {_choice(verdict.get('production', {}))}: {_metrics_line(verdict.get('production', {}))}",
-             f"Measured on: {json.dumps(verdict.get('measured_on', {}))}",
-             (f"Noise test: paired bootstrap over requests, lower bound of the inclusion gain "
-              f"{noise.get('lower_bound')} at alpha {noise.get('alpha')} ({noise.get('family_alpha')} split over "
-              f"{noise.get('comparisons')} configurations compared, {noise.get('draws')} draws)"), "",
-             "It has not passed the release gate (no golden gate runs on CPU). Approve only for the demo.", "",
-             f"Approve or reject in the run: {run_url}"]
+    lines = [
+        "A re-selected yip-story configuration beat production on the same requests. It is a proposal:",
+        "nothing has been promoted. Its canary is deployed at 0% traffic and smoke-tested, and promotion",
+        'waits for a person to approve it (DEPLOY.md, "Drift and retraining").',
+        "",
+        f"Candidate:  {_choice(cand)} ({label}): {_metrics_line(cand)}",
+        (
+            f"Production: {_choice(verdict.get('production', {}))}: "
+            f"{_metrics_line(verdict.get('production', {}))}"
+        ),
+        f"Measured on: {json.dumps(verdict.get('measured_on', {}))}",
+        (
+            f"Noise test: paired bootstrap over requests, lower bound of the inclusion gain "
+            f"{noise.get('lower_bound')} at alpha {noise.get('alpha')} ({noise.get('family_alpha')} split "
+            "over "
+            f"{noise.get('comparisons')} configurations compared, {noise.get('draws')} draws)"
+        ),
+        "",
+        "It has not passed the release gate (no golden gate runs on CPU). Approve only for the demo.",
+        "",
+        f"Approve or reject in the run: {run_url}",
+    ]
     return "yip-story retrain proposal: approval needed", "\n".join(lines)
 
 
 def rejected(verdict: dict[str, Any], run_url: str, why: str | None = None) -> tuple[str, str]:
-    lines = ["The re-selected yip-story candidate was rejected; production is unchanged.", "",
-             f"Candidate:  {_choice(verdict.get('candidate', {}))}: {_metrics_line(verdict.get('candidate', {}))}",
-             f"Production: {_choice(verdict.get('production', {}))}: {_metrics_line(verdict.get('production', {}))}",
-             f"Measured on: {json.dumps(verdict.get('measured_on', {}))}", "", "Why:"]
+    lines = [
+        "The re-selected yip-story candidate was rejected; production is unchanged.",
+        "",
+        f"Candidate:  {_choice(verdict.get('candidate', {}))}: {_metrics_line(verdict.get('candidate', {}))}",
+        (
+            f"Production: {_choice(verdict.get('production', {}))}: "
+            f"{_metrics_line(verdict.get('production', {}))}"
+        ),
+        f"Measured on: {json.dumps(verdict.get('measured_on', {}))}",
+        "",
+        "Why:",
+    ]
     lines += [f"  - {r}" for r in ([why] if why else verdict.get("reasons") or [])]
     lines += ["", f"Run: {run_url}"]
     return "yip-story retrain rejected, production kept", "\n".join(lines)
 
 
-def deployed(revision: str, reason: str, run_url: str, verdict: dict[str, Any] | None = None) -> tuple[str, str]:
-    lines = [f"A new yip-story revision is serving 100% of traffic: {revision} ({reason}).",
-             "It passed the canary smoke test (/healthz, /health, one POST /story), and a person approved",
-             "its promotion."]
+def deployed(
+    revision: str, reason: str, run_url: str, verdict: dict[str, Any] | None = None
+) -> tuple[str, str]:
+    lines = [
+        f"A new yip-story revision is serving 100% of traffic: {revision} ({reason}).",
+        "It passed the canary smoke test (/healthz, /health, one POST /story), and a person approved",
+        "its promotion.",
+    ]
     if verdict:
         cand = verdict.get("candidate", {})
         label = SELECTED_LABEL if verdict.get("selection_passing") else LABEL
-        lines += ["", f"Configuration: {_choice(cand)} ({label})", f"Metrics: {_metrics_line(cand)}",
-                  f"Replaced: {_choice(verdict.get('production', {}))}: {_metrics_line(verdict.get('production', {}))}"]
+        lines += [
+            "",
+            f"Configuration: {_choice(cand)} ({label})",
+            f"Metrics: {_metrics_line(cand)}",
+            (
+                f"Replaced: {_choice(verdict.get('production', {}))}: "
+                f"{_metrics_line(verdict.get('production', {}))}"
+            ),
+        ]
     else:
         lines += ["", f"Configuration: from story_serve.yaml or the production record ({LABEL})."]
     lines += ["", f"Run: {run_url}"]
@@ -114,18 +156,24 @@ def unrecorded(revision: str, verdict: dict[str, Any], run_url: str, record_uri:
     nobody wrote the record meanwhile) and adds the same `revision` and `recorded_at` (PR #104 review F17).
     """
     cand = verdict.get("candidate", {})
-    lines = [f"ACTION NEEDED: yip-story revision {revision} serves 100% of traffic ({_choice(cand)}), but the",
-             "production record was not written. The next push deploy reads the record and would serve the",
-             "previous choice again.", "",
-             "Write the record by hand from this run's story-retrain artifact, through the same checks as the",
-             "workflow (DEPLOY.md, \"Drift and retraining\", \"If a promotion is NOT recorded\"):",
-             f"  gh run download {_run_id(run_url)} --name story-retrain --dir work/retrain",
-             (f"  python -m primer.story.record --candidate work/retrain/candidate_record.json "
-              f"--revision {revision} --uri {record_uri} --project {project}"), "",
-             "RECORD_OUTCOME=written (exit 0) is done. stale (exit 3) means another revision serves now: leave",
-             "the record as it is. conflict (exit 4) means someone else was writing it: run the command again.",
-             "",
-             f"Run: {run_url}"]
+    lines = [
+        f"ACTION NEEDED: yip-story revision {revision} serves 100% of traffic ({_choice(cand)}), but the",
+        "production record was not written. The next push deploy reads the record and would serve the",
+        "previous choice again.",
+        "",
+        "Write the record by hand from this run's story-retrain artifact, through the same checks as the",
+        'workflow (DEPLOY.md, "Drift and retraining", "If a promotion is NOT recorded"):',
+        f"  gh run download {_run_id(run_url)} --name story-retrain --dir work/retrain",
+        (
+            f"  python -m primer.story.record --candidate work/retrain/candidate_record.json "
+            f"--revision {revision} --uri {record_uri} --project {project}"
+        ),
+        "",
+        "RECORD_OUTCOME=written (exit 0) is done. stale (exit 3) means another revision serves now: leave",
+        "the record as it is. conflict (exit 4) means someone else was writing it: run the command again.",
+        "",
+        f"Run: {run_url}",
+    ]
     return f"yip-story deployed but NOT recorded: {revision}", "\n".join(lines)
 
 
@@ -160,9 +208,21 @@ def deploy_failed(revision: str, reason: str, run_url: str) -> tuple[str, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("event", choices=["triggered", "proposed", "rejected", "deployed", "deploy-failed",
-                                          "unrecorded", "record-skipped"])
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "event",
+        choices=[
+            "triggered",
+            "proposed",
+            "rejected",
+            "deployed",
+            "deploy-failed",
+            "unrecorded",
+            "record-skipped",
+        ],
+    )
     parser.add_argument("--decision", type=Path)
     parser.add_argument("--verdict", type=Path)
     parser.add_argument("--revision", default="unknown")

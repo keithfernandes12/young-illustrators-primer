@@ -1,3 +1,7 @@
+# Build only. It builds the illustration image, import-tests it and pushes it to Artifact Registry
+# (cloudbuild.yaml); it never deploys. A person deploys a zero-traffic canary with deploy_canary.sh
+# and promotes it (docs/runbooks/illustration-deployment.md).
+#
 # A person connects this repository to Cloud Build and creates this trigger after budget approval.
 # Remains disabled during the bounded US$5 test. Reuse the team's build identity and permissions.
 name: yip-illustration-main
@@ -6,8 +10,16 @@ github:
   owner: keithfernandes12
   name: young-illustrators-primer
   push: {branch: '^main$'}
+# Every file the worker image imports, so the image tagged with a main commit has that commit's
+# code: src/primer/illustration and the primer modules it reaches. tests/illustration/test_release.py
+# fails if a new import reaches a file these patterns miss.
 includedFiles:
   - src/primer/illustration/**
+  - src/primer/*.py
+  - src/primer/data/**
+  - src/primer/drawing/__init__.py
+  - src/primer/drawing/interface.py
+  - src/primer/evaluation/**
   - infra/illustration/**
   - pyproject.toml
   - README.md

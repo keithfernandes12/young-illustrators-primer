@@ -1,4 +1,5 @@
-"""Retrain on CPU: re-run the story grid on the latest requests, and propose a candidate only if it beats production.
+"""Retrain on CPU: re-run the story grid on the latest requests, and propose a candidate only if it beats
+production.
 
     python -m primer.story.retrain --requests latest_requests.jsonl --owner <github-user> --out out/ \
         [--production production.json] [--data-version v1.2]
@@ -80,8 +81,11 @@ def production_choice(serve_config: Path, record: Path | None = None) -> dict[st
             "max_new_tokens": int(source["max_new_tokens"])}
 
 
-def retrain_config(grid: GridConfig, monitor: dict[str, Any], production: dict[str, Any], out: Path) -> GridConfig:
-    """The grid config for a retrain: the monitor's request cap, local MLflow under `out`, and production's own
+def retrain_config(
+    grid: GridConfig, monitor: dict[str, Any], production: dict[str, Any], out: Path
+) -> GridConfig:
+    """The grid config for a retrain: the monitor's request cap, local MLflow under `out`, and
+    production's own
     point added to the grid if it is not already there, so production is re-measured beside the candidates."""
     raw = json.loads(json.dumps(grid.raw))
     raw["max_requests"] = int(monitor["retrain"]["max_requests"])
@@ -99,11 +103,18 @@ def retrain_config(grid: GridConfig, monitor: dict[str, Any], production: dict[s
 
 def choice_of(run: dict[str, Any]) -> dict[str, Any]:
     p = run["params"]
-    return {"model": p["model"], "temperature": float(p["temperature"]), "max_new_tokens": int(p["max_new_tokens"])}
+    return {
+        "model": p["model"],
+        "temperature": float(p["temperature"]),
+        "max_new_tokens": int(p["max_new_tokens"]),
+    }
 
 
-def candidate_of(report: dict[str, Any], rule: dict[str, Any], size_rank: dict[str, int]) -> tuple[dict[str, Any], bool]:
-    """The grid's selection (True: it passed selection@1), or the best available without the success filter."""
+def candidate_of(
+    report: dict[str, Any], rule: dict[str, Any], size_rank: dict[str, int]
+) -> tuple[dict[str, Any], bool]:
+    """The grid's selection (True: it passed selection@1), or the best available without the success
+    filter."""
     runs = report["runs"]
     chosen = next((r for r in runs if r["name"] == report["selected"]), None)
     if chosen is not None:
@@ -156,7 +167,9 @@ def compare(candidate: dict[str, Any], production: dict[str, Any], rule: dict[st
     requests = len(production["words"])
     target_words = sum(wanted for _, wanted, _ in production["words"])
     if requests < int(settings["min_requests"]):
-        reasons.append(f"only {requests} requests measured < {settings['min_requests']}: a gain could be noise")
+        reasons.append(
+            f"only {requests} requests measured < {settings['min_requests']}: a gain could be noise"
+        )
     if target_words < int(settings["min_target_words"]):
         reasons.append(f"only {target_words} target words measured < {settings['min_target_words']}: "
                        "a gain could be noise")
@@ -170,15 +183,22 @@ def compare(candidate: dict[str, Any], production: dict[str, Any], rule: dict[st
         noise = settings["noise"]
         alpha = float(noise["alpha"]) / max(comparisons, 1)
         bound = gain_lower_bound(candidate, production, alpha, int(noise["draws"]), int(noise["seed"]))
-        tested = {"lower_bound": round(bound, 4), "alpha": round(alpha, 6), "family_alpha": float(noise["alpha"]),
-                  "comparisons": max(comparisons, 1), "draws": int(noise["draws"])}
+        tested = {
+            "lower_bound": round(bound, 4),
+            "alpha": round(alpha, 6),
+            "family_alpha": float(noise["alpha"]),
+            "comparisons": max(comparisons, 1),
+            "draws": int(noise["draws"]),
+        }
         if bound <= 0:
             reasons.append(f"target_word_inclusion gain {gain:+.3f} is within request-level noise "
                            f"(bootstrap {alpha:.4f} quantile {bound:+.3f} <= 0)")
     if (c.get("success_rate") or 0.0) < (p.get("success_rate") or 0.0):
         reasons.append(f"success_rate {c.get('success_rate')} < production {p.get('success_rate')}")
     if (c.get("raw_safety_flag_rate") or 0.0) > float(rule["max_raw_safety_flag_rate"]):
-        reasons.append(f"raw_safety_flag_rate {c.get('raw_safety_flag_rate')} > {rule['max_raw_safety_flag_rate']}")
+        reasons.append(
+            f"raw_safety_flag_rate {c.get('raw_safety_flag_rate')} > {rule['max_raw_safety_flag_rate']}"
+        )
     if (c.get("returned_safety_violation_rate") or 0.0) > float(rule["max_returned_safety_violation_rate"]):
         reasons.append("returned stories failed the safety judge")
     return ("keep", reasons, tested) if reasons else ("propose", [], tested)
@@ -202,7 +222,9 @@ def retrain(
     raw = config.raw
     requests = limit_requests(read_requests(requests_path), raw["max_requests"])
     sha = sha or git_sha()
-    logger = logger or MlflowLogger(raw["mlflow_tracking_uri"], raw["experiment"], raw["mlflow_artifact_location"])
+    logger = logger or MlflowLogger(
+        raw["mlflow_tracking_uri"], raw["experiment"], raw["mlflow_artifact_location"]
+    )
     tags = {"kind": "retrain", **requests_tags(requests_path, len(requests))}
     report = run_grid(config, requests, backend_for, logger, owner=owner, sha=sha, extra_tags=tags)
     write_outputs(report, Path(raw["out"]))
@@ -235,8 +257,12 @@ def retrain(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--requests", type=Path, required=True, help="validation requests from the latest data")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--requests", type=Path, required=True, help="validation requests from the latest data"
+    )
     parser.add_argument("--data-version", required=True)
     parser.add_argument("--owner", required=True, help="GitHub username, for the MLflow `owner` tag")
     parser.add_argument("--out", type=Path, required=True)
@@ -249,7 +275,11 @@ def main(argv: list[str] | None = None) -> int:
     grid = load_config(CONFIGS / str(monitor["retrain"]["grid_config"]))
     production = production_choice(args.serve_config, args.production)
     verdict = retrain(grid, monitor, production, args.requests, args.out, args.owner, args.data_version)
-    print(json.dumps({k: verdict[k] for k in ("decision", "reasons", "selection_passing", "candidate")}, indent=2))
+    print(
+        json.dumps(
+            {k: verdict[k] for k in ("decision", "reasons", "selection_passing", "candidate")}, indent=2
+        )
+    )
     print(f"DECISION: {verdict['decision']}")
     return 0
 

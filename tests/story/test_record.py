@@ -59,7 +59,9 @@ class World:
             # Like gcloud: with no precondition the copy always lands.
             match = next((a for a in cmd if a.startswith("--if-generation-match=")), None)
             if match and int(match.split("=", 1)[1]) != self.generation:
-                return fail("ERROR: HTTPError 412: At least one of the pre-conditions you specified did not hold.")
+                return fail(
+                    "ERROR: HTTPError 412: At least one of the pre-conditions you specified did not hold."
+                )
             self.write(json.loads(Path(cmd[3]).read_text(encoding="utf-8")))
             return ok()
         raise AssertionError(f"unexpected gcloud call: {cmd}")
@@ -209,6 +211,8 @@ def test_an_unreadable_service_is_an_error_and_writes_nothing(tmp_path):
 @pytest.mark.parametrize(("outcome", "code"), [("written", 0), ("stale", 3), ("conflict", 4), ("error", 1)])
 def test_cli_exit_codes(monkeypatch, capsys, tmp_path, outcome, code):
     monkeypatch.setattr(record, "record", lambda *a, **k: record.Outcome(outcome, "rev-b", "d"))
-    assert record.main(["--candidate", str(candidate(tmp_path, "A")), "--revision", "r", "--uri", URI]) == code
+    assert (
+        record.main(["--candidate", str(candidate(tmp_path, "A")), "--revision", "r", "--uri", URI]) == code
+    )
     out = capsys.readouterr().out
     assert f"RECORD_OUTCOME={outcome}" in out and "RECORD_SERVING=rev-b" in out

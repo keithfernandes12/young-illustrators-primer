@@ -8,9 +8,12 @@ Both come from the Global Storybooks project's GitHub mirrors
     <image repo>/medium/0004/01.jpg, 02.jpg, ...      01 is the cover; an extra last image is a back cover
     <image repo>/metadata/0004.md                     (Pratham only) a description of each illustration
 
-These are snapshot sources keyed to the two repos' latest commits: a new batch
-is made only when either repo changes. Repo archives are streamed from GitHub
-straight into the bucket, so nothing is written to the local disk.
+These are snapshot sources keyed to the two repos' commits: a new batch is made
+only when either commit changes. ``sources.yaml`` pins each repo to a commit
+(``text_ref``, ``image_ref``), so every run reads the same files; moving to a newer
+commit is a reviewed change to those two lines. A ref that is a branch name instead
+is resolved to its latest commit through the GitHub API. Repo archives are streamed
+from GitHub straight into the bucket, so nothing is written to the local disk.
 
 Each batch produces two datasets:
 - ``storybook_pages``: one row per page with its text, illustration, and caption
@@ -42,12 +45,15 @@ LatestCommit = Callable[[str, str], str]
 RepoFiles = Callable[[str, str, Callable[[str], bool]], Iterator[tuple[str, bytes]]]
 
 WRITE_CHUNK = 200
+FULL_SHA = re.compile(r"[0-9a-f]{40}")
 STORY_FILENAME = re.compile(r"\d{4}_[^/]+\.md")  # e.g. 0004_goat-dog-and-cow.md
 
 
 def github_latest_commit(repo: str, branch: str) -> str:
-    request = urllib.request.Request(f"https://api.github.com/repos/{repo}/commits/{branch}",
-                                     headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
+    request = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/commits/{branch}",
+        headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"},
+    )
     with urllib.request.urlopen(request, timeout=60) as response:
         return json.load(response)["sha"]
 
@@ -128,6 +134,10 @@ class Storybooks(Source):
         self.latest_commit = latest_commit or github_latest_commit
         self.repo_files = repo_files or github_repo_files
 
+    def commit(self, repo: str, ref: str) -> str:
+        """The commit ``ref`` names: itself when it is a full SHA (a pin), else a branch's latest."""
+        return ref if FULL_SHA.fullmatch(ref) else self.latest_commit(repo, ref)
+
     @property
     def language(self) -> str:
         return self.options.get("language", "en")
@@ -137,7 +147,8 @@ class Storybooks(Source):
     def ingest(self, run: StageRun, batch_size: int | None = None) -> bool:
         text_repo, image_repo = self.options["text_repo"], self.options["image_repo"]
         branch = self.options.get("branch", "master")
-        text_sha, image_sha = self.latest_commit(text_repo, branch), self.latest_commit(image_repo, branch)
+        text_sha = self.commit(text_repo, self.options.get("text_ref", branch))
+        image_sha = self.commit(image_repo, self.options.get("image_ref", branch))
 
         state = self.store.read_json(self.state_path, default={})
         run.records_in = 0
@@ -149,9 +160,17 @@ class Storybooks(Source):
         prefix = self.raw_prefix(run.batch_id)
         lang = self.language
         log.info("Downloading %s stories from %s@%s", lang, text_repo, text_sha[:7])
-        texts = dict(self.repo_files(  # story files only; skips README.md and the like
-            text_repo, text_sha,
-            lambda p: p.count("/") == 1 and p.startswith(f"{lang}/") and bool(STORY_FILENAME.fullmatch(p[len(lang) + 1:]))))
+        texts = dict(
+            self.repo_files(  # story files only; skips README.md and the like
+                text_repo,
+                text_sha,
+                lambda p: (
+                    p.count("/") == 1
+                    and p.startswith(f"{lang}/")
+                    and bool(STORY_FILENAME.fullmatch(p[len(lang) + 1 :]))
+                ),
+            )
+        )
         story_ids = {p.split("/")[1][:4] for p in texts}
         self.store.write_many({f"{prefix}/text/{p.split('/')[1]}": data for p, data in texts.items()})
 
@@ -198,8 +217,10 @@ class Storybooks(Source):
     def _books(self, batch_id: str) -> list[dict]:
         prefix = self.raw_prefix(batch_id)
         texts = self.store.read_many(self.store.glob(f"{prefix}/text/*.md"))
-        captions = {p.rsplit("/", 1)[-1][:4]: parse_captions(d.decode("utf-8"))
-                    for p, d in self.store.read_many(self.store.glob(f"{prefix}/image_metadata/*.md")).items()}
+        captions = {
+            p.rsplit("/", 1)[-1][:4]: parse_captions(d.decode("utf-8"))
+            for p, d in self.store.read_many(self.store.glob(f"{prefix}/image_metadata/*.md")).items()
+        }
         images: dict[str, list[str]] = {}
         for path in self.store.glob(f"{prefix}/images/*/*.jpg"):
             _, story_id, name = path.rsplit("/", 2)
@@ -240,12 +261,20 @@ class Storybooks(Source):
             # A few mirrored stories are just a title and credits; preprocessing skips them.
             checks.max_ratio("empty_stories", books, lambda b: not b["pages"], 0.02),
             checks.max_ratio("missing_credits", books, lambda b: not b["credits"].get("license"), 0.05),
-            checks.max_ratio(f"language_is_{lang}", books,
-                             lambda b: b["credits"].get("language", lang) != lang, 0.02),
-            Check("image_coverage", image_share >= 0.9, f"{image_share:.1%} of stories have images (minimum 90%)"),
-            Check("page_image_alignment", aligned_share >= 0.85,
-                  f"{aligned_share:.1%} of illustrated stories line up with their pages (minimum 85%); "
-                  + ", ".join(f"{k}: {v}" for k, v in Counter(b["alignment"] for b in books).most_common())),
+            checks.max_ratio(
+                f"language_is_{lang}", books, lambda b: b["credits"].get("language", lang) != lang, 0.02
+            ),
+            Check(
+                "image_coverage",
+                image_share >= 0.9,
+                f"{image_share:.1%} of stories have images (minimum 90%)",
+            ),
+            Check(
+                "page_image_alignment",
+                aligned_share >= 0.85,
+                f"{aligned_share:.1%} of illustrated stories line up with their pages (minimum 85%); "
+                + ", ".join(f"{k}: {v}" for k, v in Counter(b["alignment"] for b in books).most_common()),
+            ),
         ]
 
     # -------------------------------------------------------------- preprocess
@@ -272,19 +301,28 @@ class Storybooks(Source):
             ]))
             n_pages = len(book["pages"])
             for number, (text, image) in enumerate(zip(book["pages"], book["page_images"]), start=1):
-                pages.append({
-                    "record_id": record_id(self.key, f"{book['story_id']}:{number}"),
-                    "book_id": book_id, "title": book["title"],
-                    "page_number": number, "n_pages": n_pages,
-                    "text": text, "word_count": word_count(text),
-                    "image_uri": self.store.url(f"{prefix}/images/{book['story_id']}/{image}") if image else None,
-                    "image_caption": book["captions"].get(image) if image else None,
-                    "image_alignment": book["alignment"],
-                    "author": credits.get("text"), "illustrator": credits.get("illustration"),
-                    "translator": credits.get("translation"),
-                    "language": credits.get("language", self.language),
-                    "license": book_license, "attribution": attribution,
-                })
+                pages.append(
+                    {
+                        "record_id": record_id(self.key, f"{book['story_id']}:{number}"),
+                        "book_id": book_id,
+                        "title": book["title"],
+                        "page_number": number,
+                        "n_pages": n_pages,
+                        "text": text,
+                        "word_count": word_count(text),
+                        "image_uri": self.store.url(f"{prefix}/images/{book['story_id']}/{image}")
+                        if image
+                        else None,
+                        "image_caption": book["captions"].get(image) if image else None,
+                        "image_alignment": book["alignment"],
+                        "author": credits.get("text"),
+                        "illustrator": credits.get("illustration"),
+                        "translator": credits.get("translation"),
+                        "language": credits.get("language", self.language),
+                        "license": book_license,
+                        "attribution": attribution,
+                    }
+                )
             full_text = "\n\n".join(book["pages"])
             stories.append({
                 "record_id": record_id(self.key, book["story_id"]),

@@ -812,8 +812,10 @@ def _evaluate_accuracy(argv: list[str]) -> int:
         print(f"wrote {args.per_drawing}: {len(rows)} rows")
     judged = sum(1 for s in result["slices"] if s["judged"])
     print(
-        f"wrote {args.out}: drawing_top5_acc={result['overall']['drawing_top5_acc']:.4f} over {len(hits)} drawings "
-        f"(chance {result['baseline']['drawing_top5_acc']}; {judged} of {len(result['slices'])} slices judged)"
+        f"wrote {args.out}: drawing_top5_acc={result['overall']['drawing_top5_acc']:.4f} over {len(hits)} "
+        "drawings "
+        f"(chance {result['baseline']['drawing_top5_acc']}; {judged} of {len(result['slices'])} slices "
+        "judged)"
     )
     if args.mlflow:
         log_to_mlflow("accuracy", result, args.out, args.owner, f"s6c-drawing-top5-{args.split}")

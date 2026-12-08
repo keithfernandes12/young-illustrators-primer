@@ -150,7 +150,9 @@ class Store:
         df.to_parquet(buf, index=False)
         self.write_bytes(rel, buf.getvalue())
 
-    def read_parquet(self, rel: str, columns: list[str] | None = None, generation: str | None = None) -> pd.DataFrame:
+    def read_parquet(
+        self, rel: str, columns: list[str] | None = None, generation: str | None = None
+    ) -> pd.DataFrame:
         return pd.read_parquet(io.BytesIO(self.read_bytes(rel, generation)), columns=columns)
 
     def parquet_rows(self, rel: str) -> int:

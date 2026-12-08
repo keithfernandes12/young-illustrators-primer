@@ -1,0 +1,109 @@
+# Pinned dependencies for the Airflow image (infra/airflow/Dockerfile): pyproject.toml's
+# runtime dependencies, resolved for apache-airflow==3.3.2 on Python 3.12, Linux, under Airflow's
+# own constraints file. Of these pins, the ones marked `airflow-constraints` are the versions
+# Airflow 3.3.2 is tested with and the base image already ships. The rest are ours, fixed here
+# so a rebuild can't pick up a new release.
+#
+# This file is not requirements.txt: that one is resolved without Airflow, for the CLI, CI and
+# a laptop, and installing its pins over the base image could move packages Airflow needs.
+#
+# After changing pyproject.toml's dependencies or the Airflow version, regenerate with:
+#   uv pip compile pyproject.toml --python-version 3.12 --python-platform x86_64-manylinux_2_28 \
+#     -c https://raw.githubusercontent.com/apache/airflow/constraints-3.3.2/constraints-3.12.txt \
+#     --no-header --annotation-style line -o infra/airflow/requirements.txt
+# then put this header back and shorten the constraints path to `airflow-constraints`.
+
+aiohappyeyeballs==2.7.1   # via aiohttp, airflow-constraints
+aiohttp==3.14.3           # via gcsfs, airflow-constraints
+aiosignal==1.4.0          # via aiohttp, airflow-constraints
+alembic==1.20.0           # via airflow-constraints, young-illustrators-primer (pyproject.toml)
+altair==6.4.0             # via great-expectations
+annotated-types==0.8.0    # via pydantic, airflow-constraints
+anyio==4.15.1             # via httpx, airflow-constraints
+argon2-cffi==25.1.0       # via young-illustrators-primer (pyproject.toml)
+argon2-cffi-bindings==26.2.0  # via argon2-cffi
+attrs==26.1.0             # via aiohttp, jsonschema, referencing, airflow-constraints
+certifi==2026.7.22        # via httpcore, httpx, requests, airflow-constraints
+cffi==2.1.1               # via argon2-cffi-bindings, cryptography, airflow-constraints
+charset-normalizer==3.5.1  # via requests, airflow-constraints
+click==8.5.0              # via huggingface-hub, airflow-constraints
+cloudpickle==3.1.1        # via joblib, airflow-constraints
+cryptography==50.0.1      # via google-auth, great-expectations, airflow-constraints
+datasets==5.2.0           # via young-illustrators-primer (pyproject.toml)
+decorator==5.3.1          # via gcsfs, airflow-constraints
+dill==0.4.1               # via datasets, multiprocess, airflow-constraints
+et-xmlfile==2.0.0         # via openpyxl, airflow-constraints
+fairlearn==0.15.0         # via young-illustrators-primer (pyproject.toml)
+filelock==3.32.6          # via datasets, huggingface-hub, airflow-constraints
+frozenlist==1.8.0         # via aiohttp, aiosignal, airflow-constraints
+fsspec==2026.7.0          # via datasets, gcsfs, huggingface-hub, airflow-constraints, young-illustrators-primer (pyproject.toml)
+gcsfs==2026.8.1           # via airflow-constraints, young-illustrators-primer (pyproject.toml)
+google-api-core==2.36.0   # via google-cloud-core, google-cloud-storage, google-cloud-storage-control, airflow-constraints
+google-auth==2.58.0       # via gcsfs, google-api-core, google-auth-oauthlib, google-cloud-core, google-cloud-storage, google-cloud-storage-control, airflow-constraints
+google-auth-oauthlib==1.4.1  # via gcsfs, airflow-constraints
+google-cloud-core==2.7.0  # via google-cloud-storage, airflow-constraints
+google-cloud-storage==3.14.1  # via gcsfs, airflow-constraints
+google-cloud-storage-control==1.15.0  # via gcsfs, airflow-constraints
+google-crc32c==1.8.0      # via google-cloud-storage, google-resumable-media, airflow-constraints
+google-resumable-media==2.10.2  # via google-cloud-storage, airflow-constraints
+googleapis-common-protos==1.75.3  # via google-api-core, grpc-google-iam-v1, grpcio-status, airflow-constraints
+great-expectations==1.25.0  # via young-illustrators-primer (pyproject.toml)
+greenlet==3.5.5           # via sqlalchemy, airflow-constraints
+grpc-google-iam-v1==0.14.5  # via google-cloud-storage-control, airflow-constraints
+grpcio==1.83.1            # via google-api-core, google-cloud-storage-control, googleapis-common-protos, grpc-google-iam-v1, grpcio-status, airflow-constraints
+grpcio-status==1.83.1     # via google-api-core, airflow-constraints
+h11==0.16.0               # via httpcore, airflow-constraints
+hf-xet==1.6.0             # via huggingface-hub, airflow-constraints
+httpcore==1.0.9           # via httpx, airflow-constraints
+httpx==0.28.1             # via huggingface-hub, airflow-constraints
+huggingface-hub==1.31.0   # via datasets, airflow-constraints
+idna==3.19                # via anyio, httpx, requests, yarl, airflow-constraints
+jinja2==3.1.6             # via altair, great-expectations, airflow-constraints
+joblib==1.6.0             # via scikit-learn, airflow-constraints
+jsonschema==4.26.0        # via altair, great-expectations, airflow-constraints
+jsonschema-specifications==2025.9.1  # via jsonschema, airflow-constraints
+mako==1.4.1               # via alembic, airflow-constraints
+markupsafe==3.0.3         # via jinja2, mako, airflow-constraints
+marshmallow==4.3.1        # via great-expectations, airflow-constraints
+mistune==3.3.4            # via great-expectations, airflow-constraints
+multidict==6.8.0          # via aiohttp, yarl, airflow-constraints
+multiprocess==0.70.19     # via datasets
+narwhals==2.26.0          # via altair, fairlearn, scikit-learn, airflow-constraints
+numpy==2.5.3              # via datasets, fairlearn, great-expectations, pandas, rdata, scikit-learn, scipy, xarray, airflow-constraints, young-illustrators-primer (pyproject.toml)
+oauthlib==3.3.1           # via requests-oauthlib, airflow-constraints
+openpyxl==3.1.5           # via airflow-constraints, young-illustrators-primer (pyproject.toml)
+opentelemetry-api==1.44.0  # via google-api-core, airflow-constraints
+packaging==26.3           # via altair, datasets, great-expectations, huggingface-hub, xarray, airflow-constraints
+pandas==3.0.5             # via datasets, fairlearn, great-expectations, rdata, xarray, airflow-constraints, young-illustrators-primer (pyproject.toml)
+pillow==13.0.0            # via young-illustrators-primer (pyproject.toml)
+propcache==0.5.2          # via aiohttp, yarl, airflow-constraints
+proto-plus==1.28.4        # via google-api-core, google-cloud-storage-control, airflow-constraints
+protobuf==6.33.6          # via google-api-core, google-cloud-storage-control, googleapis-common-protos, grpc-google-iam-v1, grpcio-status, proto-plus, airflow-constraints
+pyarrow==25.0.1           # via datasets, airflow-constraints, young-illustrators-primer (pyproject.toml)
+pyasn1==0.6.4             # via pyasn1-modules, airflow-constraints
+pyasn1-modules==0.4.2     # via google-auth, airflow-constraints
+pycparser==3.0            # via cffi, airflow-constraints
+pydantic==2.13.5          # via great-expectations, airflow-constraints
+pydantic-core==2.46.5     # via pydantic, airflow-constraints
+pyparsing==3.3.2          # via great-expectations, airflow-constraints
+python-dateutil==2.9.0.post0  # via great-expectations, pandas, airflow-constraints
+pyyaml==6.0.3             # via datasets, huggingface-hub, airflow-constraints, young-illustrators-primer (pyproject.toml)
+rdata==1.1.0              # via young-illustrators-primer (pyproject.toml)
+referencing==0.37.0       # via jsonschema, jsonschema-specifications, airflow-constraints
+requests==2.34.2          # via gcsfs, google-api-core, google-cloud-storage, great-expectations, requests-oauthlib, airflow-constraints
+requests-oauthlib==2.0.0  # via google-auth-oauthlib, airflow-constraints
+rpds-py==2026.6.3         # via jsonschema, referencing, airflow-constraints
+ruamel-yaml==0.19.1       # via great-expectations, airflow-constraints
+scikit-learn==1.9.1       # via fairlearn, airflow-constraints, young-illustrators-primer (pyproject.toml)
+scipy==1.18.1             # via fairlearn, great-expectations, scikit-learn, airflow-constraints
+six==1.17.0               # via python-dateutil, airflow-constraints
+sqlalchemy==2.0.52        # via alembic, airflow-constraints, young-illustrators-primer (pyproject.toml)
+threadpoolctl==3.6.0      # via scikit-learn, airflow-constraints
+tqdm==4.70.1              # via datasets, great-expectations, huggingface-hub, airflow-constraints
+typing-extensions==4.16.0  # via aiohttp, aiosignal, alembic, altair, anyio, great-expectations, grpcio, huggingface-hub, opentelemetry-api, pydantic, pydantic-core, rdata, referencing, sqlalchemy, typing-inspection, airflow-constraints
+typing-inspection==0.4.4  # via pydantic, airflow-constraints
+tzlocal==5.4.4            # via great-expectations, airflow-constraints
+urllib3==2.7.0            # via requests, airflow-constraints
+xarray==2026.12.0         # via rdata
+xxhash==4.1.0             # via datasets
+yarl==1.24.5              # via aiohttp, airflow-constraints

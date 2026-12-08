@@ -56,11 +56,15 @@ demo = ["fastapi>=0.110", "uvicorn>=0.29", "httpx>=0.27"]
 # `yip-api`, the serving gateway (`src/primer/serving/app.py`, KAN-136), and what
 # `infra/serving/Dockerfile` installs. The same FastAPI and uvicorn floors as `demo`, so ci.yml's
 # test job, which installs `demo`, runs `tests/serving/test_app.py` too. Not in requirements.txt,
-# for `demo`'s reason. `google-auth` and `requests` mint the identity token a private worker needs
-# (`primer.illustration.client.identity_token`); named here rather than left to arrive through `gcsfs`.
-# Not the `consistency` extra: torch is gigabytes, and the gateway judges no book until a parent can
-# approve a reference (`serving/illustration.py` refuses to start if a scorer is configured without it).
-serving = ["fastapi>=0.110", "uvicorn>=0.29", "google-auth>=2.20", "requests>=2.31"]
+# for `demo`'s reason. The deployed gateway also needs the Cloud SQL IAM connector
+# and explicit token dependencies for its private worker clients.
+# Consistency models remain a separate extra; a configured scorer without it
+# is rejected at startup by serving/illustration.py.
+serving = [
+    "fastapi>=0.110", "uvicorn>=0.29",
+    "cloud-sql-python-connector[pg8000]>=1.9",
+    "google-auth>=2.20", "requests>=2.31",
+]
 # The diffusion stack for illustration/model.py. Gigabytes with CUDA wheels, so ci.yml's test job does
 # not install it (the tests use a fake pipeline); checks-by-type.yml installs it on CPU torch.
 illustration = [
@@ -135,6 +139,17 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 110
 src = ["src"]
+
+# On top of Ruff's defaults (which already include UP, B, SIM, FURB and more): pycodestyle
+# errors and warnings, pyflakes, pep8-naming and import order. `extend-select`, not `select`,
+# so the defaults stay on. `ruff format --check` is not in CI yet: the formatter would rewrite
+# about 140 files and conflict with every open PR, so it waits for those to land.
+[tool.ruff.lint]
+extend-select = ["E", "W", "F", "N", "I"]
+# N818 wants every exception named *Error. Ours are named for what happened (ValidationFailed,
+# StoryRefused, InvalidCredentials) and are caught by name across areas and open PRs, so a
+# rename would break callers for no change in behaviour.
+ignore = ["N818"]
 
 [tool.ruff.format]
 

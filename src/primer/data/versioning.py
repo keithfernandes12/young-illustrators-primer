@@ -100,7 +100,9 @@ def create_version(store: Store, tag: str, message: str = "", dvc: bool = True,
             run.dataset_version = tag
             run.output_uri = store.url(path)
 
-    version["dvc_files"] = update_dvc_pointers(store, list(datasets), repo) if dvc and not store.is_local else []
+    version["dvc_files"] = (
+        update_dvc_pointers(store, list(datasets), repo) if dvc and not store.is_local else []
+    )
     return version
 
 

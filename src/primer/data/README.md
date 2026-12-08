@@ -71,7 +71,7 @@ primer-data dvc-pointers            # refresh data/*.dvc to the current object v
 primer-data profile                 # statistics + schema validation + drift for every dataset (reads only)
 primer-data profile --write-schemas # re-infer configs/schemas/*.json from the current data
 primer-data test-alert              # send a test alert email
-primer-data bias-report             # slice the datasets for bias -> reports/bias/ (reads data only)
+primer-data bias-report --version v1.1   # slice a frozen version for bias -> reports/bias/ (reads only)
 ```
 
 The same stages run in **Airflow**, one parallel task group per source, triggered by hand for now (`schedule=None`): see
@@ -95,10 +95,19 @@ Sources with a pipeline: `tinystories`, `quickdraw`, `clear_corpus`, `sight_word
 [`reports/bias/bias_report.md`](../../../reports/bias/bias_report.md) (plus a JSON copy). It only
 reads data, so it is safe to run against the bucket. The slices, findings and mitigations
 (capped country weights, per-source gender-swap augmentation, genre × era split keys with small
-strata pooled) are in `bias.py`, and every verdict in the report is derived from the numbers.
-Regenerate the report by hand when new data lands. Of the mitigations, only the country cap is
-applied so far, in drawing training (at 25%; see `src/primer/drawing/CARD.md`). Using the rest in
-the training loaders is KAN-80; tying the report to a frozen dataset version is KAN-81.
+strata pooled, and the Amateur Drawings figures by size, capture, page shape and pose) are in
+`bias.py`, and every verdict in the report is derived from the numbers.
+
+- **Versioned.** `--version <tag>` reads a frozen version, and the committed report uses one
+  (`v1.1`). The freeze DAG writes each new version's report to `metadata/reports/bias/<tag>/`;
+  commit it to `reports/bias/` with the DVC pointers. The pipeline DAG's `bias_report` task also
+  writes one for every run that passes `check_data`, of the live data, to
+  `metadata/reports/bias/runs/<run_id>/`.
+- **The country cap** is the one drawing training applies, read from `max_country_share` in
+  `src/primer/drawing/configs/drawing_train_candidate.yaml`, so the two can't drift apart. A test
+  fails if the committed report's static text and the generator's disagree.
+- **Applied so far:** only the country cap, in drawing training. The rest wait for a model that
+  trains or is evaluated on that data (KAN-80); the report says why for each.
 
 ## Versions
 
@@ -114,7 +123,9 @@ git commit -m "chore(data): data version v1.2 (KAN-<n>)"
 git tag data-v1.2
 ```
 
-To get a version's files onto a machine that needs local copies (e.g. a training VM): `git checkout data-v1.1 && dvc pull data/drawings.dvc`.
+To get a version's files onto a machine that needs local copies (e.g. a training VM): `git checkout data-v1.1 && dvc pull data/drawings.dvc`. This and `read_dataset(..., version=...)` read the bucket, so they need access to the GCP project.
+
+**On a local data root** (`--data-uri .local-data`), `primer-data version` records the files' paths but no generations, and writes no DVC pointers. The version then reads back exactly only while those batch files are kept. This is how someone without bucket access freezes and reads back a version of their own run (top-level README, section 6).
 
 Versions can't be overwritten. Picture-book `image_uri`s point into `raw/`, which is never modified, so they stay valid for every version. Old copies of `metadata/` files are deleted after 30 days; old copies of datasets are kept.
 
@@ -161,7 +172,8 @@ Every processed record keeps its `license` and `attribution`.
    (25 distinct values) is a **warning**.
 
 In Airflow, `check_data` runs this after every source: errors fail the run, warnings don't. Both are
-emailed (see `alerts.py` and `PRIMER_ALERT_EMAILS` in `.env.example`), as is any failed task.
+sent by email and to Slack (see `alerts.py`, and `PRIMER_ALERT_EMAILS` and `PRIMER_SLACK_WEBHOOK_URL`
+in `.env.example`), as is any failed task.
 
 **Long text is never loaded whole** (KAN-91). A text column averaging over 200 characters is read
 in batches instead (50,000 rows, though pyarrow may decode a whole row group at once). In `v1.1` that is `stories_text.text`, `readability.text`,
@@ -189,7 +201,7 @@ When a source legitimately changes (a new column, a new source value), re-run
 - **Quick, Draw!** keeps the first 2,000 drawings of each of the 345 categories (50 categories per run), and only drawings the game's model recognized. Rendering strokes to images and augmenting them comes in a later step.
 - **CLEAR** keeps all excerpts with a score. One exact duplicate excerpt is dropped.
 - **Sight words:** Fry's list contains "hot" twice (#30 and #487). That's in the source, so it's listed under `allowed_duplicates` and the first position is kept. Any other duplicate fails validation.
-- **StoryWeaver and African Storybook** come from the Global Storybooks GitHub mirrors ([pb-source](https://github.com/global-asp/pb-source), [asp-source](https://github.com/global-asp/asp-source) and their image banks): English Markdown stories plus medium-size illustrations, streamed from GitHub into the bucket. A new batch is made only when either repo's latest commit changes. StoryWeaver here means Pratham Books' StoryWeaver titles as mirrored there (a 2016 snapshot).
+- **StoryWeaver and African Storybook** come from the Global Storybooks GitHub mirrors ([pb-source](https://github.com/global-asp/pb-source), [asp-source](https://github.com/global-asp/asp-source) and their image banks): English Markdown stories plus medium-size illustrations, streamed from GitHub into the bucket. Each repo is pinned to a commit in `sources.yaml` (`text_ref`, `image_ref`), and a new batch is made only when either pin moves. A ref that names a branch instead is resolved to its latest commit. StoryWeaver here means Pratham Books' StoryWeaver titles as mirrored there (a 2016 snapshot).
   - Pages are matched to images by count: one extra image is the cover; two extra are cover and back cover; equal counts map one to one. Anything else is marked `unaligned` and gets no images rather than wrong ones.
   - Pratham's image bank describes every illustration; those descriptions become `image_caption` (useful for the illustration style model).
   - Neither mirror has reading levels, so `reading_level` is empty until the readability scorer fills it.

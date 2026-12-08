@@ -32,7 +32,9 @@ MODEL_NAME = "primer-consistency"
 #: same publisher", so its threshold would not be measuring character identity. KAN-104 may raise it
 #: once real numbers exist; the team decides the target, as it does for `clip_consistency`.
 MIN_ROC_AUC = 0.70
-SCORER_FILE = "scorer.json"  # experiment.SCORER_FILE; not imported, so this CLI needs neither sklearn nor fairlearn
+SCORER_FILE = (
+    "scorer.json"  # experiment.SCORER_FILE; not imported, so this CLI needs neither sklearn nor fairlearn
+)
 
 
 def refusal(tags: Mapping[str, str], metrics: Mapping[str, float], scorer: Mapping[str, Any],
@@ -49,7 +51,9 @@ def refusal(tags: Mapping[str, str], metrics: Mapping[str, float], scorer: Mappi
     if scorer.get("threshold") is None:
         return "scorer.json has no threshold"
     if scorer.get("revision", "main") == "main":
-        return "weights revision is 'main', which moves; pin a commit sha in configs/consistency.yaml and re-run"
+        return (
+            "weights revision is 'main', which moves; pin a commit sha in configs/consistency.yaml and re-run"
+        )
     return None
 
 
@@ -77,7 +81,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--run-id", help="register this experiment run's scorer.json as a new version")
-    target.add_argument("--version", help="move --alias to this existing version; registers nothing (rollback)")
+    target.add_argument(
+        "--version", help="move --alias to this existing version; registers nothing (rollback)"
+    )
     parser.add_argument("--alias", default="candidate", choices=["candidate", "production", "rollback"])
     parser.add_argument("--name", default=MODEL_NAME)
     parser.add_argument("--min-roc-auc", type=float, default=MIN_ROC_AUC)

@@ -80,8 +80,8 @@ def main() -> int:
     print("\n".join(rows) if rows else "no metrics selected")
 
     # A PASS has to mean something was measured against a threshold. Rows that only report a
-    # value (a null threshold, such as clip_consistency) are not evidence, so a selection made
-    # only of those -- `--only illustration` today -- is INCONCLUSIVE rather than PASS.
+    # value (a key whose threshold is null) are not evidence, so a selection made only of those
+    # is INCONCLUSIVE rather than PASS.
     passed = failures == 0 and compared > 0
     if failures == 0 and compared == 0:
         print(

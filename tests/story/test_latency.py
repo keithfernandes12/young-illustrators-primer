@@ -30,7 +30,9 @@ def test_url_mode_times_200s_and_422s_and_sends_the_token(monkeypatch):
     def fake_urlopen(req, timeout):
         seen.append((req.full_url, req.get_header("Authorization")))
         if req.full_url.endswith("/health"):
-            return Reply(json.dumps({"model": "m", "model_revision": "r", "label": "demo", "max_attempts": 3}).encode())
+            return Reply(
+                json.dumps({"model": "m", "model_revision": "r", "label": "demo", "max_attempts": 3}).encode()
+            )
         if len(seen) == 1:
             return Reply(json.dumps({"status": "ok", "latency_s": 4.0}).encode())
         body = io.BytesIO(json.dumps({"status": "generation_failed", "latency_s": 9.0}).encode())
@@ -67,4 +69,6 @@ def test_a_saved_url_result_is_logged_as_one_tagged_mlflow_run(tmp_path):
     assert tags["where"] == "cloud-run" and tags["kind"] == "latency" and tags["data_version"] == "v1.1"
     assert tags["base_model"].endswith("@989aa7980e4cf806f80c7fef2b1adb7bc71aa306")
     assert tags["requests_used"] == "5"
-    assert logged["metrics"]["per_story_served_median_s"] == 69.92 and logged["metrics"]["success_rate"] == 0.4
+    assert (
+        logged["metrics"]["per_story_served_median_s"] == 69.92 and logged["metrics"]["success_rate"] == 0.4
+    )

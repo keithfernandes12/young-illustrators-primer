@@ -25,7 +25,7 @@ from primer.serving.sessions import digest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 fastapi = pytest.importorskip("fastapi", reason="the demo harness needs the `demo` extra")
-from fastapi.testclient import TestClient
+from fastapi.testclient import TestClient  # noqa: E402
 
 EMAIL = "someone@example.invalid"
 PASSWORD = "a-test-password"
@@ -35,7 +35,10 @@ PNG = (
     b"\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc`\x00\x00\x00\x02\x00\x01\xe2!\xbc3\x00\x00\x00\x00"
     b"IEND\xaeB`\x82"
 )
-IMAGE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgAAAAAgABeiG8MwAAAABJRU5ErkJggg=="
+IMAGE = (
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgAAAAAgAB"
+    "eiG8MwAAAABJRU5ErkJggg=="
+)
 
 #: The drawing as the store holds it, and as anything derived from it would hold it.
 #: Both forms matter: `drawings` keeps the decoded bytes, while the demo's cover inlines

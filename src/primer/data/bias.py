@@ -28,10 +28,12 @@ import logging
 import re
 from collections.abc import Iterable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
+import yaml
 from fairlearn.metrics import MetricFrame, count, selection_rate
 from sklearn.metrics import mean_absolute_error
 
@@ -39,6 +41,19 @@ from primer.data.catalog import read_dataset
 from primer.data.storage import Store
 
 log = logging.getLogger(__name__)
+
+#: The drawing recognizer's training config, whose ``max_country_share`` is the country cap training
+#: applies. The report computes its weights at the same cap, so the two can't drift apart.
+DRAWING_TRAIN_CONFIG = (
+    Path(__file__).resolve().parents[1] / "drawing" / "configs" / "drawing_train_candidate.yaml"
+)
+
+
+def training_country_cap(config: Path = DRAWING_TRAIN_CONFIG) -> float | None:
+    """The country cap drawing training applies (``max_country_share``), or None when it is off."""
+    with open(config, encoding="utf-8") as fh:
+        share = (yaml.safe_load(fh) or {}).get("max_country_share")
+    return None if share is None else float(share)
 
 # ------------------------------------------------------------------ gender terms
 
@@ -50,9 +65,25 @@ MALE_TO_FEMALE = {
     "husband": "wife", "mr": "mrs", "sir": "madam", "gentleman": "lady",
 }
 # "her" and "his" are handled separately: each maps to two words depending on what follows.
-FEMALE_TO_MALE = {v: k for k, v in MALE_TO_FEMALE.items() if k != "his"} | {"hers": "his", "ms": "mr", "miss": "mr"}
-MALE_NAMES = {"Tom": "Lily", "Ben": "Anna", "Timmy": "Mia", "Tim": "Sue", "Max": "Lucy", "Jack": "Sara",
-              "John": "Amy", "Bob": "Jill", "Joe": "Emma", "Billy": "Molly", "Jake": "Zoe", "Leo": "Ella"}
+FEMALE_TO_MALE = {v: k for k, v in MALE_TO_FEMALE.items() if k != "his"} | {
+    "hers": "his",
+    "ms": "mr",
+    "miss": "mr",
+}
+MALE_NAMES = {
+    "Tom": "Lily",
+    "Ben": "Anna",
+    "Timmy": "Mia",
+    "Tim": "Sue",
+    "Max": "Lucy",
+    "Jack": "Sara",
+    "John": "Amy",
+    "Bob": "Jill",
+    "Joe": "Emma",
+    "Billy": "Molly",
+    "Jake": "Zoe",
+    "Leo": "Ella",
+}
 FEMALE_NAMES = {v: k for k, v in MALE_NAMES.items()}
 MALE_WORDS = set(MALE_TO_FEMALE)
 FEMALE_WORDS = set(FEMALE_TO_MALE) | {"her"}
@@ -192,15 +223,21 @@ def readability_baseline_by_slice(clear: pd.DataFrame) -> dict[str, Any]:
     out: dict[str, Any] = {"fit": {"slope": float(slope), "intercept": float(intercept)},
                            "overall_mae": float(mean_absolute_error(data["score"], data["predicted"]))}
     for name, feature in (("category", data["category"].fillna("unknown")), ("era", data["era"])):
-        mf = MetricFrame(metrics=metrics, y_true=data["score"].to_numpy(), y_pred=data["predicted"].to_numpy(),
-                         sensitive_features=feature.to_numpy())
+        mf = MetricFrame(
+            metrics=metrics,
+            y_true=data["score"].to_numpy(),
+            y_pred=data["predicted"].to_numpy(),
+            sensitive_features=feature.to_numpy(),
+        )
         table = mf.by_group.copy()
         table["teacher_score_mean"] = data.groupby(feature.to_numpy())["score"].mean()
         if name == "era":
             table = table.reindex([e for e in ERA_ORDER if e in table.index])
         out[name] = table
         judged = table[table["excerpts"] >= SMALL_SLICE]
-        out[f"{name}_mae_gap"] = float(judged["mae"].max() - judged["mae"].min()) if len(judged) >= 2 else None
+        out[f"{name}_mae_gap"] = (
+            float(judged["mae"].max() - judged["mae"].min()) if len(judged) >= 2 else None
+        )
         out[f"{name}_mae_gap_all_slices"] = float(mf.difference()["mae"])
     return out
 
@@ -311,12 +348,74 @@ def split_strata(category: pd.Series, eras: pd.Series, min_size: int = SMALL_SLI
     return stratify_key(pd.DataFrame({"category": category, "era": pooled}), ["category", "era"])
 
 
+# ------------------------------------------------------------------ children's drawings of people
+
+#: A slice under this share of the drawings is rare: an evaluation split drawn at random holds few
+#: of them, so a model's errors on them would go unseen.
+RARE_SHARE = 0.10
+NOSE, LEFT_WRIST, RIGHT_WRIST = 0, 9, 10  # COCO keypoint order
+PAGE_EDGE = 0.02  # a joint within 2% of the page's edge touches it
+CHARACTER_SLICES = ("figure size", "capture resolution", "page shape", "pose")
+#: A figure with both arms raised counts as that, even when it also touches the page edge.
+POSES = ("other", "arms raised above the head", "cut off at the page edge")
+
+
+def character_slices(drawings: pd.DataFrame) -> pd.DataFrame:
+    """Each Amateur Drawings figure's slice under four keys, from its box, size and 17 joints.
+
+    The dataset says nothing about the children who drew, so these slice the drawings themselves,
+    by what makes a figure harder to read: how much of the page it fills, the photo or scan it came
+    from, the page's shape, and its pose.
+    """
+    page = drawings["width"] * drawings["height"]
+    fill = drawings["bbox_width"] * drawings["bbox_height"] / page
+    longest = drawings[["original_width", "original_height"]].max(axis=1)
+    ratio = drawings["original_width"] / drawings["original_height"]
+    joints = np.array([json.loads(k) for k in drawings["keypoints"]], dtype=float)
+    joints = joints.reshape(len(drawings), -1, 3)                 # (figure, joint, x / y / visibility)
+    x, y = joints[:, :, 0], joints[:, :, 1]
+    w, h = drawings["width"].to_numpy()[:, None], drawings["height"].to_numpy()[:, None]
+    edge = (x <= PAGE_EDGE * w) | (x >= (1 - PAGE_EDGE) * w)
+    edge |= (y <= PAGE_EDGE * h) | (y >= (1 - PAGE_EDGE) * h)
+    raised = (y[:, LEFT_WRIST] < y[:, NOSE]) & (y[:, RIGHT_WRIST] < y[:, NOSE])
+    return pd.DataFrame({
+        "figure size": pd.cut(fill, [0, 0.15, 0.35, 0.60, np.inf], include_lowest=True,
+                              labels=["under 15% of the page", "15–35%", "35–60%", "over 60%"]),
+        "capture resolution": pd.cut(longest, [0, 1280, 2048, np.inf],
+                                     labels=["1280 px or less", "1281–2048 px", "over 2048 px"]),
+        "page shape": pd.cut(ratio, [0, 0.9, 1.1, np.inf], labels=["portrait", "square", "landscape"]),
+        "pose": pd.Categorical(
+            np.select([raised, edge.any(axis=1)], list(POSES[1:]), POSES[0]), categories=list(POSES)),
+    }, index=drawings.index)
+
+
+def character_representation(drawings: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    """Drawings and share per slice, for each key, with the slices under ``RARE_SHARE`` marked."""
+    slices = character_slices(drawings)
+    out = {}
+    for key in CHARACTER_SLICES:
+        counts = slices[key].value_counts(sort=False)            # categorical: the bins stay in order
+        counts.index = counts.index.astype(str)
+        table = pd.DataFrame({"drawings": counts, "share": (counts / counts.sum()).round(4)})
+        table["rare"] = table["share"] < RARE_SHARE
+        out[key] = table
+    return out
+
+
 # ------------------------------------------------------------------ report
 
-def read_quickdraw_recognition(store: Store, chunk: int = 50) -> pd.DataFrame:
+def read_quickdraw_recognition(store: Store, chunk: int = 50,
+                               batches: Iterable[str] | None = None) -> pd.DataFrame:
     """Country and recognized flag for every raw Quick, Draw! drawing (processed data keeps only
-    recognized drawings, so the hit rate has to come from raw/)."""
+    recognized drawings, so the hit rate has to come from raw/).
+
+    ``batches`` limits it to those raw batches: the ones a frozen version's drawings came from, so a
+    versioned report doesn't count raw batches ingested after the freeze.
+    """
     parts = store.glob("raw/quickdraw/*/part-*.jsonl.gz")
+    if batches is not None:
+        wanted = {str(b) for b in batches}
+        parts = [p for p in parts if p.rsplit("/", 2)[-2] in wanted]
     rows: list[tuple[str, bool]] = []
     for i in range(0, len(parts), chunk):
         for data in store.read_many(parts[i:i + chunk]).values():
@@ -327,16 +426,31 @@ def read_quickdraw_recognition(store: Store, chunk: int = 50) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["country_code", "recognized"])
 
 
-def build_report(store: Store | None = None, max_country_share: float = 0.20, seed: int = 0,
-                 story_sample: int | None = 20000) -> dict[str, Any]:
-    """Compute every slice, finding and mitigation. Reads only; writes nothing."""
-    store = store or Store()
-    report: dict[str, Any] = {"created_at": datetime.now(UTC).isoformat(), "data_uri": store.uri,
-                              "max_country_share": max_country_share}
+def build_report(store: Store | None = None, max_country_share: float | None = None, seed: int = 0,
+                 story_sample: int | None = 20000, version: str | None = None) -> dict[str, Any]:
+    """Compute every slice, finding and mitigation. Reads only; writes nothing.
 
-    drawings = read_dataset("drawings", store)
+    ``version`` reads a frozen dataset version (``primer-data versions``) instead of the current
+    processed data, so the report can be reproduced. ``max_country_share`` defaults to the cap drawing
+    training applies (``training_country_cap``).
+    """
+    store = store or Store()
+    training_cap = training_country_cap()
+    if max_country_share is None:
+        if training_cap is None:
+            raise ValueError(f"{DRAWING_TRAIN_CONFIG.name} sets no max_country_share; pass one")
+        max_country_share = training_cap
+    report: dict[str, Any] = {"created_at": datetime.now(UTC).isoformat(), "data_uri": store.uri,
+                              "version": version, "max_country_share": max_country_share,
+                              "training_country_cap": training_cap}
+
+    def read(dataset: str) -> pd.DataFrame:
+        return read_dataset(dataset, store, version=version)
+
+    drawings = read("drawings")
     if not drawings.empty:
-        raw = read_quickdraw_recognition(store)
+        batches = drawings["batch_id"].dropna().unique() if "batch_id" in drawings else None
+        raw = read_quickdraw_recognition(store, batches=batches)
         weights = capped_weights(drawings["country_code"].fillna("unknown"), max_country_share)
         report["drawings"] = {
             "rows": len(drawings), "countries": int(drawings["country_code"].nunique()),
@@ -347,7 +461,7 @@ def build_report(store: Store | None = None, max_country_share: float = 0.20, se
             "shares_after": effective_shares(drawings["country_code"].fillna("unknown"), weights),
         }
 
-    stories = read_dataset("stories_text", store)
+    stories = read("stories_text")
     if not stories.empty:
         sample = stories
         if story_sample and len(stories) > story_sample:
@@ -368,17 +482,19 @@ def build_report(store: Store | None = None, max_country_share: float = 0.20, se
             "augmented_rows": int(balanced["augmented"].sum()),
         }
 
-    clear = read_dataset("readability", store)
+    clear = read("readability")
     if not clear.empty:
         baseline = readability_baseline_by_slice(clear)
         eras = era(clear["pub_year"])
-        unpooled = stratify_key(pd.DataFrame({"category": clear["category"], "era": eras}), ["category", "era"])
+        unpooled = stratify_key(
+            pd.DataFrame({"category": clear["category"], "era": eras}), ["category", "era"]
+        )
         keys = split_strata(clear["category"], eras)
         report["readability"] = {"rows": len(clear), "baseline": baseline,
                                  "strata": keys.value_counts().sort_index(),
                                  "pooled_rows": int((keys != unpooled).sum())}
 
-    pages = read_dataset("storybook_pages", store)
+    pages = read("storybook_pages")
     if not pages.empty:
         per_source = pages.groupby("source").agg(
             books=("book_id", "nunique"), pages=("page_number", "size"),
@@ -387,6 +503,11 @@ def build_report(store: Store | None = None, max_country_share: float = 0.20, se
         per_source["share_of_illustrations"] = (per_source["illustrated_pages"]
                                                 / per_source["illustrated_pages"].sum()).round(4)
         report["picture_books"] = {"by_source": per_source}
+
+    characters = read("character_drawings")
+    if not characters.empty:
+        report["character_drawings"] = {"rows": len(characters),
+                                        "by_slice": character_representation(characters)}
     return report
 
 
@@ -434,8 +555,10 @@ def _readability_findings(b: dict[str, Any]) -> list[str]:
         lines.append("- So a scorer trained on a random split could learn era and genre quirks instead of "
                      "difficulty, and a single overall score would hide it.")
     else:
-        lines.append(f"- No genre or era large enough to judge is off by {MEAN_ERROR_FLAG} or more: the baseline "
-                     "treats them alike.")
+        lines.append(
+            f"- No genre or era large enough to judge is off by {MEAN_ERROR_FLAG} or more: the baseline "
+            "treats them alike."
+        )
     return lines
 
 
@@ -444,21 +567,27 @@ def _drawing_findings(report: dict[str, Any], d: dict[str, Any]) -> list[str]:
     top, top_share = str(d["shares_before"].index[0]), float(d["shares_before"].iloc[0])
     lines = []
     if top_share > cap:
-        lines.append(f"- **Representation bias:** {top} alone is {_pct(top_share)} of drawings, above the "
-                     f"{_pct(cap)} cap. A recognizer trained on this learns mostly how people in {top} draw a "
-                     "cat or a house.")
+        lines.append(
+            f"- **Representation bias:** {top} alone is {_pct(top_share)} of drawings, above the "
+            f"{_pct(cap)} cap. A recognizer trained on this learns mostly how people in {top} draw a "
+            "cat or a house."
+        )
     else:
         lines.append(f"- **Representation:** no country is above the {_pct(cap)} cap; the largest, {top}, is "
                      f"{_pct(top_share)}.")
     rec = d["recognition"]
     if rec and rec["gap"] >= RECOGNITION_GAP:
-        lines.append(f"- **Performance gap:** the game's own model recognizes drawings from {rec['worst'][0]} "
-                     f"({_pct(rec['worst'][1])}) less often than from {rec['best'][0]} ({_pct(rec['best'][1])}). "
-                     "Part of that is drawing style, which is exactly what our recognizer must handle for "
-                     "children everywhere.")
+        lines.append(
+            f"- **Performance gap:** the game's own model recognizes drawings from {rec['worst'][0]} "
+            f"({_pct(rec['worst'][1])}) less often than from {rec['best'][0]} ({_pct(rec['best'][1])}). "
+            "Part of that is drawing style, which is exactly what our recognizer must handle for "
+            "children everywhere."
+        )
     elif rec:
-        lines.append(f"- **Recognition is even across countries:** a {rec['gap'] * 100:.1f}-point gap between the "
-                     "best and the worst.")
+        lines.append(
+            f"- **Recognition is even across countries:** a {rec['gap'] * 100:.1f}-point gap between the "
+            "best and the worst."
+        )
     return lines
 
 
@@ -466,22 +595,39 @@ def _origin_finding(by_source: pd.DataFrame) -> str:
     shares = by_source["share_of_illustrations"]
     names = {src: ORIGIN.get(str(src), str(src)) for src in shares.index}
     if len(shares) < 2:
-        return (f"Only {', '.join(names.values()) or 'no source'} contributes illustrations, so the illustration "
-                "style model would see one tradition only.")
+        return (
+            f"Only {', '.join(names.values()) or 'no source'} contributes illustrations, so the illustration "
+            "style model would see one tradition only."
+        )
     listed = ", ".join(f"{names[s]} {_pct(v)}" for s, v in shares.items())
     if shares.max() - 1 / len(shares) <= ORIGIN_TOLERANCE:
-        return (f"Illustrations come in similar proportions ({listed}), so the illustration style model sees "
-                "every tradition. No re-weighting is needed; the balance is re-checked whenever this report "
-                "is regenerated.")
-    return (f"Illustrations skew toward {names[shares.idxmax()]} ({listed}): re-weight illustrations by origin "
-            "when training the illustration style model.")
+        return (
+            f"Illustrations come in similar proportions ({listed}), so the illustration style model sees "
+            "every tradition. No re-weighting is needed; the balance is re-checked whenever this report "
+            "is regenerated."
+        )
+    return (
+        f"Illustrations skew toward {names[shares.idxmax()]} ({listed}): re-weight illustrations by origin "
+        "when training the illustration style model."
+    )
 
 
 def render_markdown(report: dict[str, Any]) -> str:
-    out = ["# Data bias report", "",
-           (f"Generated by `primer-data bias-report` on {report['created_at'][:10]} from `{report['data_uri']}`. "
-           "Regenerate it after new data lands; the numbers below come from the code in "
-           "`src/primer/data/bias.py`, not from hand edits."), ""]
+    version = report.get("version")
+    source = (f"dataset version **`{version}`** in `{report['data_uri']}` "
+              f"(`primer-data bias-report --version {version}` regenerates it exactly)"
+              if version else
+              f"the current processed data in `{report['data_uri']}`, not a frozen version, so it can't be "
+              "reproduced later; pass `--version <tag>` for one that can")
+    out = [
+        "# Data bias report",
+        "",
+        (
+            f"Generated by `primer-data bias-report` on {report['created_at'][:10]} from {source}. "
+            "The numbers below come from the code in `src/primer/data/bias.py`, not from hand edits."
+        ),
+        "",
+    ]
 
     d = report.get("drawings")
     if d:
@@ -497,30 +643,53 @@ def render_markdown(report: dict[str, Any]) -> str:
             out += [("**How often the game's recognizer understood them** (Fairlearn `MetricFrame`, "
                     f"{d['raw_rows']:,} raw drawings, top {rec['top']} countries, rest pooled as Other). "
                     "These come from `raw/`, because processed data keeps only recognized drawings, so the "
-                    "count differs from the table above."), "",
-                    _md_table(rec["by_country"], "country", {"drawings": ",.0f", "recognition_rate": ".1%"}), "",
-                    (f"Overall {_pct(rec['overall_rate'])}; best {rec['best'][0]} {_pct(rec['best'][1])}, "
+                    "count differs from the table above."
+                ),
+                "",
+                _md_table(rec["by_country"], "country", {"drawings": ",.0f", "recognition_rate": ".1%"}),
+                "",
+                (
+                    f"Overall {_pct(rec['overall_rate'])}; best {rec['best'][0]} {_pct(rec['best'][1])}, "
                     f"worst {rec['worst'][0]} {_pct(rec['worst'][1])} (Other not counted): a "
                     f"**{rec['gap'] * 100:.1f}-point gap**."), ""]
         out += ["**Findings**", "", *_drawing_findings(report, d), "",
                 "**Mitigation: capped sample weights** (`capped_weights`)", "",
-                (f"No country may hold more than {_pct(report['max_country_share'])} of the training weight. "
-                "Over-represented countries are down-weighted; every other drawing keeps weight 1, so no data is "
-                "dropped and small countries are not inflated by huge weights."), "",
-                _md_table(pd.DataFrame({"before": d["shares_before"], "after": d["shares_after"]}).fillna(0)
-                          .sort_values("after", ascending=False).head(10), "country",
-                          {"before": ".1%", "after": ".1%"}), "",
-                (f"{top} share of the training signal: {_pct(top_before)} → {_pct(top_after)}. The recognizer "
-                "team passes these weights to the loss (or sampler) and re-measures the per-country recognition "
-                "gap on the trained model with the same `MetricFrame` slices (KAN-80)."), "",
-                ("**Trade-off:** the effective training set shrinks (the down-weighted rows count for less), so "
-                "overall accuracy may dip slightly in exchange for more even per-country accuracy."), ""]
+                (f"No country may hold more than {_pct(report['max_country_share'])} of the training weight"
+                 f"{_cap_source(report)}. Over-represented countries are down-weighted; every other drawing "
+                 "keeps weight 1, so no data is dropped and small countries are not inflated by huge "
+                 "weights."),
+                "",
+            _md_table(
+                pd.DataFrame({"before": d["shares_before"], "after": d["shares_after"]})
+                .fillna(0)
+                .sort_values("after", ascending=False)
+                .head(10),
+                "country",
+                {"before": ".1%", "after": ".1%"},
+            ),
+            "",
+            (
+                f"{top} share of the training signal: {_pct(top_before)} → {_pct(top_after)}. Drawing "
+                "training samples through these weights, and `src/primer/drawing/bias_report.py` re-measures "
+                "the per-country recognition gap on the trained model."
+            ),
+            "",
+            (
+                "**Trade-off:** the effective training set shrinks (the down-weighted rows count for less), "
+                "so overall accuracy may dip slightly in exchange for more even per-country accuracy."
+            ),
+            "",
+        ]
 
     s = report.get("stories")
     if s:
         lb = s["lead_by_source"]
-        out += ["## 2. Stories by lead-character gender", "",
-                (f"{s['analysed']:,} of {s['rows']:,} stories analysed (every picture book plus a fixed random "
+        out += [
+            "## 2. Stories by lead-character gender",
+            "",
+            (
+                f"{s['analysed']:,} of {s['rows']:,} stories analysed (every picture book plus a fixed "
+                "random "
                 "sample of TinyStories). A story's lead is male or female when its gendered words "
                 "and common names (he/she, boy/girl, Tom/Lily, ...) lean that way; otherwise neutral."), "",
                 _md_table(lb, "source", {c: ".1%" for c in lb.columns}), "",
@@ -533,29 +702,51 @@ def render_markdown(report: dict[str, Any]) -> str:
             out.append(f"- `{source}`: {_pct(male)} male vs {_pct(female)} female leads, {verdict}.")
         after_table = s["after_by_source"]
         after = after_table.assign(added=pd.Series(s["augmented_by_source"])).fillna(0)
-        short = [str(src) for src, row in after_table.iterrows()
-                 if row.get("male", 0) != row.get("female", 0)]
-        parity = ("Male and female leads are equal in every source after swapping." if not short else
-                  f"Parity is not reached for {', '.join(short)}: some swapped copies come out neutral or "
-                  "unchanged (the swap is a heuristic).")
-        out += ["", "**Mitigation: gender-swap augmentation, per source** (`gender_swap`, `balance_by_swap`)", "",
-                (f"{s['augmented_rows']:,} gender-swapped copies of majority-lead stories are computed, balanced "
-                 "within each source so a large balanced source can't hide a skewed small one:"), "",
-                _md_table(after, "source", dict.fromkeys(after.columns, ",.0f")), "",
-                parity, ("Once the copies are added to the training data (KAN-80), the story LLM sees male and "
-                         "female leads equally often within each source."), "",
-                ("**Trade-off / limits:** the swap is word-based (\"her\" → him/his and \"his\" → her/hers are "
-                 "heuristics) and only knows common names, so a few swapped stories read awkwardly. Copies are "
-                 "marked `augmented=True` so they can be kept out of evaluation and in the same split as their "
-                 "original (KAN-80)."), ""]
+        short = [
+            str(src) for src, row in after_table.iterrows() if row.get("male", 0) != row.get("female", 0)
+        ]
+        parity = (
+            "Male and female leads are equal in every source after swapping."
+            if not short
+            else f"Parity is not reached for {', '.join(short)}: some swapped copies come out neutral or "
+            "unchanged (the swap is a heuristic)."
+        )
+        out += [
+            "",
+            "**Mitigation: gender-swap augmentation, per source** (`gender_swap`, `balance_by_swap`)",
+            "",
+            (
+                f"{s['augmented_rows']:,} gender-swapped copies of majority-lead stories are computed, "
+                "balanced within each source so a large balanced source can't hide a skewed small one:"
+            ),
+            "",
+            _md_table(after, "source", dict.fromkeys(after.columns, ",.0f")),
+            "",
+            parity,
+            "",
+            GENDER_SWAP_DEFERRED,
+            "",
+            (
+                '**Trade-off / limits:** the swap is word-based ("her" → him/his and "his" → her/hers are '
+                "heuristics) and only knows common names, so a few swapped stories read awkwardly. Copies "
+                "are marked `augmented=True` so they can be kept out of evaluation and in the same split as "
+                "their original."
+            ),
+            "",
+        ]
 
     r = report.get("readability")
     if r:
         b = r["baseline"]
         fmt = {"excerpts": ",.0f", "mae": ".3f", "mean_error": "+.3f", "teacher_score_mean": "+.3f"}
-        out += ["## 3. Readability (CLEAR) by genre and era", "",
-                (f"{r['rows']:,} excerpts. Teacher score `BT_easiness`: higher = easier. The Flesch-Kincaid grade "
-                "(the baseline our readability scorer must beat) is mapped onto that score with a straight-line "
+        out += [
+            "## 3. Readability (CLEAR) by genre and era",
+            "",
+            (
+                f"{r['rows']:,} excerpts. Teacher score `BT_easiness`: higher = easier. The Flesch-Kincaid "
+                "grade "
+                "(the baseline our readability scorer must beat) is mapped onto that score with a "
+                "straight-line "
                 f"fit; overall MAE {b['overall_mae']:.3f}."), "",
                 "**By genre**", "", _md_table(b["category"], "genre", fmt), "",
                 "**By publication era**", "", _md_table(b["era"], "era", fmt), "",
@@ -563,32 +754,137 @@ def render_markdown(report: dict[str, Any]) -> str:
                 *_readability_findings(b), "",
                 ("**Mitigation: stratified splits** (`split_strata`): train/validation/test are split by "
                 "genre × era so every slice appears in each split in the same proportion, and the scorer is "
-                "evaluated per slice with the same `MetricFrame`, not just overall."), "",
-                (f"Strata with fewer than {SMALL_SLICE} excerpts are pooled into the nearest era of the same genre "
-                 f"(excerpts without a year into the genre's largest era); {r['pooled_rows']:,} excerpts were "
-                 "moved. The split keys after pooling:"), "",
-                _md_table(r["strata"].to_frame("excerpts"), "genre / era", {"excerpts": ",.0f"}), ""]
+                "evaluated per slice with the same `MetricFrame`, not just overall."
+            ),
+            "",
+            (
+                f"Strata with fewer than {SMALL_SLICE} excerpts are pooled into the nearest era of the same "
+                "genre "
+                f"(excerpts without a year into the genre's largest era); {r['pooled_rows']:,} excerpts were "
+                "moved. The split keys after pooling:"
+            ),
+            "",
+            _md_table(r["strata"].to_frame("excerpts"), "genre / era", {"excerpts": ",.0f"}),
+            "",
+        ]
 
     p = report.get("picture_books")
     if p:
-        out += ["## 4. Picture books by origin", "",
-                _md_table(p["by_source"], "source", {"books": ",.0f", "pages": ",.0f", "illustrated_pages": ",.0f",
-                                                     "share_of_illustrations": ".1%", "words_per_page": ".0f"}), "",
-                _origin_finding(p["by_source"]), ""]
+        out += [
+            "## 4. Picture books by origin",
+            "",
+            _md_table(
+                p["by_source"],
+                "source",
+                {
+                    "books": ",.0f",
+                    "pages": ",.0f",
+                    "illustrated_pages": ",.0f",
+                    "share_of_illustrations": ".1%",
+                    "words_per_page": ".0f",
+                },
+            ),
+            "",
+            _origin_finding(p["by_source"]),
+            "",
+        ]
 
-    out += ["## What this does not cover yet", "",
-            ("- Of the mitigations computed here, only the country cap is applied so far: drawing training "
-             "samples through `capped_weights`, at a 25% cap (the drawing owner's call, "
-             "`src/primer/drawing/CARD.md`). The augmented stories and the split assignment are not used by a "
-             "training loader yet (KAN-80)."),
-            ("- This report reads the current processed data; tying it to a frozen dataset version is "
-             "KAN-81."),
-            ("- The same slices measure our own models: the drawing recognizer per country is measured "
-             "(`src/primer/drawing/bias_report.py`); the readability scorer per genre/era and the story LLM's "
-             "output per lead gender follow once those models are trained."),
-            ("- Country is the only demographic-like field; there is no age, gender or location of the people "
-            "who drew. Children's drawings in the pilot are never sliced by child."), ""]
+    c = report.get("character_drawings")
+    if c:
+        out += [
+            "## 5. Children's drawings of people (Amateur Drawings)",
+            "",
+            (f"{c['rows']:,} figures drawn by children, each with a box and 17 joints. The dataset records "
+             "nothing about the children (no age, gender or location), so the figures are sliced by what "
+             "can make one harder for a model to read: how much of the page it fills, the photo or scan it "
+             "came from, the page's shape, and its pose. A slice under "
+             f"{RARE_SHARE:.0%} of the figures is marked rare."),
+            "",
+        ]
+        for key in CHARACTER_SLICES:
+            out += [f"**By {key}**", "",
+                    _md_table(c["by_slice"][key].assign(rare=c["by_slice"][key]["rare"].map({True: "rare",
+                                                                                              False: ""})),
+                              key, {"drawings": ",.0f", "share": ".1%"}), ""]
+        out += ["**Findings**", "", *_character_findings(c), "", CHARACTER_MITIGATION, "",
+                CHARACTER_TRADE_OFF, ""]
+
+    out += [*not_covered(report), ""]
     return "\n".join(out)
+
+
+#: Why the gender swap is computed but not applied: no model trains on these stories.
+GENDER_SWAP_DEFERRED = (
+    "**Not applied yet, on purpose.** No model trains on these stories today. The story stage picks a "
+    "pretrained LLM and its settings against validation requests built from the stories "
+    "(`src/primer/story/data.py`), and retraining it means re-selection, not fine-tuning; the "
+    "readability scorer is not trained yet. Swapped copies would add no training signal, and in the "
+    "validation requests they would change what the selection is scored on. The swap is applied when a "
+    "model first trains on stories (KAN-80): per split, after the split, as "
+    "`docs/plans/story-generation-llm.md` step 5 sets out. Checking the story LLM's own output per lead "
+    "gender is KAN-147, not done yet."
+)
+
+#: The mitigation for the character slices: an evaluation sample that holds enough of each rare slice.
+CHARACTER_MITIGATION = (
+    "**Mitigation: a stratified evaluation sample** (proposed). No model trains on these figures; they "
+    "are evaluation data only (`docs/briefs/model-stages-and-data-coverage.md`, B1). The drawing "
+    "recognizer's stability check scores a uniform random sample of 1,000 of them "
+    "(`src/primer/drawing/evaluate.py`), which holds only about 25 figures from a slice at 2.5%, too few "
+    "to see a weakness on it. Drawing that sample, and the hand-labelled B1 split, stratified by these "
+    "four keys, with at least 100 figures from every rare slice, and scoring each slice separately would "
+    "show one rather than average it away."
+)
+CHARACTER_TRADE_OFF = (
+    "**Trade-off:** a stratified sample over-weights the rare slices, so its overall score is not the "
+    "score on the real mix. Report the overall number re-weighted to the shares above, beside the "
+    "per-slice numbers."
+)
+
+
+def _cap_source(report: dict[str, Any]) -> str:
+    """Where the report's cap comes from: training's config, or a value passed in instead."""
+    cap, training = report["max_country_share"], report.get("training_country_cap")
+    config = f"`max_country_share` in `src/primer/drawing/configs/{DRAWING_TRAIN_CONFIG.name}`"
+    if training is not None and cap == training:
+        return f", the cap drawing training applies ({config})"
+    applied = f"{_pct(training)}" if training is not None else "no cap"
+    return f" (a what-if: drawing training applies {applied}, {config})"
+
+
+def _character_findings(c: dict[str, Any]) -> list[str]:
+    rare = [(key, label, row["share"]) for key in CHARACTER_SLICES
+            for label, row in c["by_slice"][key].iterrows() if row["rare"]]
+    if not rare:
+        return [f"- No slice is under {RARE_SHARE:.0%} of the figures."]
+    listed = "; ".join(f"{label} ({key}, {_pct(share)})" for key, label, share in rare)
+    return [(f"- **{len(rare)} rare slices**, each under {RARE_SHARE:.0%} of the figures: {listed}. "
+             "A uniform sample holds few of each, so a model's errors on them would go unseen.")]
+
+
+def not_covered(report: dict[str, Any]) -> list[str]:
+    """The report's closing section. It depends only on the cap and the version, not on the data, so a
+    test can compare the committed report's copy with what this writes."""
+    cap = report.get("training_country_cap")
+    applied = (f"at a {_pct(cap)} cap, read from `src/primer/drawing/configs/{DRAWING_TRAIN_CONFIG.name}`"
+               if cap is not None else "with no cap set in its config")
+    version = report.get("version")
+    return [
+        "## What this does not cover yet",
+        "",
+        (f"- Of the mitigations computed here, only the country cap is applied: drawing training samples "
+         f"through `capped_weights`, {applied}. The gender-swapped stories wait for a model that trains on "
+         "stories (section 2), the genre × era split keys for the readability scorer's training, and the "
+         "stratified character sample for the drawing owner (section 5) (KAN-80)."),
+        (f"- This report reads frozen version `{version}`." if version else
+         "- This report reads the current processed data, not a frozen version; pass `--version`."),
+        ("- The same slices measure our own models: the drawing recognizer per country is measured "
+         "(`src/primer/drawing/bias_report.py`); the readability scorer per genre/era and the story LLM's "
+         "output per lead gender follow once those models are trained."),
+        ("- Country is the only demographic-like field; there is no age, gender or location of the people "
+         "who drew, here or in Amateur Drawings. Children's drawings in the pilot are never sliced by "
+         "child."),
+    ]
 
 
 def report_to_json(report: dict[str, Any]) -> dict[str, Any]:
