@@ -244,9 +244,11 @@ def test_readability_findings_only_claim_what_the_signs_show():
 
 # ------------------------------------------------------------------ end to end
 
-def _write_datasets(store):
+def _write_datasets(store, others=("GB", "IN")):
+    """Ten drawings, eight from the US; ``others`` the rest (five countries let a 25% cap be met)."""
+    countries = ["US"] * 8 + list(others)
     store.write_parquet("processed/drawings/source=quickdraw/batch=1.parquet",
-                        pd.DataFrame({"country_code": ["US"] * 8 + ["GB", "IN"], "label": "cat"}))
+                        pd.DataFrame({"country_code": countries, "label": "cat", "batch_id": "1"}))
     raw = [{"countrycode": c, "recognized": r} for c, r in
            [("US", True)] * 8 + [("US", False), ("GB", True), ("IN", False), ("IN", True)]]
     store.write_bytes("raw/quickdraw/1/part-00000.jsonl.gz",
@@ -316,3 +318,135 @@ def test_excerpts_without_a_year_go_in_an_unknown_era():
     clear = pd.DataFrame({"score": [-1.0, -0.5, 0.0, 0.5], "flesch_kincaid_grade": [10, 8, 6, 4],
                           "category": ["Lit", "Info", "Lit", "Info"], "pub_year": [1880, None, 1990, 2010]})
     assert "unknown" in bias.readability_baseline_by_slice(clear)["era"].index
+
+
+# ------------------------------------------------------------------ the cap, the version, the figures
+
+REPO_ROOT = bias.DRAWING_TRAIN_CONFIG.parents[4]
+FIVE = ("GB", "IN", "FR", "DE", "JP")
+
+
+def _figure(fill=0.5, longest=3000, ratio=0.75, pose="other"):
+    """One Amateur Drawings row: a box filling ``fill`` of a 384x512 page, 17 joints in a pose."""
+    w, h = 384, 512
+    bw, bh = w * fill ** 0.5, h * fill ** 0.5
+    x0, y0 = (w - bw) / 2, (h - bh) / 2
+    joints = [[x0 + bw / 2, y0 + bh / 2, 2] for _ in range(17)]
+    if pose == "arms raised":
+        joints[bias.NOSE][1] = y0 + bh / 2
+        joints[bias.LEFT_WRIST][1] = joints[bias.RIGHT_WRIST][1] = y0 + 1
+    elif pose == "cut off":
+        joints[15] = [1, h - 1, 2]
+    original_w = longest if ratio >= 1 else longest * ratio
+    original_h = longest if ratio < 1 else longest / ratio
+    return {"width": w, "height": h, "original_width": original_w, "original_height": original_h,
+            "bbox_x": x0, "bbox_y": y0, "bbox_width": bw, "bbox_height": bh,
+            "keypoints": json.dumps(joints)}
+
+
+def test_character_slices_read_size_capture_shape_and_pose():
+    frame = pd.DataFrame([_figure(fill=0.1), _figure(longest=1000), _figure(ratio=1.5), _figure(ratio=1.0),
+                          _figure(pose="arms raised"), _figure(pose="cut off"), _figure()])
+    slices = bias.character_slices(frame)
+    assert slices["figure size"].astype(str).tolist()[0] == "under 15% of the page"
+    assert slices["capture resolution"].astype(str).tolist()[1] == "1280 px or less"
+    assert slices["page shape"].astype(str).tolist()[2:4] == ["landscape", "square"]
+    assert slices["pose"].astype(str).tolist()[4:] == list(bias.POSES[1:]) + ["other"]
+
+
+def test_character_representation_keeps_every_bin_in_order_and_marks_the_rare_ones():
+    frame = pd.DataFrame([_figure()] * 19 + [_figure(fill=0.1)])
+    tables = bias.character_representation(frame)
+    size = tables["figure size"]
+    assert list(size.index) == ["under 15% of the page", "15–35%", "35–60%", "over 60%"]   # empty bins kept
+    assert size.loc["under 15% of the page", "share"] == pytest.approx(0.05)
+    assert size["rare"].tolist() == [True, True, False, True]                               # 0% is rare too
+    assert list(tables["pose"].index) == list(bias.POSES)
+
+
+def test_the_report_caps_countries_at_the_cap_training_reads_from_its_config(store, tmp_path, monkeypatch):
+    _write_datasets(store, FIVE)
+    assert bias.training_country_cap() == 0.25            # drawing_train_candidate.yaml, as it is today
+    report = bias.build_report(store)
+    assert report["max_country_share"] == report["training_country_cap"] == 0.25
+    md = bias.render_markdown(report)
+    assert "more than 25.0% of the training weight, the cap drawing training applies" in md
+
+    config = tmp_path / "drawing_train_candidate.yaml"
+    config.write_text("max_country_share: 0.4\n", encoding="utf-8")
+    monkeypatch.setattr(bias, "DRAWING_TRAIN_CONFIG", config)
+    monkeypatch.setattr(bias.training_country_cap, "__defaults__", (config,))
+    md = bias.render_markdown(bias.build_report(store))
+    assert "more than 40.0% of the training weight" in md and "at a 40.0% cap" in md   # moves with the config
+
+
+def test_a_cap_passed_in_is_labelled_a_what_if(store):
+    _write_datasets(store, FIVE)
+    md = bias.render_markdown(bias.build_report(store, max_country_share=0.5))
+    assert "more than 50.0% of the training weight (a what-if: drawing training applies 25.0%" in md
+
+
+def test_a_versioned_report_reads_the_version_and_only_its_raw_batches(store):
+    from primer.data.versioning import create_version
+
+    _write_datasets(store, FIVE)
+    store.write_parquet("processed/character_drawings/source=amateur_drawings/batch=1.parquet",
+                        pd.DataFrame([_figure()] * 9 + [_figure(fill=0.1)]))
+    create_version(store, "v-test", dvc=False)
+    # After the freeze: a new batch of processed drawings, with its raw batch.
+    store.write_parquet("processed/drawings/source=quickdraw/batch=2.parquet",
+                        pd.DataFrame({"country_code": ["GB"] * 5, "label": "cat", "batch_id": "2"}))
+    store.write_bytes("raw/quickdraw/2/part-00000.jsonl.gz",
+                      gzip.compress(json.dumps({"countrycode": "GB", "recognized": True}).encode()))
+
+    frozen = bias.build_report(store, version="v-test")
+    assert frozen["version"] == "v-test" and frozen["drawings"]["rows"] == 13
+    assert frozen["drawings"]["raw_rows"] == 12           # raw batch 2 came after the freeze
+    assert frozen["character_drawings"]["rows"] == 10
+    md = bias.render_markdown(frozen)
+    assert "dataset version **`v-test`**" in md and "`primer-data bias-report --version v-test`" in md
+    assert "## 5. Children's drawings of people" in md and "This report reads frozen version `v-test`." in md
+
+    current = bias.build_report(store)
+    assert current["drawings"]["rows"] == 18 and current["drawings"]["raw_rows"] == 13
+    assert "not a frozen version, so it can't be reproduced later" in bias.render_markdown(current)
+
+
+def test_the_bias_report_command_refuses_a_version_that_does_not_exist(tmp_path):
+    from primer.data import cli
+    from primer.data.storage import Store
+
+    data, out = tmp_path / "data", tmp_path / "out"
+    _write_datasets(Store(data.as_posix()))
+    assert cli.main(["--data-uri", data.as_posix(), "bias-report", "--out", out.as_posix(),
+                     "--version", "v-nope"]) == 2
+    assert not out.exists()
+
+
+def test_the_freeze_flow_writes_the_versions_bias_report_to_the_bucket(store):
+    from primer.data import orchestration
+    from primer.data.versioning import create_version
+
+    _write_datasets(store, FIVE)
+    create_version(store, "v-test", dvc=False)
+    result = orchestration.bias_report_for_version("v-test", store)
+    md = store.read_bytes("metadata/reports/bias/v-test/bias_report.md").decode("utf-8")
+    assert "dataset version **`v-test`**" in md and result["report"].endswith("v-test/bias_report.md")
+    written = json.loads(store.read_bytes("metadata/reports/bias/v-test/bias_report.json"))
+    assert written["version"] == "v-test"
+
+
+def test_the_committed_reports_static_text_is_what_the_generator_writes():
+    """The paragraphs that don't depend on the data, in the committed report, match the generator.
+
+    A hand edit to either side fails here until the other matches (KAN-235). The data-dependent
+    numbers can't be checked without the bucket; the version they came from is in the header.
+    """
+    committed = (REPO_ROOT / "reports" / "bias" / "bias_report.md").read_text(encoding="utf-8")
+    recorded = json.loads((REPO_ROOT / "reports" / "bias" / "bias_report.json").read_text(encoding="utf-8"))
+    assert recorded["version"], "the committed report must come from a frozen version (--version)"
+    assert recorded["training_country_cap"] == bias.training_country_cap(), \
+        "the drawing config's cap changed: regenerate the report"
+    for paragraph in (bias.GENDER_SWAP_DEFERRED, bias.CHARACTER_MITIGATION, bias.CHARACTER_TRADE_OFF):
+        assert paragraph in committed
+    assert "\n".join(bias.not_covered(recorded)) in committed

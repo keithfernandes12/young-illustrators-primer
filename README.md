@@ -185,7 +185,7 @@ flowchart LR
     Sources --> I
     P --> S[summarize<br/>run report]
     P --> D[(DVC versions<br/>data-v1.1)]
-    P -.-> B[bias report<br/>run by hand]
+    D --> B[bias report<br/>per frozen version]
     S --> T[tracker dashboard]
 ```
 
@@ -365,12 +365,13 @@ Details: [`src/primer/data/README.md`](src/primer/data/README.md) → Versions.
 
 | Slice | Finding | Mitigation |
 |---|---|---|
-| Drawings by **country** | the US is 44.9% of drawings; the game's own recognizer ranges from 89.5% (Thailand) to 95.5% (Brazil) | capped sample weights, no data dropped: the report computes a 20% cap; drawing training applies it at 25% (the drawing owner's call, [`CARD.md`](src/primer/drawing/CARD.md)) |
-| Stories by **lead-character gender** | picture books skew male (African Storybook +19 points, StoryWeaver +14); TinyStories is balanced | gender-swap augmentation, balanced per source |
+| Drawings by **country** | the US is 44.9% of drawings; the game's own recognizer ranges from 89.5% (Thailand) to 95.5% (Brazil) | capped sample weights, no data dropped, at the 25% cap drawing training applies; the report reads it from `max_country_share` in [`drawing_train_candidate.yaml`](src/primer/drawing/configs/drawing_train_candidate.yaml) |
+| Stories by **lead-character gender** | picture books skew male (African Storybook +19 points, StoryWeaver +14); TinyStories is balanced | gender-swap augmentation, balanced per source; computed, and applied once a model trains on stories (none does: the story stage selects a pretrained LLM) |
 | Readability by **genre and era** | the Flesch-Kincaid baseline rates 1900–1949 texts too easy and modern texts too hard | splits stratified by genre × era, evaluated per slice |
 | Picture books by **origin** | illustrations 55% African / 45% Indian | none needed; re-checked each time the report is regenerated |
+| Children's figures (**Amateur Drawings**) by size, capture, page shape and pose | no data on the children; 6 rare slices under 10%, such as figures under 15% of the page (9.1%) and raised arms (2.4%) | a stratified evaluation sample with at least 100 figures per rare slice (proposed; no model trains on them) |
 
-Every verdict in the report is derived from the numbers, so it stays true when regenerated; the report explains each finding, the mitigation and its trade-offs. It is run by hand for now (`primer-data bias-report`, reads only); tying it to a frozen dataset version is KAN-81. Of the mitigations, only the country cap is applied so far, in drawing training; using the gender-swapped stories and the genre × era split keys in the training loaders is KAN-80.
+Every verdict in the report is derived from the numbers, so it stays true when regenerated; the report explains each finding, the mitigation and its trade-offs. The committed report reads frozen version `v1.1` (`primer-data bias-report --version v1.1`, reads only), and the freeze DAG writes each new version's report to `metadata/reports/bias/<tag>/`. Of the mitigations, only the country cap is applied so far, in drawing training; the gender-swapped stories, the genre × era split keys and the stratified character sample wait for a model that trains or is evaluated on them (KAN-80).
 
 ## 9. Tests and CI
 

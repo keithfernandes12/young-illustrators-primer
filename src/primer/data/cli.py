@@ -11,7 +11,7 @@
     primer-data profile                      statistics + schema validation + drift (reads only)
     primer-data profile --write-schemas      infer configs/schemas/*.json from the current data
     primer-data test-alert                   send a test alert email (PRIMER_ALERT_EMAILS in .env)
-    primer-data bias-report                  slice the datasets for bias; write reports/bias/ (reads only)
+    primer-data bias-report --version v1.1   slice a frozen version for bias; write reports/bias/ (reads only)
     primer-data gantt runs/x.json --svg x.svg  Gantt chart + timings of an exported Airflow run
 
 Data goes to PRIMER_DATA_URI (default gs://young-illustrators-primer-data);
@@ -84,8 +84,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--max-country-share",
         type=float,
-        default=0.20,
-        help="Cap on any one country's share of drawing training weight (default 0.20)",
+        default=None,
+        help="Cap on any one country's share of drawing training weight (default: the cap drawing training "
+        "applies, max_country_share in src/primer/drawing/configs/drawing_train_candidate.yaml)",
+    )
+    p.add_argument(
+        "--version",
+        default=None,
+        help="Read this frozen dataset version (see `primer-data versions`) instead of the current processed "
+        "data, so the report can be reproduced; the committed report uses one",
     )
     for name, text in (
         ("run", "Ingest, validate, and preprocess one new batch"),
@@ -196,17 +203,18 @@ def _profile(args: argparse.Namespace, store: Store) -> int:
 def _bias_report(args: argparse.Namespace, store: Store) -> int:
     from primer.data import bias  # fairlearn/scikit-learn load only for this command
 
-    log.info("Reading datasets from %s (read-only)", store.uri)
+    at = f" at {args.version}" if args.version else ""
+    log.info("Reading datasets from %s%s (read-only)", store.uri, at)
     try:
-        report = bias.build_report(store, max_country_share=args.max_country_share)
-    except ValueError as e:  # e.g. a --max-country-share that can't be met
+        report = bias.build_report(store, max_country_share=args.max_country_share, version=args.version)
+    except (ValueError, KeyError) as e:  # a --max-country-share that can't be met, or no such version
         log.error("%s", e)
         return 2
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "bias_report.md").write_text(bias.render_markdown(report), encoding="utf-8")
-    (out / "bias_report.json").write_text(json.dumps(bias.report_to_json(report), indent=2, default=str),
-                                          encoding="utf-8")
+    (out / "bias_report.md").write_text(bias.render_markdown(report), encoding="utf-8", newline="\n")
+    as_json = json.dumps(bias.report_to_json(report), indent=2, default=str)
+    (out / "bias_report.json").write_text(as_json + "\n", encoding="utf-8", newline="\n")
     log.info("Wrote %s and %s", out / "bias_report.md", out / "bias_report.json")
     return 0
 
