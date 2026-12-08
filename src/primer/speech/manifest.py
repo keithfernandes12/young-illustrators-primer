@@ -63,23 +63,23 @@ def verify(package_root: Path, config_sha256: str, manifest_name: str = MANIFEST
     except (OSError, ValueError):
         raise ManifestError(f"{manifest_name} is missing or is not JSON") from None
     if not isinstance(manifest, dict):
-        raise ManifestError(f"{MANIFEST} is not a JSON object")
+        raise ManifestError(f"{manifest_name} is not a JSON object")
     if manifest.get("model_config_sha256") != config_sha256:
-        raise ManifestError(f"{MANIFEST} was written for a different recognizer.json")
+        raise ManifestError(f"{manifest_name} was written for a different recognizer.json")
     files = manifest.get("files")
     if not isinstance(files, dict):
-        raise ManifestError(f"{MANIFEST} has no files")
+        raise ManifestError(f"{manifest_name} has no files")
     entries = [_entry(name, entry) for name, entry in files.items()]
     missing = sorted(set(REQUIRED_FILES) - set(files))
     if missing:
-        raise ManifestError(f"{MANIFEST} does not list {', '.join(missing)}")
+        raise ManifestError(f"{manifest_name} does not list {', '.join(missing)}")
 
     weights = package_root / "weights"
     present = {p.relative_to(package_root).as_posix() for p in weights.rglob("*") if p.is_file()}
     unlisted = sorted(present - set(files))
     if unlisted:
         shown = ", ".join(unlisted[:5]) + (" and more" if len(unlisted) > 5 else "")
-        raise ManifestError(f"weights/ holds files {MANIFEST} does not list: {shown}")
+        raise ManifestError(f"weights/ holds files {manifest_name} does not list: {shown}")
 
     for name, _, size in entries:
         path = package_root / name

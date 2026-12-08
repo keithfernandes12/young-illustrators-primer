@@ -709,6 +709,20 @@ def test_the_manifest_named_by_the_flag_is_the_one_checked(tmp_path, fake_build,
     assert worker.handle("GET", "/ready").status == 200
 
 
+def test_a_refused_manifest_is_named_in_the_reason_by_the_file_that_was_read(tmp_path, fake_build, logs):
+    """#113-F11: with --manifest release-manifest.json, the reason must not name manifest.json."""
+    config, manifest = _package(tmp_path, config_sha="ab" * 32)
+    named = tmp_path / "release-manifest.json"
+    named.write_text(manifest.read_text())
+    manifest.unlink()
+
+    worker = _loaded(config, named, logs=logs)
+
+    assert worker.handle("GET", "/ready").status == 503
+    assert logs[-1]["reason"] == "release-manifest.json was written for a different recognizer.json"
+    assert fake_build == []
+
+
 def test_main_refuses_a_manifest_that_does_not_cover_the_weights_it_would_read(tmp_path, monkeypatch):
     from primer.speech import worker
     from primer.speech.worker import main
