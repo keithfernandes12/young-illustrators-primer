@@ -82,3 +82,51 @@ def test_control_is_white_edges_with_no_frame(child_style_sketch):
     assert image.max() == 255
     assert not image[0].any() and not image[-1].any()
     assert not image[:, 0].any() and not image[:, -1].any()
+
+
+@pytest.mark.parametrize(
+    "key,value,match",
+    [
+        ("smoke", True, "smoke-only"),
+        ("completed", False, "did not complete"),
+        ("weights_changed", False, "did not complete"),
+        ("steps", 0, "optimizer steps"),
+        ("weights_file", "other.safetensors", "fixed safetensors"),
+        ("kind", "other", "not an illustration"),
+    ],
+)
+def test_adapter_eligibility_guards_have_teeth(tmp_path, key, value, match):
+    base = ModelVersion.from_yaml()
+    weights = tmp_path / "pytorch_lora_weights.safetensors"
+    weights.write_bytes(b"synthetic-tensors")
+    metadata = {
+        "kind": "illustration-lora-adapter",
+        "base_version": vars(base),
+        "weights_file": weights.name,
+        "sha256": hashlib.sha256(weights.read_bytes()).hexdigest(),
+        "completed": True,
+        "weights_changed": True,
+        "steps": 10,
+    }
+    metadata[key] = value
+    (tmp_path / "adapter.json").write_text(json.dumps(metadata))
+    with pytest.raises(ValueError, match=match):
+        open_adapter(tmp_path, base)
+
+
+def test_paired_renderer_really_switches_adapter_activation():
+    from primer.illustration.evaluate import set_adapter_enabled
+
+    calls = []
+
+    class Pipe:
+        def enable_lora(self):
+            calls.append(True)
+
+        def disable_lora(self):
+            calls.append(False)
+
+    pipe = Pipe()
+    set_adapter_enabled(pipe, False)
+    set_adapter_enabled(pipe, True)
+    assert calls == [False, True]

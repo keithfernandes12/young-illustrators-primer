@@ -20,6 +20,8 @@ def open_adapter(folder: Path, base: ModelVersion) -> dict[str, Any]:
         raise ValueError("adapter was trained against a different base package")
     if metadata.get("weights_file") != WEIGHTS:
         raise ValueError("adapter must name the fixed safetensors file")
+    if metadata.get("smoke") is True:
+        raise ValueError("smoke-only adapters cannot be evaluated or packaged")
     if metadata.get("completed") is not True or metadata.get("weights_changed") is not True:
         raise ValueError("adapter training did not complete with changed weights")
     if _sha256(folder / WEIGHTS) != metadata.get("sha256"):

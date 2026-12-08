@@ -84,6 +84,14 @@ def evaluate_pairs(
     }
 
 
+def set_adapter_enabled(pipe: Any, enabled: bool) -> None:
+    """Only adapter activation differs between the two paired renders."""
+    if enabled:
+        pipe.enable_lora()
+    else:
+        pipe.disable_lora()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", type=Path, required=True, help="offline frozen base package")
@@ -106,8 +114,10 @@ def main(argv: list[str] | None = None) -> int:
     out = output_directory(args.out)
     dataset = read_lora_dataset(args.manifest, args.data_version)
     config, version = open_model(args.model, check_hashes=True)
+    if config.lora_sha256 is not None:
+        parser.error("evaluation requires the frozen base package, not an adapted candidate")
     adapter = open_adapter(args.adapter, version)
-    if adapter["dataset_fingerprint"] != dataset.fingerprint:
+    if adapter.get("dataset_fingerprint") != dataset.fingerprint:
         parser.error("manifest does not match the adapter's frozen dataset split")
     scorer_config = json.loads(args.scorer.read_text())
     revision = scorer_config.get("revision", "")
@@ -128,8 +138,8 @@ def main(argv: list[str] | None = None) -> int:
         "git_dirty": str(dirty),
         "base_model": config.base_model,
         "gate_group": "illustration",
-        "where": "local",
-        "evaluation_kind": "diagnostic",
+        "where": os.environ.get("YIP_WHERE", "local"),
+        "evaluation_kind": "public_page_reconstruction",
         "selected": "false",
         "gate_eligible": "false",
     }
@@ -143,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
         scorer = load_scorer(scorer_config, device="cpu", batch_size=2)
 
         def render(reference: bytes, caption: str, seed: int, candidate: bool) -> bytes:
-            pipeline._pipe.enable_lora() if candidate else pipeline._pipe.disable_lora()
+            set_adapter_enabled(pipeline._pipe, candidate)
             image = pipeline(
                 GenerationRequest(
                     prompt=caption,
