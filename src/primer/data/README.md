@@ -172,7 +172,8 @@ Every processed record keeps its `license` and `attribution`.
    (25 distinct values) is a **warning**.
 
 In Airflow, `check_data` runs this after every source: errors fail the run, warnings don't. Both are
-emailed (see `alerts.py` and `PRIMER_ALERT_EMAILS` in `.env.example`), as is any failed task.
+sent by email and to Slack (see `alerts.py`, and `PRIMER_ALERT_EMAILS` and `PRIMER_SLACK_WEBHOOK_URL`
+in `.env.example`), as is any failed task.
 
 **Long text is never loaded whole** (KAN-91). A text column averaging over 200 characters is read
 in batches instead (50,000 rows, though pyarrow may decode a whole row group at once). In `v1.1` that is `stories_text.text`, `readability.text`,
