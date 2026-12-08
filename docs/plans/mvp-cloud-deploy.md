@@ -1905,7 +1905,7 @@ Cloud Scheduler calling the same `orchestration.py` functions. Record the choice
 | Slice | State | PR | Notes |
 |---|---|---|---|
 | S7c-1 | in review | [#160](https://github.com/keithfernandes12/young-illustrators-primer/pull/160) | real bounded UNet attention LoRA, licensed public pages pinned to v1.1, shared book splits, adapter export and MLflow. Ten real steps completed in 83.518 s; unselected and quality-unvalidated. KAN-42 |
-| S7c-2 | not started | | paired generated-page evaluation and checksummed candidate loading. KAN-42 |
+| S7c-2 | in progress | [#161](https://github.com/keithfernandes12/young-illustrators-primer/pull/161) | paired generated-page diagnostics and checksummed adapter loading. Public-page reconstruction is gate-ineligible; book release quality and packaged candidate serving are not yet validated. KAN-42 |
 | S7c-3 | not started | | drift-triggered training/validation workflow; no automatic production promotion. KAN-42 |
 | S1 | not started | | person-only apply. KAN-165 |
 | S2 | merged | [#11](https://github.com/keithfernandes12/young-illustrators-primer/pull/11) | golden set + runner + gate done on fakes; real-model evaluation still open. Unblocks S3–S6, S11 |
@@ -2364,6 +2364,14 @@ change with a kids-ux dimension, not to 404 it by leaving it out of the image.
 
 
 ## Verified facts
+
+- **2026-12-07 — S7c-2 paired reconstruction proof:** source `8207b2d`, exported adapter
+  `613adbae…25b8`, two public test-book pages, 512px, 25 steps, seeds 42/43. Baseline and LoRA
+  received identical captions/reference-derived outlines. Pinned CLIP B/32 reference similarity
+  averaged 0.8155 baseline and 0.82805 candidate; shared MLflow run
+  `581477e59acd49e5aefcb28dd23f68b1`. Four PNGs were generated locally. This diagnostic is
+  gate-ineligible: not independent sketch preservation, parent-approved character consistency,
+  generated-book quality or a production model selection.
 
 - **2026-12-07 — S7c-1 local training proof:** source `940dd2e`, ten rank-4 LoRA steps on MPS,
   128px, seed 42, learning rate 0.0001, eight licensed public v1.1 pages split by book 4/2/2.

@@ -16,8 +16,15 @@ denoising diagnostics, not character-consistency or generated-image quality meas
 Shared MLflow experiment `yip-illustration`, run `4c4356cda0634d13aa6eb9bea067f01c`, contains the
 settings, sanitized provenance, losses and exported safetensors. Adapter SHA256:
 `613adbaeae49f878d07a8703c652ac19803b0836239ac456f0501256697825b8`.
-The run is explicitly unselected and quality-unvalidated. Generated-page evaluation, approved
-release policy and candidate inference packaging remain S7c-2 work.
+The run is explicitly unselected and quality-unvalidated.
+
+Paired public-page reconstruction at source `8207b2d` rendered two disjoint test books at 512px,
+25 steps and seeds 42/43, with identical captions and reference-derived outlines for baseline and
+LoRA. The pinned CLIP B/32 scorer measured mean reference similarity 0.8155 baseline and 0.82805
+candidate (shared MLflow run `581477e59acd49e5aefcb28dd23f68b1`). This two-page reconstruction
+diagnostic is **not** character/book consistency or an independent sketch benchmark, and emits no
+gated `clip_consistency` metric. It cannot select/register/deploy a model. Approved generated-book
+evaluation and candidate inference packaging remain S7c-2 work.
 
 | Field | Value |
 |---|---|
@@ -43,7 +50,8 @@ and reports the `ModelVersion` (the config's SHA-256 and the pinned revisions) w
 
 Gated keys this stage owns are listed in `evaluate.py` as `OWNED_METRICS`, taken from
 `primer.evaluation.contract`. `clip_consistency` is gated at ≥ 0.6883 (KAN-48, a page-pair placeholder
-from `consistency/CARD.md`), but `evaluate.py` is still a stub, so no gated number exists. Measured locally, not gated:
+from `consistency/CARD.md`). `evaluate.py` now measures public-page reconstruction only and
+deliberately emits no gated consistency score. Measured locally, not gated:
 
 | Measure | Value | How |
 |---|---|---|
@@ -53,7 +61,8 @@ from `consistency/CARD.md`), but `evaluate.py` is still a stub, so no gated numb
 
 ## Slices
 
-None measured yet. The planned slices are subject category, and skin-tone and origin prompts.
+The two-page reconstruction diagnostic reports source slices (StoryWeaver and African Storybook).
+Subject-category, skin-tone and origin-prompt quality slices remain unmeasured.
 
 ## Mitigations and trade-offs
 

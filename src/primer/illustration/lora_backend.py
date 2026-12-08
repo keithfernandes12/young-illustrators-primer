@@ -18,6 +18,18 @@ from primer.illustration.lora_data import LoraDataset, LoraTrainConfig
 from primer.illustration.model import DiffusersPipeline, IllustrationConfig
 
 
+def edge_control(data: bytes, size: int) -> Image.Image:
+    """Public-page outlines for reconstruction training and its paired diagnostic only."""
+    with Image.open(io.BytesIO(data)) as opened:
+        edge = opened.convert("RGB").resize((size, size)).convert("L").filter(ImageFilter.FIND_EDGES)
+    pixels = np.asarray(edge).copy()
+    pixels[[0, -1], :] = 0
+    pixels[:, [0, -1]] = 0
+    if not (pixels > 32).any():
+        raise ValueError("conditioning image has no control edges")
+    return Image.fromarray((pixels > 32).astype(np.uint8) * 255).convert("RGB")
+
+
 class LoraBackend:
     def __init__(
         self,
@@ -83,15 +95,7 @@ class LoraBackend:
         torch = self.torch
         image = Image.open(io.BytesIO(data)).convert("RGB").resize((self.settings.resolution,) * 2)
         pixels = np.asarray(image, dtype=np.float32) / 127.5 - 1
-        edges = image.convert("L").filter(ImageFilter.FIND_EDGES)
-        # Avoid treating the frame as a scribble. This is training conditioning, not an uploaded sketch.
-        edges.paste(0, (0, 0, edges.width, 1))
-        edges.paste(0, (0, edges.height - 1, edges.width, edges.height))
-        edges.paste(0, (0, 0, 1, edges.height))
-        edges.paste(0, (edges.width - 1, 0, edges.width, edges.height))
-        control = np.repeat((np.asarray(edges) > 32)[..., None], 3, axis=2).astype(np.float32)
-        if not control.any():
-            raise ValueError("training image has no usable control edges")
+        control = np.asarray(edge_control(data, self.settings.resolution), dtype=np.float32) / 255
         tensor = torch.from_numpy(pixels.transpose(2, 0, 1).copy()).unsqueeze(0).to(self.device)
         tokens = self.pipe.tokenizer(
             caption,
