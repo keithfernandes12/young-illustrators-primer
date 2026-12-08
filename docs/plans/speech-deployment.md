@@ -2,6 +2,7 @@
 title: Deploying the read-aloud ASR worker (yip-asr)
 type: plan
 created: 2026-12-07
+updated: 2026-12-08
 status: active
 author: kushpatel02
 jira: [KAN-44, KAN-194, KAN-195, KAN-196, KAN-197]
@@ -50,6 +51,11 @@ where those slices live. Jira: KAN-44 (the epic), with KAN-194 to KAN-197 as the
   reference (COPPA). A 500 logs the exception type only.
 - **Patterns to follow**: `illustration/worker.py` (a standard-library HTTP server, a background
   load, a manifest). The helpers the workers share live in `primer/_serving.py`.
+- **Boundaries**: the worker imports `primer.speech` and `primer._serving` only, never another
+  model area, and the gateway reaches it over HTTP alone. `primer._serving` imports no model area.
+  The log field names above, the three routes and the body fields must not change without a new
+  entry under Decisions, because the monitor (S3) and the gateway depend on them. Nothing under
+  `src/primer/speech/` writes audio, page text or heard words to disk, a bucket or a log.
 - **Test plan**: the worker runs against `FakeSpeechRecognizer` and a loopback server. The deploy
   scripts run against a fake `gcloud` on PATH. The monitor reads fixture log entries with counts
   only.
@@ -62,8 +68,18 @@ where those slices live. Jira: KAN-44 (the epic), with KAN-194 to KAN-197 as the
 
 `worker.py`, `release.py` (the smoke client), `manifest.py` and `serve.Dockerfile`.
 
+- **Why separate**: the worker, its smoke client and its image are what S2 to S4 build on, and they
+  can be reviewed and tested with no cloud at all.
+- **Touches**: `src/primer/speech/{worker,release,manifest,model,register}.py`,
+  `src/primer/speech/serve.Dockerfile`, `src/primer/_serving.py`, `infra/speech/constraints.txt`,
+  `pyproject.toml` (the `speech-serve` extra), the area README and this plan.
 - **Acceptance**: `/ready` is 503 while loading and on a manifest mismatch, and 200 after.
   Oversized, malformed or extra-field bodies get 4xx without decoding the clip.
+- **Testing**: `tests/speech/test_speech_worker.py` (probes, caps, bad bodies, the manifest, the
+  log line, a loopback server), `tests/speech/test_speech_release.py` (the smoke client) and
+  `tests/test_serving_helpers.py`. Removing the header check in `decode_clip` fails the
+  sample-rate tests; dropping the unlisted-file check in `manifest.verify` fails
+  `test_a_file_added_under_weights_after_packaging_fails_the_load`.
 - **Depends on**: nothing (KAN-145 is merged).
 - **Jira**: KAN-194.
 
@@ -74,8 +90,16 @@ where those slices live. Jira: KAN-44 (the epic), with KAN-194 to KAN-197 as the
 Package the registered model, build the image, deploy a no-traffic canary, smoke-test it, and
 print the promotion command. Runbook: `docs/runbooks/speech-deployment.md` (added by S2).
 
+- **Why separate**: it is the first slice that touches the cloud, so it needs a person's review of
+  IAM and traffic apart from the worker's code.
+- **Touches**: `infra/speech/` (the deploy, bootstrap and service files, Cloud Build, the alert and
+  metrics), `src/primer/speech/artifact.py`, `.gcloudignore`, `.claude/hooks/guard_cloud.py` and
+  the runbook.
 - **Acceptance**: a deploy from a dirty tree or with the MLflow tunnel closed stops in preflight
   with one line saying why. The canary receives no traffic.
+- **Testing**: `tests/speech/test_speech_deploy.py` and `test_promotion.py`, with the deploy scripts
+  run against a fake `gcloud` on PATH, and `tests/agent_hooks/test_guard_cloud.py`. A render that
+  moves traffic to the canary fails `test_a_canary_render_keeps_all_traffic_on_the_serving_revision`.
 - **Depends on**: S1.
 - **Jira**: KAN-195.
 
@@ -87,8 +111,15 @@ print the promotion command. Runbook: `docs/runbooks/speech-deployment.md` (adde
 retraining request to the owner. `retrain.py` is a person-run re-selection that stops after
 register and prints the deploy command.
 
+- **Why separate**: monitoring reads the worker's log contract and decides on retraining. That is a
+  separate decision from deploying, and it was changed in review (Decisions, 2026-12-07).
+- **Touches**: `src/primer/speech/{monitor,retrain}.py`, `src/primer/speech/configs/speech_monitor.yaml`
+  and `docs/runbooks/speech-monitoring.md`.
 - **Acceptance**: a window with too few events reads INSUFFICIENT_DATA, not BREACH. Nothing in S3
   deploys or moves traffic.
+- **Testing**: `tests/speech/test_speech_monitor.py` on fixture log entries with counts only.
+  Lowering the minimum request count fails `test_too_few_requests_judge_nothing`; treating an
+  outage as decay fails `test_an_outage_is_a_breach_but_never_a_retraining_request`.
 - **Depends on**: S1, S2.
 - **Jira**: KAN-196.
 
@@ -99,8 +130,15 @@ register and prints the deploy command.
 Deploy on push to `main`, a daily monitor, and a promote workflow behind a protected environment.
 The CI identity is bound to `refs/heads/main` only.
 
+- **Why separate**: `AGENTS.md` and `docs/engineering/ci.md` require `.github/` changes in their
+  own PR.
+- **Touches**: `.github/workflows/speech-{deploy,monitor,promote}.yml`, `infra/speech/setup_ci.sh`
+  and `docs/engineering/ci.md`.
 - **Acceptance**: the promote gate fails closed when the environment is missing or has no
   reviewers. A workflow on any other branch cannot act as the deployer.
+- **Testing**: `tests/test_speech_workflows.py` pins read-only permissions, commit-pinned actions,
+  `main`-only entry jobs, and a deploy that never promotes. It also runs the gate step against a
+  fake `gh`, so a gate that passes on a missing environment fails it.
 - **Depends on**: S1 to S3, and `setup_ci.sh` having run.
 - **Jira**: KAN-197.
 
@@ -130,6 +168,9 @@ The CI identity is bound to `refs/heads/main` only.
   any `data` folder and drops `src/primer/data/`. Seen as a ModuleNotFoundError on the canary.
 - **2026-12-06**: MLflow server 2.17 with client 3.x returns 404 from `register_model` on a plain
   artifact. `create_model_version` works.
+- **2026-12-08**: `yip-asr-00003-rxc` serves 100% of `yip-asr`'s traffic, and it also carries the
+  `canary` tag. Read back with `gcloud run services describe yip-asr` (read-only); the S2 status row
+  rests on this.
 
 ## Open questions
 
