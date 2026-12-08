@@ -185,10 +185,10 @@ The CI identity is bound to `refs/heads/main` only.
 
 ## Open questions
 
-- ~~**The clip cap and the request body (needs owner: Keith).**~~ **Resolved 2026-12-08** (see
-  Decisions): the audio stays in the body, and the caller sends 16 kHz mono WAV. 1 MiB is about
-  10.9 s of 48 kHz mono 16-bit WAV, and 5.5 s in stereo, not the 30 s the cap allows, and browsers
-  record at 48 kHz by default.
+- **The clip cap and the request body (needs owner: Keith).** 1 MiB is about 10.9 s of 48 kHz
+  mono 16-bit WAV, and 5.5 s in stereo, not the 30 s the cap allows, and browsers record at 48 kHz
+  by default. **Answered 2026-12-08 by Keith** (see Decisions): the audio stays in the body, and the
+  caller sends 16 kHz mono 16-bit WAV.
 
 ## Out of scope
 
