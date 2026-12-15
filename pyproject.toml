@@ -121,6 +121,8 @@ story-serve = ["fastapi==0.165.2", "uvicorn==0.55.0", "httpx==0.28.1"]
 story-drift = ["evidently==0.7.23", "pandas>=2.2,<3"]
 # Read-aloud ASR (src/primer/speech). Not needed for tests, which never load weights.
 speech = ["torch>=2.4", "transformers>=5.0,<6", "soundfile>=0.12", "mlflow>=2.14", "matplotlib>=3.8"]
+# What the yip-asr serving image (speech/serve.Dockerfile) imports: `speech` without MLflow and plotting.
+speech-serve = ["torch>=2.4", "transformers>=5.0,<6", "soundfile>=0.12"]
 
 [project.scripts]
 primer-data = "primer.data.cli:main"

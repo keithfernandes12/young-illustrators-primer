@@ -108,12 +108,34 @@ def _words(text: str) -> Transcript:
     return Transcript(words=tuple(Word(w, 0.0, 0.0, math.nan) for w in text.split()))
 
 
-class WhisperRecognizer:
-    """Whisper through ``transformers``. Satisfies ``interface.SpeechRecognizer``."""
+def _source(config: RecognizerConfig, weights_dir: str | None) -> dict[str, Any]:
+    """``from_pretrained``'s arguments: the pinned Hub checkpoint, or a local snapshot of it.
 
-    def __init__(self, config: RecognizerConfig) -> None:
+    The snapshot replaces only where the weights are read from. ``config.checkpoint`` keeps naming the
+    Hub id, because ``generation_kwargs`` reads it (an English-only ``.en`` checkpoint refuses the
+    language settings), and a directory path in its place would lose that.
+    """
+    if weights_dir:
+        return {"pretrained_model_name_or_path": weights_dir}
+    return {"pretrained_model_name_or_path": config.checkpoint, "revision": config.revision}
+
+
+class WhisperRecognizer:
+    """Whisper through ``transformers``. Satisfies ``interface.SpeechRecognizer``.
+
+    `weights_dir` is a local snapshot of ``config.checkpoint`` at ``config.revision``, for serving
+    offline (the worker mounts one); without it the weights come from the Hugging Face cache or Hub.
+    """
+
+    def __init__(self, config: RecognizerConfig, weights_dir: str | None = None) -> None:
         self.config = config
+        self.weights_dir = weights_dir
         self._loaded: tuple[Any, Any, str] | None = None  # (processor, model, device), on first use
+
+    @property
+    def device(self) -> str | None:
+        """The device the weights are on, or None before the first ``transcribe``."""
+        return self._loaded[2] if self._loaded else None
 
     def _load(self) -> tuple[Any, Any, str]:
         if self._loaded is None:
@@ -121,13 +143,10 @@ class WhisperRecognizer:
             from transformers import WhisperForConditionalGeneration, WhisperProcessor
 
             device = _device(self.config.device)
-            processor = WhisperProcessor.from_pretrained(
-                self.config.checkpoint, revision=self.config.revision
-            )
+            source = _source(self.config, self.weights_dir)
+            processor = WhisperProcessor.from_pretrained(**source)
             # Typed Any: transformers 5's stubs type the bound `.to` as taking a model, not a device.
-            model: Any = WhisperForConditionalGeneration.from_pretrained(
-                self.config.checkpoint, revision=self.config.revision
-            )
+            model: Any = WhisperForConditionalGeneration.from_pretrained(**source)
             model = model.to(device=device, dtype=torch.float32)  # some checkpoints ship in float16
             model.eval()
             self._loaded = (processor, model, device)
@@ -157,9 +176,15 @@ class WhisperRecognizer:
 class Wav2Vec2Recognizer:
     """A CTC model through ``transformers``, greedy decoding, no language model. Ignores `prompt`."""
 
-    def __init__(self, config: RecognizerConfig) -> None:
+    def __init__(self, config: RecognizerConfig, weights_dir: str | None = None) -> None:
         self.config = config
+        self.weights_dir = weights_dir
         self._loaded: tuple[Any, Any, str] | None = None
+
+    @property
+    def device(self) -> str | None:
+        """The device the weights are on, or None before the first ``transcribe``."""
+        return self._loaded[2] if self._loaded else None
 
     def _load(self) -> tuple[Any, Any, str]:
         if self._loaded is None:
@@ -167,10 +192,9 @@ class Wav2Vec2Recognizer:
             from transformers import Wav2Vec2ForCTC, Wav2Vec2Processor
 
             device = _device(self.config.device)
-            processor = Wav2Vec2Processor.from_pretrained(
-                self.config.checkpoint, revision=self.config.revision
-            )
-            model: Any = Wav2Vec2ForCTC.from_pretrained(self.config.checkpoint, revision=self.config.revision)
+            source = _source(self.config, self.weights_dir)
+            processor = Wav2Vec2Processor.from_pretrained(**source)
+            model: Any = Wav2Vec2ForCTC.from_pretrained(**source)
             model = model.to(device=device, dtype=torch.float32)  # some checkpoints ship in float16
             model.eval()
             self._loaded = (processor, model, device)
@@ -190,9 +214,13 @@ class Wav2Vec2Recognizer:
         return _words(text.lower())
 
 
-def build(config: RecognizerConfig) -> WhisperRecognizer | Wav2Vec2Recognizer:
-    """The recogniser for `config`. Nothing is downloaded until the first ``transcribe``."""
-    return WhisperRecognizer(config) if config.family == "whisper" else Wav2Vec2Recognizer(config)
+def build(config: RecognizerConfig, weights_dir: str | None = None) -> WhisperRecognizer | Wav2Vec2Recognizer:
+    """The recogniser for `config`. Nothing is downloaded until the first ``transcribe``.
+
+    `weights_dir`, if given, is a local snapshot of the checkpoint, read instead of the Hub.
+    """
+    family = WhisperRecognizer if config.family == "whisper" else Wav2Vec2Recognizer
+    return family(config, weights_dir)
 
 
 class SpeechSynthesizerModel:
