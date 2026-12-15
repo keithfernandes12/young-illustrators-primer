@@ -72,7 +72,7 @@
           </div>
           <p class="error" id="create-error" role="alert"></p>
           <div class="row">
-            <button class="btn btn-primary" type="submit">Send me a code</button>
+            <button class="btn btn-primary" type="submit">Create my account</button>
             <button class="btn btn-quiet" type="button" id="go-signin">I already have an account</button>
           </div>
         </form>
@@ -97,6 +97,22 @@
             <button class="btn btn-quiet" type="button" id="resend">Send another code</button>
           </div>
         </form>
+      </section>
+
+      <!-- The other instrument. Which card appears is the server's answer, not a guess: the
+           real gateway emails a link, the demo harness issues a code. -->
+      <section class="adult-card" id="card-link" aria-labelledby="link-title" hidden>
+        <h2 id="link-title">Check your email</h2>
+        <p class="note">
+          We sent a link to <strong id="link-address"></strong>. Open it, then come back and sign
+          in.
+        </p>
+        <p class="error" id="link-error" role="alert"></p>
+        <div class="row">
+          <button class="btn btn-primary" type="button" id="link-done">
+            I have opened it — sign in
+          </button>
+        </div>
       </section>
 
       <!-- Why there is a consent step the owner's flow did not have. -->

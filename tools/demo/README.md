@@ -21,6 +21,7 @@ Then open <http://127.0.0.1:8099/account.html> and sign in:
 |---|---|
 | Address | `grown-up@example.invalid` |
 | Password | `primer-demo-2026` |
+| Parent-gate PIN | none yet — the dashboard asks you to choose one |
 
 The password guards a database file on your own machine and nothing else, which is why it is
 written down here. `example.invalid` is reserved by RFC 2606 and can never resolve.
@@ -88,17 +89,21 @@ checking when reading the code:
 And one that is checkable by looking: the review email says nothing — no nickname, no title, no
 book id in the link. Read it at `/mailbox.html`.
 
-## The parent gate: the instrument is the owner's, not the brief's
+## The parent gate: a four-digit PIN
 
-The owner asked for password re-entry and that is what `POST /v1/gate:check` does. The brief
-recommends a 4-digit PIN instead, and the reason is worth repeating where someone will see it:
-**a family tablet autofills the password**, so a saved password plus one tap is a button a
-six-year-old can press. Typing a full password in front of a child several times a day also
+`POST /v1/gate:check` reads `{"pin": "1234"}`, and `PUT /v1/gate/pin` sets one. The owner chose
+this on 2026-12-07 over password re-entry, and the reason is worth repeating where someone will
+see it: **a family tablet autofills the password**, so a saved password plus one tap is a button
+a six-year-old can press. Typing a full password in front of a child several times a day also
 teaches them the password.
 
-Swapping the instrument is a change to one function and the field it reads. The gate session, the
-TTL, the backoff and every endpoint that requires one stay as they are — `gates.pin_hash` is
-already in the schema, unused.
+Four digits are weak on their own, which is what the backoff is for. The gate session, the TTL
+and every endpoint that requires one are unchanged.
+
+A fresh account has no PIN, so `/v1/gate:check` answers `409 no_pin` until one is set; the
+dashboard's gate dialog turns into "choose a PIN" on that answer. `src/primer/serving/gate.py`
+is the real implementation of the same rule, and this harness matches it so the web app can be
+developed against either.
 
 ## Known gaps
 
