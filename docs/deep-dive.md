@@ -2,7 +2,8 @@
 
 This document covers the whole product: what it does, how a book gets made, the models behind each
 step, the MLOps around them, and how far each part has got. The [README](../README.md) is the short
-version.
+version, and the [product walkthrough video](https://www.youtube.com/watch?v=mnXSdwuxdCY) shows the
+whole app in use.
 
 **How current this is.** Everything here describes `main` as of **7 December 2026**. Each number
 comes from a committed model card (`src/primer/<area>/CARD.md`), a runbook or a plan, and the file is
@@ -59,6 +60,9 @@ The screenshots below come from the **demo harness** (`tools/demo/`). The front 
 real one. Behind it sits a FastAPI server, a SQLite file and four stand-ins for the models. That is
 why the striped banner says *"DEMO HARNESS · NO MODELS, SEEDED DATA"*. Section 9 lists exactly what
 the stand-ins replace.
+
+To see these screens in motion, watch the
+[product walkthrough on YouTube](https://www.youtube.com/watch?v=mnXSdwuxdCY).
 
 ### 3.1 The child draws a hero
 
