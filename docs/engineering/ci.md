@@ -26,9 +26,10 @@ Each rule below is marked:
 
 | Workflow / job | Runs on | What it checks | Blocks merge? |
 |---|---|---|---|
-| `ci.yml` / `test` | every PR, every push to `main` | `pip install -e ".[dev,demo]"`, then `ruff check .` → `mypy src` → `pytest` (includes the hook tests, the no-GCS guard, the docs frontmatter check and `tests/app/`, which skips itself without the `demo` extra) | after `protect-main` requires it (framework plan, S3) |
-| `pr-rules.yml` / `pr-rules` | PR opened, edited, new commits | PR title and every commit subject match `type(scope): summary (KAN-<n>)`; PR body has a Jira key. Commits from before the format existed (up to `6240f42`, see `PRE_FORMAT_TIP` in `scripts/check_pr.py`) are not checked | same |
-| `checks-by-type.yml` / one job per file type | PRs and pushes to `main` that touch that type; everything on Mondays, on a manual run and when `checks-by-type.yml` itself changes | see [checks-by-type](#checks-by-type) below | no: warn-only (`continue-on-error`) on PRs, pushes and manual runs until its findings are fixed (principle 11); the Monday run fails on anything outside the known-red list (see below). `terraform` is the exception: it fails the run, though nothing requires it yet |
+| `ci.yml` / `test` | every PR, every push to `main` | `pip install -e ".[dev,demo]"`, then `ruff check .` → `mypy src` → `pytest` (includes the hook tests, the no-GCS guard, the docs frontmatter check and `tests/app/`, which skips itself without the `demo` extra) | through `ci-pass` |
+| `pr-rules.yml` / `pr-rules` | called by `ci.yml` on every PR event: opened, edited, new commits | PR title and every commit subject match `type(scope): summary (KAN-<n>)`; PR body has a Jira key. Commits from before the format existed (up to `6240f42`, see `PRE_FORMAT_TIP` in `scripts/check_pr.py`) are not checked | through `ci-pass` |
+| `checks-by-type.yml` / one job per file type | called by `ci.yml` (its `checks` job) on PRs and pushes to `main`, each job for its own type; on its own, everything on Mondays, on a manual run and when `checks-by-type.yml` itself changes | see [checks-by-type](#checks-by-type) below | no: warn-only (`continue-on-error`) on PRs, pushes and manual runs until its findings are fixed (principle 11); the Monday run fails on anything outside the known-red list (see below). `changes` and `terraform` are the exceptions: they fail the run, and so `ci-pass` |
+| `ci.yml` / `ci-pass` | every run of `ci.yml` (`if: always()`) | `scripts/ci_pass.py`: every job `ci-pass` needs (`test`, `pr-rules`, `checks`) succeeded; `pr-rules` may be skipped only on a push, which has no PR to check. Anything else, `cancelled` and `skipped` included, fails it | the one check `protect-main` requires, once an admin applies it (not yet: no ruleset on `main`) |
 | `story-deploy.yml` / `test`, `deploy`, `promote` | pushes to `main` that touch what the yip-story image holds (`src/primer/story/**` but not its `.md` files, `src/primer/safety/interface.py`, `src/primer/__init__.py`, `pyproject.toml`); a person's manual run; called by `story-monitor.yml` | story tests, then build → 0% canary → smoke test; `promote` waits for a reviewer on the `yip-story` environment | no: it runs after merge and deploys; see [Deploys that move traffic](#deploys-that-move-traffic) |
 | `story-monitor.yml` / `drift`, `retrain`, `redeploy` | daily schedule; a person's manual run | yip-story drift and decay; on a trigger, re-runs the story grid on CPU (re-selection among pinned models, not training) and *proposes* a configuration that beats production, which then waits for the same approval | no: scheduled |
 
@@ -47,8 +48,8 @@ Every job except `changes` and `terraform` is warn-only on PRs, pushes and manua
 on the PR but does not fail the run. `changes` is not, because if it fails every other job is
 skipped. `terraform` is not since 2026-12-08 (KAN-165): fmt and validate need no credentials and the
 provider is locked, so a failure is the PR's own. It was made blocking at Keith's request after its
-first clean run (#177), sooner than principle 11's week. Until `ci-pass` exists and is required (below), a
-red `terraform` run marks the PR red but does not stop the merge button. On the
+first clean run (#177), sooner than principle 11's week. A red `terraform` run turns `ci-pass` red;
+that stops the merge button only once an admin applies `protect-main`, which requires `ci-pass`. On the
 Monday run the same jobs do fail the run, so a scheduled failure notifies instead of passing
 silently. The one exception is a known-red list in `docker-build`: an image on it stays warn-only on
 Mondays too, until the ticket that fixes it lands. The list is empty now that the drawing,
@@ -57,12 +58,13 @@ their own PR (see Changing CI), so after a Dockerfile fix merges, a CI-only PR r
 the list; until then the smoke test prints a warning that a listed image passes.
 
 These jobs cannot be made required one by one: a job skipped by its path filter never reports
-(principle 2), and matrix job names change with the files and extras (principle 1). They become
-blocking through the `ci-pass` summary job of ci-hardening S2, which must treat "skipped by the
-filter" as passing and "skipped because `changes` failed" as failing. Once a job has run clean for a
-week, remove its `continue-on-error` and, if S2 merges `checks-by-type.yml` into `ci.yml`, add it to
-`ci-pass`'s needs; if `ci.yml` calls it as a reusable workflow instead, `ci-pass` needs the one
-calling job and removing `continue-on-error` is enough (principle 11).
+(principle 2), and matrix job names change with the files and extras (principle 1). So `ci.yml`
+calls this workflow as a reusable workflow, its `checks` job, and `ci-pass` needs that one job
+(ci-hardening S2). The `checks` job's result is this workflow's overall result: a job its filter
+skipped or a warn-only job's failure leaves it green; a failed `changes` or `terraform` turns it,
+and so `ci-pass`, red. Once a job has run clean for a week, removing its `continue-on-error` is all
+it takes to make it blocking (principle 11). The workflow has no `pull_request` or `push` trigger
+of its own, which would run every job twice; the Monday and manual runs still start it directly.
 
 | Job | Runs when these change | What it checks | Run it locally |
 |---|---|---|---|
@@ -110,7 +112,7 @@ A rule that matters is enforced in more than one place, because any single layer
 |---|---|---|
 | Agent guard hook (`.claude/hooks/guard_bash.py`) | agents merging, pushing to `main`, writing to the bucket, opening PRs without a Jira key | a person, or a session where the hook fails to start |
 | Git hook (`.githooks/commit-msg`) | bad commit subjects, for everyone | a clone that never ran `git config core.hooksPath .githooks` |
-| CI (`ci.yml`, `pr-rules.yml`) | failing tests, lint, types, bad titles/commits/bodies — whoever pushed | nothing, once required, unless a bypass actor is added to the ruleset (below) |
+| CI (`ci.yml`, which calls `pr-rules.yml` and `checks-by-type.yml`; one required check, `ci-pass`) | failing tests, lint, types, bad titles/commits/bodies — whoever pushed | nothing, once required, unless a bypass actor is added to the ruleset (below) |
 | Branch protection (`protect-main` ruleset) | **not applied** (checked 2026-12-02: no rulesets, `main` unprotected). As written it would require passing CI and another member's approval; see below | everyone, while it is not applied; once applied, nobody unless a bypass actor is added (an admin can edit or disable the ruleset, as the runbook's disable step does; GitHub's page does not address this) |
 
 So local hooks give fast feedback; CI is what checks the rule. **Nothing on GitHub enforces it yet:**
@@ -158,9 +160,9 @@ hold at any size. Each says why, and how it applies here.
 10. **A fix comes with a test that fails without it.** *Convention; planned check (S6).*
 11. **Roll out a new gate in warn-only mode first, then make it required.** *Convention.* Use
     `continue-on-error: true` (or a report-only script) for at least a week, fix what it finds, then
-    remove it and make the check required. Until `ci-pass` is required in `protect-main`
-    (ci-hardening S2), a job that always runs goes into the ruleset; after that, every job,
-    path-gated or not, is made required through `ci-pass`, with no ruleset change: by adding it to
+    remove it and make the check required. `ci-pass` (ci-hardening S2) is the one check the
+    ruleset names, so every job, path-gated or not, is made required through it, with no ruleset
+    change (and nothing is enforced until an admin applies `protect-main`): by adding it to
     `ci-pass`'s needs or, for a job in a workflow that `ci.yml` calls, by removing its
     `continue-on-error` (ci-hardening S2). A path-gated job (as in `checks-by-type.yml`) can only go
     that way, because a job its filter skips never reports (principles 1 and 2).

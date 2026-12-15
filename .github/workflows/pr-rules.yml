@@ -1,8 +1,9 @@
 name: pr-rules
 
+# Called by ci.yml for every pull request event (opened, edited, new commits), so that ci-pass can
+# need it. It has no trigger of its own: one would run it twice.
 on:
-  pull_request:
-    types: [opened, edited, synchronize, reopened, ready_for_review]
+  workflow_call:
 
 jobs:
   pr-rules:

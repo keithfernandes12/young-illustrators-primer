@@ -1,9 +1,25 @@
 name: ci
 
+# The one workflow a pull request needs to pass. Its `ci-pass` job is the single check
+# protect-main requires (ci-hardening S2), so adding a job here never needs a ruleset change.
+#
+# pr-rules.yml and checks-by-type.yml run as reusable workflows called from here, because `needs`
+# can only name jobs of the same workflow. Their own files keep their rules; see each one.
+
 on:
   pull_request:
+    # `edited` is for pr-rules (a new title or body). Every job reruns on it, because ci-pass is
+    # reported per commit and the latest report wins: a run that skipped the tests and passed would
+    # replace a red one for the same commit.
+    types: [opened, edited, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+
+# A called workflow cannot have more than its caller grants, and checks-by-type's `changes` job
+# lists a PR's files through the API, hence pull-requests: read.
+permissions:
+  contents: read
+  pull-requests: read
 
 jobs:
   test:
@@ -23,3 +39,25 @@ jobs:
       - run: mypy src
       # Includes the agent hook tests, the no-GCS guard and the docs frontmatter check.
       - run: pytest
+
+  pr-rules:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/pr-rules.yml
+
+  # Its result is checks-by-type's overall result: a warn-only job's failure or a path-filter skip
+  # leaves it green, and a failed `changes` or `terraform` turns it red.
+  checks:
+    uses: ./.github/workflows/checks-by-type.yml
+
+  ci-pass:
+    if: always()   # runs when a needed job failed or was skipped, so that it can fail
+    needs: [test, pr-rules, checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Every needed job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+        run: python3 scripts/ci_pass.py

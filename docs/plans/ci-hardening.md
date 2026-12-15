@@ -172,7 +172,7 @@ the cache on its hash.
 | Slice | State | PR | Notes |
 |---|---|---|---|
 | S1 | not started | | |
-| S2 | not started | | needs admin for the ruleset |
+| S2 | in progress | | `ci-pass` in `ci.yml`, which calls `pr-rules.yml` and `checks-by-type.yml` as reusable workflows; `protect-main.json` now requires `ci-pass` alone. Not done: the Windows runner, and an admin applying the ruleset |
 | S3 | not started | | |
 | S4 | not started | | |
 | S5 | not started | | warn-only first |
