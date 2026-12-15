@@ -11,7 +11,8 @@
     <img src="docs/assets/readme/demo-poster.jpg" alt="Play the 23-second demo on YouTube: Young Illustrator's Primer, your child draws the hero, the Primer writes the book" width="720">
   </a>
   <br>
-  <sub>▶ <a href="https://youtu.be/6fG-Nu0MHcY"><b>Watch the 23-second demo on YouTube</b></a></sub>
+  <sub>▶ <a href="https://youtu.be/6fG-Nu0MHcY"><b>Watch the 23-second demo on YouTube</b></a>
+  · ▶ <a href="https://www.youtube.com/watch?v=mnXSdwuxdCY"><b>Watch the full product walkthrough</b></a></sub>
 </p>
 
 ---
